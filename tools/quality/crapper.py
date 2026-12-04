@@ -10,7 +10,9 @@ cobertura de cada funcao, das linhas executadas/faltantes do JSON do coverage.py
 dentro do intervalo da funcao, sem as funcoes aninhadas. Funcao de modulo que o
 coverage nunca viu conta como 0 % coberta.
 
-Com `--fail`, sai com codigo 1 se alguma funcao passar do limite (portao de CI).
+Com `--fail`, sai com codigo 1 se alguma funcao passar do limite e nao estiver na
+allowlist de `--allowlist` (portao de CI, R-908). Allowlist malformada sai com 2:
+um portao que nao sabe ler suas excecoes nao e um portao verde.
 """
 
 from __future__ import annotations
@@ -18,7 +20,9 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import sys
 from pathlib import Path
+from typing import NamedTuple
 
 DECISIONS = (
     ast.If,
@@ -56,7 +60,50 @@ def nested_lines(function: ast.AST) -> set[int]:
     return lines
 
 
-def crap_rows(coverage_json: Path, root: Path) -> list[tuple[float, int, float, str, str]]:
+class CrapRow(NamedTuple):
+    """Uma funcao medida. `path` e `name` sao a chave da allowlist, nao `lineno`:
+    o numero de linha muda a cada edicao do modulo, e uma excecao nao expira por
+    isso."""
+
+    crap: float
+    cc: int
+    covered: float
+    path: str
+    lineno: int
+    name: str
+
+    @property
+    def location(self) -> str:
+        return f"{self.path}:{self.lineno}"
+
+
+class AllowlistError(ValueError):
+    """Allowlist que o portao nao consegue ler."""
+
+
+def read_allowlist(path: Path) -> set[tuple[str, str]]:
+    """Le `caminho:funcao  # justificativa`, uma por linha.
+
+    A justificativa e obrigatoria: sem ela, uma entrada nao diz por que a funcao
+    fica de fora do portao, e a allowlist deixa de ser divida registrada para ser
+    so uma lista de nomes. Linha em branco e linha que comeca por `#` (o cabecalho
+    do arquivo) passam batidas.
+    """
+    allowed: set[tuple[str, str]] = set()
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        entry, _, justification = raw.partition("#")
+        if not entry.strip():
+            continue
+        if not justification.strip():
+            raise AllowlistError(f"{path}:{number}: falta a justificativa depois de `#`: {raw.strip()!r}")
+        module, separator, function = entry.strip().rpartition(":")
+        if not separator or not module or not function:
+            raise AllowlistError(f"{path}:{number}: esperado `caminho:funcao  # justificativa`, veio {raw.strip()!r}")
+        allowed.add((Path(module).as_posix(), function))
+    return allowed
+
+
+def crap_rows(coverage_json: Path, root: Path) -> list[CrapRow]:
     coverage = json.loads(coverage_json.read_text(encoding="utf-8"))
     files = {Path(name).as_posix().lower(): data for name, data in coverage["files"].items()}
     rows = []
@@ -78,8 +125,8 @@ def crap_rows(coverage_json: Path, root: Path) -> list[tuple[float, int, float, 
                 covered = hit / (hit + miss) if hit + miss else 1.0
             cc = complexity(function)
             crap = cc**2 * (1 - covered) ** 3 + cc
-            rows.append((crap, cc, covered, f"{path.as_posix()}:{function.lineno}", function.name))
-    rows.sort(reverse=True)
+            rows.append(CrapRow(crap, cc, covered, path.as_posix(), function.lineno, function.name))
+    rows.sort(key=lambda row: (-row.crap, row.path, row.lineno))
     return rows
 
 
@@ -89,14 +136,27 @@ def main() -> int:
     parser.add_argument("root", type=Path)
     parser.add_argument("--threshold", type=float, default=10.0)
     parser.add_argument("--fail", action="store_true", help="codigo 1 se alguma funcao passar do limite")
+    parser.add_argument(
+        "--allowlist",
+        type=Path,
+        help="arquivo com as funcoes que podem passar do limite (`caminho:funcao  # justificativa`)",
+    )
     args = parser.parse_args()
 
+    try:
+        allowed = read_allowlist(args.allowlist) if args.allowlist else set()
+    except AllowlistError as error:
+        print(error, file=sys.stderr)
+        return 2
+
     rows = crap_rows(args.coverage_json, args.root)
-    over = [row for row in rows if row[0] >= args.threshold]
-    print(f"{len(rows)} funcoes, {len(over)} com CRAP >= {args.threshold:g}")
-    for crap, cc, covered, location, name in over:
-        print(f"{crap:8.1f}  cc={cc:3d}  cob={covered:5.0%}  {name:40s} {location}")
-    return 1 if args.fail and over else 0
+    over = [row for row in rows if row.crap >= args.threshold]
+    violations = [row for row in over if (row.path, row.name) not in allowed]
+    print(f"{len(rows)} funcoes, {len(over)} com CRAP >= {args.threshold:g}, {len(violations)} fora da allowlist")
+    for row in over:
+        excused = "" if row in violations else "  (allowlist)"
+        print(f"{row.crap:8.1f}  cc={row.cc:3d}  cob={row.covered:5.0%}  {row.name:40s} {row.location}{excused}")
+    return 1 if args.fail and violations else 0
 
 
 if __name__ == "__main__":

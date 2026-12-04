@@ -1,0 +1,16 @@
+# Allowlist do portao de CRAP (R-908, SPEC_V3 §9). O CI falha quando uma funcao
+# de `pgn_live_editor/core/` tem CRAP >= 10 e nao esta listada aqui.
+#
+# Uma linha por funcao, no formato:
+#
+#     pgn_live_editor/core/modulo.py:nome_da_funcao  # por que ela fica de fora
+#
+# O caminho e o do repositorio, com `/`. A chave e caminho mais nome, nunca o
+# numero da linha: uma excecao nao expira porque alguem editou o modulo acima.
+# A justificativa depois do `#` e obrigatoria -- linha sem ela e erro, e o
+# portao sai com codigo 2 em vez de passar. Linha em branco e linha que comeca
+# por `#` sao ignoradas.
+#
+# Entrada aqui e divida registrada, nao licenca: escreva o que falta para
+# tira-la. A lista esta vazia de proposito -- hoje nenhuma funcao de core/
+# chega a 10.

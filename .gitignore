@@ -16,6 +16,12 @@ wheels/
 
 # Cobertura e material local grande (fora do versionamento)
 .coverage
+# O portao do CRAP e o job de qualidade despejam estes na raiz; sao relatorio,
+# nao fonte.
+coverage.json
+crap.txt
+dry.txt
+mutation.txt
 /pdf/
 /engine/
 *.plez.bak*

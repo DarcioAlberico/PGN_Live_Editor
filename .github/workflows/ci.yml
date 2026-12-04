@@ -80,6 +80,17 @@ jobs:
           uv run coverage run -m pytest -q
           uv run coverage report
 
+      # Portao do CRAP (R-908, SPEC_V3 §9): nenhuma funcao de `core/` com CRAP >= 10
+      # fora de `tools/quality/crap_allowlist.txt`. Fica aqui, e nao no job `quality`,
+      # porque aquele e `continue-on-error` -- um portao que nao reprova nao e portao.
+      # A cobertura e a da suite inteira: o `.coverage` do passo acima continua na
+      # pasta de trabalho, e so falta virar JSON.
+      - name: Portao do CRAP em core/ (R-908)
+        run: |
+          uv run coverage json -o coverage.json
+          uv run python tools/quality/crapper.py coverage.json pgn_live_editor/core \
+            --threshold 10 --allowlist tools/quality/crap_allowlist.txt --fail
+
   # Windows e o sistema do usuario (Q-05 da docs/AUDITORIA_2026-11.md): o produto tem o
   # OCR do WinRT, e empacotado com PyInstaller e abre arquivos em caminhos com acento,
   # e nada disso o `ubuntu-latest` prova. Aqui a suite roda no Windows, o executavel e
