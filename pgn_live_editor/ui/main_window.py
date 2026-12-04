@@ -1,54 +1,33 @@
 import sys
-from pathlib import Path
 
-import chess
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtWidgets import (
     QApplication,
-    QFileDialog,
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QMessageBox,
     QSplitter,
     QTabWidget,
     QWidget,
 )
 
-from ..core.diagram_review import pending_only_for_side
-from ..core.parser import iter_moves
-from ..core.project_diff import compare_projects, format_project_diff
-from ..core.quality_report import format_quality_report, validate_book
 from ..services.clipboard_service import COPY_FORMATS
-from ..services.diagnostics import build_diagnostic_report
-from ..services.diagram_generator import render_diagram_svg, write_png, write_svg
 from ..services.diagram_ocr_worker import AsyncDiagramOcr
 from ..services.dictionary_service import DictionaryService
-from ..services.durable_io import write_durable_text
 from ..services.engine_service import EngineScanner
-from ..services.export_service import (
-    build_book_pgn,
-    build_html,
-    build_normalized_text,
-    build_pgn,
-    build_structural_json,
-    export_audit_text,
-    game_file_name,
-    validate_pgn_headers,
-    write_pgn,
-)
 from ..services.full_pdf_recognition_worker import AsyncFullPdfRecognition
-from ..services.parse_worker import SegmentAnalysis, build_games_for_export
 from ..services.preferences_service import load_preferences
-from ..services.project_service import PROJECT_SUFFIX, Project, load_project, load_recent_files
+from ..services.project_service import load_recent_files
 from .chess_panel import ChessPanel
 from .controllers.book import BookController
 from .controllers.edit_commands import EditCommands
 from .controllers.engine import EngineController
+from .controllers.export import ExportController
 from .controllers.full_pdf import FullPdfController
 from .controllers.pdf_diagram import PdfDiagramController
 from .controllers.recovery import RecoveryController
+from .controllers.reports import ReportsController
 from .controllers.review import ReviewController
 from .controllers.session import SessionController
 from .controllers.view import ViewSettings
@@ -58,8 +37,6 @@ from .issues_panel import IssuesPanel
 from .pdf_panel import PdfPanel
 from .qt_helpers import single_shot
 from .review_panel import ReviewPanel
-
-TEXT_REPORT_FILTER = "Relatório de texto (*.txt);;Todos os arquivos (*)"
 
 
 class MainWindow(QMainWindow):
@@ -131,6 +108,8 @@ class MainWindow(QMainWindow):
         self.diagrams = PdfDiagramController(self, self.session)
         self.full_pdf = FullPdfController(self, self.session)
         self.edits = EditCommands(self)
+        self.exports = ExportController(self, self.session)
+        self.reports = ReportsController(self, self.session)
         self.pdf_panel.dialog_directory = self.session.dialog_directory
 
         self._build_menu()
@@ -223,15 +202,17 @@ class MainWindow(QMainWindow):
 
         file_menu.addSeparator()
         self._add_action(file_menu, "Importar PGN ou texto...", "Ctrl+I", session.import_text)
-        self._add_action(file_menu, "Exportar esta partida...", "Ctrl+Shift+E", self.export_pgn)
-        self._add_action(file_menu, "Exportar o livro num arquivo...", None, self.export_book)
-        self._add_action(file_menu, "Exportar uma partida por arquivo...", None, self.export_games_separately)
-        self._add_action(file_menu, "Exportar análise em .json...", None, self.export_structural_json)
-        self._add_action(file_menu, "Exportar texto normalizado em .txt...", None, self.export_normalized_text)
-        self._add_action(file_menu, "Exportar HTML navegável...", None, self.export_html)
-        self._add_action(file_menu, "Exportar diagrama da posição atual...", "Ctrl+Alt+G", self._export_current_diagram)
-        self._add_action(file_menu, "Comparar com outro projeto...", None, self._compare_with_project)
-        self._add_action(file_menu, "Salvar comparação de projetos...", None, self._save_project_comparison)
+        self._add_action(file_menu, "Exportar esta partida...", "Ctrl+Shift+E", self.exports.export_pgn)
+        self._add_action(file_menu, "Exportar o livro num arquivo...", None, self.exports.export_book)
+        self._add_action(file_menu, "Exportar uma partida por arquivo...", None, self.exports.export_games_separately)
+        self._add_action(file_menu, "Exportar análise em .json...", None, self.exports.export_structural_json)
+        self._add_action(file_menu, "Exportar texto normalizado em .txt...", None, self.exports.export_normalized_text)
+        self._add_action(file_menu, "Exportar HTML navegável...", None, self.exports.export_html)
+        self._add_action(
+            file_menu, "Exportar diagrama da posição atual...", "Ctrl+Alt+G", self.exports.export_current_diagram
+        )
+        self._add_action(file_menu, "Comparar com outro projeto...", None, self.reports.compare_with_project)
+        self._add_action(file_menu, "Salvar comparação de projetos...", None, self.reports.save_project_comparison)
 
         file_menu.addSeparator()
         file_menu.addSeparator()
@@ -247,8 +228,8 @@ class MainWindow(QMainWindow):
         self._add_action(book_menu, "Cabeçalhos da partida...", "Ctrl+H", book.edit_headers)
         self._add_action(book_menu, "Marcar como concluída", "Ctrl+Shift+D", self.games_panel.toggle_current_completion)
         self._add_action(book_menu, "Analisar o livro inteiro", None, book.analyze_book)
-        self._add_action(book_menu, "Relatório de qualidade", None, self._show_quality_report)
-        self._add_action(book_menu, "Salvar relatório de qualidade...", None, self._save_quality_report)
+        self._add_action(book_menu, "Relatório de qualidade", None, self.reports.show_quality_report)
+        self._add_action(book_menu, "Salvar relatório de qualidade...", None, self.reports.save_quality_report)
         book_menu.addSeparator()
         self._add_action(book_menu, "Usar a posição do tabuleiro como inicial", None, book.set_start_fen_from_board)
         self._add_action(book_menu, "Converter marcadores de diagrama", None, book.normalize_diagrams)
@@ -347,8 +328,8 @@ class MainWindow(QMainWindow):
         self._add_action(review_menu, "Conferir a partida com o motor", "Ctrl+E", self.engine.scan)
         self._add_action(review_menu, "Motor de xadrez...", None, self.engine.configure_engine)
         help_menu = self.menuBar().addMenu("&Ajuda")
-        self._add_action(help_menu, "Copiar diagnóstico", None, self._copy_diagnostic)
-        self._add_action(help_menu, "Salvar diagnóstico...", None, self._save_diagnostic)
+        self._add_action(help_menu, "Copiar diagnóstico", None, self.reports.copy_diagnostic)
+        self._add_action(help_menu, "Salvar diagnóstico...", None, self.reports.save_diagnostic)
         self._add_action(review_menu, "Fila de revisão de diagramas...", "Ctrl+Alt+R", self.diagrams.review_queue)
         review_menu.addSeparator()
         self._add_action(review_menu, "Dicionário de OCR...", "Ctrl+Shift+I", self.review.edit_dictionary)
@@ -413,371 +394,6 @@ class MainWindow(QMainWindow):
         """Uma mensagem na barra de status; vazia, nada muda."""
         if message:
             self.statusBar().showMessage(message, timeout)
-
-    def _save_text_report(self, title: str, slug: str, report: str, failure_title: str) -> Path | None:
-        """Grava um relatorio de texto ao lado do projeto: `<projeto>_<slug>.txt`."""
-        return self._save_via_dialog(
-            title,
-            f"{self.project.display_name}_{slug}.txt",
-            TEXT_REPORT_FILTER,
-            lambda path: write_durable_text(path, report + "\n"),
-            suffix=".txt",
-            failure_title=failure_title,
-        )
-
-    def _save_via_dialog(
-        self,
-        title: str,
-        file_name: str,
-        file_filter: str,
-        writer,
-        *,
-        suffix=None,
-        failure_title: str = "",
-        failure: str = "Não foi possível gravar o arquivo.",
-        errors: tuple[type[Exception], ...] = (OSError,),
-    ) -> Path | None:
-        """Pergunta onde salvar e grava com `writer(caminho)` (R-605); devolve o caminho gravado.
-
-        `suffix` e a extensao posta quando a pessoa nao digita uma -- ou uma funcao do
-        filtro escolhido. Falha de gravacao vira aviso com `failure_title` (o titulo do
-        dialogo, se vazio) e nada e devolvido.
-        """
-        file_path, chosen_filter = QFileDialog.getSaveFileName(
-            self, title, str(self.session.dialog_directory() / file_name), file_filter
-        )
-        if not file_path:
-            return None
-        path = Path(file_path)
-        if not path.suffix and suffix is not None:
-            path = path.with_suffix(suffix(chosen_filter) if callable(suffix) else suffix)
-        try:
-            writer(path)
-        except errors as exc:
-            QMessageBox.critical(self, failure_title or title, f"{failure}\n\n{exc}")
-            return None
-        return path
-
-    def _show_quality_report(self):
-        analyses = self._book_analyses()
-        findings = validate_book((index, analysis.ast) for index, analysis in enumerate(analyses))
-        dialog = QMessageBox(self)
-        dialog.setWindowTitle("Qualidade do livro")
-        dialog.setText(format_quality_report(findings))
-        dialog.setDetailedText("\n".join(f"{item.code}: {item.message}" for item in findings))
-        dialog.exec()
-
-    def _save_quality_report(self):
-        analyses = self._book_analyses()
-        report = format_quality_report(validate_book((index, analysis.ast) for index, analysis in enumerate(analyses)))
-        saved = self._save_text_report("Salvar relatório de qualidade", "qualidade", report, "Relatório de qualidade")
-        if saved is not None:
-            self.statusBar().showMessage(f"Relatório de qualidade gravado em {saved}", 8000)
-
-    def _build_project_comparison(self):
-        file_path, _filter = QFileDialog.getOpenFileName(
-            self,
-            "Comparar com projeto",
-            str(self.session.dialog_directory()),
-            f"Projetos do PGN Live Editor (*{PROJECT_SUFFIX});;Todos os arquivos (*)",
-        )
-        if not file_path:
-            return
-        try:
-            other = load_project(Path(file_path))
-        except (OSError, ValueError) as exc:
-            QMessageBox.critical(self, "Comparar projetos", f"Não foi possível abrir o projeto.\n\n{exc}")
-            return None
-        current = Project(
-            raw_text=self.editor_panel.document_text(),
-            meta=self.project.meta,
-            header_template=self.project.header_template,
-            dictionary=self.project.dictionary,
-            state=self.project.state,
-        )
-        return compare_projects(other, current)
-
-    def _compare_with_project(self):
-        diff = self._build_project_comparison()
-        if diff is not None:
-            QMessageBox.information(self, "Comparar projetos", format_project_diff(diff))
-
-    def _save_project_comparison(self):
-        diff = self._build_project_comparison()
-        if diff is None:
-            return
-        saved = self._save_text_report(
-            "Salvar comparação de projetos", "comparacao", format_project_diff(diff), "Comparar projetos"
-        )
-        if saved is not None:
-            self.statusBar().showMessage(f"Comparação gravada em {saved}", 8000)
-
-    def _diagnostic_text(self) -> str:
-        return build_diagnostic_report(project_path=self.project.path, pdf_path=self.pdf_panel.path)
-
-    def _copy_diagnostic(self):
-        QApplication.clipboard().setText(self._diagnostic_text())
-        self.report("Diagnóstico copiado sem incluir o texto do documento.")
-
-    def _save_diagnostic(self):
-        saved = self._save_via_dialog(
-            "Salvar diagnóstico",
-            "pgn-live-editor-diagnostic.txt",
-            "Arquivo de texto (*.txt);;Todos os arquivos (*)",
-            lambda path: write_durable_text(path, self._diagnostic_text()),
-            failure_title="Diagnóstico",
-            failure="Não foi possível salvar o diagnóstico.",
-        )
-        if saved is not None:
-            self.report(f"Diagnóstico salvo em {saved.name}.")
-
-    def _export_current_diagram(self):
-        board = self.chess_panel.board.copy(stack=False)
-
-        def write(target: Path) -> None:
-            svg = render_diagram_svg(
-                board,
-                arrows=self.chess_panel.current_annotations().arrows,
-                squares=self.chess_panel.current_annotations().squares,
-                orientation=chess.BLACK if self.chess_panel.board_flipped else chess.WHITE,
-                lastmove=self.chess_panel.current_last_move,
-            )
-            (write_png if target.suffix.lower() == ".png" else write_svg)(target, svg)
-
-        saved = self._save_via_dialog(
-            "Exportar diagrama",
-            "diagrama.svg",
-            "SVG (*.svg);;PNG (*.png)",
-            write,
-            suffix=lambda chosen_filter: ".png" if "PNG" in chosen_filter else ".svg",
-            failure="Não foi possível exportar o diagrama.",
-            errors=(OSError, RuntimeError),
-        )
-        if saved is not None:
-            self.report(f"Diagrama exportado para {saved.name}.")
-
-    # ------------------------------------------------------------------
-    # Exportacao
-    # ------------------------------------------------------------------
-
-    def _confirm_diagram_export(self) -> bool:
-        pending = [
-            record for record in self.project.state.diagram_records if str(record.get("review", "pending")) == "pending"
-        ]
-        if not pending:
-            return True
-        preview = ", ".join(f"pág. {record.get('page', '?')}/d.{record.get('diagram', '?')}" for record in pending[:8])
-        side_only = sum(map(pending_only_for_side, pending))
-        side_note = f"Destas, {side_only} só pelo lado a jogar, que a fila de revisão decide em lote.\n\n"
-        choice = QMessageBox.warning(
-            self,
-            "Diagramas por conferir",
-            f"Há {len(pending)} posição(ões) de diagrama ainda pendente(s) de revisão.\n\n"
-            f"{preview}\n\n{side_note if side_only else ''}Exportar mesmo assim?",
-            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        return choice == QMessageBox.StandardButton.Save
-
-    def export_pgn(self):
-        ast = self.editor_panel.reparse_now()
-        if not ast.moves and not ast.result:
-            QMessageBox.information(self, "Exportar PGN", "Não há PGN analisado para exportar.")
-            return
-
-        pgn_text, report = build_pgn(ast, self.editor_panel.current_start_fen)
-
-        header_problems = validate_pgn_headers(dict(ast.headers), self.editor_panel.current_start_fen)
-        if header_problems:
-            QMessageBox.warning(
-                self,
-                "Cabeçalhos PGN incoerentes",
-                "\n".join(f"- {problem}" for problem in header_problems)
-                + "\n\nAjuste os cabeçalhos antes de exportar.",
-            )
-            return
-
-        if not self._confirm_diagram_export():
-            return
-
-        pending = [move for move in iter_moves(ast.moves) if move.needs_review]
-        if pending:
-            preview = ", ".join(f"{move.san} -> {move.display_san}" for move in pending[:5])
-            choice = QMessageBox.warning(
-                self,
-                "Correções por conferir",
-                f"{len(pending)} lance(s) foram corrigidos automaticamente sem certeza e ainda\n"
-                f"não foram conferidos:\n\n{preview}\n\n"
-                "Exportar assim mesmo?",
-                QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Cancel,
-            )
-            if choice != QMessageBox.StandardButton.Save:
-                return
-
-        if not report.ok:
-            choice = QMessageBox.warning(
-                self,
-                "Conferência do PGN",
-                f"O PGN gerado não confere com o que foi analisado:\n\n{report.summary()}\n\nSalvar assim mesmo?",
-                QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Cancel,
-            )
-            if choice != QMessageBox.StandardButton.Save:
-                return
-
-        def write(output_path: Path) -> None:
-            write_pgn(output_path, pgn_text)
-            pending_diagrams = sum(
-                str(record.get("review", "pending")) == "pending" for record in self.project.state.diagram_records
-            )
-            write_durable_text(
-                output_path.with_suffix(output_path.suffix + ".report.txt"),
-                export_audit_text(
-                    report,
-                    pending_diagrams=pending_diagrams,
-                    policy="exportado após confirmação" if pending_diagrams else "sem pendências",
-                ),
-            )
-
-        saved = self._save_via_dialog(
-            "Exportar PGN",
-            f"{self.project.display_name}.pgn",
-            "Arquivos PGN (*.pgn);;Arquivos de texto (*.txt);;Todos os arquivos (*)",
-            write,
-            suffix=".pgn",
-        )
-        if saved is not None:
-            self.statusBar().showMessage(f"{report.actual_nodes} lances exportados para {saved}", 6000)
-
-    # ------------------------------------------------------------------
-    # Exportacao em lote (fase 4)
-    # ------------------------------------------------------------------
-
-    def _book_analyses(self) -> list[SegmentAnalysis]:
-        """Todas as partidas do documento, analisadas e com conteudo."""
-        return [
-            analysis
-            for analysis in self.editor_panel.analyze_whole_book()
-            if analysis.ast.moves or analysis.ast.result or analysis.segment.headers
-        ]
-
-    def _confirm_book_report(self, report) -> bool:
-        if not self._confirm_diagram_export():
-            return False
-        if report.ok:
-            return True
-
-        choice = QMessageBox.warning(
-            self,
-            "Conferência do livro",
-            f"{report.summary()}\n\nSalvar assim mesmo?",
-            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        return choice == QMessageBox.StandardButton.Save
-
-    def _export_other_format(self, title: str, suffix: str, builder, file_filter: str):
-        """Caminho comum das saidas que nao sao PGN (SPEC 5.5)."""
-        analyses = self.editor_panel.analyze_whole_book()
-        games = build_games_for_export(analyses)
-        if not games:
-            QMessageBox.information(self, title, "Não há partida analisada para exportar.")
-            return
-
-        saved = self._save_via_dialog(
-            title,
-            f"{self.project.display_name}{suffix}",
-            file_filter,
-            lambda path: write_durable_text(path, builder(games)),
-            suffix=suffix,
-        )
-        if saved is not None:
-            self.report(f"{len(games)} partida(s) em {saved.name}.")
-
-    def export_structural_json(self):
-        self._export_other_format(
-            "Exportar análise em .json",
-            ".json",
-            build_structural_json,
-            "Arquivos JSON (*.json);;Todos os arquivos (*)",
-        )
-
-    def export_normalized_text(self):
-        self._export_other_format(
-            "Exportar texto normalizado",
-            ".txt",
-            build_normalized_text,
-            "Arquivos de texto (*.txt);;Todos os arquivos (*)",
-        )
-
-    def _analyses_to_export(self, title: str):
-        """As partidas analisadas do livro; sem nenhuma, avisa e devolve lista vazia."""
-        analyses = self._book_analyses()
-        if not analyses:
-            QMessageBox.information(self, title, "Não há partida analisada para exportar.")
-        return analyses
-
-    def export_html(self):
-        analyses = self._analyses_to_export("Exportar HTML")
-        if not analyses:
-            return
-        saved = self._save_via_dialog(
-            "Exportar HTML navegável",
-            f"{self.project.display_name}.html",
-            "Página HTML (*.html);;Todos os arquivos (*)",
-            lambda path: write_durable_text(path, build_html(build_games_for_export(analyses))),
-            suffix=".html",
-            failure_title="Exportar HTML",
-        )
-        if saved is not None:
-            self.statusBar().showMessage(f"HTML navegável gravado em {saved}", 8000)
-
-    def export_book(self):
-        analyses = self._analyses_to_export("Exportar livro")
-        if not analyses:
-            return
-
-        pgn_text, report = build_book_pgn(build_games_for_export(analyses))
-        if not self._confirm_book_report(report):
-            return
-
-        saved = self._save_via_dialog(
-            "Exportar livro",
-            f"{self.project.display_name}.pgn",
-            "Arquivos PGN (*.pgn);;Todos os arquivos (*)",
-            lambda path: write_pgn(path, pgn_text),
-            suffix=".pgn",
-        )
-        if saved is not None:
-            self.statusBar().showMessage(f"{report.summary()} Arquivo: {saved}", 8000)
-
-    def export_games_separately(self):
-        analyses = self._analyses_to_export("Exportar partidas")
-        if not analyses:
-            return
-
-        _book_text, report = build_book_pgn(build_games_for_export(analyses))
-        if not self._confirm_book_report(report):
-            return
-
-        directory = QFileDialog.getExistingDirectory(self, "Pasta de destino", str(self.session.dialog_directory()))
-        if not directory:
-            return
-
-        target_dir = Path(directory)
-        written: list[Path] = []
-        try:
-            for position, analysis in enumerate(analyses):
-                pgn_text, _game_report = build_pgn(analysis.ast, analysis.start_fen)
-                name = game_file_name(position, analysis.segment.headers, self.project.display_name)
-                write_pgn(target_dir / name, pgn_text)
-                written.append(target_dir / name)
-        except OSError as exc:
-            QMessageBox.critical(self, "Exportar partidas", f"Não foi possível gravar os arquivos.\n\n{exc}")
-            return
-
-        self.statusBar().showMessage(f"{len(written)} arquivo(s) gravado(s) em {target_dir}", 8000)
 
     # ------------------------------------------------------------------
     # Autosave e recuperacao

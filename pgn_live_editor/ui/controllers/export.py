@@ -1,0 +1,276 @@
+"""Exportar: a partida, o livro, as partidas uma a uma, os outros formatos e o diagrama (R-601)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import chess
+from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+from ...core.diagram_review import pending_only_for_side
+from ...core.parser import iter_moves
+from ...services.diagram_generator import render_diagram_svg, write_png, write_svg
+from ...services.durable_io import write_durable_text
+from ...services.export_service import (
+    build_book_pgn,
+    build_html,
+    build_normalized_text,
+    build_pgn,
+    build_structural_json,
+    export_audit_text,
+    game_file_name,
+    validate_pgn_headers,
+    write_pgn,
+)
+from ...services.parse_worker import SegmentAnalysis, build_games_for_export
+from .base import Controller
+
+NOTHING_TO_EXPORT = "Não há partida analisada para exportar."
+
+
+def book_analyses(editor) -> list[SegmentAnalysis]:
+    """Todas as partidas do documento, analisadas e com conteudo."""
+    return [
+        analysis
+        for analysis in editor.analyze_whole_book()
+        if analysis.ast.moves or analysis.ast.result or analysis.segment.headers
+    ]
+
+
+def confirm_save(window, title: str, text: str) -> bool:
+    """Aviso com Salvar/Cancelar; Cancelar e o padrao."""
+    choice = QMessageBox.warning(
+        window,
+        title,
+        text,
+        QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel,
+        QMessageBox.StandardButton.Cancel,
+    )
+    return choice == QMessageBox.StandardButton.Save
+
+
+class ExportController(Controller):
+    """Cada saida pergunta o que falta conferir antes e grava pelo dialogo comum."""
+
+    def _pending_diagrams(self) -> list[dict]:
+        return [
+            record
+            for record in self.session.project.state.diagram_records
+            if str(record.get("review", "pending")) == "pending"
+        ]
+
+    def confirm_diagram_export(self) -> bool:
+        pending = self._pending_diagrams()
+        if not pending:
+            return True
+        preview = ", ".join(f"pág. {record.get('page', '?')}/d.{record.get('diagram', '?')}" for record in pending[:8])
+        side_only = sum(map(pending_only_for_side, pending))
+        side_note = f"Destas, {side_only} só pelo lado a jogar, que a fila de revisão decide em lote.\n\n"
+        return confirm_save(
+            self.window,
+            "Diagramas por conferir",
+            f"Há {len(pending)} posição(ões) de diagrama ainda pendente(s) de revisão.\n\n"
+            f"{preview}\n\n{side_note if side_only else ''}Exportar mesmo assim?",
+        )
+
+    def export_pgn(self):
+        ast = self.editor.reparse_now()
+        if not ast.moves and not ast.result:
+            QMessageBox.information(self.window, "Exportar PGN", "Não há PGN analisado para exportar.")
+            return
+
+        pgn_text, report = build_pgn(ast, self.editor.current_start_fen)
+
+        header_problems = validate_pgn_headers(dict(ast.headers), self.editor.current_start_fen)
+        if header_problems:
+            QMessageBox.warning(
+                self.window,
+                "Cabeçalhos PGN incoerentes",
+                "\n".join(f"- {problem}" for problem in header_problems)
+                + "\n\nAjuste os cabeçalhos antes de exportar.",
+            )
+            return
+
+        if not self.confirm_diagram_export():
+            return
+
+        pending = [move for move in iter_moves(ast.moves) if move.needs_review]
+        if pending:
+            preview = ", ".join(f"{move.san} -> {move.display_san}" for move in pending[:5])
+            if not confirm_save(
+                self.window,
+                "Correções por conferir",
+                f"{len(pending)} lance(s) foram corrigidos automaticamente sem certeza e ainda\n"
+                f"não foram conferidos:\n\n{preview}\n\n"
+                "Exportar assim mesmo?",
+            ):
+                return
+
+        if not report.ok and not confirm_save(
+            self.window,
+            "Conferência do PGN",
+            f"O PGN gerado não confere com o que foi analisado:\n\n{report.summary()}\n\nSalvar assim mesmo?",
+        ):
+            return
+
+        def write(output_path: Path) -> None:
+            write_pgn(output_path, pgn_text)
+            pending_diagrams = len(self._pending_diagrams())
+            write_durable_text(
+                output_path.with_suffix(output_path.suffix + ".report.txt"),
+                export_audit_text(
+                    report,
+                    pending_diagrams=pending_diagrams,
+                    policy="exportado após confirmação" if pending_diagrams else "sem pendências",
+                ),
+            )
+
+        saved = self.save_via_dialog(
+            "Exportar PGN",
+            f"{self.session.project.display_name}.pgn",
+            "Arquivos PGN (*.pgn);;Arquivos de texto (*.txt);;Todos os arquivos (*)",
+            write,
+            suffix=".pgn",
+        )
+        if saved is not None:
+            self.window.report(f"{report.actual_nodes} lances exportados para {saved}", 6000)
+
+    # ------------------------------------------------------------------
+    # Exportacao em lote (fase 4)
+    # ------------------------------------------------------------------
+
+    def confirm_book_report(self, report) -> bool:
+        if not self.confirm_diagram_export():
+            return False
+        return report.ok or confirm_save(
+            self.window, "Conferência do livro", f"{report.summary()}\n\nSalvar assim mesmo?"
+        )
+
+    def export_other_format(self, title: str, suffix: str, builder, file_filter: str):
+        """Caminho comum das saidas que nao sao PGN (SPEC 5.5)."""
+        games = build_games_for_export(self.editor.analyze_whole_book())
+        if not games:
+            QMessageBox.information(self.window, title, NOTHING_TO_EXPORT)
+            return
+
+        saved = self.save_via_dialog(
+            title,
+            f"{self.session.project.display_name}{suffix}",
+            file_filter,
+            lambda path: write_durable_text(path, builder(games)),
+            suffix=suffix,
+        )
+        if saved is not None:
+            self.window.report(f"{len(games)} partida(s) em {saved.name}.")
+
+    def export_structural_json(self):
+        self.export_other_format(
+            "Exportar análise em .json",
+            ".json",
+            build_structural_json,
+            "Arquivos JSON (*.json);;Todos os arquivos (*)",
+        )
+
+    def export_normalized_text(self):
+        self.export_other_format(
+            "Exportar texto normalizado",
+            ".txt",
+            build_normalized_text,
+            "Arquivos de texto (*.txt);;Todos os arquivos (*)",
+        )
+
+    def analyses_to_export(self, title: str):
+        """As partidas analisadas do livro; sem nenhuma, avisa e devolve lista vazia."""
+        analyses = book_analyses(self.editor)
+        if not analyses:
+            QMessageBox.information(self.window, title, NOTHING_TO_EXPORT)
+        return analyses
+
+    def export_html(self):
+        analyses = self.analyses_to_export("Exportar HTML")
+        if not analyses:
+            return
+        saved = self.save_via_dialog(
+            "Exportar HTML navegável",
+            f"{self.session.project.display_name}.html",
+            "Página HTML (*.html);;Todos os arquivos (*)",
+            lambda path: write_durable_text(path, build_html(build_games_for_export(analyses))),
+            suffix=".html",
+            failure_title="Exportar HTML",
+        )
+        if saved is not None:
+            self.window.report(f"HTML navegável gravado em {saved}", 8000)
+
+    def export_book(self):
+        analyses = self.analyses_to_export("Exportar livro")
+        if not analyses:
+            return
+
+        pgn_text, report = build_book_pgn(build_games_for_export(analyses))
+        if not self.confirm_book_report(report):
+            return
+
+        saved = self.save_via_dialog(
+            "Exportar livro",
+            f"{self.session.project.display_name}.pgn",
+            "Arquivos PGN (*.pgn);;Todos os arquivos (*)",
+            lambda path: write_pgn(path, pgn_text),
+            suffix=".pgn",
+        )
+        if saved is not None:
+            self.window.report(f"{report.summary()} Arquivo: {saved}", 8000)
+
+    def export_games_separately(self):
+        analyses = self.analyses_to_export("Exportar partidas")
+        if not analyses:
+            return
+
+        _book_text, report = build_book_pgn(build_games_for_export(analyses))
+        if not self.confirm_book_report(report):
+            return
+
+        directory = QFileDialog.getExistingDirectory(
+            self.window, "Pasta de destino", str(self.session.dialog_directory())
+        )
+        if not directory:
+            return
+
+        target_dir = Path(directory)
+        written: list[Path] = []
+        try:
+            for position, analysis in enumerate(analyses):
+                pgn_text, _game_report = build_pgn(analysis.ast, analysis.start_fen)
+                name = game_file_name(position, analysis.segment.headers, self.session.project.display_name)
+                write_pgn(target_dir / name, pgn_text)
+                written.append(target_dir / name)
+        except OSError as exc:
+            QMessageBox.critical(self.window, "Exportar partidas", f"Não foi possível gravar os arquivos.\n\n{exc}")
+            return
+
+        self.window.report(f"{len(written)} arquivo(s) gravado(s) em {target_dir}", 8000)
+
+    def export_current_diagram(self):
+        chess_panel = self.window.chess_panel
+        board = chess_panel.board.copy(stack=False)
+
+        def write(target: Path) -> None:
+            svg = render_diagram_svg(
+                board,
+                arrows=chess_panel.current_annotations().arrows,
+                squares=chess_panel.current_annotations().squares,
+                orientation=chess.BLACK if chess_panel.board_flipped else chess.WHITE,
+                lastmove=chess_panel.current_last_move,
+            )
+            (write_png if target.suffix.lower() == ".png" else write_svg)(target, svg)
+
+        saved = self.save_via_dialog(
+            "Exportar diagrama",
+            "diagrama.svg",
+            "SVG (*.svg);;PNG (*.png)",
+            write,
+            suffix=lambda chosen_filter: ".png" if "PNG" in chosen_filter else ".svg",
+            failure="Não foi possível exportar o diagrama.",
+            errors=(OSError, RuntimeError),
+        )
+        if saved is not None:
+            self.window.report(f"Diagrama exportado para {saved.name}.")
