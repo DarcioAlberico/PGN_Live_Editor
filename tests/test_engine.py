@@ -28,6 +28,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from pgn_live_editor.core.issues import (  # noqa: E402
     ACTION_ACCEPT,
     ENGINE_PREFERENCE,
+    PLAYER_ERROR_SHOWN,
     SUSPECT_BLUNDER,
 )
 from pgn_live_editor.core.normalizer import LiveTextNormalizer  # noqa: E402
@@ -408,15 +409,35 @@ class BookRefutationTests(unittest.TestCase):
         report = scan_game(ast, HANGING_KNIGHT_FEN, shallow_search, EngineSettings(threshold_cp=250))
 
         self.assertEqual(1, len(report.issues))
-        self.assertEqual("info", report.issues[0].severity)
+        self.assertEqual(("info", PLAYER_ERROR_SHOWN), (report.issues[0].severity, report.issues[0].code))
         self.assertIn("exd5", report.issues[0].message)
+
+    def test_panov_trap_line_gives_no_alert_and_one_info(self):
+        """A celada do Panov (corpus `panov_siciliana_es.txt`), na notacao do livro.
+
+        A busca rasa ve `9. D×C` entregando a dama e nao ve o garfo `10. C7A+` que a
+        recupera; o livro responde `9... D×D`, que aproveita a queda. E combinacao
+        mostrada pelo livro, nao lance mal lido: info, nunca alerta (R-508).
+        """
+        text = (
+            "1. P4R P4AD 2. C3AR P3R 3. P4D P×P 4. C×P C3AR 5. C3AD C3A 6. C(4D)5C P4D? "
+            "7. P×P, P×P; 8. C×P!, C×C; 9. D×C, D×D; 10. C7A+"
+        )
+        normalized = LiveTextNormalizer(locale="es").normalize_with_mapping(text)
+        ast = TolerantParser(locale="es").parse(PGNTokenizer().tokenize(normalized))
+        report = scan_game(ast, chess.STARTING_FEN, shallow_search, EngineSettings(threshold_cp=300))
+
+        self.assertEqual(19, report.scanned_moves, report.summary())
+        self.assertEqual([], [issue.message for issue in report.issues if issue.severity != "info"])
+        self.assertEqual([PLAYER_ERROR_SHOWN], [issue.code for issue in report.issues])
+        self.assertEqual("D×C", text[report.issues[0].raw_start : report.issues[0].raw_end])
 
     def test_a_reply_that_ignores_the_gift_keeps_the_warning(self):
         # O livro segue como se nada tivesse acontecido: cheiro de lance mal lido.
         ast = parse_text("1. Nd5 Kf7", start_fen=HANGING_KNIGHT_FEN)
         report = scan_game(ast, HANGING_KNIGHT_FEN, shallow_search, EngineSettings(threshold_cp=250))
 
-        self.assertEqual("warning", report.issues[0].severity)
+        self.assertEqual(("warning", SUSPECT_BLUNDER), (report.issues[0].severity, report.issues[0].code))
 
 
 class EnginePreferenceTests(unittest.TestCase):

@@ -47,6 +47,7 @@ from ..core.issues import (
     ACTION_ACCEPT,
     ACTION_IGNORE,
     ENGINE_PREFERENCE,
+    PLAYER_ERROR_SHOWN,
     SUSPECT_BLUNDER,
     Candidate,
     Issue,
@@ -601,7 +602,7 @@ def _refuted_issue(move: ScannedMove, reply_san: str) -> Issue:
     where = "Na variante, " if move.in_variation else ""
     return Issue(
         severity="info",
-        code=SUSPECT_BLUNDER,
+        code=PLAYER_ERROR_SHOWN,
         message=(
             f"{where}'{move.san}' perde {move.drop_cp / 100:.1f} peão(oes), mas o livro responde com "
             f"'{reply_san}', que aproveita: é erro do jogador mostrado pelo livro, não de leitura."
@@ -609,8 +610,35 @@ def _refuted_issue(move: ScannedMove, reply_san: str) -> Issue:
         raw_start=move.node.san_start_index,
         raw_end=move.node.san_end_index,
         raw_text=move.node.raw_text,
-        actions=[ACTION_IGNORE],
+        # Sem "Ignorar": na janela, ignorar um codigo que nao e SUSPECT_BLUNDER silencia
+        # o token no parser, e o lance viraria texto. Uma info nao precisa ser dispensada.
+        actions=[],
     )
+
+
+def _drop_issue(
+    move: ScannedMove,
+    after: chess.Board,
+    replies: dict[str, list[Step]],
+    cached_evaluate: Evaluator,
+    settings: EngineSettings,
+) -> Issue | None:
+    """A regra inteira da queda de avaliacao, num lugar so (R-508).
+
+    Queda pequena, lance que o livro ja marcou com '?', ou posicao ja perdida antes
+    do lance: nada a dizer. Queda que a resposta do livro aproveita: erro do jogador
+    mostrado pelo livro, `PLAYER_ERROR_SHOWN` (info). O resto: suspeita de leitura,
+    `SUSPECT_BLUNDER` (aviso), com o conserto quando ele e unico.
+    """
+    if move.drop_cp < settings.threshold_cp or is_annotated_as_bad(move.node):
+        return None
+    if move.eval_before_cp <= -settings.lost_position_cp:
+        # Ja estava perdido antes do lance: a queda nao diz nada sobre a leitura.
+        return None
+    reply = _book_shows_the_refutation(move, after, replies, cached_evaluate, settings)
+    if reply is not None:
+        return _refuted_issue(move, reply)
+    return _blunder_issue(move, repair_candidates(move, cached_evaluate, settings))
 
 
 def _preference_issue(
@@ -699,20 +727,9 @@ def _scan_steps(
                     # A queda ja esta explicada: a leitura escolhida e que estava errada.
                     continue
 
-        if move.drop_cp < settings.threshold_cp:
-            continue
-        if is_annotated_as_bad(node):
-            continue
-        if move.eval_before_cp <= -settings.lost_position_cp:
-            # Ja estava perdido antes do lance: a queda nao diz nada sobre a leitura.
-            continue
-
-        reply = _book_shows_the_refutation(move, after, replies or {}, cached_evaluate, settings)
-        if reply is not None:
-            report.issues.append(_refuted_issue(move, reply))
-            continue
-
-        report.issues.append(_blunder_issue(move, repair_candidates(move, cached_evaluate, settings)))
+        issue = _drop_issue(move, after, replies or {}, cached_evaluate, settings)
+        if issue is not None:
+            report.issues.append(issue)
 
 
 def scan_game(

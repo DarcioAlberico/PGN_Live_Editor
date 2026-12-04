@@ -72,6 +72,9 @@ CITED_MOVE = "CITED_MOVE"
 # Fase 5: nao vem do parser, vem do motor de xadrez (services/engine_service.py).
 # Lance de linha principal que despenca a avaliacao sem o livro marcar com '?'.
 SUSPECT_BLUNDER = "SUSPECT_BLUNDER"
+# A mesma queda, mas a resposta do livro aproveita: erro do jogador que o livro
+# mostra e pune, nao erro de leitura. Info, nao alerta (R-508).
+PLAYER_ERROR_SHOWN = "PLAYER_ERROR_SHOWN"
 # Entre leituras ambiguas de um token, o motor ve uma so que nao perde material.
 ENGINE_PREFERENCE = "ENGINE_PREFERENCE"
 
