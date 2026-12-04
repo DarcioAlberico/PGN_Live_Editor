@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..chess_diagram_ocr.provenance import DiagramProvenance
+
 NATIVE_SOURCE_ROOT = Path(__file__).resolve().parents[1]
 MODEL_PATH_ENV = "PGN_DIAGRAM_OCR_MODEL"
 # Confirmacao de um modelo de fora (R-507): o sha256 que o usuario conferiu. O
@@ -32,9 +34,8 @@ class DiagramRecognition:
     """Resultado independente da implementação nativa do OCR."""
 
     index: int
-    placement: str
-    side_to_move: str
-    fen: str
+    provenance: DiagramProvenance
+    """O registro que o serviço montou, sem recomposição: o FEN daqui é o do serviço (R-504)."""
     min_confidence: float
     mean_confidence: float
     uncertain_squares: tuple[int, ...]
@@ -45,6 +46,18 @@ class DiagramRecognition:
     bbox_pdf: tuple[float, float, float, float] | None
     detection_source: str
     source_root: str
+
+    @property
+    def fen(self) -> str:
+        return self.provenance.fen
+
+    @property
+    def placement(self) -> str:
+        return self.provenance.placement
+
+    @property
+    def side_to_move(self) -> str:
+        return self.provenance.side_to_move
 
     @property
     def needs_review(self) -> bool:
@@ -73,7 +86,7 @@ class DiagramRecognition:
             "pdf_path": str(pdf_path),
             "page": int(page),
             "diagram": self.index,
-            "fen": self.fen,
+            **self.provenance.to_record(),
             "placement": self.placement,
             "side_to_move": self.side_to_move,
             "min_confidence": self.min_confidence,
@@ -95,9 +108,7 @@ class DiagramRecognition:
         bbox = record.get("bbox_pdf")
         return cls(
             index=int(record.get("diagram", 0)),
-            placement=str(record.get("placement", "")),
-            side_to_move=str(record.get("side_to_move", "w")),
-            fen=str(record.get("fen", "")),
+            provenance=DiagramProvenance.from_record(record),
             min_confidence=float(record.get("min_confidence", 0.0)),
             mean_confidence=float(record.get("mean_confidence", 0.0)),
             uncertain_squares=tuple(int(value) for value in record.get("uncertain_squares", [])),
@@ -222,15 +233,10 @@ class DiagramOcrAdapter:
 
     @staticmethod
     def _adapt(item: Any, *, source_root: Path) -> DiagramRecognition:
-        placement = str(item.placement)
-        side = str(item.side_to_move) if str(item.side_to_move) in {"w", "b"} else "w"
-        fen = f"{placement} {side} - - 0 {max(1, int(item.fullmove))}"
         bbox = item.bbox_pdf
         return DiagramRecognition(
             index=int(item.index),
-            placement=placement,
-            side_to_move=side,
-            fen=fen,
+            provenance=item.provenance,
             min_confidence=float(item.min_confidence),
             mean_confidence=float(item.mean_confidence),
             uncertain_squares=tuple(int(square) for square in item.uncertain_squares),

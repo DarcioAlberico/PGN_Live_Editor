@@ -29,10 +29,12 @@ from chess_diagram_fixture import (  # noqa: E402
 )
 
 from pgn_live_editor.chess_diagram_ocr.board_detection import NoBoardDetectedError  # noqa: E402
-from pgn_live_editor.chess_diagram_ocr.config import ACCEPT_MIN_CONFIDENCE  # noqa: E402
+from pgn_live_editor.chess_diagram_ocr.checkpoint import BUNDLED_MODEL_SHA256, load_checkpoint  # noqa: E402
+from pgn_live_editor.chess_diagram_ocr.config import ACCEPT_MIN_CONFIDENCE, DEFAULT_MODEL_PATH  # noqa: E402
 from pgn_live_editor.chess_diagram_ocr.detection import detect_diagrams_in_pdf_page  # noqa: E402
 from pgn_live_editor.chess_diagram_ocr.pdf_io import render_pdf_page  # noqa: E402
 from pgn_live_editor.chess_diagram_ocr.service import OcrService, RecognitionOptions  # noqa: E402
+from pgn_live_editor.services.diagram_ocr import DiagramOcrAdapter  # noqa: E402
 
 # Rei preto em e6 e torre em d6: `64...Kd7?` e lance legal das pretas aqui.
 ENDGAME = "8/8/3rk3/P7/8/1K6/8/R7"
@@ -133,6 +135,8 @@ def test_an_upside_down_diagram_is_turned_back_before_reading(service):
 
     assert diagram.placement == ITALIAN
     assert (diagram.rotation, diagram.orientation_ambiguous) == (180, False)
+    # A girada era a mais confiante, entao a margem com sinal e positiva (O-09).
+    assert diagram.provenance.orientation_margin > 0
 
 
 def test_an_imposed_orientation_is_obeyed_and_said(service):
@@ -218,6 +222,75 @@ def test_candidates_already_detected_are_the_ones_read(service):
     diagrams = service.recognize_page(pdf, 0, page_rgb, options=RecognitionOptions(), candidates=candidates[1:])
 
     assert [(d.index, d.placement, d.bbox_pdf) for d in diagrams] == [(0, ITALIAN, candidates[1].bbox_pdf)]
+
+
+# ------------------------------------------------------------------- proveniencia (R-504)
+
+
+def test_the_adapter_hands_over_the_service_fen_without_rebuilding_it(service, tmp_path):
+    """O-03: o FEN do editor e o do servico -- vez da legenda e numero do lance inclusive."""
+
+    def build(page):
+        page.insert_image(DIAGRAM, stream=board_png(ENDGAME))
+        page.insert_text((100, 418), "64...Kd7?", fontsize=11)
+
+    book = tmp_path / "livro.pdf"
+    book.write_bytes(_pdf(build))
+
+    (served,) = service.recognize_page(book, 0, options=RecognitionOptions())
+    (adapted,) = DiagramOcrAdapter().recognize_pdf_page(book, 0)
+
+    assert adapted.fen == served.fen == f"{ENDGAME} b - - 0 64"
+    assert adapted.provenance == served.provenance
+
+
+def test_each_reading_says_where_its_fen_came_from(service):
+    (diagram,) = _read(service, _pdf(lambda page: page.insert_image(DIAGRAM, stream=board_png(BLACK_IN_CHECK))))
+    provenance = diagram.provenance
+    recorded_arch = load_checkpoint(DEFAULT_MODEL_PATH).arch_version
+
+    assert provenance.fen == diagram.fen == f"{BLACK_IN_CHECK} b - - 0 1"
+    assert (provenance.side_source, provenance.side_conflicting) == ("legality", False)
+    assert (provenance.castling, provenance.castling_source) == ("-", "none")
+    assert (provenance.model_sha256, provenance.model_arch) == (BUNDLED_MODEL_SHA256, recorded_arch)
+    assert len(provenance.square_confidence) == 64
+    assert min(provenance.square_confidence.values()) == pytest.approx(diagram.min_confidence, abs=1e-4)
+    assert provenance.detection_warnings == ()
+
+
+def test_castling_the_position_only_allows_stays_out_of_the_fen(service):
+    """O-04: rei e torres nas casas de origem nao provam roque; o FEN espera a confirmacao."""
+    (diagram,) = _read(service, _pdf(lambda page: page.insert_image(DIAGRAM, stream=board_png(ITALIAN))))
+
+    assert diagram.fen.split()[2] == "-"
+    assert (diagram.provenance.castling, diagram.provenance.castling_source) == ("KQkq", "inferred")
+
+
+def test_a_page_whose_images_cannot_be_listed_says_why_it_fell_back_to_the_contour(service, monkeypatch):
+    """O-12: a queda para o contorno chega ao resultado com o motivo."""
+
+    def broken(_page, *_args, **_kwargs):
+        raise RuntimeError("xref quebrado")
+
+    pdf = _pdf(lambda page: draw_vector_board(page, DIAGRAM, ITALIAN))
+    monkeypatch.setattr(pymupdf.Page, "get_image_info", broken)
+
+    (diagram,) = _read(service, pdf)
+
+    assert diagram.detection_source == "contour"
+    (warning,) = diagram.provenance.detection_warnings
+    assert "xref quebrado" in warning and "contorno" in warning
+
+
+def test_diagrams_cut_by_the_page_limit_are_reported_on_the_ones_kept(service):
+    def build(page):
+        page.insert_image(pymupdf.Rect(60, 200, 260, 400), stream=board_png(QUIET))
+        page.insert_image(pymupdf.Rect(330, 200, 530, 400), stream=board_png(ITALIAN))
+
+    (diagram,) = _read(service, _pdf(build), max_boards=1)
+
+    (warning,) = diagram.provenance.detection_warnings
+    assert "1 candidato(s)" in warning and "limite de 1" in warning
 
 
 def test_a_password_protected_pdf_is_refused_before_reading():

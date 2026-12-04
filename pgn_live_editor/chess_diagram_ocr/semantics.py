@@ -227,7 +227,8 @@ def infer_castling_rights(placement: str) -> str:
     num final onde isso seria falso a informação é irrelevante para a solução. O `-` fixo de
     hoje, ao contrário, erra em todas as posições iniciais de abertura.
 
-    Registrado como `[CastlingSource "inferred"]`: derivado, não lido.
+    Registrado como `castling_source="inferred"`: derivado, nao lido. Por isso nao entra no
+    FEN ate alguem confirmar (O-04).
     """
     try:
         board = chess.Board(_with_turn(board_placement(placement), chess.WHITE))
@@ -254,14 +255,16 @@ def compose_fen(
     placement: str,
     side: SideToMove | chess.Color,
     *,
-    castling: str | None = None,
-    infer_castling: bool = True,
+    castling: str = "-",
     fullmove: int = 1,
 ) -> str:
     """FEN completa a partir do campo de peças e do lado a jogar decidido.
 
     Substitui o `f"{fen} w - - 0 1"` espalhado pelo pipeline, que era o ponto exato onde a
     informação de lado a jogar se perdia (`fen_utils._normalize_fen`).
+
+    O roque so entra quando quem chama o passa: o inferido pela posicao fica fora do FEN ate
+    alguem confirma-lo (O-04), e mora na proveniencia (`provenance.fen_castling`).
 
     `fullmove` é o número do lance, que o diagrama de livro não carrega e a pessoa pode
     declarar na galeria (S-67). O padrão continua 1, que é o que o PGN tinha antes -- e
@@ -270,6 +273,4 @@ def compose_fen(
     """
     placement = board_placement(placement)
     color = side.color if isinstance(side, SideToMove) else side
-    if castling is None:
-        castling = infer_castling_rights(placement) if infer_castling else "-"
     return f"{placement} {'w' if color == chess.WHITE else 'b'} {castling} - 0 {max(1, int(fullmove))}"

@@ -65,12 +65,15 @@ def test_the_only_legal_reading_wins_even_against_confidence_and_asks_for_review
     chosen = _resolve((NO_WHITE_KING, 0.99), (turned(KINGS_ONLY), 0.30))
 
     assert (chosen.rotation, chosen.ambiguous, chosen.reason) == (180, True, "única orientação legal")
+    # O-09: a margem guarda o sinal -- a legalidade escolheu a leitura 0,69 menos confiante.
+    assert chosen.margin == pytest.approx(-0.69)
 
 
 def test_legality_and_confidence_agreeing_is_not_ambiguous():
     chosen = _resolve((NO_WHITE_KING, 0.30), (turned(KINGS_ONLY), 0.99))
 
     assert (chosen.rotation, chosen.ambiguous) == (180, False)
+    assert chosen.margin == pytest.approx(0.69)
 
 
 def test_pawns_decide_when_the_confidence_margin_is_noise():

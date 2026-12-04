@@ -39,6 +39,25 @@ def upsert_record(records: list[dict[str, Any]], record: dict[str, Any]) -> bool
     return True
 
 
+def apply_manual_fen(record: dict[str, Any], fen: str, *, legal: bool, problems: Iterable[str]) -> None:
+    """A posicao conferida na revisao substitui a lida, e a vez passa a ser decisao humana.
+
+    Mesma regra de `DiagramProvenance.reviewed` (R-504), sobre o registro do projeto.
+    """
+    placement, side = fen.split()[:2]
+    record.update(
+        placement=placement,
+        fen=fen,
+        side_to_move=side,
+        side_source="manual",
+        side_conflicting=False,
+        is_legal=legal,
+        problems=list(problems),
+        uncertain_squares=[],
+        review="accepted" if legal else "pending",
+    )
+
+
 def set_review_state(records: list[dict[str, Any]], key: tuple[str, int, int], state: str) -> bool:
     """Altera apenas estados conhecidos e preserva o restante do registro."""
     if state not in {"pending", "accepted", "rejected", "commented", "ignored"}:

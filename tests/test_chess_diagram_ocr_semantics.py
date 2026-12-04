@@ -97,15 +97,15 @@ def test_castling_rights_are_only_what_the_pieces_allow(placement, rights):
     assert infer_castling_rights(placement) == rights
 
 
-def test_the_fen_carries_the_decided_side_and_the_inferred_castling():
+def test_the_fen_carries_the_decided_side_but_not_the_inferred_castling():
+    """O-04: roque que so a posicao permite nao entra no FEN sem confirmacao."""
     side = infer_side_to_move(CASTLING_READY)
 
-    assert compose_fen(CASTLING_READY, side) == f"{CASTLING_READY} w KQkq - 0 1"
+    assert compose_fen(CASTLING_READY, side) == f"{CASTLING_READY} w - - 0 1"
 
 
 def test_the_fen_accepts_a_colour_and_explicit_castling():
     assert compose_fen(QUIET, chess.BLACK) == f"{QUIET} b - - 0 1"
-    assert compose_fen(CASTLING_READY, chess.WHITE, infer_castling=False) == f"{CASTLING_READY} w - - 0 1"
     assert compose_fen(CASTLING_READY, chess.WHITE, castling="Kk") == f"{CASTLING_READY} w Kk - 0 1"
 
 

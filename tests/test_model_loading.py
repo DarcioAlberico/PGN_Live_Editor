@@ -107,6 +107,9 @@ def test_external_weights_need_the_confirmed_sha256(tmp_path: Path):
         load_checkpoint(external)
     assert list(load_checkpoint(external, confirmed_sha256=confirmed).state) == ["w"]
 
+    # O checkpoint diz de que bytes veio: e o sha256 que vai para cada diagrama (R-504).
+    assert load_checkpoint(external, confirmed_sha256=confirmed).sha256 == confirmed
+
     # O arquivo mudou depois da confirmacao: a confirmacao nao vale para o conteudo novo.
     torch.save({"model_state": {"w": torch.ones(2)}, "metadata": {}}, external)
     with pytest.raises(CheckpointRefused):

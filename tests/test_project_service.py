@@ -11,8 +11,10 @@ from unittest import mock
 
 import _isolation  # noqa: F401
 
+from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance
 from pgn_live_editor.core.substitutions import SCOPE_PREFIX, Dictionary, Substitution
 from pgn_live_editor.services import project_service
+from pgn_live_editor.services.diagram_ocr import DiagramRecognition
 from pgn_live_editor.services.project_service import (
     PROJECT_SUFFIX,
     Project,
@@ -83,6 +85,48 @@ class ProjectRoundTripTests(unittest.TestCase):
         self.assertEqual(1, len(reopened.state.diagram_records))
         self.assertEqual(12, reopened.state.diagram_records[0]["page"])
         self.assertEqual("pending", reopened.state.diagram_records[0]["review"])
+
+    def test_the_diagram_provenance_survives_the_project_file(self):
+        """R-504: o `.plez` guarda a proveniencia inteira, e a leitura volta igual."""
+        provenance = DiagramProvenance.from_record(
+            {
+                "fen": "r3k2r/8/8/8/8/8/8/R3K2R b - - 0 23",
+                "side_source": "caption-move",
+                "side_conflicting": True,
+                "castling": "KQkq",
+                "castling_source": "inferred",
+                "repaired_squares": ["e1"],
+                "square_confidence": {"a8": 0.9871, "e1": 0.4123},
+                "model_sha256": "a" * 64,
+                "model_arch": "cnn-32-64-gap",
+                "orientation_margin": -0.12,
+                "detection_warnings": ["Imagens embutidas da página ilegíveis (x); detecção só por contorno."],
+            }
+        )
+        reading = DiagramRecognition(
+            index=2,
+            provenance=provenance,
+            min_confidence=0.97,
+            mean_confidence=0.99,
+            uncertain_squares=(),
+            rotation=180,
+            orientation_ambiguous=True,
+            is_legal=True,
+            problems=(),
+            bbox_pdf=(1.0, 2.0, 3.0, 4.0),
+            detection_source="contour",
+            source_root="nativo",
+        )
+        project = Project(
+            raw_text="1.e4",
+            state=ProjectState(diagram_records=[reading.to_record(pdf_path="livro.pdf", page=12)]),
+        )
+
+        reopened = load_project(save_project(project, self.tmp / "proveniencia"))
+
+        (record,) = reopened.state.diagram_records
+        self.assertEqual(reading, DiagramRecognition.from_record(record))
+        self.assertEqual(-0.12, record["orientation_margin"])
 
     def test_a_project_saved_before_the_scoped_dictionary_still_opens(self):
         """Formato antigo: `dictionary.json` era um mapa simples."""

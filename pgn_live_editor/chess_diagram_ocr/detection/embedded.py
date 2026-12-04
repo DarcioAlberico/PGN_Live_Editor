@@ -135,6 +135,10 @@ class DiagramCandidate:
     merged_tiles: int = 0
     """Quantas imagens embutidas encostadas viraram este candidato (S-81). 0 = nenhuma união."""
 
+    warnings: tuple[str, ...] = ()
+    """O que degradou a deteccao da pagina deste candidato, como a queda para o contorno
+    quando a imagem embutida nao pode ser lida (O-12). Vai para a proveniencia do diagrama."""
+
     @property
     def area_pdf(self) -> float:
         x0, y0, x1, y1 = self.bbox_pdf
@@ -408,7 +412,13 @@ def trim_to_frame(
     return inner.copy(), True
 
 
-def _pixels_for_bbox(page: fitz.Page, bbox: fitz.Rect, native_side: int) -> np.ndarray | None:
+def _pixels_for_bbox(
+    page: fitz.Page,
+    bbox: fitz.Rect,
+    native_side: int,
+    *,
+    warnings: list[str] | None = None,
+) -> np.ndarray | None:
     """Renderiza só a região do diagrama, com DPI escolhido para não perder resolução.
 
     Renderizar a página inteira a 220 DPI dá ~430 px por diagrama no Kemeri, quando a imagem
@@ -425,6 +435,9 @@ def _pixels_for_bbox(page: fitz.Page, bbox: fitz.Rect, native_side: int) -> np.n
         pix = page.get_pixmap(clip=bbox, dpi=dpi, alpha=False)
     except Exception as exc:  # página com recurso quebrado não deve derrubar a varredura
         logger.warning("Falha ao renderizar recorte %s: %s", tuple(bbox), exc)
+        if warnings is not None:
+            caixa = tuple(round(valor) for valor in bbox)
+            warnings.append(f"Imagem embutida em {caixa} não renderizou ({exc}); a região ficou para o contorno.")
         return None
 
     if pix.width < 16 or pix.height < 16:
@@ -540,12 +553,16 @@ def candidates_from_embedded_images(
     max_page_coverage: float = MAX_PAGE_COVERAGE,
     merge_tiles: bool = True,
     trim: bool = True,
+    warnings: list[str] | None = None,
 ) -> list[DiagramCandidate]:
     """Diagramas da página segundo as imagens que o PDF embute.
 
     Devolve lista vazia quando a página não tem imagem que sirva -- o que é o caso da maioria
     do acervo (12 dos 27 PDFs são scan de página inteira, 2 são vetoriais). Quem chama tem de
     tratar isso como caminho normal, não como erro.
+
+    `warnings`, quando dado, recebe o motivo de cada imagem que o PDF declarou e que nao pode
+    ser lida (O-12): sem ele a pagina cai no contorno e o resultado nao diz por que.
 
     **A ordem das guardas é a decisão (S-81).** A cobertura de página vem primeiro, porque o
     scan de fundo não pode participar do agrupamento de ladrilhos -- ele encosta em tudo. O
@@ -559,6 +576,8 @@ def candidates_from_embedded_images(
         infos = page.get_image_info()
     except Exception as exc:
         logger.warning("get_image_info falhou na pagina %s: %s", page.number, exc)
+        if warnings is not None:
+            warnings.append(f"Imagens embutidas da página ilegíveis ({exc}); detecção só por contorno.")
         return []
 
     caixas: list[tuple[fitz.Rect, int, int]] = []
@@ -614,7 +633,7 @@ def candidates_from_embedded_images(
             )
             continue
 
-        image = _pixels_for_bbox(page, bbox, native_side=max(native_width, native_height))
+        image = _pixels_for_bbox(page, bbox, native_side=max(native_width, native_height), warnings=warnings)
         if image is None:
             continue
 

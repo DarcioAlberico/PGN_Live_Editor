@@ -105,9 +105,9 @@ class DiagramReviewDialog(QDialog):
         super().resizeEvent(event)
         self._render()
 
-    def result_data(self) -> tuple[str, str, bool, tuple[str, ...]]:
-        side = str(self.side_picker.currentData())
-        board_fen = self.board.board_fen()
-        full_fen = f"{board_fen} {side} - - 0 1"
+    def result_data(self) -> tuple[str, bool, tuple[str, ...]]:
+        # O FEN de `board.fen()`, e nao montado a parte: o numero do lance e o roque que
+        # vieram com a leitura continuam nele (R-504).
+        self.board.turn = self.side_picker.currentData() == "w"
         problems = () if self.board.is_valid() else ("posição ilegal",)
-        return board_fen, full_fen, self.board.is_valid(), problems
+        return self.board.fen(), self.board.is_valid(), problems

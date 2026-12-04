@@ -1,6 +1,6 @@
 import _isolation  # noqa: F401
 
-from pgn_live_editor.core.diagram_review import pending_records, set_review_state, upsert_record
+from pgn_live_editor.core.diagram_review import apply_manual_fen, pending_records, set_review_state, upsert_record
 
 
 def _record(page=1, diagram=1, review="pending"):
@@ -30,3 +30,27 @@ def test_review_state_is_validated_and_persisted():
         pass
     else:
         raise AssertionError("estado inválido deveria falhar")
+
+
+def test_a_manual_review_replaces_the_fen_and_makes_the_side_a_human_decision():
+    record = {
+        **_record(),
+        "fen": "4k3/8/8/8/8/8/8/4K3 w - - 0 12",
+        "side_to_move": "w",
+        "side_source": "default",
+        "side_conflicting": True,
+        "castling": "-",
+        "castling_source": "none",
+        "uncertain_squares": [4],
+    }
+
+    apply_manual_fen(record, "4k3/8/8/8/8/8/8/4K3 b - - 0 12", legal=True, problems=())
+
+    assert (record["fen"], record["placement"], record["side_to_move"]) == (
+        "4k3/8/8/8/8/8/8/4K3 b - - 0 12",
+        "4k3/8/8/8/8/8/8/4K3",
+        "b",
+    )
+    assert (record["side_source"], record["side_conflicting"]) == ("manual", False)
+    assert (record["uncertain_squares"], record["review"]) == ([], "accepted")
+    assert (record["castling"], record["castling_source"]) == ("-", "none")

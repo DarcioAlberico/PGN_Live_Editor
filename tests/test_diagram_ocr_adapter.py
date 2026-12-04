@@ -1,7 +1,9 @@
+import json
 from pathlib import Path
 
 import _isolation  # noqa: F401
 
+from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance
 from pgn_live_editor.services.diagram_ocr import (
     NATIVE_SOURCE_ROOT,
     DiagramOcrAdapter,
@@ -18,27 +20,56 @@ def test_source_root_can_be_explicitly_overridden(tmp_path: Path):
     assert configured_source_root(tmp_path) == tmp_path
 
 
+def _provenance(fen: str, **fields) -> DiagramProvenance:
+    record = {
+        "fen": fen,
+        "side_source": "legality",
+        "side_conflicting": False,
+        "castling": "-",
+        "castling_source": "none",
+        "repaired_squares": [],
+        "square_confidence": {},
+        "model_sha256": "a" * 64,
+        "model_arch": "cnn-32-64-gap",
+        "orientation_margin": 0.5,
+        "detection_warnings": [],
+    }
+    return DiagramProvenance.from_record({**record, **fields})
+
+
+def _recognition(provenance: DiagramProvenance, **fields) -> DiagramRecognition:
+    values = {
+        "index": 3,
+        "provenance": provenance,
+        "min_confidence": 0.99,
+        "mean_confidence": 0.995,
+        "uncertain_squares": (),
+        "rotation": 0,
+        "orientation_ambiguous": False,
+        "is_legal": True,
+        "problems": (),
+        "bbox_pdf": (10.0, 20.0, 30.0, 40.0),
+        "detection_source": "embedded",
+        "source_root": "ChessVisionOFF_Puro",
+    }
+    return DiagramRecognition(**{**values, **fields})
+
+
 def test_recognition_creates_pgn_headers_and_flags_review():
-    result = DiagramRecognition(
+    result = _recognition(
+        _provenance("8/8/8/8/8/8/4K3/4k3 b - - 0 1"),
         index=1,
-        placement="8/8/8/8/8/8/4K3/4k3",
-        side_to_move="b",
-        fen="8/8/8/8/8/8/4K3/4k3 b - - 0 1",
         min_confidence=0.72,
         mean_confidence=0.94,
         uncertain_squares=(12,),
         rotation=180,
-        orientation_ambiguous=False,
         is_legal=False,
         problems=("reis adjacentes",),
-        bbox_pdf=(1.0, 2.0, 3.0, 4.0),
-        detection_source="embedded-image",
-        source_root="ChessVisionOFF_Puro",
     )
     assert result.needs_review
     assert result.pgn_headers() == {
         "SetUp": "1",
-        "FEN": result.fen,
+        "FEN": "8/8/8/8/8/8/4K3/4k3 b - - 0 1",
         "DiagramOCR": "1",
         "DiagramOCRConfidence": "0.7200",
         "DiagramOCRReview": "1",
@@ -46,27 +77,80 @@ def test_recognition_creates_pgn_headers_and_flags_review():
 
 
 def test_recognition_record_contains_source_and_review_state():
-    result = DiagramRecognition(
-        index=3,
-        placement="8/8/8/8/8/8/4K3/7k",
-        side_to_move="w",
-        fen="8/8/8/8/8/8/4K3/7k w - - 0 1",
-        min_confidence=0.99,
-        mean_confidence=0.995,
-        uncertain_squares=(),
-        rotation=0,
-        orientation_ambiguous=False,
-        is_legal=True,
-        problems=(),
-        bbox_pdf=(10.0, 20.0, 30.0, 40.0),
-        detection_source="embedded-image",
-        source_root="ChessVisionOFF_Puro",
-    )
+    result = _recognition(_provenance("8/8/8/8/8/8/4K3/7k w - - 0 1"))
     record = result.to_record(pdf_path="livro.pdf", page=8)
     assert record["page"] == 8
     assert record["diagram"] == 3
     assert record["bbox_pdf"] == [10.0, 20.0, 30.0, 40.0]
     assert record["review"] == "accepted"
+
+
+def test_the_project_record_carries_the_whole_provenance():
+    """R-504: o `.plez` guarda de onde veio cada parte do FEN, margem com sinal e avisos."""
+    provenance = _provenance(
+        "r3k2r/8/8/8/8/8/8/R3K2R b - - 0 23",
+        side_source="caption-move",
+        side_conflicting=True,
+        castling="KQkq",
+        castling_source="inferred",
+        repaired_squares=["e1"],
+        square_confidence={"a8": 0.9871, "e1": 0.4123},
+        orientation_margin=-0.12,
+        detection_warnings=["Imagens embutidas da página ilegíveis (falhou); detecção só por contorno."],
+    )
+
+    record = _recognition(provenance).to_record(pdf_path="livro.pdf", page=8)
+
+    assert (record["fen"], record["side_to_move"], record["placement"]) == (
+        "r3k2r/8/8/8/8/8/8/R3K2R b - - 0 23",
+        "b",
+        "r3k2r/8/8/8/8/8/8/R3K2R",
+    )
+    assert (record["side_source"], record["side_conflicting"]) == ("caption-move", True)
+    assert (record["castling"], record["castling_source"]) == ("KQkq", "inferred")
+    assert record["repaired_squares"] == ["e1"]
+    assert record["square_confidence"] == {"a8": 0.9871, "e1": 0.4123}
+    assert (record["model_sha256"], record["model_arch"]) == ("a" * 64, "cnn-32-64-gap")
+    assert record["orientation_margin"] == -0.12
+    assert record["detection_warnings"] == ["Imagens embutidas da página ilegíveis (falhou); detecção só por contorno."]
+
+
+def test_the_record_from_the_ocr_process_rebuilds_the_same_result():
+    """O OCR roda noutro processo e volta em JSON: o FEN e a proveniencia nao mudam no caminho."""
+    result = _recognition(
+        _provenance("4k3/8/8/8/8/8/8/4K2R w - - 0 7", castling="K", castling_source="inferred", orientation_margin=-0.3)
+    )
+
+    record = json.loads(json.dumps(result.to_record(pdf_path="livro.pdf", page=2)))
+
+    assert DiagramRecognition.from_record(record) == result
+
+
+def test_a_record_saved_before_the_provenance_still_loads():
+    legacy = {
+        "pdf_path": "livro.pdf",
+        "page": 4,
+        "diagram": 1,
+        "fen": "8/8/8/8/8/8/4K3/7k b - - 0 1",
+        "placement": "8/8/8/8/8/8/4K3/7k",
+        "side_to_move": "b",
+        "min_confidence": 0.95,
+        "review": "accepted",
+    }
+
+    result = DiagramRecognition.from_record(legacy)
+
+    assert (result.fen, result.side_to_move) == ("8/8/8/8/8/8/4K3/7k b - - 0 1", "b")
+    assert (result.provenance.side_source, result.provenance.castling_source) == ("", "none")
+    assert result.provenance.model_sha256 == ""
+
+
+def test_a_manual_review_makes_the_side_a_human_decision():
+    provenance = _provenance("4k3/8/8/8/8/8/8/4K3 w - - 0 12", side_source="default", side_conflicting=True)
+
+    reviewed = provenance.reviewed("4k3/8/8/8/8/8/8/4K3 b - - 0 12")
+
+    assert (reviewed.side_to_move, reviewed.side_source, reviewed.side_conflicting) == ("b", "manual", False)
 
 
 def test_adapter_uses_native_package_without_external_root():

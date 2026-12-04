@@ -32,7 +32,7 @@ vetoriais (ver o docstring do pacote).
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -630,7 +630,9 @@ def detect_diagrams(
     scale_y = page_rgb.shape[0] / page.rect.height if page.rect.height else 1.0
     scale = (scale_x + scale_y) / 2.0
 
-    embedded = candidates_from_embedded_images(page)
+    # O que degradou a deteccao desta pagina vai em cada candidato dela (O-12).
+    avisos: list[str] = []
+    embedded = candidates_from_embedded_images(page, warnings=avisos)
     if refine_embedded or band_board_fill is not None:
         # Uma passada de contorno por candidato, dois consumidores dela (S-176): a guarda de
         # faixa pergunta *o que a imagem e* e o refino pergunta *onde a grade esta*. Medir duas
@@ -792,6 +794,9 @@ def detect_diagrams(
             ", ".join(f"{c.detector_score:.4f}" for c in cortados[:4]),
             escolhidos[-1].detector_score if escolhidos else 0.0,
         )
+        avisos.append(
+            f"{len(cortados)} candidato(s) além do limite de {max_boards} diagramas por página ficaram de fora."
+        )
     if rejected is not None:
         # O corte final tambem e uma recusa, e e a que mais engana: o candidato passou por
         # todas as guardas e sumiu por contagem.
@@ -799,6 +804,8 @@ def detect_diagrams(
             x0, y0, x1, y1 = excedente.bbox_pdf
             caixa = (int(x0 * scale), int(y0 * scale), max(1, int((x1 - x0) * scale)), max(1, int((y1 - y0) * scale)))
             rejected.append(RejectedQuad(caixa, excedente.detector_score, 0.0, "teto-da-pagina"))
+    if avisos:
+        ordered = [replace(candidate, warnings=tuple(avisos)) for candidate in ordered]
     return ordered
 
 

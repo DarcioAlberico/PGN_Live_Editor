@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import chess
 import cv2
 import numpy as np
 
@@ -44,7 +45,7 @@ from .config import (
     DEFAULT_ORIENTATION_MODE,
 )
 from .detection import DiagramCandidate, detect_diagrams_in_pdf_page
-from .fen_utils import PositionCheck, check_position
+from .fen_utils import PositionCheck, check_position, square_name
 from .inference import (
     BoardPrediction,
     describe_device,
@@ -53,7 +54,8 @@ from .inference import (
 )
 from .pdf_io import render_pdf_page
 from .pdf_text import DiagramContext, contexts_for_pdf_page
-from .semantics import SideToMove, compose_fen, infer_side_to_move
+from .provenance import CastlingSource, DiagramProvenance, fen_castling
+from .semantics import SideToMove, compose_fen, infer_castling_rights, infer_side_to_move
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +124,18 @@ class RecognizedDiagram:
     fullmove: int = 1
     """Número do lance na FEN. Vem do lance numerado da legenda; 1 quando ela não diz."""
 
+    castling: str = "-"
+    """Direitos de roque que a posicao permite. Inferidos nao entram no `fen` (O-04)."""
+
+    castling_source: CastlingSource = "none"
+    orientation_margin: float = 0.0
+    """Margem com sinal da orientacao escolhida (O-09); ver `OrientedPrediction.margin`."""
+
+    model_sha256: str = ""
+    model_arch: str = ""
+    detection_warnings: tuple[str, ...] = ()
+    """O que degradou a deteccao desta pagina (O-12); ver `DiagramCandidate.warnings`."""
+
     prediction: BoardPrediction | None = None
     """A leitura completa, quando houve OCR. É de onde sai o tooltip das 3 classes."""
 
@@ -135,17 +149,21 @@ class RecognizedDiagram:
         prediction: BoardPrediction,
         *,
         side: SideToMove,
-        legality: PositionCheck,
         rotation: int = 0,
         orientation_ambiguous: bool = False,
         orientation_reason: str = "",
+        orientation_margin: float = 0.0,
         quad: list[list[float]] | None = None,
         bbox_pdf: tuple[float, float, float, float] | None = None,
         context: DiagramContext | None = None,
         detection_source: str = "",
+        detection_warnings: tuple[str, ...] = (),
+        model_sha256: str = "",
+        model_arch: str = "",
     ) -> RecognizedDiagram:
         decode = prediction.decode
-        return cls(
+        castling = infer_castling_rights(prediction.fen_board)
+        diagram = cls(
             index=index,
             board_rgb=board_rgb,
             placement=prediction.fen_board,
@@ -155,23 +173,58 @@ class RecognizedDiagram:
             square_confidences=[float(value) for value in prediction.square_confidences],
             changed_squares=([square for square, _argmax, _final in decode.changed_squares] if decode else []),
             probs=prediction.probs,
-            legality=legality,
             rotation=rotation,
             orientation_ambiguous=orientation_ambiguous,
             orientation_reason=orientation_reason,
+            orientation_margin=orientation_margin,
             quad=quad,
             bbox_pdf=bbox_pdf,
             context=context,
             detection_source=detection_source,
+            detection_warnings=detection_warnings,
             side_to_move="w" if side.color else "b",
             side_to_move_source=str(side.source),
             side_to_move_reason=side.reason,
             side_conflicting=side.conflicting,
             fullmove=side.fullmove,
+            castling=castling,
+            castling_source="inferred" if castling != "-" else "none",
+            model_sha256=model_sha256,
+            model_arch=model_arch,
             prediction=prediction,
         )
+        # A legalidade e a do FEN que sai, e nao a de outro montado ao lado.
+        diagram.legality = check_position(diagram.fen)
+        return diagram
 
     # ------------------------------------------------------------------ leituras derivadas
+
+    @property
+    def fen(self) -> str:
+        """O FEN canonico, o unico (R-504): o adaptador e o projeto levam este, sem recompor."""
+        color = chess.WHITE if self.side_to_move == "w" else chess.BLACK
+        castling = fen_castling(self.castling, self.castling_source)
+        return compose_fen(self.placement, color, castling=castling, fullmove=self.fullmove)
+
+    @property
+    def provenance(self) -> DiagramProvenance:
+        """De onde saiu cada parte do `fen`, no registro que viaja ate o `.plez` (SPEC v3 6.3)."""
+        return DiagramProvenance(
+            fen=self.fen,
+            side_source=self.side_to_move_source,
+            side_conflicting=self.side_conflicting,
+            castling=self.castling,
+            castling_source=self.castling_source,
+            repaired_squares=tuple(square_name(index) for index in self.changed_squares),
+            # 4 casas decimais bastam para a revisao e cortam o registro de 64 casas pela metade.
+            square_confidence={
+                square_name(index): round(value, 4) for index, value in enumerate(self.square_confidences)
+            },
+            model_sha256=self.model_sha256,
+            model_arch=self.model_arch,
+            orientation_margin=self.orientation_margin,
+            detection_warnings=self.detection_warnings,
+        )
 
     @property
     def is_legal(self) -> bool | None:
@@ -339,6 +392,7 @@ class OcrService:
             options=options,
             contexts=contexts,
             detection_sources=[candidate.source for candidate in candidates],
+            detection_warnings=[candidate.warnings for candidate in candidates],
             # O recorte embutido já vem alinhado pelo warp da S-12; refinar de novo só soma erro.
             refine=False,
             # Onde cada diagrama está na página. O detector já sabia e o serviço jogava fora
@@ -383,6 +437,7 @@ class OcrService:
         detection_sources: Sequence[str],
         refine: bool,
         bboxes_pdf: Sequence[tuple[float, float, float, float]] = (),
+        detection_warnings: Sequence[tuple[str, ...]] = (),
     ) -> list[RecognizedDiagram]:
         """O núcleo comum: prever, decidir orientação, inferir a vez, conferir legalidade."""
         if not boards:
@@ -396,6 +451,7 @@ class OcrService:
 
         diagrams: list[RecognizedDiagram] = []
         with self.model_session(options.model_path) as (model, device):
+            model_sha256, model_arch = _model_identity(model)
             for idx, (board_rgb, quad) in enumerate(boards):
                 board_for_pred, quad_for_item = refine_board_from_quad(image_rgb, quad) if refine else (board_rgb, quad)
                 oriented = predict_with_orientation(
@@ -413,19 +469,30 @@ class OcrService:
                         board_for_pred,
                         prediction,
                         side=side,
-                        legality=check_position(compose_fen(prediction.fen_board, side)),
                         rotation=oriented.rotation,
                         orientation_ambiguous=oriented.ambiguous,
                         orientation_reason=oriented.reason,
+                        orientation_margin=oriented.margin,
                         quad=quad_for_item.tolist() if quad_for_item is not None else None,
                         bbox_pdf=bboxes_pdf[idx] if idx < len(bboxes_pdf) else None,
                         context=context,
                         detection_source=detection_sources[idx] if idx < len(detection_sources) else "",
+                        detection_warnings=detection_warnings[idx] if idx < len(detection_warnings) else (),
+                        model_sha256=model_sha256,
+                        model_arch=model_arch,
                     )
                 )
         return diagrams
 
     # ---------------------------------------------------------------------------- dataset
+
+
+def _model_identity(model: Any) -> tuple[str, str]:
+    """sha256 e arquitetura do modelo carregado (R-504), como `load_model` os deixa nele.
+
+    Vazios quando o carregador nao os registra -- um modelo falso de teste, uma sessao ONNX.
+    """
+    return str(getattr(model, "checkpoint_sha256", "")), str(getattr(getattr(model, "arch", None), "version", ""))
 
 
 def refine_board_from_quad(

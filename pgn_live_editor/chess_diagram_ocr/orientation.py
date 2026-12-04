@@ -76,9 +76,11 @@ class OrientedPrediction:
     """0 ou 180 graus, aplicado à imagem antes de reconhecer."""
 
     margin: float
-    """`min_confidence` da orientação escolhida menos a da descartada.
+    """`min_confidence` da orientação escolhida menos a da descartada, **com sinal** (O-09).
 
-    Sempre ≥ 0 quando a escolha foi por confiança. É a medida de quão folgada foi."""
+    Positiva quando a escolhida era a mais confiante. Negativa quando outra regra -- a
+    legalidade, os peoes -- escolheu a menos confiante, que e justamente o caso que vale
+    olho humano. 0 quando a orientacao foi imposta."""
 
     ambiguous: bool
     """A escolha foi apertada, ou os dois sinais discordaram: vale olho humano."""
@@ -324,7 +326,7 @@ class OrientationPolicy:
         return OrientedPrediction(
             prediction=chosen,
             rotation=0 if verdict.upright else 180,
-            margin=abs(ev.margin),
+            margin=ev.margin if verdict.upright else -ev.margin,
             ambiguous=verdict.ambiguous,
             reason=verdict.reason,
             alternative=discarded,

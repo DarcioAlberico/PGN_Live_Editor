@@ -18,8 +18,15 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ..core.diagram_review import record_key, set_review_state
+from ..core.diagram_review import apply_manual_fen, record_key, set_review_state
 from .diagram_review_dialog import DiagramReviewDialog
+
+
+def _side_label(record: dict) -> str:
+    """O lado a jogar e de onde ele veio (R-504), como "b (legality)"."""
+    side = str(record.get("side_to_move", "?"))
+    source = str(record.get("side_source", ""))
+    return f"{side} ({source})" if source else side
 
 
 class DiagramQueueDialog(QDialog):
@@ -97,7 +104,7 @@ class DiagramQueueDialog(QDialog):
                 str(record.get("page", "")),
                 str(record.get("diagram", "")),
                 f"{float(record.get('min_confidence', 0)):.1%}",
-                str(record.get("side_to_move", "?")),
+                _side_label(record),
                 "sim" if record.get("is_legal") is True else "não" if record.get("is_legal") is False else "?",
                 ", ".join(str(item) for item in record.get("problems", [])) or "revisão manual",
             )
@@ -130,7 +137,7 @@ class DiagramQueueDialog(QDialog):
                 continue
             haystack = " ".join(
                 str(record.get(field, ""))
-                for field in ("pdf_path", "page", "diagram", "side_to_move", "problems", "review")
+                for field in ("pdf_path", "page", "diagram", "side_to_move", "side_source", "problems", "review")
             ).casefold()
             if query and query not in haystack:
                 continue
@@ -155,16 +162,8 @@ class DiagramQueueDialog(QDialog):
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        placement, fen, legal, problems = dialog.result_data()
-        record.update(
-            placement=placement,
-            fen=fen,
-            side_to_move=fen.split()[1],
-            is_legal=legal,
-            problems=list(problems),
-            uncertain_squares=[],
-            review="accepted" if legal else "pending",
-        )
+        fen, legal, problems = dialog.result_data()
+        apply_manual_fen(record, fen, legal=legal, problems=problems)
         self.refresh()
 
     def accept_selected(self):

@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ..core.diagram_review import upsert_record
+from ..core.diagram_review import apply_manual_fen, upsert_record
 from ..core.issues import ENGINE_ISSUE_CODES
 from ..core.parser import iter_moves
 from ..core.project_diff import compare_projects, format_project_diff
@@ -1181,16 +1181,8 @@ class MainWindow(QMainWindow):
             )
             if dialog.exec() != DiagramReviewDialog.DialogCode.Accepted:
                 return
-            placement, fen, legal, problems = dialog.result_data()
-            record.update(
-                placement=placement,
-                fen=fen,
-                side_to_move=fen.split()[1],
-                is_legal=legal,
-                problems=list(problems),
-                uncertain_squares=[],
-                review="accepted" if legal else "pending",
-            )
+            fen, legal, problems = dialog.result_data()
+            apply_manual_fen(record, fen, legal=legal, problems=problems)
             self._state_dirty = True
         # Grava a posição no cabeçalho PGN da partida sob o foco. Assim o
         # parser não perde a posição na próxima análise ou edição do texto.
@@ -1253,12 +1245,10 @@ class MainWindow(QMainWindow):
                     parent=self,
                 )
                 if dialog.exec() == DiagramReviewDialog.DialogCode.Accepted:
-                    placement, fen, is_legal, problems = dialog.result_data()
+                    fen, is_legal, problems = dialog.result_data()
                     result = replace(
                         result,
-                        placement=placement,
-                        fen=fen,
-                        side_to_move=fen.split()[1],
+                        provenance=result.provenance.reviewed(fen),
                         is_legal=is_legal,
                         problems=problems,
                         uncertain_squares=(),

@@ -17,6 +17,7 @@ import _isolation  # noqa: F401
 from pdf_fixture import write_pdf
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
+from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance
 from pgn_live_editor.services.diagram_ocr import DiagramRecognition
 from pgn_live_editor.ui.main_window import MainWindow
 
@@ -28,9 +29,7 @@ START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
 def diagram(index: int = 1, bbox=(10.0, 10.0, 200.0, 200.0)) -> DiagramRecognition:
     return DiagramRecognition(
         index=index,
-        placement=START,
-        side_to_move="w",
-        fen=f"{START} w KQkq - 0 1",
+        provenance=DiagramProvenance.from_record({"fen": f"{START} w KQkq - 0 1"}),
         min_confidence=0.99,
         mean_confidence=0.99,
         uncertain_squares=(),

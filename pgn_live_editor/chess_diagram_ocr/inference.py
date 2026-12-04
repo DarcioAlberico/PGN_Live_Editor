@@ -122,6 +122,8 @@ def load_model(
     model = build_model(arch, pretrained=False)
     model.load_state_dict(checkpoint.state, strict=True)
     model.temperature = checkpoint.temperature if apply_temperature else 1.0  # type: ignore[assignment]
+    # Identidade do modelo que leu cada diagrama (R-504), junto de `model.arch`.
+    model.checkpoint_sha256 = checkpoint.sha256  # type: ignore[assignment]
     model.to(dev)
     model.eval()
 

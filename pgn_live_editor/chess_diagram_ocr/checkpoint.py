@@ -10,6 +10,7 @@ dicionário de pesos cru (formato 1, legado).
 from __future__ import annotations
 
 import hashlib
+import io
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,9 @@ class Checkpoint:
     temperature: float = 1.0
     """Temperatura da calibração (S-28). 1,0 significa não calibrado."""
 
+    sha256: str = ""
+    """sha256 dos bytes que o torch carregou -- os mesmos que a R-507 conferiu (R-504)."""
+
     @property
     def is_legacy(self) -> bool:
         """Checkpoint sem metadados: gravado antes da Fase 5.
@@ -66,7 +70,7 @@ class Checkpoint:
         return float(value) if value is not None else None
 
 
-def _load_raw(path: Path, *, map_location: str) -> Any:
+def _load_raw(data: bytes, path: Path, *, map_location: str) -> Any:
     # `import torch` aqui dentro, e não no topo: este módulo não usa torch em NENHUM escopo
     # de módulo (medido: 0 usos), e o topo dele é o que faz `qt/janela.py` exigir torch para
     # abrir -- pela cadeia qt.campo -> field_eval -> checkpoint. Um import dentro de função
@@ -77,25 +81,24 @@ def _load_raw(path: Path, *, map_location: str) -> Any:
     # So pesos, sem segunda tentativa (O-07). A antiga recaia no pickle completo a
     # qualquer `TypeError`, e um `.pt` montado para falhar assim executava codigo.
     try:
-        return torch.load(path, map_location=map_location, weights_only=True)
+        return torch.load(io.BytesIO(data), map_location=map_location, weights_only=True)
     except Exception as exc:
         raise CheckpointRefused(f"{path} nao carrega como pesos puros (weights_only): {exc}") from exc
 
 
-def _require_confirmed(path: Path, confirmed_sha256: str | None) -> None:
+def _require_confirmed(path: Path, actual: str, confirmed_sha256: str | None) -> None:
     """Sem confirmacao, so carrega o conteudo do modelo embutido.
 
     A confianca vai no conteudo e nao no caminho: o sha256 confirmado pelo usuario
     deixa de valer se o arquivo mudar depois da confirmacao.
     """
-    actual = checkpoint_fingerprint(path, digits=64)
     accepted = {BUNDLED_MODEL_SHA256}
     if confirmed_sha256:
         accepted.add(confirmed_sha256.strip().lower())
     if actual in accepted:
         return
     raise CheckpointRefused(
-        f"{path} nao e o modelo embutido (sha256 {actual[:16] or 'ilegivel'}) "
+        f"{path} nao e o modelo embutido (sha256 {actual[:16]}) "
         f"nem um modelo confirmado pelo usuario. Um modelo de fora so carrega com a "
         f"confirmacao do sha256 dele."
     )
@@ -108,8 +111,15 @@ def load_checkpoint(path: Path, *, map_location: str = "cpu", confirmed_sha256: 
     sem ele, so o modelo embutido carrega (R-507).
     """
     path = Path(path)
-    _require_confirmed(path, confirmed_sha256)
-    raw = _load_raw(path, map_location=map_location)
+    # Uma leitura so: o sha256 conferido e o dos bytes que o torch carrega, e e ele que
+    # identifica o modelo na proveniencia de cada diagrama (R-504).
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise CheckpointRefused(f"{path} nao pode ser lido: {exc}") from exc
+    sha256 = hashlib.sha256(data).hexdigest()
+    _require_confirmed(path, sha256, confirmed_sha256)
+    raw = _load_raw(data, path, map_location=map_location)
 
     if isinstance(raw, dict) and "model_state" in raw:
         state = raw["model_state"]
@@ -127,44 +137,9 @@ def load_checkpoint(path: Path, *, map_location: str = "cpu", confirmed_sha256: 
     if temperature <= 0:
         raise ValueError(f"Temperatura inválida em {path}: {temperature}. Deve ser positiva.")
 
-    return Checkpoint(state=state, path=path, metadata=metadata, temperature=temperature)
+    return Checkpoint(state=state, path=path, metadata=metadata, temperature=temperature, sha256=sha256)
 
 
 def load_state_dict(path: Path, *, map_location: str) -> dict[str, Any]:
     """Compatibilidade: só os pesos. Prefira `load_checkpoint`."""
     return load_checkpoint(Path(path), map_location=map_location).state
-
-
-FINGERPRINT_DIGITS = 16
-"""Quantos dígitos hexadecimais do sha256 entram na impressão digital.
-
-16 dígitos são 64 bits. Colisão acidental entre dois checkpoints do mesmo projeto é
-inconcebível nessa largura, e a impressão continua cabendo numa linha de tabela -- que é
-onde ela vai ser lida."""
-
-
-def checkpoint_fingerprint(path: Path, *, digits: int = FINGERPRINT_DIGITS) -> str:
-    """Hash curto do **conteúdo** do `.pt`, para dizer qual modelo sem depender do caminho.
-
-    Complemento de `checkpoint_identity`, e a diferença entre as duas é o orçamento de quem
-    chama. Aquela responde *"trocaram o arquivo debaixo de mim?"* a cada retomada de
-    exportação, e por isso não pode ler 8,7 MB; esta responde *"que modelo produziu este
-    número?"* uma vez por relatório, onde ler o arquivo inteiro custa menos que renderizar
-    uma página de PDF.
-
-    O caminho não serve para essa pergunta: o treino reescreve sempre
-    `models/piece_classifier.pt`, então quatro medições de quatro modelos citam o mesmo
-    caminho. O conteúdo distingue; o nome não.
-
-    Lê em blocos porque um checkpoint não cabe confortavelmente na memória de quem já tem o
-    modelo carregado, e arquivo ausente ou ilegível devolve `""` -- um relatório não deve
-    morrer por não conseguir se identificar.
-    """
-    digest = hashlib.sha256()
-    try:
-        with Path(path).open("rb") as arquivo:
-            for bloco in iter(lambda: arquivo.read(1024 * 1024), b""):
-                digest.update(bloco)
-    except OSError:
-        return ""
-    return digest.hexdigest()[:digits]
