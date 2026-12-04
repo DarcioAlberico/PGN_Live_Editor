@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from PyQt6.QtCore import pyqtSignal as Signal
 from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import (
@@ -12,13 +14,22 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
 )
 
-from ..core.diagram_review import apply_manual_fen, record_key, record_review_reasons, set_review_state
+from ..chess_diagram_ocr.provenance import ReviewReason
+from ..core.diagram_review import (
+    apply_manual_fen,
+    pending_only_for_side,
+    record_key,
+    record_review_reasons,
+    set_review_state,
+    side_decision_fen,
+)
 from .diagram_review_dialog import DiagramReviewDialog
 
 _SEARCHED_FIELDS = ("pdf_path", "page", "diagram", "side_to_move", "side_source", "problems", "review")
@@ -56,18 +67,25 @@ class DiagramQueueDialog(QDialog):
         self.cmb_state = QComboBox()
         self.cmb_state.addItem("Pendentes", "pending")
         self.cmb_state.addItem("Todos", "all")
-        self.cmb_state.currentIndexChanged.connect(self.refresh)
+        self.cmb_state.currentIndexChanged.connect(self._refilter)
         filters.addWidget(self.cmb_state)
+        filters.addWidget(QLabel("Motivo:"))
+        self.cmb_reason = QComboBox()
+        self.cmb_reason.addItem("Todos", None)
+        for reason in ReviewReason:
+            self.cmb_reason.addItem(reason.label, reason)
+        self.cmb_reason.currentIndexChanged.connect(self._refilter)
+        filters.addWidget(self.cmb_reason)
         filters.addWidget(QLabel("Confiança mínima:"))
         self.spn_confidence = QDoubleSpinBox()
         self.spn_confidence.setRange(0.0, 100.0)
         self.spn_confidence.setValue(0.0)
         self.spn_confidence.setSuffix("%")
-        self.spn_confidence.valueChanged.connect(self.refresh)
+        self.spn_confidence.valueChanged.connect(self._refilter)
         filters.addWidget(self.spn_confidence)
         self.txt_filter = QLineEdit()
         self.txt_filter.setPlaceholderText("Buscar PDF, página, diagrama, motivo ou problema…")
-        self.txt_filter.textChanged.connect(self.refresh)
+        self.txt_filter.textChanged.connect(self._refilter)
         filters.addWidget(self.txt_filter, 1)
         layout.addLayout(filters)
         self.table = QTableWidget(0, 8)
@@ -76,7 +94,24 @@ class DiagramQueueDialog(QDialog):
         )
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.doubleClicked.connect(lambda _index: self.review_selected())
+        self.table.itemSelectionChanged.connect(self._update_side_buttons)
         layout.addWidget(self.table)
+
+        # O lado chutado e a maior parte da fila (R-505): responde-se em lote, so nas linhas
+        # em que ele e o unico motivo.
+        side = QHBoxLayout()
+        side.addWidget(QLabel("Só lado a jogar incerto, nas linhas selecionadas:"))
+        hint = "Vale só para as selecionadas pendentes apenas pelo lado. Ctrl+A seleciona todas as visíveis."
+        self.btn_side_assumed = QPushButton("Aceitar o lado assumido")
+        self.btn_side_assumed.setToolTip(hint)
+        self.btn_side_assumed.clicked.connect(lambda: self.decide_side(None))
+        self.btn_side_black = QPushButton("Pretas jogam")
+        self.btn_side_black.setToolTip(hint)
+        self.btn_side_black.clicked.connect(lambda: self.decide_side("b"))
+        side.addWidget(self.btn_side_assumed)
+        side.addWidget(self.btn_side_black)
+        side.addStretch()
+        layout.addLayout(side)
 
         actions = QHBoxLayout()
         self.btn_review = QPushButton("Revisar selecionado")
@@ -134,9 +169,21 @@ class DiagramQueueDialog(QDialog):
         self.btn_copy.setEnabled(bool(rows))
         self.btn_apply.setEnabled(bool(rows))
         self.btn_next.setEnabled(bool(rows))
+        self._update_side_buttons()
+
+    def _refilter(self):
+        # A selecao e por linha: com outro filtro ela apontaria para outros diagramas.
+        self.table.clearSelection()
+        self.refresh()
+
+    def _update_side_buttons(self):
+        selected = self.table.selectionModel().hasSelection()
+        self.btn_side_assumed.setEnabled(selected)
+        self.btn_side_black.setEnabled(selected)
 
     def _visible_records(self) -> list[dict]:
         state = self.cmb_state.currentData()
+        reason = self.cmb_reason.currentData()
         query = self.txt_filter.text().strip().casefold()
         minimum = self.spn_confidence.value() / 100.0
         result = []
@@ -150,6 +197,8 @@ class DiagramQueueDialog(QDialog):
                 continue
             if float(record.get("min_confidence", 0.0)) < minimum:
                 continue
+            if reason is not None and reason not in record_review_reasons(record):
+                continue
             if query and query not in _haystack(record):
                 continue
             result.append(record)
@@ -159,6 +208,37 @@ class DiagramQueueDialog(QDialog):
         row = self.table.currentRow()
         rows = self._visible_records()
         return rows[row] if 0 <= row < len(rows) else None
+
+    def _selected_records(self) -> list[dict]:
+        rows = self._visible_records()
+        return [rows[index.row()] for index in self.table.selectionModel().selectedRows()]
+
+    def decide_side(self, side: Literal["b"] | None):
+        """Responde a vez dos selecionados pendentes so pelo lado; `side` None aceita o da leitura.
+
+        E decisao humana, gravada como a revisao manual (`apply_manual_fen`), e nao mexe em
+        nenhum diagrama com outro motivo.
+        """
+        selected = self._selected_records()
+        side_only = [record for record in selected if pending_only_for_side(record)]
+        decided = [(record, fen) for record in side_only if (fen := side_decision_fen(record, side)) is not None]
+        notes = []
+        if len(selected) > len(side_only):
+            notes.append(f"{len(selected) - len(side_only)} não estão pendentes só pelo lado e ficam como estão.")
+        if len(side_only) > len(decided):
+            notes.append(f"{len(side_only) - len(decided)} ficam como estão: as pretas não podem jogar nessa posição.")
+        if not decided:
+            QMessageBox.information(self, "Lado a jogar", "\n".join(["Nada a decidir.", *notes]))
+            return
+        question = "Aceitar o lado assumido" if side is None else "Decidir que as pretas jogam"
+        choice = QMessageBox.question(
+            self, "Lado a jogar", "\n\n".join([f"{question} em {len(decided)} diagrama(s)?", *notes])
+        )
+        if choice != QMessageBox.StandardButton.Yes:
+            return
+        for record, fen in decided:
+            apply_manual_fen(record, fen)
+        self._refilter()
 
     def review_selected(self):
         record = self._selected_record()

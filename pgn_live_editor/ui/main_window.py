@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ..core.diagram_review import apply_manual_fen, record_key, upsert_record
+from ..core.diagram_review import apply_manual_fen, pending_only_for_side, record_key, upsert_record
 from ..core.issues import ENGINE_ISSUE_CODES
 from ..core.parser import iter_moves
 from ..core.project_diff import compare_projects, format_project_diff
@@ -2048,11 +2048,13 @@ class MainWindow(QMainWindow):
         if not pending:
             return True
         preview = ", ".join(f"pág. {record.get('page', '?')}/d.{record.get('diagram', '?')}" for record in pending[:8])
+        side_only = sum(map(pending_only_for_side, pending))
+        side_note = f"Destas, {side_only} só pelo lado a jogar, que a fila de revisão decide em lote.\n\n"
         choice = QMessageBox.warning(
             self,
             "Diagramas por conferir",
             f"Há {len(pending)} posição(ões) de diagrama ainda pendente(s) de revisão.\n\n"
-            f"{preview}\n\nExportar mesmo assim?",
+            f"{preview}\n\n{side_note if side_only else ''}Exportar mesmo assim?",
             QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )

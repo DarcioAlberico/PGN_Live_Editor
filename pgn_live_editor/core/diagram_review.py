@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Literal
+
+import chess
 
 from ..chess_diagram_ocr.fen_utils import check_position
 from ..chess_diagram_ocr.provenance import DiagramProvenance, ReviewReason, review_reasons
@@ -74,6 +76,30 @@ def apply_manual_fen(record: dict[str, Any], fen: str) -> None:
         uncertain_squares=[],
     )
     record["review"] = "pending" if record_review_reasons(record) else "accepted"
+
+
+def pending_only_for_side(record: dict[str, Any]) -> bool:
+    """Pendente so porque o livro nao diz de quem e a vez: a unica pergunta que se responde em lote."""
+    return str(record.get("review", "pending")) == "pending" and record_review_reasons(record) == [
+        ReviewReason.SIDE_UNKNOWN
+    ]
+
+
+def side_decision_fen(record: dict[str, Any], side: Literal["w", "b"] | None = None) -> str | None:
+    """O FEN que responde a vez de um diagrama pendente so pelo lado, para `apply_manual_fen`.
+
+    `side` None aceita o lado da leitura; "w" ou "b" impoe a vez. None quando o diagrama tem
+    outro motivo ou nao esta pendente, e quando a vez imposta deixa a posicao ilegal: o lote
+    responde a pergunta do lado e nenhuma outra. O FEN sai de `chess.Board.fen()`, como no
+    dialogo de revisao.
+    """
+    if not pending_only_for_side(record):
+        return None
+    board = chess.Board(str(record["fen"]))
+    if side is not None:
+        board.turn = side == "w"
+    fen = board.fen()
+    return fen if check_position(fen).is_legal else None
 
 
 def set_review_state(records: list[dict[str, Any]], key: tuple[str, int, int], state: str) -> bool:
