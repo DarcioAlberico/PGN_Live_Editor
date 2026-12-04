@@ -1,6 +1,5 @@
 import copy
 import hashlib
-import logging
 import sys
 import time
 from dataclasses import dataclass, replace
@@ -75,21 +74,14 @@ from ..services.export_service import (
 )
 from ..services.full_pdf_recognition_worker import AsyncFullPdfRecognition
 from ..services.parse_worker import SegmentAnalysis, build_games_for_export
-from ..services.preferences_service import LOCALE_NAME, Layout, load_preferences, save_preferences
-from ..services.project_service import (
-    PROJECT_SUFFIX,
-    Project,
-    import_text_file,
-    load_project,
-    load_recent_files,
-    remember_recent_file,
-    save_project,
-)
-from ..services.recovery import RecoverySession, discard, orphan_snapshots, restore_project
+from ..services.preferences_service import Layout, load_preferences, save_preferences
+from ..services.project_service import PROJECT_SUFFIX, Project, load_project, load_recent_files
 from .book_import_dialog import BookImportDialog
 from .chess_panel import ChessPanel
 from .cleanup_dialog import CleanupDialog
 from .comment_editor_dialog import CommentEditorDialog
+from .controllers.recovery import RecoveryController
+from .controllers.session import SessionController
 from .diagram_queue_dialog import DiagramQueueDialog
 from .diagram_review_dialog import DiagramReviewDialog
 from .dictionary_dialog import DictionaryDialog
@@ -105,10 +97,6 @@ from .review_panel import ReviewPanel
 from .search_dialog import SearchDialog
 from .theme import apply_theme
 
-logger = logging.getLogger(__name__)
-
-AUTOSAVE_INTERVAL_MS = 30_000
-AUTOSAVE_CHAR_THRESHOLD = 200
 TEXT_REPORT_FILTER = "Relatório de texto (*.txt);;Todos os arquivos (*)"
 
 
@@ -189,10 +177,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.resize(1280, 860)
 
-        self.project = Project()
         self.preferences = load_preferences()
-        self._chars_since_autosave = 0
-        self._last_autosaved_text = ""
         # Motor de xadrez (fase 5): opcional, sob demanda, fora da thread de UI.
         self.engine_settings: EngineSettings = load_engine_settings()
         self.dictionary_service = DictionaryService(locale=self.preferences.effective_dictionary_locale)
@@ -207,9 +192,6 @@ class MainWindow(QMainWindow):
         self._warm_up_timer.setSingleShot(True)
         self._warm_up_timer.setInterval(3000)
         self._warm_up_timer.timeout.connect(lambda: ocr_warm_up.warm_up_diagram_ocr())
-        # Marcas de partida concluida e template do livro nao estao no texto
-        # bruto -- sem isto elas sumiriam sem aviso ao fechar a janela.
-        self._state_dirty = False
 
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -227,6 +209,8 @@ class MainWindow(QMainWindow):
         self.pdf_panel = PdfPanel()
         self.editor_panel = EditorPanel()
         self.chess_panel = ChessPanel()
+        self.session = SessionController(self, self.dictionary_service)
+        self.recovery = self.session.recovery
 
         self.splitter.addWidget(self.games_panel)
         self.splitter.addWidget(self.pdf_panel)
@@ -243,7 +227,7 @@ class MainWindow(QMainWindow):
         self.pdf_panel.setVisible(False)
         # Escolha explicita do usuario (F10) sobre a lista; vale mais que o conteudo.
         self._games_panel_choice: bool | None = None
-        self.pdf_panel.dialog_directory = self._dialog_directory
+        self.pdf_panel.dialog_directory = self.session.dialog_directory
 
         self.issues_panel = IssuesPanel()
         self.review_panel = ReviewPanel()
@@ -274,7 +258,8 @@ class MainWindow(QMainWindow):
 
         self.editor_panel.text_parsed_signal.connect(self._on_parsed)
         self.editor_panel.document_analyzed_signal.connect(self._on_document_analyzed)
-        self.editor_panel.status_message_signal.connect(self._report)
+        self.editor_panel.status_message_signal.connect(self.report)
+        self.editor_panel.notation_locale_changed_signal.connect(self.session.on_notation_locale_changed)
         self.editor_panel.notation_locale_changed_signal.connect(self._on_notation_locale_changed)
         self.games_panel.game_selected_signal.connect(self.editor_panel.go_to_segment)
         self.games_panel.completion_toggled_signal.connect(self._on_completion_toggled)
@@ -294,7 +279,7 @@ class MainWindow(QMainWindow):
         self.review_panel.comment_requested_signal.connect(self._comment_review_records)
         self.chess_panel.outline_panel.line_selected_signal.connect(self.editor_panel.focus_span)
         self.pdf_panel.text_requested_signal.connect(self._insert_from_pdf)
-        self.pdf_panel.range_status_signal.connect(self._report)
+        self.pdf_panel.range_status_signal.connect(self.report)
         self.pdf_panel.book_text_requested_signal.connect(self._convert_from_pdf)
         self.pdf_panel.page_changed_signal.connect(self._on_pdf_page_changed)
         self.pdf_panel.document_opened_signal.connect(self._on_pdf_opened)
@@ -312,21 +297,21 @@ class MainWindow(QMainWindow):
         self.engine_scanner.finished_signal.connect(self._on_engine_scan_finished)
         self.engine_scanner.failed_signal.connect(self._on_engine_scan_failed)
 
-        self.editor_panel.edited_signal.connect(self._on_text_changed)
+        self.session.leaving.connect(self._cancel_background_work)
+        self.session.leaving.connect(self._forget_engine_findings)
+        self.session.switched.connect(self._restore_pdf)
+        self.session.recent_changed.connect(self._rebuild_recent_menu)
 
-        self.autosave_timer = QTimer(self)
-        self.autosave_timer.setInterval(AUTOSAVE_INTERVAL_MS)
-        self.autosave_timer.timeout.connect(self._autosave)
-        self.autosave_timer.start()
+        self.recovery_controller = RecoveryController(self, self.session)
+        self.editor_panel.edited_signal.connect(self.session.retitle_while_typing)
+        self.editor_panel.edited_signal.connect(self.recovery_controller.on_edited)
 
         self._apply_preferences()
         self._restore_layout()
-        self._update_window_title()
-        # O snapshot desta janela (R-102): um arquivo e uma trava so dela.
-        self.recovery = RecoverySession()
+        self.session.update_window_title()
         # Com dono: uma janela ja destruida nao pode abrir dialogo de
         # recuperacao. Ver `qt_helpers.single_shot`.
-        single_shot(self, 0, self._offer_session_recovery)
+        single_shot(self, 0, self.recovery_controller.offer_session_recovery)
 
     # ------------------------------------------------------------------
     # Menu
@@ -335,18 +320,19 @@ class MainWindow(QMainWindow):
     def _build_menu(self):
         file_menu = self.menuBar().addMenu("&Arquivo")
 
-        self._add_action(file_menu, "Novo", QKeySequence.StandardKey.New, self.new_project)
-        self._add_action(file_menu, "Abrir projeto...", QKeySequence.StandardKey.Open, self.open_project)
+        session = self.session
+        self._add_action(file_menu, "Novo", QKeySequence.StandardKey.New, session.new_project)
+        self._add_action(file_menu, "Abrir projeto...", QKeySequence.StandardKey.Open, session.open_project)
 
         self.recent_menu = file_menu.addMenu("Abrir recente")
         self._rebuild_recent_menu()
 
         file_menu.addSeparator()
-        self._add_action(file_menu, "Salvar projeto", QKeySequence.StandardKey.Save, self.save_project)
-        self._add_action(file_menu, "Salvar projeto como...", QKeySequence.StandardKey.SaveAs, self.save_project_as)
+        self._add_action(file_menu, "Salvar projeto", QKeySequence.StandardKey.Save, session.save_project)
+        self._add_action(file_menu, "Salvar projeto como...", QKeySequence.StandardKey.SaveAs, session.save_project_as)
 
         file_menu.addSeparator()
-        self._add_action(file_menu, "Importar PGN ou texto...", "Ctrl+I", self.import_text)
+        self._add_action(file_menu, "Importar PGN ou texto...", "Ctrl+I", session.import_text)
         self._add_action(file_menu, "Exportar esta partida...", "Ctrl+Shift+E", self.export_pgn)
         self._add_action(file_menu, "Exportar o livro num arquivo...", None, self.export_book)
         self._add_action(file_menu, "Exportar uma partida por arquivo...", None, self.export_games_separately)
@@ -500,7 +486,7 @@ class MainWindow(QMainWindow):
             if path.is_file():
                 action = QAction(path.name, self.recent_menu)
                 action.setStatusTip(str(path))
-                action.triggered.connect(lambda _checked=False, target=path: self.open_path(target))
+                action.triggered.connect(lambda _checked=False, target=path: self.session.open_path(target))
             else:
                 # Cinza e com o motivo, mas na lista (R-108): o arquivo pode
                 # voltar quando a pasta de rede ou o OneDrive voltarem.
@@ -513,168 +499,22 @@ class MainWindow(QMainWindow):
     # Ciclo de vida do projeto
     # ------------------------------------------------------------------
 
-    # Cada mudanca fora do texto (partida concluida, alerta ignorado, decisao
-    # de revisao) avanca a geracao: e por ela que o autosave sabe que ha estado
-    # novo para guardar mesmo com o texto parado.
-    _state_generation = 0
-    _last_autosaved_generation = 0
-
     @property
-    def _state_dirty(self) -> bool:
-        return self._state_dirty_flag
-
-    @_state_dirty.setter
-    def _state_dirty(self, value: bool) -> None:
-        self._state_dirty_flag = value
-        if value:
-            self._state_generation += 1
-
-    def _update_window_title(self):
-        name = self.project.display_name
-        dirty = "*" if self.is_dirty() else ""
-        self.setWindowTitle(f"{dirty}{name} - PGN Live Editor")
+    def project(self):
+        """O projeto aberto -- o da sessao."""
+        return self.session.project
 
     def is_dirty(self) -> bool:
-        return self._state_dirty or self.editor_panel.document_text() != self.project.raw_text
-
-    def _dialog_directory(self) -> Path:
-        """Onde os dialogos de arquivo abrem: a pasta do projeto, a do PDF, ou a atual."""
-        if self.project.path is not None:
-            return self.project.path.parent
-        if self.pdf_panel.path is not None:
-            return self.pdf_panel.path.parent
-        return Path.cwd()
-
-    def _confirm_discard(self) -> bool:
-        if not self.is_dirty():
-            return True
-
-        choice = QMessageBox.question(
-            self,
-            "Trabalho não salvo",
-            "Há alterações que ainda não foram salvas no projeto.\n\nDeseja salvar antes de continuar?",
-            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Save,
-        )
-        if choice == QMessageBox.StandardButton.Cancel:
-            return False
-        if choice == QMessageBox.StandardButton.Save:
-            return self.save_project()
-        return True
-
-    def new_project(self):
-        if not self._confirm_discard():
-            return
-        self._switch_to(self._blank_project())
-        self.recovery.clear()
-        self.statusBar().showMessage("Projeto novo.", 4000)
-
-    def _blank_project(self, title: str = "") -> Project:
-        """Projeto vazio. So os idiomas continuam: quem abre um projeto novo no meio
-        de um livro espanhol esta, quase sempre, no mesmo livro."""
-        project = Project()
-        project.meta.title = title
-        project.meta.notation_locale = self.editor_panel.locale
-        project.meta.dictionary_locale = self.dictionary_service.locale
-        return project
-
-    def open_path(self, path: Path) -> None:
-        """Abrir um projeto por caminho (recentes, linha de comando): pergunta antes (R-105)."""
-        if self._confirm_discard():
-            self._load_project_path(path)
-
-    def import_path(self, path: Path) -> None:
-        """Importar um PGN/texto por caminho: pergunta antes (R-105)."""
-        if self._confirm_discard():
-            self._import_path(path)
-
-    def open_project(self):
-        if not self._confirm_discard():
-            return
-
-        file_path, _filter = QFileDialog.getOpenFileName(
-            self,
-            "Abrir projeto",
-            str(self._dialog_directory()),
-            f"Projetos do PGN Live Editor (*{PROJECT_SUFFIX});;Todos os arquivos (*)",
-        )
-        if file_path:
-            self._load_project_path(Path(file_path))
-
-    def _load_project_path(self, path: Path):
-        try:
-            project = load_project(path)
-        except (OSError, ValueError) as exc:
-            QMessageBox.critical(self, "Abrir projeto", f"Não foi possível abrir o projeto.\n\n{exc}")
-            return
-
-        self._switch_to(project, cursor_position=project.state.cursor_position)
-        remember_recent_file(path)
-        self._rebuild_recent_menu()
-        self._update_window_title()
-        self.statusBar().showMessage(f"Projeto aberto: {path.name}", 5000)
-        if project.load_warnings:
-            self._show_load_warnings(path, project.load_warnings)
-
-    def _show_load_warnings(self, path: Path, warnings) -> None:
-        """Parte do projeto veio estragada e voltou ao padrao: o usuario precisa saber (R-103).
-
-        Nao modal: o texto ja esta aberto e e o que importa; o aviso so conta o
-        que nao veio junto.
-        """
-        for warning in warnings:
-            logger.warning("%s: %s", path.name, warning)
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("Projeto aberto com avisos")
-        box.setText(
-            f"{path.name} abriu com o texto completo, mas {len(warnings)} configuração(ões) "
-            "estavam ilegíveis e voltaram ao padrão. Salvar grava o projeto já corrigido."
-        )
-        box.setDetailedText("\n".join(str(warning) for warning in warnings))
-        box.setModal(False)
-        box.show()
-        self._load_warnings_box = box
-
-    def _switch_to(self, project: Project, *, text: str | None = None, cursor_position: int = 0) -> None:
-        """O unico caminho para trocar de projeto (R-104, SPEC v3 §10.1).
-
-        Novo, abrir, recentes, importar e recuperar passam por aqui -- e o
-        portao de descarte (`_confirm_discard`) fica com quem chama. Nada da
-        sessao anterior sobrevive: trabalho em segundo plano, achados do motor,
-        dicionario e tokens ignorados, PDF e o cache de OCR dele. O texto novo
-        entra **depois** da configuracao nova e com uma analise so; antes, a
-        reconfiguracao reanalisava o texto antigo e reconciliava as decisoes do
-        projeto novo contra ele (U-01).
-
-        `text` e o que vai para o editor quando nao e `project.raw_text` -- o
-        texto importado, que ainda nao esta salvo em projeto nenhum.
-        """
-        self._cancel_background_work()
-        self._engine_findings = None
-        self.project = project
-        self.dictionary_service.set_locale(project.meta.dictionary_locale)
-        self.dictionary_service.set_project(project.dictionary)
-        self.editor_panel.configure_recognition(
-            locale=project.meta.notation_locale,
-            dictionary=self.dictionary_service.merged(),
-            ignored_tokens=project.state.ignored_issue_tokens,
-            reparse=False,
-        )
-        self.games_panel.set_completed(project.state.completed_games)
-        self._restore_pdf(project)
-        self.editor_panel.load_document_text(project.raw_text if text is None else text, cursor_position)
-        self._last_autosaved_text = project.raw_text
-        self._chars_since_autosave = 0
-        self._state_dirty = False
-        self._last_autosaved_generation = self._state_generation
-        self._update_window_title()
+        return self.session.is_dirty()
 
     def _cancel_background_work(self) -> None:
         """O que estava rodando para o projeto anterior nao tem onde cair no novo."""
         self.diagram_ocr.cancel()
         self._diagram_destination = None
         self.full_pdf_recognition.cancel()
+
+    def _forget_engine_findings(self) -> None:
+        self._engine_findings = None
 
     def _restore_pdf(self, project):
         """O PDF que acompanha o trabalho, na pagina em que se parou."""
@@ -689,7 +529,7 @@ class MainWindow(QMainWindow):
         saved_hash = project.state.pdf_sha256
         problem = self.pdf_panel.open_pdf(Path(target), project.state.pdf_page)
         if problem:
-            self._report(problem)
+            self.report(problem)
             return
         if saved_hash:
             try:
@@ -697,87 +537,8 @@ class MainWindow(QMainWindow):
             except OSError:
                 current_hash = ""
             if current_hash and current_hash != saved_hash:
-                self._report("Aviso: o PDF associado foi alterado desde o último salvamento.")
+                self.report("Aviso: o PDF associado foi alterado desde o último salvamento.")
         self.pdf_panel.setVisible(True)
-
-    def save_project(self) -> bool:
-        if self.project.path is None:
-            return self.save_project_as()
-        return self._write_project(self.project.path)
-
-    def save_project_as(self) -> bool:
-        suggested = self.project.path or (self._dialog_directory() / f"projeto{PROJECT_SUFFIX}")
-        file_path, _filter = QFileDialog.getSaveFileName(
-            self,
-            "Salvar projeto",
-            str(suggested),
-            f"Projetos do PGN Live Editor (*{PROJECT_SUFFIX});;Todos os arquivos (*)",
-        )
-        if not file_path:
-            return False
-
-        path = Path(file_path)
-        if not path.suffix:
-            path = path.with_suffix(PROJECT_SUFFIX)
-        return self._write_project(path)
-
-    def _write_project(self, path: Path) -> bool:
-        # `is_dirty` compara o editor com `raw_text`: se a gravacao falhar, o
-        # texto antigo volta, senao o programa fecharia sem perguntar e apagaria
-        # a recuperacao.
-        saved_text = self.project.raw_text
-        self.project.raw_text = self.editor_panel.document_text()
-        # O idioma gravado e o que esta analisando o texto agora, e nao o padrao
-        # com que o projeto nasceu -- senao reabrir o `.plez` trocava o idioma.
-        self.project.meta.notation_locale = self.editor_panel.locale
-        self.project.state.cursor_position = self.editor_panel.cursor_position()
-
-        try:
-            saved_path = save_project(self.project, path)
-        except Exception as exc:  # noqa: BLE001 - segunda linha de defesa (R-107)
-            # OSError e o esperado (disco, permissao). Qualquer outra coisa e um
-            # defeito -- mas o texto continua no editor e o programa, aberto: o
-            # usuario pode tentar "Salvar como" noutro lugar.
-            logger.exception("Falha ao salvar %s", path)
-            self.project.raw_text = saved_text
-            QMessageBox.critical(self, "Salvar projeto", f"Não foi possível salvar o projeto.\n\n{exc}")
-            return False
-
-        self._last_autosaved_text = self.project.raw_text
-        self._chars_since_autosave = 0
-        self._state_dirty = False
-        self._last_autosaved_generation = self._state_generation
-        self.editor_panel.text_edit.document().setModified(False)
-        self.recovery.clear()
-        remember_recent_file(saved_path)
-        self._rebuild_recent_menu()
-        self._update_window_title()
-        self.statusBar().showMessage(f"Projeto salvo em {saved_path}", 5000)
-        return True
-
-    def import_text(self):
-        if not self._confirm_discard():
-            return
-
-        file_path, _filter = QFileDialog.getOpenFileName(
-            self,
-            "Importar PGN ou texto",
-            str(self._dialog_directory()),
-            "PGN e texto (*.pgn *.txt);;Todos os arquivos (*)",
-        )
-        if file_path:
-            self._import_path(Path(file_path))
-
-    def _import_path(self, path: Path) -> None:
-        try:
-            text = import_text_file(path)
-        except OSError as exc:
-            QMessageBox.critical(self, "Importar", f"Não foi possível ler o arquivo.\n\n{exc}")
-            return
-        # O texto importado ainda nao esta em projeto nenhum: `raw_text` vazio
-        # deixa a janela suja ate o primeiro salvar.
-        self._switch_to(self._blank_project(title=path.stem), text=text)
-        self.statusBar().showMessage(f"Importado: {path.name} ({len(text)} caracteres)", 5000)
 
     # ------------------------------------------------------------------
     # Revisao de alertas
@@ -790,9 +551,9 @@ class MainWindow(QMainWindow):
         for index, record in enumerate(records):
             if record.source.start == start and record.source.end == end and record.raw_text == issue.raw_text:
                 records[index] = record.decide(action, decision=decision or None, at=time.time())
-                self._state_dirty = True
+                self.session.mark_dirty(retitle=False)
                 self.review_panel.set_records(records)
-                self._update_window_title()
+                self.session.update_window_title()
                 return
 
     def _show_review_queue(self):
@@ -810,7 +571,7 @@ class MainWindow(QMainWindow):
             if not self.pdf_panel.has_document() and pdf_path:
                 problem = self.pdf_panel.open_pdf(Path(pdf_path), max(0, page - 1))
                 if problem:
-                    self._report(problem)
+                    self.report(problem)
             elif self.pdf_panel.has_document():
                 self.pdf_panel.go_to_page(max(0, page - 1))
             if self.pdf_panel.has_document():
@@ -819,7 +580,7 @@ class MainWindow(QMainWindow):
     def _store_review_records(self, records: list[RecognitionRecord], changed: int) -> None:
         self.project.state.recognition_records = records
         if changed:
-            self._state_dirty = True
+            self.session.mark_dirty(retitle=False)
             self.review_panel.set_records(records)
 
     def _accept_review_records(self, selected: list[RecognitionRecord]):
@@ -827,7 +588,7 @@ class MainWindow(QMainWindow):
             self.project.state.recognition_records, {record.source_id for record in selected}
         )
         if not changed:
-            self._report("Aceitação em lote cancelada: as propostas não são idênticas.")
+            self.report("Aceitação em lote cancelada: as propostas não são idênticas.")
             return
         edits = [
             TextEdit(record.source.start, record.source.end, record.proposal)
@@ -841,7 +602,7 @@ class MainWindow(QMainWindow):
         records, changed = reject_rule(self.project.state.recognition_records, rule_id)
         self._store_review_records(records, changed)
         if changed:
-            self._report(f"{changed} proposta(s) da regra '{rule_id}' rejeitada(s).")
+            self.report(f"{changed} proposta(s) da regra '{rule_id}' rejeitada(s).")
 
     def _comment_review_records(self, selected: list[RecognitionRecord]):
         records, changed = apply_batch_action(
@@ -885,7 +646,7 @@ class MainWindow(QMainWindow):
             if orphans:
                 # O token decidido sumiu do texto: dizer, em vez de perder calado.
                 listed = ", ".join(sorted({orphan.raw_text for orphan in orphans}))
-                self._report(f"{len(orphans)} decisão(ões) de revisão sem o trecho no texto: {listed}")
+                self.report(f"{len(orphans)} decisão(ões) de revisão sem o trecho no texto: {listed}")
         self.review_panel.set_records(self.project.state.recognition_records)
         self.games_panel.set_completed(self.project.state.completed_games)
         self.games_panel.set_summaries(analysis.summaries(), analysis.active_index)
@@ -930,14 +691,14 @@ class MainWindow(QMainWindow):
             marked.discard(index)
 
         self.project.state.completed_games = sorted(marked)
-        self._state_dirty = True
+        self.session.mark_dirty(retitle=False)
         self._update_book_status(self.editor_panel.analysis)
-        self._update_window_title()
+        self.session.update_window_title()
 
     def _step_game(self, delta: int):
         analysis = self.editor_panel.analysis
         if analysis.game_count <= 1:
-            self._report("Este documento tem uma partida só.")
+            self.report("Este documento tem uma partida só.")
             return
 
         target = (analysis.active_index + delta) % analysis.game_count
@@ -948,7 +709,7 @@ class MainWindow(QMainWindow):
         moves = sum(analysis.move_count for analysis in analyses)
         errors = sum(analysis.issue_counts["error"] for analysis in analyses)
         suffix = f", {errors} erro(s)" if errors else ""
-        self._report(f"{len(analyses)} partida(s) analisada(s): {moves} lances{suffix}.")
+        self.report(f"{len(analyses)} partida(s) analisada(s): {moves} lances{suffix}.")
 
     def _toggle_games_panel(self):
         self._games_panel_choice = not self.games_panel.isVisible()
@@ -965,13 +726,13 @@ class MainWindow(QMainWindow):
         """O trecho escolhido no PDF entra no cursor, como uma colagem normal."""
         self.editor_panel.insert_text_at_cursor(text)
         self.editor_panel.text_edit.setFocus()
-        self._report(f"{len(text)} caractere(s) vindos do PDF.")
+        self.report(f"{len(text)} caractere(s) vindos do PDF.")
 
     def _on_pdf_page_changed(self, page: int):
         """A pagina fica guardada no projeto: reabrir volta onde parou."""
         if self.project.state.pdf_page != page:
             self.project.state.pdf_page = page
-            self._state_dirty = True
+            self.session.mark_dirty(retitle=False)
 
     def _on_pdf_opened(self, path: str):
         # Com PDF aberto, a leitura de diagramas e provavel: aquecer o OCR
@@ -983,9 +744,9 @@ class MainWindow(QMainWindow):
             self.project.state.pdf_sha256 = hashlib.sha256(Path(path).read_bytes()).hexdigest()
         except OSError:
             self.project.state.pdf_sha256 = ""
-        self._state_dirty = True
+        self.session.mark_dirty(retitle=False)
         self.pdf_panel.setVisible(True)
-        self._update_window_title()
+        self.session.update_window_title()
 
     def _read_diagrams_from_pdf(self):
         """Lê os diagramas da página atual e insere posições FEN no documento.
@@ -999,10 +760,10 @@ class MainWindow(QMainWindow):
     def _start_diagram_reading(self, *, batch: bool, click: tuple[float, float] | None = None) -> None:
         pdf_path = self.pdf_panel.path
         if pdf_path is None:
-            self._report("Abra um PDF antes de ler os diagramas.")
+            self.report("Abra um PDF antes de ler os diagramas.")
             return
         if self.diagram_ocr.busy:
-            self._report("Os diagramas de uma página já estão sendo lidos; aguarde ou cancele.")
+            self.report("Os diagramas de uma página já estão sendo lidos; aguarde ou cancele.")
             return
 
         position = self.editor_panel.cursor_position()
@@ -1016,19 +777,19 @@ class MainWindow(QMainWindow):
         )
         self.pdf_panel.btn_ocr.setEnabled(False)
         self.pdf_panel.btn_cancel_ocr.setVisible(True)
-        self._report("Lendo diagramas da página em segundo plano…")
+        self.report("Lendo diagramas da página em segundo plano…")
         self.diagram_ocr.request(pdf_path, self._diagram_destination.page)
 
     def _recognize_full_pdf(self):
         pdf_path = self.pdf_panel.path
         if pdf_path is None:
-            self._report("Abra um PDF antes de reconhecer o documento inteiro.")
+            self.report("Abra um PDF antes de reconhecer o documento inteiro.")
             return
         self.pdf_panel.btn_full_recognition.setEnabled(False)
         self.pdf_panel.btn_ocr.setEnabled(False)
         self.pdf_panel.btn_cancel_full_recognition.setVisible(True)
         self.pdf_panel.set_full_progress(0, 1, 0)
-        self._report("Reconhecendo texto e diagramas do PDF inteiro em segundo plano…")
+        self.report("Reconhecendo texto e diagramas do PDF inteiro em segundo plano…")
         start_page, end_page = self.pdf_panel.recognition_range()
         # O resultado pertence a este PDF, mesmo que outro esteja aberto quando chegar.
         self._full_pdf_source = pdf_path
@@ -1040,7 +801,7 @@ class MainWindow(QMainWindow):
         self.pdf_panel.btn_ocr.setEnabled(self.pdf_panel.has_document())
         self.pdf_panel.btn_cancel_full_recognition.setVisible(False)
         self.pdf_panel.clear_full_progress()
-        self._report("Reconhecimento integral cancelado. O resultado parcial não foi aplicado.")
+        self.report("Reconhecimento integral cancelado. O resultado parcial não foi aplicado.")
 
     def _on_full_pdf_recognized(self, pages: list[dict[str, object]]):
         """Resultado do PDF inteiro: pergunta o destino antes de mexer no texto (R-106).
@@ -1057,15 +818,15 @@ class MainWindow(QMainWindow):
                 if self.editor_panel.document_text().strip():
                     choice = self._ask_full_pdf_destination(len(pages), len(records))
                 if choice == "cancel":
-                    self._report("Resultado do PDF inteiro descartado; o texto não foi alterado.")
+                    self.report("Resultado do PDF inteiro descartado; o texto não foi alterado.")
                     return
                 # Desistir do "salvar?" volta a pergunta: minutos de OCR nao
                 # somem por um Cancelar.
-                if choice != "new" or self._confirm_discard():
+                if choice != "new" or self.session.confirm_discard():
                     break
             if choice == "new":
-                project = self._blank_project(title=pdf_path.stem if pdf_path else "")
-                self._switch_to(project, text=text)
+                project = self.session.blank_project(title=pdf_path.stem if pdf_path else "")
+                self.session.switch_to(project, text=text)
             else:
                 self.editor_panel.replace_all_text(text)
             if pdf_path is not None and self.pdf_panel.path != pdf_path:
@@ -1074,9 +835,9 @@ class MainWindow(QMainWindow):
                 upsert_record(self.project.state.diagram_records, record)
             if pdf_path is not None:
                 self.project.state.pdf_path = str(pdf_path)
-            self._state_dirty = True
-            self._update_window_title()
-            self._report(summary)
+            self.session.mark_dirty(retitle=False)
+            self.session.update_window_title()
+            self.report(summary)
         finally:
             self.pdf_panel.btn_full_recognition.setEnabled(self.pdf_panel.has_document())
             self.pdf_panel.btn_ocr.setEnabled(self.pdf_panel.has_document())
@@ -1142,9 +903,9 @@ class MainWindow(QMainWindow):
             # Um pedido novo substituiria a leitura do botao, e o lote sumiria.
             if destination.page == page and destination.pdf_path == path:
                 self._diagram_destination = replace(destination, clicks=(*destination.clicks, (x, y)))
-                self._report("O diagrama abre assim que a leitura desta página terminar.")
+                self.report("O diagrama abre assim que a leitura desta página terminar.")
             else:
-                self._report("Os diagramas de outra página estão sendo lidos; aguarde.")
+                self.report("Os diagramas de outra página estão sendo lidos; aguarde.")
             return
         self._start_diagram_reading(batch=False, click=(x, y))
 
@@ -1159,13 +920,13 @@ class MainWindow(QMainWindow):
             fen = dialog.reviewed_fen()
             before = dict(record)
             apply_manual_fen(record, fen)
-            self._state_dirty = True
+            self.session.mark_dirty(retitle=False)
             self._sync_diagram_blocks([(before, record)])
         # Grava a posição no cabeçalho PGN da partida sob o foco. Assim o
         # parser não perde a posição na próxima análise ou edição do texto.
-        self._report(self.editor_panel.action_set_start_fen(fen))
+        self.report(self.editor_panel.action_set_start_fen(fen))
         self.chess_panel.show_fen_position(fen)
-        self._report(f"Diagrama {record.get('diagram', '')} aberto no tabuleiro.")
+        self.report(f"Diagrama {record.get('diagram', '')} aberto no tabuleiro.")
 
     def _on_diagrams_read(self, payload):
         page_index, results = payload
@@ -1176,7 +937,7 @@ class MainWindow(QMainWindow):
             if not self._diagram_destination_holds(destination):
                 return
             if not results:
-                self._report(f"Nenhum diagrama reconhecido na página {page_index + 1}.")
+                self.report(f"Nenhum diagrama reconhecido na página {page_index + 1}.")
                 return
             pdf_path, page_number = str(destination.pdf_path), destination.page + 1
             if destination.batch:
@@ -1184,7 +945,7 @@ class MainWindow(QMainWindow):
             for x, y in destination.clicks:
                 clicked = next((item for item in results if _point_in_bbox(x, y, item.bbox_pdf)), None)
                 if clicked is None:
-                    self._report("Nenhum diagrama foi detectado exatamente no ponto clicado.")
+                    self.report("Nenhum diagrama foi detectado exatamente no ponto clicado.")
                     continue
                 records = self.project.state.diagram_records
                 record = clicked.to_record(pdf_path=pdf_path, page=page_number)
@@ -1210,7 +971,7 @@ class MainWindow(QMainWindow):
             "mas o documento aberto mudou desde o pedido.\n\nInserir mesmo assim no texto atual?",
         )
         if answer != QMessageBox.StandardButton.Yes:
-            self._report("Diagramas descartados: o documento mudou durante a leitura.")
+            self.report("Diagramas descartados: o documento mudou durante a leitura.")
             return False
         return True
 
@@ -1234,17 +995,17 @@ class MainWindow(QMainWindow):
             self.editor_panel.insert_text_at(located[0], "\n".join(blocks))
         else:
             self.editor_panel.insert_text_at_cursor("\n".join(blocks))
-        self._state_dirty = True
+        self.session.mark_dirty(retitle=False)
         pendentes = sum(record["review"] == "pending" for record in records)
         suffix = f", {pendentes} pendente(s) de revisão" if pendentes else ""
-        self._report(f"{len(results)} diagrama(s) convertido(s) em FEN{suffix}.")
+        self.report(f"{len(results)} diagrama(s) convertido(s) em FEN{suffix}.")
 
     def _cancel_diagram_ocr(self):
         self.diagram_ocr.cancel()
         self._diagram_destination = None
         self.pdf_panel.btn_ocr.setEnabled(self.pdf_panel.has_document())
         self.pdf_panel.btn_cancel_ocr.setVisible(False)
-        self._report("Leitura de diagramas cancelada.")
+        self.report("Leitura de diagramas cancelada.")
 
     def _on_diagram_ocr_failed(self, message: str):
         self._diagram_destination = None
@@ -1261,11 +1022,11 @@ class MainWindow(QMainWindow):
         dialog.exec()
         # So olhar a fila nao e trabalho a salvar; decidir um diagrama e.
         if records != before:
-            self._state_dirty = True
-            self._update_window_title()
+            self.session.mark_dirty(retitle=False)
+            self.session.update_window_title()
             # A fila so muda registros no lugar: o de antes de cada um esta na mesma posicao.
             changed = [(old, new) for old, new in zip(before, records, strict=True) if old != new]
-            self._report(f"Fila de revisão atualizada. {self._sync_diagram_blocks(changed)}".strip())
+            self.report(f"Fila de revisão atualizada. {self._sync_diagram_blocks(changed)}".strip())
 
     def _sync_diagram_blocks(self, changes: list[tuple[dict, dict]]) -> str:
         """Leva a revisao dos registros aos blocos que o editor gerou para eles, num Ctrl+Z so.
@@ -1294,13 +1055,13 @@ class MainWindow(QMainWindow):
         O bloco do proprio diagrama ja acompanha a revisao (`_sync_diagram_blocks`); isto e
         para outra partida que parta da mesma posicao, como a do texto do livro.
         """
-        self._report(self.editor_panel.action_set_start_fen(fen))
+        self.report(self.editor_panel.action_set_start_fen(fen))
 
     def _set_start_fen_from_board(self):
-        self._report(self.editor_panel.action_set_start_fen(self.chess_panel.board.fen()))
+        self.report(self.editor_panel.action_set_start_fen(self.chess_panel.board.fen()))
 
     def _normalize_diagrams(self):
-        self._report(self.editor_panel.action_normalize_diagrams())
+        self.report(self.editor_panel.action_normalize_diagrams())
 
     def edit_headers(self):
         segment = self.editor_panel.active_segment()
@@ -1312,7 +1073,7 @@ class MainWindow(QMainWindow):
 
         if dialog.should_save_template:
             self.project.header_template = dialog.book_template_values()
-            self._state_dirty = True
+            self.session.mark_dirty(retitle=False)
 
         values = dialog.values()
         # A posicao inicial nao passa pelo dialogo; nao pode sumir por causa dele.
@@ -1320,15 +1081,16 @@ class MainWindow(QMainWindow):
             if tag in headers:
                 values[tag] = headers[tag]
 
-        self._report(self.editor_panel.action_apply_headers(values))
+        self.report(self.editor_panel.action_apply_headers(values))
 
     # ------------------------------------------------------------------
     # Gestos de edicao estrutural
     # ------------------------------------------------------------------
 
-    def _report(self, message: str | None):
+    def report(self, message: str | None, timeout: int = 5000) -> None:
+        """Uma mensagem na barra de status; vazia, nada muda."""
         if message:
-            self.statusBar().showMessage(message, 5000)
+            self.statusBar().showMessage(message, timeout)
 
     def _save_text_report(self, title: str, slug: str, report: str, failure_title: str) -> Path | None:
         """Grava um relatorio de texto ao lado do projeto: `<projeto>_<slug>.txt`."""
@@ -1353,7 +1115,7 @@ class MainWindow(QMainWindow):
         outcome = op()
         if isinstance(outcome, OperationResult):
             outcome = self.editor_panel.apply_operation(outcome) or outcome.message
-        self._report(outcome)
+        self.report(outcome)
 
     def _save_via_dialog(
         self,
@@ -1374,7 +1136,7 @@ class MainWindow(QMainWindow):
         dialogo, se vazio) e nada e devolvido.
         """
         file_path, chosen_filter = QFileDialog.getSaveFileName(
-            self, title, str(self._dialog_directory() / file_name), file_filter
+            self, title, str(self.session.dialog_directory() / file_name), file_filter
         )
         if not file_path:
             return None
@@ -1408,7 +1170,7 @@ class MainWindow(QMainWindow):
         file_path, _filter = QFileDialog.getOpenFileName(
             self,
             "Comparar com projeto",
-            str(self._dialog_directory()),
+            str(self.session.dialog_directory()),
             f"Projetos do PGN Live Editor (*{PROJECT_SUFFIX});;Todos os arquivos (*)",
         )
         if not file_path:
@@ -1447,7 +1209,7 @@ class MainWindow(QMainWindow):
 
     def _copy_diagnostic(self):
         QApplication.clipboard().setText(self._diagnostic_text())
-        self._report("Diagnóstico copiado sem incluir o texto do documento.")
+        self.report("Diagnóstico copiado sem incluir o texto do documento.")
 
     def _save_diagnostic(self):
         saved = self._save_via_dialog(
@@ -1459,19 +1221,19 @@ class MainWindow(QMainWindow):
             failure="Não foi possível salvar o diagnóstico.",
         )
         if saved is not None:
-            self._report(f"Diagnóstico salvo em {saved.name}.")
+            self.report(f"Diagnóstico salvo em {saved.name}.")
 
     def _wrap_comment(self):
-        self._report(self.editor_panel.action_wrap_comment())
+        self.report(self.editor_panel.action_wrap_comment())
 
     def _wrap_variation(self):
-        self._report(self.editor_panel.action_wrap_variation())
+        self.report(self.editor_panel.action_wrap_variation())
 
     def _unwrap(self):
-        self._report(self.editor_panel.action_unwrap())
+        self.report(self.editor_panel.action_unwrap())
 
     def _paragraph_to_comment(self):
-        self._report(self.editor_panel.action_paragraph_to_comment())
+        self.report(self.editor_panel.action_paragraph_to_comment())
 
     def _paste_comment(self, before: bool):
         """A prosa da area de transferencia vira comentario do lance escolhido.
@@ -1480,7 +1242,7 @@ class MainWindow(QMainWindow):
         cursor quando nao ha -- os dois andam juntos, porque a arvore segue o
         cursor e clicar nela move o cursor.
         """
-        self._report(self.editor_panel.action_paste_comment(before, self.editor_panel.pgn_tree.selected_node_id()))
+        self.report(self.editor_panel.action_paste_comment(before, self.editor_panel.pgn_tree.selected_node_id()))
 
     def _comment_edit(self):
         """Edita o comentário do lance selecionado, preservando NAGs e setas."""
@@ -1518,10 +1280,10 @@ class MainWindow(QMainWindow):
             errors=(OSError, RuntimeError),
         )
         if saved is not None:
-            self._report(f"Diagrama exportado para {saved.name}.")
+            self.report(f"Diagrama exportado para {saved.name}.")
 
     def _renumber(self):
-        self._report(self.editor_panel.action_renumber())
+        self.report(self.editor_panel.action_renumber())
 
     def _annotations_edit(self, node_id: str, annotations):
         """A seta desenhada no tabuleiro vira `[%cal]` no texto bruto.
@@ -1589,7 +1351,7 @@ class MainWindow(QMainWindow):
         """Ctrl+Espaço: sugere e pode inserir um lance legal no cursor."""
         suggestions = self.editor_panel.legal_move_suggestions()
         if not suggestions:
-            self._report("Não da para saber a posição neste ponto do texto.")
+            self.report("Não da para saber a posição neste ponto do texto.")
             return
         dialog = LegalMoveDialog(suggestions, self)
         if dialog.exec() != LegalMoveDialog.DialogCode.Accepted:
@@ -1599,28 +1361,28 @@ class MainWindow(QMainWindow):
         if not san or board is None:
             return
         self.editor_panel.insert_board_move(san, board.turn, board.fullmove_number)
-        self._report(f"Lance {san} inserido no ponto do cursor.")
+        self.report(f"Lance {san} inserido no ponto do cursor.")
 
     def _indent_variations(self):
-        self._report(self.editor_panel.action_indent_variations())
+        self.report(self.editor_panel.action_indent_variations())
 
     def _flatten_variations(self):
-        self._report(self.editor_panel.action_flatten_variations())
+        self.report(self.editor_panel.action_flatten_variations())
 
     def _toggle_pgn_tree(self):
         visible = self.editor_panel.toggle_pgn_tree()
-        self._report("Árvore do PGN visível." if visible else "Árvore do PGN oculta.")
+        self.report("Árvore do PGN visível." if visible else "Árvore do PGN oculta.")
 
     def _show_outline(self):
         self.chess_panel.show_outline()
 
     def _copy_outline(self):
         text = self.chess_panel.outline_panel.copy_outline()
-        self._report(f"Árvore copiada ({len(text.splitlines())} linha(s))." if text else "Não há árvore para copiar.")
+        self.report(f"Árvore copiada ({len(text.splitlines())} linha(s))." if text else "Não há árvore para copiar.")
 
     def _toggle_nag_bar(self):
         visible = self.editor_panel.toggle_nag_bar()
-        self._report("Rodapé de símbolos visível." if visible else "Rodapé de símbolos oculto.")
+        self.report("Rodapé de símbolos visível." if visible else "Rodapé de símbolos oculto.")
 
     def _convert_book_text(self):
         """Ctrl+Shift+L -- converte a selecao, ou o documento inteiro."""
@@ -1629,14 +1391,14 @@ class MainWindow(QMainWindow):
             cursor.selectedText().replace(" ", "\n") if cursor.hasSelection() else self.editor_panel.document_text()
         )
         if not source.strip():
-            self._report("Não há texto para converter.")
+            self.report("Não há texto para converter.")
             return
 
         dialog = BookImportDialog(source, self)
         if dialog.exec() != BookImportDialog.DialogCode.Accepted:
             return
 
-        self._report(self.editor_panel.action_convert_book_text(dialog.options(), dialog.converted_text()))
+        self.report(self.editor_panel.action_convert_book_text(dialog.options(), dialog.converted_text()))
 
     def _convert_from_pdf(self, text: str):
         """A pagina do PDF ja convertida, com a previa antes de entrar."""
@@ -1651,17 +1413,17 @@ class MainWindow(QMainWindow):
     def _clean_paste(self):
         text = self.editor_panel.document_text()
         if not text.strip():
-            self._report("Não há texto para limpar.")
+            self.report("Não há texto para limpar.")
             return
 
         dialog = CleanupDialog(text, self)
         if dialog.exec() == CleanupDialog.DialogCode.Accepted:
-            self._report(self.editor_panel.action_clean_paste(dialog.options()))
+            self.report(self.editor_panel.action_clean_paste(dialog.options()))
 
     def _check_balance(self):
         problems = self.editor_panel.balance_problems()
         if not problems:
-            self._report("Delimitadores balanceados.")
+            self.report("Delimitadores balanceados.")
             return
 
         self.editor_panel.focus_span(problems[0].position, problems[0].position + 1)
@@ -1677,7 +1439,7 @@ class MainWindow(QMainWindow):
         if text:
             first_line = text.splitlines()[0]
             preview = first_line[:60] + ("..." if len(first_line) > 60 else "")
-            self._report(f"Copiado: {preview}")
+            self.report(f"Copiado: {preview}")
 
     # ------------------------------------------------------------------
     # Preferencias e layout (fase 6)
@@ -1694,7 +1456,7 @@ class MainWindow(QMainWindow):
         # Mudar o tema nao pode trocar o idioma do livro aberto: a preferencia de
         # idioma so vale para o documento quando foi ela que mudou.
         self._apply_preferences(apply_notation_locale=self.preferences.effective_notation_locale != previous_locale)
-        self._report("Preferências gravadas.")
+        self.report("Preferências gravadas.")
 
     def _apply_preferences(self, apply_notation_locale: bool = True):
         """Poe as preferencias em uso agora, sem precisar reabrir o programa."""
@@ -1761,15 +1523,15 @@ class MainWindow(QMainWindow):
         self._update_touch_status()
 
         if not enabled:
-            self._report("Realce normal.")
+            self.report("Realce normal.")
             return
 
         counts = self.editor_panel.touch_counts()
         touched = counts["corrigido"] + counts["por_conferir"] + counts["nao_entendido"]
         if touched:
-            self._report(f"Dupla visão: {touched} lance(s) que o programa mexeu, de {sum(counts.values())}.")
+            self.report(f"Dupla visão: {touched} lance(s) que o programa mexeu, de {sum(counts.values())}.")
         else:
-            self._report("Dupla visão: o programa não mexeu em nenhum lance deste livro.")
+            self.report("Dupla visão: o programa não mexeu em nenhum lance deste livro.")
 
     def _update_touch_status(self):
         """A conta que o modo dupla visao existe para mostrar."""
@@ -1791,7 +1553,7 @@ class MainWindow(QMainWindow):
 
     def _report_changed_span(self, issue) -> None:
         self.editor_panel.reparse_now()
-        self._report(f"O trecho '{issue.raw_text}' mudou desde a análise; confira o alerta de novo.")
+        self.report(f"O trecho '{issue.raw_text}' mudou desde a análise; confira o alerta de novo.")
 
     def _accept_issue(self, issue):
         """Grava a correcao no texto bruto -- o alerta some porque a causa sumiu."""
@@ -1829,8 +1591,8 @@ class MainWindow(QMainWindow):
         self._set_recognition_action(issue, ReviewAction.IGNORED)
         self.project.state.ignored_issue_tokens.append(token)
         # Vale mesmo sem registro de reconhecimento (livros grandes nao os tem).
-        self._state_dirty = True
-        self._update_window_title()
+        self.session.mark_dirty(retitle=False)
+        self.session.update_window_title()
         self.editor_panel.set_ignored_tokens(self.project.state.ignored_issue_tokens)
         self.statusBar().showMessage(f"'{token}' passa a ser tratado como texto neste projeto.", 5000)
 
@@ -1846,8 +1608,8 @@ class MainWindow(QMainWindow):
         if not chosen or token not in tokens:
             return
         tokens.remove(token)
-        self._state_dirty = True
-        self._update_window_title()
+        self.session.mark_dirty(retitle=False)
+        self.session.update_window_title()
         self.editor_panel.set_ignored_tokens(tokens)
         self.statusBar().showMessage(f"'{token}' volta a ser analisado neste projeto.", 5000)
 
@@ -1855,16 +1617,10 @@ class MainWindow(QMainWindow):
     # Motor de xadrez (fase 5)
     # ------------------------------------------------------------------
 
-    def _on_notation_locale_changed(self, locale: str) -> None:
-        """A caixa do editor trocou o idioma: vale para o documento e vai para o projeto."""
-        if self.project.meta.notation_locale != locale:
-            self.project.meta.notation_locale = locale
-            self._state_dirty = True
-            self._update_window_title()
+    def _on_notation_locale_changed(self, _locale: str) -> None:
         # Os alertas do motor falavam da leitura antiga dos lances.
         self._engine_findings = None
         self._refresh_issues()
-        self.statusBar().showMessage(f"Idioma do texto: {LOCALE_NAME.get(locale, locale)}. Texto reanalisado.", 5000)
 
     def _live_engine_issues(self) -> list:
         """Alertas do motor que ainda valem para a partida sob o cursor.
@@ -1891,7 +1647,7 @@ class MainWindow(QMainWindow):
 
     def _scan_with_engine(self):
         if self.engine_scanner.is_running:
-            self._report("O motor já está conferindo uma partida.")
+            self.report("O motor já está conferindo uma partida.")
             return
 
         if not discover_engine_path(self.engine_settings.path):
@@ -1900,7 +1656,7 @@ class MainWindow(QMainWindow):
 
         ast = self.editor_panel.reparse_now()
         if not ast.moves:
-            self._report("Não há linha principal para o motor conferir.")
+            self.report("Não há linha principal para o motor conferir.")
             return
 
         segment = self.editor_panel.active_segment()
@@ -1923,9 +1679,9 @@ class MainWindow(QMainWindow):
         self._refresh_issues()
 
         if report.issues and not live:
-            self._report("O texto mudou durante a conferência; rode o motor de novo.")
+            self.report("O texto mudou durante a conferência; rode o motor de novo.")
             return
-        self._report(report.summary())
+        self.report(report.summary())
 
     def _on_engine_scan_failed(self, message: str):
         self.statusBar().clearMessage()
@@ -1950,7 +1706,7 @@ class MainWindow(QMainWindow):
         file_path, _filter = QFileDialog.getOpenFileName(
             self,
             "Executável do motor UCI",
-            current or str(self._dialog_directory()),
+            current or str(self.session.dialog_directory()),
             "Executáveis (*.exe);;Todos os arquivos (*)",
         )
         if not file_path:
@@ -1962,7 +1718,7 @@ class MainWindow(QMainWindow):
         # motor escolhido voltava a vazio no proximo inicio.
         self.preferences.engine_path = file_path
         save_preferences(self.preferences)
-        self._report(f"Motor de xadrez: {Path(file_path).name}")
+        self.report(f"Motor de xadrez: {Path(file_path).name}")
 
     def _offer_engine_setup(self):
         choice = QMessageBox.question(
@@ -1996,8 +1752,8 @@ class MainWindow(QMainWindow):
         self.dictionary_service.learn(pattern, replacement, SCOPE_TOKEN, layer)
         self.project.dictionary = self.dictionary_service.project
         self.editor_panel.set_dictionary(self.dictionary_service.merged())
-        self._state_dirty = True
-        self._update_window_title()
+        self.session.mark_dirty(retitle=False)
+        self.session.update_window_title()
 
     def edit_dictionary(self):
         """Editor das tres camadas, com o alcance de cada regra no texto atual."""
@@ -2012,8 +1768,8 @@ class MainWindow(QMainWindow):
             self.editor_panel.set_dictionary(self.dictionary_service.merged())
         if self.dictionary_service.project != project_before:
             self.project.dictionary = self.dictionary_service.project
-            self._state_dirty = True
-            self._update_window_title()
+            self.session.mark_dirty(retitle=False)
+            self.session.update_window_title()
 
     def _count_acceptance(self, issue, candidate):
         """Tres aceitacoes da mesma correcao e o scanner, nao acaso (SPEC 5.2)."""
@@ -2023,7 +1779,7 @@ class MainWindow(QMainWindow):
         times = DictionaryService.register_acceptance(
             self.project.state.accepted_corrections, issue.raw_text, candidate.san
         )
-        self._state_dirty = True
+        self.session.mark_dirty(retitle=False)
         if not DictionaryService.should_offer_to_learn(times):
             return
 
@@ -2175,7 +1931,7 @@ class MainWindow(QMainWindow):
             suffix=suffix,
         )
         if saved is not None:
-            self._report(f"{len(games)} partida(s) em {saved.name}.")
+            self.report(f"{len(games)} partida(s) em {saved.name}.")
 
     def export_structural_json(self):
         self._export_other_format(
@@ -2248,7 +2004,7 @@ class MainWindow(QMainWindow):
         if not self._confirm_book_report(report):
             return
 
-        directory = QFileDialog.getExistingDirectory(self, "Pasta de destino", str(self._dialog_directory()))
+        directory = QFileDialog.getExistingDirectory(self, "Pasta de destino", str(self.session.dialog_directory()))
         if not directory:
             return
 
@@ -2270,129 +2026,18 @@ class MainWindow(QMainWindow):
     # Autosave e recuperacao
     # ------------------------------------------------------------------
 
-    def _on_text_changed(self):
-        # `toPlainText()` copia o livro inteiro; usar o estado O(1) do Qt para
-        # que atualizar o título não custe 7 MB a cada tecla.
-        dirty = self._state_dirty or self.editor_panel.text_edit.document().isModified()
-        title = f"{'*' if dirty else ''}{self.project.display_name} - PGN Live Editor"
-        if title != self.windowTitle():
-            self.setWindowTitle(title)
-        self._chars_since_autosave += 1
-        if self._chars_since_autosave >= AUTOSAVE_CHAR_THRESHOLD:
-            self._autosave()
-
-    def _autosave(self):
-        text = self.editor_panel.document_text()
-        self._chars_since_autosave = 0
-
-        generation = self._state_generation
-        if not text.strip() or (text == self._last_autosaved_text and generation == self._last_autosaved_generation):
-            return
-
-        try:
-            self._write_snapshot(text)
-        except OSError:
-            logger.warning("Autosave falhou", exc_info=True)
-            self.lbl_autosave.setText("autosave indisponível")
-            return
-
-        self._last_autosaved_text = text
-        self._last_autosaved_generation = generation
-        self.lbl_autosave.setText("recuperação gravada")
-        single_shot(self, 4000, lambda: self.lbl_autosave.setText(""))
-
     def emergency_snapshot(self) -> None:
-        """Grava a recuperacao ja, sem olhar contador: chamado por `crash_safety`."""
-        text = self.editor_panel.document_text()
-        if text.strip():
-            generation = self._state_generation
-            self._write_snapshot(text)
-            self._last_autosaved_text = text
-            self._last_autosaved_generation = generation
-
-    def _write_snapshot(self, text: str) -> None:
-        """O projeto inteiro com o texto do editor -- sem mexer em `self.project`.
-
-        `is_dirty` compara o editor com `project.raw_text`; sincronizar o
-        projeto aqui faria o programa esquecer que ha trabalho nao salvo.
-        """
-        meta = replace(self.project.meta, notation_locale=self.editor_panel.locale)
-        self.recovery.write(replace(self.project, meta=meta), text, cursor_position=self.editor_panel.cursor_position())
+        """Grava a recuperacao ja: chamado por `crash_safety`."""
+        self.recovery_controller.emergency_snapshot()
 
     def show_unexpected_error(self, summary: str) -> None:
-        """Aviso nao modal: o programa continua aberto e o trabalho foi guardado."""
-        from ..services.crash_safety import log_path
-
-        location = log_path()
-        text = (
-            "Ocorreu um erro inesperado. O programa continua aberto e o texto foi "
-            "guardado para recuperação.\n\n"
-            f"{summary}" + (f"\n\nDetalhes no log:\n{location}" if location else "")
-        )
-        box = getattr(self, "_unexpected_error_box", None)
-        if box is None:
-            box = QMessageBox(self)
-            box.setIcon(QMessageBox.Icon.Warning)
-            box.setWindowTitle("Erro inesperado")
-            box.setModal(False)
-            self._unexpected_error_box = box
-        box.setText(text)
-        box.show()
-
-    def _offer_session_recovery(self):
-        """Oferece o snapshot mais novo de uma instancia que morreu (R-102)."""
-        orphans = orphan_snapshots()
-        if not orphans:
-            return
-        snapshot = orphans[0]
-
-        minutes = int(snapshot.age_seconds // 60)
-        when = f"há {minutes} min" if minutes else "há menos de 1 min"
-        origin = snapshot.origin_path.name if snapshot.origin_path else "projeto sem nome"
-        others = f"\n(Há mais {len(orphans) - 1} sessão(ões) para recuperar depois.)" if len(orphans) > 1 else ""
-
-        choice = QMessageBox.question(
-            self,
-            "Recuperar sessão",
-            f"O editor foi fechado sem salvar.\n\n"
-            f"Origem: {origin}\n"
-            f"Gravado {when} ({len(snapshot.raw_text)} caracteres).{others}\n\n"
-            "Deseja recuperar esse trabalho?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
-        )
-        if choice == QMessageBox.StandardButton.Yes:
-            self._recover(snapshot)
-        else:
-            discard(snapshot)
-
-    def _recover(self, snapshot) -> None:
-        """Reabre o projeto inteiro do snapshot; ele passa a ser desta janela."""
-        self._switch_to(restore_project(snapshot), cursor_position=snapshot.cursor_position)
-        # O texto recuperado ainda nao esta no `.plez`: salvar e o que consolida.
-        self._state_dirty = True
-        self._write_snapshot(self.editor_panel.document_text())
-        discard(snapshot)
-        self._update_window_title()
-        self.statusBar().showMessage("Sessão recuperada. Salve o projeto para consolidar.", 8000)
+        """Aviso nao modal de erro inesperado: chamado por `crash_safety`."""
+        self.recovery_controller.show_unexpected_error(summary)
 
     def closeEvent(self, event):
-        if self.is_dirty():
-            choice = QMessageBox.question(
-                self,
-                "Sair",
-                "Há alterações que ainda não foram salvas no projeto.\n\nDeseja salvar antes de sair?",
-                QMessageBox.StandardButton.Save
-                | QMessageBox.StandardButton.Discard
-                | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Save,
-            )
-            if choice == QMessageBox.StandardButton.Cancel:
-                event.ignore()
-                return
-            if choice == QMessageBox.StandardButton.Save and not self.save_project():
-                event.ignore()
-                return
+        if not self.session.confirm_discard("Sair", "sair"):
+            event.ignore()
+            return
 
         self.preferences.layout = self._capture_layout()
         save_preferences(self.preferences)
