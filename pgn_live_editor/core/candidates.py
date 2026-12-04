@@ -185,24 +185,19 @@ class CandidateResolver:
 
     def _expand(self, token: str) -> list[tuple[str, float, str, str]]:
         """(texto, confianca, fonte, explicacao) para cada hipotese textual."""
-        seen: set[str] = set()
-        states: list[tuple[str, float, str, str]] = []
-
-        def push(text: str, confidence: float, source: str, rationale: str):
-            if text and text not in seen:
-                seen.add(text)
-                states.append((text, confidence, source, rationale))
+        # Texto -> (confianca, fonte, explicacao); a primeira hipotese de cada texto vence.
+        states: dict[str, tuple[float, str, str]] = {}
 
         # A semente vale 1.0 sempre: as etapas seguintes multiplicam por ela, e
         # rebaixa-la aqui rebaixaria junto toda hipotese derivada. O desconto da
         # leitura inglesa e aplicado no fim, em `resolve`, so a ela mesma.
-        push(token, 1.0, "exato", token)
+        _add_state(states, token, 1.0, "exato", token)
 
         # 1. Dicionario do usuario, escopo de token: casamento exato e inteiro.
         #    E o mais especifico que existe, e por isso o mais confiavel.
         token_map = self._for_locale("token")
         if token in token_map:
-            push(token_map[token], 0.99, "dicionário", f"{token} -> {token_map[token]} (dicionário)")
+            _add_state(states, token_map[token], 0.99, "dicionário", f"{token} -> {token_map[token]} (dicionário)")
 
         # As etapas seguintes sao cumulativas: cada uma trabalha sobre o que a
         # anterior produziu, e a confianca e o produto dos fatores aplicados.
@@ -215,20 +210,16 @@ class CandidateResolver:
             self._fix_case,
             self._locale_piece,
         ):
-            for text, confidence, source, rationale in list(states):
+            for text, (confidence, source, rationale) in list(states.items()):
                 result = stage(text)
                 if result is None:
                     continue
                 new_text, factor, new_source, note = result
                 if new_text == text:
                     continue
-                # Fonte e explicacao sao acumuladas para que o painel mostre a
-                # cadeia inteira (ex.: `Dh5ch` -> sufixo -> `Dh5+` -> idioma -> `Qh5+`).
-                combined_source = new_source if source == "exato" else f"{source}+{new_source}"
-                combined_note = note if source == "exato" else f"{rationale}; {note}"
-                push(new_text, confidence * factor, combined_source, combined_note)
+                _add_state(states, new_text, confidence * factor, *_chained(source, rationale, new_source, note))
 
-        return states
+        return [(text, *state) for text, state in states.items()]
 
     def _strip_annotation(self, token: str):
         stripped = ANNOTATION_SUFFIX_RE.sub("", token)
@@ -301,32 +292,20 @@ class CandidateResolver:
             return []
 
         core = ANNOTATION_SUFFIX_RE.sub("", token) or token
-        # Um token curto tem pouca informacao: distancia 2 em `Kd5` "conserta"
-        # para praticamente qualquer coisa. Por isso o limiar acompanha o tamanho.
-        max_distance = 1 if len(core) <= 3 else 2
-
         scored = sorted((Levenshtein.distance(core, san), san) for san in legal_sans)
         best_distance, best_san = scored[0]
-        if best_distance == 0 or best_distance > max_distance:
+        if not 0 < best_distance <= _max_distance(core):
             return []
-
-        confidence = 0.75 if best_distance == 1 else 0.55
-
-        tied = len(scored) > 1 and scored[1][0] == best_distance
-        if tied:
-            confidence = min(confidence, 0.40)
-
-        if _piece_letter(core) != _piece_letter(best_san):
-            confidence = min(confidence, 0.60)
-        elif _destination(core) != _destination(best_san):
-            confidence = min(confidence, 0.70)
-
-        rationale = f"lance legal mais próximo ({best_distance} caractere(s) de diferenca)"
-        if tied:
-            others = ", ".join(san for distance, san in scored[1:3] if distance == best_distance)
-            rationale += f"; empatado com {others}"
-
-        return [Candidate(san=best_san, confidence=confidence, source="levenshtein", rationale=rationale)]
+        # Lista ordenada: so os vizinhos imediatos podem empatar com o melhor.
+        ties = [san for distance, san in scored[1:3] if distance == best_distance]
+        return [
+            Candidate(
+                san=best_san,
+                confidence=_nearest_confidence(core, best_san, best_distance, tied=bool(ties)),
+                source="levenshtein",
+                rationale=_nearest_rationale(best_distance, ties),
+            )
+        ]
 
     # ------------------------------------------------------------------
     # API
@@ -357,6 +336,21 @@ class CandidateResolver:
         previa de ancora de variante, o desempate pela continuacao) nunca usaria
         o resultado dele, e ele e a parte cara -- gera o SAN de todo lance legal.
         """
+        candidates = self._textual_candidates(token, board)
+        seen_sans = {candidate.san for candidate in candidates}
+        for candidate in self._descriptive_candidates(token, board):
+            if candidate.san not in seen_sans:
+                candidates.append(candidate)
+                seen_sans.add(candidate.san)
+
+        if not candidates and fuzzy:
+            candidates = self._levenshtein_candidates(token, board)
+
+        candidates.sort(key=lambda candidate: -candidate.confidence)
+        return candidates
+
+    def _textual_candidates(self, token: str, board: chess.Board) -> list[Candidate]:
+        """Um candidato por SAN legal entre as hipoteses de `_expand`, na ordem delas."""
         candidates: list[Candidate] = []
         seen_sans: set[str] = set()
         exact_confidence, exact_rationale = self._exact_reading_confidence(token)
@@ -382,19 +376,46 @@ class CandidateResolver:
                     rationale=rationale,
                 )
             )
-
-        for candidate in self._descriptive_candidates(token, board):
-            if candidate.san not in seen_sans:
-                candidates.append(candidate)
-                seen_sans.add(candidate.san)
-
-        if not candidates and fuzzy:
-            candidates = [
-                candidate for candidate in self._levenshtein_candidates(token, board) if candidate.san not in seen_sans
-            ]
-
-        candidates.sort(key=lambda candidate: -candidate.confidence)
         return candidates
+
+
+def _add_state(
+    states: dict[str, tuple[float, str, str]], text: str, confidence: float, source: str, rationale: str
+) -> None:
+    if text and text not in states:
+        states[text] = (confidence, source, rationale)
+
+
+def _chained(source: str, rationale: str, new_source: str, note: str) -> tuple[str, str]:
+    """Fonte e explicacao acumuladas, para que o painel mostre a cadeia inteira.
+
+    Ex.: `Dh5ch` -> sufixo -> `Dh5+` -> idioma -> `Qh5+`.
+    """
+    if source == "exato":
+        return new_source, note
+    return f"{source}+{new_source}", f"{rationale}; {note}"
+
+
+def _max_distance(core: str) -> int:
+    # Um token curto tem pouca informacao: distancia 2 em `Kd5` "conserta"
+    # para praticamente qualquer coisa. Por isso o limiar acompanha o tamanho.
+    return 1 if len(core) <= 3 else 2
+
+
+def _nearest_confidence(core: str, best_san: str, distance: int, *, tied: bool) -> float:
+    confidence = 0.75 if distance == 1 else 0.55
+    if tied:
+        confidence = min(confidence, 0.40)
+    if _piece_letter(core) != _piece_letter(best_san):
+        confidence = min(confidence, 0.60)
+    elif _destination(core) != _destination(best_san):
+        confidence = min(confidence, 0.70)
+    return confidence
+
+
+def _nearest_rationale(distance: int, ties: list[str]) -> str:
+    rationale = f"lance legal mais próximo ({distance} caractere(s) de diferenca)"
+    return f"{rationale}; empatado com {', '.join(ties)}" if ties else rationale
 
 
 def _piece_letter(san: str) -> str:
