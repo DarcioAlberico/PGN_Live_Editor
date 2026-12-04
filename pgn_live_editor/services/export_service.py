@@ -118,6 +118,21 @@ def _count_game_nodes(game: chess.pgn.Game | None) -> int:
     return total
 
 
+def _read_back(pgn_text: str) -> tuple[chess.pgn.Game | None, str]:
+    """A partida relida pelo python-chess, ou `None` e o motivo de nao haver uma."""
+    try:
+        game = chess.pgn.read_game(io.StringIO(pgn_text))
+    except Exception as exc:
+        # O leitor do python-chess 1.11 desalinha a propria pilha de variantes
+        # depois de um SAN que nao consegue jogar dentro de variante, e mais
+        # adiante pode estourar `IndexError`. Para a exportacao e um PGN que nao
+        # volta: a partida reprova com o motivo, e as outras seguem.
+        return None, f"O python-chess quebrou ao reler o PGN gerado ({type(exc).__name__}: {exc})."
+    if game is None:
+        return None, "O PGN gerado não pode ser lido de volta pelo python-chess."
+    return game, ""
+
+
 def validate_roundtrip(ast: GameAST, pgn_text: str, start_fen: str = chess.STARTING_FEN) -> RoundTripReport:
     """Rele o PGN gerado e confronta com a AST de origem."""
     report = RoundTripReport()
@@ -127,46 +142,43 @@ def validate_roundtrip(ast: GameAST, pgn_text: str, start_fen: str = chess.START
     report.invalid_moves = [move.san for move in all_moves if not move.is_valid]
     report.expected_mainline = _mainline_uci(ast, start_fen)
 
-    game = chess.pgn.read_game(io.StringIO(pgn_text))
+    game, failure = _read_back(pgn_text)
     if game is None:
-        report.ok = False
-        report.problems.append("O PGN gerado não pode ser lido de volta pelo python-chess.")
-        return report
+        report.problems.append(failure)
+    else:
+        report.reader_errors = [str(error) for error in game.errors]
+        report.actual_nodes = _count_game_nodes(game)
+        report.actual_mainline = [move.uci() for move in game.mainline_moves()]
 
-    report.reader_errors = [str(error) for error in game.errors]
-    report.actual_nodes = _count_game_nodes(game)
-    report.actual_mainline = [move.uci() for move in game.mainline_moves()]
+        if report.reader_errors:
+            report.problems.append(
+                f"O leitor de PGN acusou {len(report.reader_errors)} erro(s): {report.reader_errors[0]}"
+            )
 
-    if report.reader_errors:
-        report.ok = False
-        report.problems.append(f"O leitor de PGN acusou {len(report.reader_errors)} erro(s): {report.reader_errors[0]}")
+        if report.expected_nodes != report.actual_nodes:
+            report.problems.append(
+                f"Contagem de lances divergente: a análise entendeu {report.expected_nodes}, "
+                f"o PGN relido tem {report.actual_nodes}."
+            )
 
-    if report.expected_nodes != report.actual_nodes:
-        report.ok = False
-        report.problems.append(
-            f"Contagem de lances divergente: a análise entendeu {report.expected_nodes}, "
-            f"o PGN relido tem {report.actual_nodes}."
-        )
-
-    if report.expected_mainline != report.actual_mainline:
-        report.ok = False
-        divergence = next(
-            (
-                index
-                for index, (expected, actual) in enumerate(
-                    zip(report.expected_mainline, report.actual_mainline, strict=False)
-                )
-                if expected != actual
-            ),
-            min(len(report.expected_mainline), len(report.actual_mainline)),
-        )
-        report.problems.append(f"A linha principal diverge a partir do lance {divergence + 1}.")
+        if report.expected_mainline != report.actual_mainline:
+            divergence = next(
+                (
+                    index
+                    for index, (expected, actual) in enumerate(
+                        zip(report.expected_mainline, report.actual_mainline, strict=False)
+                    )
+                    if expected != actual
+                ),
+                min(len(report.expected_mainline), len(report.actual_mainline)),
+            )
+            report.problems.append(f"A linha principal diverge a partir do lance {divergence + 1}.")
 
     if report.invalid_moves:
-        report.ok = False
         preview = ", ".join(report.invalid_moves[:5])
         report.problems.append(f"{len(report.invalid_moves)} lance(s) não reconhecido(s) ficaram de fora: {preview}")
 
+    report.ok = not report.problems
     return report
 
 
