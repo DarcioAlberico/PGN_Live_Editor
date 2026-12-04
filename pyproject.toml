@@ -71,7 +71,13 @@ line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B"]
+# `BLE001` (flake8-blind-except) e `S110` (flake8-bandit) sao portao da SPEC_V3
+# §9 (R-907): `except Exception` cego e `try/except/pass` engolem defeito em
+# silencio. Do `S` entra **so** o `S110`: o resto da familia (subprocesso,
+# `assert`, arquivo temporario) nao cabe num programa de desktop que chama o
+# proprio executavel. Excecao legitima leva `# noqa: BLE001 - <motivo>`, e o
+# motivo e o log ou o relato que vem logo abaixo.
+select = ["E", "F", "W", "I", "UP", "B", "BLE001", "S110"]
 ignore = ["E501"]
 
 [tool.ruff.format]

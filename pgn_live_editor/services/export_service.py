@@ -123,7 +123,7 @@ def _read_back(pgn_text: str) -> tuple[chess.pgn.Game | None, str]:
     """A partida relida pelo python-chess, ou `None` e o motivo de nao haver uma."""
     try:
         game = chess.pgn.read_game(io.StringIO(pgn_text))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - o python-chess estoura o que quiser; a partida reprova com o motivo
         # O leitor do python-chess 1.11 desalinha a propria pilha de variantes
         # depois de um SAN que nao consegue jogar dentro de variante, e mais
         # adiante pode estourar `IndexError`. Para a exportacao e um PGN que nao

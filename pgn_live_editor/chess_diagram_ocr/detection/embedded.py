@@ -433,7 +433,7 @@ def _pixels_for_bbox(
     dpi = int(np.clip(72.0 * native_side / width_pt, 72, 600))
     try:
         pix = page.get_pixmap(clip=bbox, dpi=dpi, alpha=False)
-    except Exception as exc:  # página com recurso quebrado não deve derrubar a varredura
+    except Exception as exc:  # noqa: BLE001 - pagina com recurso quebrado nao derruba a varredura; o aviso vai junto
         logger.warning("Falha ao renderizar recorte %s: %s", tuple(bbox), exc)
         if warnings is not None:
             caixa = tuple(round(valor) for valor in bbox)
@@ -574,7 +574,7 @@ def candidates_from_embedded_images(
 
     try:
         infos = page.get_image_info()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - sem a lista de imagens a pagina segue so por contorno
         logger.warning("get_image_info falhou na pagina %s: %s", page.number, exc)
         if warnings is not None:
             warnings.append(f"Imagens embutidas da página ilegíveis ({exc}); detecção só por contorno.")
