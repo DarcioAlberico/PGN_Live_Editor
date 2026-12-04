@@ -160,7 +160,11 @@ class RecoverySession:
         try:
             self.lock_path.unlink(missing_ok=True)
         except OSError:
-            logger.debug("trava %s nao removida", self.lock_path, exc_info=True)
+            # Nenhuma recuperacao se perde: `orphan_snapshots` percorre os
+            # `.json`, e uma trava sem snapshot ao lado nao esconde nada. O que
+            # sobra e um arquivo no `recovery/` -- e em DEBUG o aviso nao
+            # chegava ao log, que `crash_safety.install` deixa em INFO (R-906).
+            logger.warning("trava %s nao removida do disco", self.lock_path, exc_info=True)
 
     def _hold_lock(self) -> None:
         if self._lock_handle is not None:

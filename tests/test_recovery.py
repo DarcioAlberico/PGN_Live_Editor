@@ -42,6 +42,18 @@ def rich_project(directory: Path) -> Project:
     return project
 
 
+def _refusing_to_unlink(suffix: str):
+    """`Path.unlink` que recusa so os arquivos com este sufixo (antivirus, indexador)."""
+    real_unlink = Path.unlink
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.suffix == suffix:
+            raise OSError(13, "Acesso negado")
+        real_unlink(self, missing_ok=missing_ok)
+
+    return unlink
+
+
 def run_instance(script: str, *args: str, wait: bool = False):
     """Outra instancia do programa: so o servico de recuperacao, num processo a parte."""
     code = textwrap.dedent(script)
@@ -216,6 +228,29 @@ class RecoveryTests(unittest.TestCase):
             json.dumps({"saved_at": time.time(), "project": {"raw_text": "depois do crash"}}), encoding="utf-8"
         )
         self.assertEqual(["depois do crash"], [snapshot.raw_text for snapshot in orphan_snapshots()])
+
+    def test_a_lock_file_that_will_not_be_deleted_reaches_the_log(self):
+        """Apagar o `.lock` pode falhar, e o aviso tem de chegar ao arquivo de log (R-906).
+
+        `crash_safety.install` deixa o logger do programa em INFO, entao o
+        `logger.debug` que estava aqui nunca entrava no log: na pratica era o
+        silencio que a SPEC v3 par. 3.2 proibe. Nenhum snapshot se perde (a
+        oferta olha os `.json`), mas quem for ver por que o `recovery/` vai
+        enchendo precisa achar a linha.
+        """
+        session = RecoverySession()
+        session.write(Project(raw_text="1. e4 e5"), "1. e4 e5")
+        lock_path = session.lock_path
+
+        with (
+            mock.patch.object(Path, "unlink", _refusing_to_unlink(".lock")),
+            self.assertLogs(RECOVERY_LOGGER, level="WARNING") as logs,
+        ):
+            session.clear()
+
+        self.assertIn(lock_path.name, logs.output[0])
+        self.assertTrue(lock_path.exists())
+        self.assertFalse(session.snapshot_path.exists())
 
     def test_a_clean_close_says_nothing(self):
         session = RecoverySession()
