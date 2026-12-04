@@ -3,7 +3,15 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QListWidget, QPushButton, QVBoxLayout
+from PyQt6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QVBoxLayout,
+)
 
 from ..core.pdf_columns import PdfTextBlock, order_columns
 
@@ -18,9 +26,10 @@ class PdfColumnsDialog(QDialog):
         layout.addWidget(QLabel("Arraste ou selecione uma coluna e use os botões para definir a ordem de leitura:"))
         self.list = QListWidget()
         for index, column in enumerate(columns, 1):
-            sample = " ".join(block.text.split() for block in column)[:100]
-            self.list.addItem(f"Coluna {index}: {sample}")
-            self.list.item(self.list.count() - 1).setData(Qt.ItemDataRole.UserRole, index - 1)
+            sample = " ".join(word for block in column for word in block.text.split())[:100]
+            item = QListWidgetItem(f"Coluna {index}: {sample}")
+            item.setData(Qt.ItemDataRole.UserRole, index - 1)
+            self.list.addItem(item)
         self.list.setCurrentRow(0)
         layout.addWidget(self.list)
         up = QPushButton("Subir coluna")
@@ -44,7 +53,8 @@ class PdfColumnsDialog(QDialog):
         self.list.setCurrentRow(target)
 
     def ordered_text(self) -> str:
-        # A QListWidget item has moved visually; keep the original index in its
-        # user data so text ordering remains independent of its label.
-        order = [int(self.list.item(row).data(32)) for row in range(self.list.count())]
+        # O item ja mudou de lugar na lista: a ordem de leitura vem do indice
+        # original que o construtor guardou em `UserRole`, nao do rotulo.
+        items = (self.list.item(row) for row in range(self.list.count()))
+        order = [int(item.data(Qt.ItemDataRole.UserRole)) for item in items if item is not None]
         return order_columns(self.columns, order)

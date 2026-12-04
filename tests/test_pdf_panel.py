@@ -16,12 +16,14 @@ from PyQt6.QtGui import QTextCursor  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 from window_driver import open_project  # noqa: E402
 
+from pgn_live_editor.core.pdf_columns import PdfTextBlock  # noqa: E402
 from pgn_live_editor.services.project_service import (  # noqa: E402
     Project,
     load_project,
     save_project,
 )
 from pgn_live_editor.ui.main_window import MainWindow  # noqa: E402
+from pgn_live_editor.ui.pdf_columns_dialog import PdfColumnsDialog  # noqa: E402
 from pgn_live_editor.ui.pdf_panel import PdfPanel  # noqa: E402
 
 PAGES = [
@@ -194,6 +196,39 @@ class PdfInTheWindowTests(unittest.TestCase):
 
         self.assertFalse(self.window.pdf_panel.has_document())
         self.assertEqual("1.e4", self.window.editor_panel.document_text())
+
+
+class ColumnOrderDialogTests(unittest.TestCase):
+    """O dialogo de ordenar colunas da pagina (`PdfPanel.reorder_columns`)."""
+
+    def setUp(self):
+        self.columns = [
+            [PdfTextBlock("PARTIDA\nN.o 13", x=40, y=100, width=200)],
+            [PdfTextBlock("1.e4   c5", x=400, y=100, width=200)],
+        ]
+
+    def test_the_dialog_opens_with_one_row_per_column(self):
+        # `reorder_columns` so trata ImportError/OSError/ValueError: o que
+        # escapar daqui chega ao usuario como queda do programa.
+        dialog = PdfColumnsDialog(self.columns)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertEqual(2, dialog.list.count())
+
+    def test_the_label_of_a_column_samples_its_text_in_one_line(self):
+        dialog = PdfColumnsDialog(self.columns)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertEqual("Coluna 1: PARTIDA N.o 13", dialog.list.item(0).text())
+
+    def test_reordering_reads_the_second_column_first(self):
+        dialog = PdfColumnsDialog(self.columns)
+        self.addCleanup(dialog.deleteLater)
+        dialog.list.setCurrentRow(1)
+
+        dialog._move(-1)
+
+        self.assertEqual("1.e4   c5\nPARTIDA\nN.o 13", dialog.ordered_text())
 
 
 if __name__ == "__main__":
