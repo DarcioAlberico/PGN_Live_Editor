@@ -10,16 +10,24 @@ dicionário de pesos cru (formato 1, legado).
 from __future__ import annotations
 
 import hashlib
-import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger(__name__)
-
-
 CHECKPOINT_FORMAT = 2
 """1 = `{"model_state": ...}` cru (pré-Fase 5). 2 = com metadados."""
+
+BUNDLED_MODEL_SHA256 = "a907f61086da609f8f64f761a19bb73f9b935390a902869bd73b434e86321995"
+"""sha256 de `models/piece_classifier.pt`, o modelo que acompanha o programa (R-507).
+
+Trocar o modelo embutido exige trocar este valor junto: sem isso o arquivo novo e
+recusado como qualquer outro de fora."""
+
+
+class CheckpointRefused(ValueError):
+    """O `.pt` nao foi carregado: conteudo nao confirmado, ou nao e so pesos.
+
+    E `ValueError` para que quem ja trata checkpoint invalido trate este tambem."""
 
 
 @dataclass(frozen=True)
@@ -66,16 +74,41 @@ def _load_raw(path: Path, *, map_location: str) -> Any:
     # ordens de grandeza mais do que isso.
     import torch
 
+    # So pesos, sem segunda tentativa (O-07). A antiga recaia no pickle completo a
+    # qualquer `TypeError`, e um `.pt` montado para falhar assim executava codigo.
     try:
         return torch.load(path, map_location=map_location, weights_only=True)
-    except TypeError:
-        logger.debug("torch.load sem weights_only nesta versao; usando fallback.")
-        return torch.load(path, map_location=map_location)
+    except Exception as exc:
+        raise CheckpointRefused(f"{path} nao carrega como pesos puros (weights_only): {exc}") from exc
 
 
-def load_checkpoint(path: Path, *, map_location: str = "cpu") -> Checkpoint:
-    """Le um checkpoint .pt nos dois formatos em uso."""
+def _require_confirmed(path: Path, confirmed_sha256: str | None) -> None:
+    """Sem confirmacao, so carrega o conteudo do modelo embutido.
+
+    A confianca vai no conteudo e nao no caminho: o sha256 confirmado pelo usuario
+    deixa de valer se o arquivo mudar depois da confirmacao.
+    """
+    actual = checkpoint_fingerprint(path, digits=64)
+    accepted = {BUNDLED_MODEL_SHA256}
+    if confirmed_sha256:
+        accepted.add(confirmed_sha256.strip().lower())
+    if actual in accepted:
+        return
+    raise CheckpointRefused(
+        f"{path} nao e o modelo embutido (sha256 {actual[:16] or 'ilegivel'}) "
+        f"nem um modelo confirmado pelo usuario. Um modelo de fora so carrega com a "
+        f"confirmacao do sha256 dele."
+    )
+
+
+def load_checkpoint(path: Path, *, map_location: str = "cpu", confirmed_sha256: str | None = None) -> Checkpoint:
+    """Le um checkpoint .pt nos dois formatos em uso.
+
+    `confirmed_sha256` e o sha256 que o usuario confirmou para um modelo de fora;
+    sem ele, so o modelo embutido carrega (R-507).
+    """
     path = Path(path)
+    _require_confirmed(path, confirmed_sha256)
     raw = _load_raw(path, map_location=map_location)
 
     if isinstance(raw, dict) and "model_state" in raw:

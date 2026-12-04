@@ -69,6 +69,7 @@ def load_model(
     *,
     arch: ArchConfig | None = None,
     apply_temperature: bool = APPLY_CALIBRATED_TEMPERATURE,
+    confirmed_sha256: str | None = None,
 ) -> tuple[nn.Module, str]:
     """Carrega o checkpoint e devolve `(modelo, dispositivo)`.
 
@@ -81,6 +82,9 @@ def load_model(
     dentro do `forward`. `apply_temperature=False` (o padrão) carrega o modelo com
     temperatura neutra e apenas **reporta** a que está gravada -- ver
     `config.APPLY_CALIBRATED_TEMPERATURE` para o que foi medido e por quê.
+
+    `confirmed_sha256` é o sha256 que o usuário confirmou para um modelo de fora; sem ele
+    só o modelo embutido carrega (R-507, ver `checkpoint.load_checkpoint`).
     """
     import torch
 
@@ -111,7 +115,7 @@ def load_model(
             "inventada, e é por isso que este caminho recusa em vez de seguir."
         )
 
-    checkpoint = load_checkpoint(model_path, map_location=dev)
+    checkpoint = load_checkpoint(model_path, map_location=dev, confirmed_sha256=confirmed_sha256)
     if arch is None:
         arch = ArchConfig.from_version(checkpoint.arch_version) if checkpoint.arch_version else DEFAULT_ARCH
 

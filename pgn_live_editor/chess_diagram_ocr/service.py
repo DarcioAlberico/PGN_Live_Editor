@@ -224,16 +224,22 @@ class OcrService:
         self,
         *,
         model_path: Path | None = None,
-        loader: Callable[[Path], tuple[Any, str]] = load_model,
+        loader: Callable[..., tuple[Any, str]] = load_model,
+        confirmed_sha256: str | None = None,
     ) -> None:
         """`loader` troca de onde vem o modelo, mantendo o resto do pipeline igual.
 
         Serve aos testes, que não têm um `.pt` para carregar, e é o encaixe por onde a
         sessão ONNX da S-30 entra quando alguém quiser o modo rápido na interface -- ela
         já devolve o mesmo par `(modelo, dispositivo)`.
+
+        `confirmed_sha256` é a confirmação do usuário para um modelo de fora (R-507): sem
+        ela, um caminho vindo de variável de ambiente ou da interface é recusado.
         """
         self._lock = threading.RLock()
         self._loader = loader
+        if confirmed_sha256:
+            self._loader = lambda path: loader(path, confirmed_sha256=confirmed_sha256)
         self._model: Any = None
         self._device: str | None = None
         self._loaded_path: Path | None = None
