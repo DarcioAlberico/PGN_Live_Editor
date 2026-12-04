@@ -202,7 +202,7 @@ class Issue:
     actions: List[str]  # 'accept' | 'ignore' | 'learn' | 'to_comment'
 ```
 
-Códigos mínimos: `UNRECOGNIZED_MOVE`, `AUTO_CORRECTED`, `AMBIGUOUS_MOVE`, `ILLEGAL_MOVE`, `UNCLOSED_BRACE`, `UNBALANCED_PAREN`, `ORPHAN_VARIATION`, `BAD_MOVE_NUMBER`, `MISSING_RESULT`, `INVALID_DATE`, `SUSPECT_BLUNDER`.
+Códigos mínimos: `UNRECOGNIZED_MOVE`, `AUTO_CORRECTED`, `AMBIGUOUS_MOVE`, `UNCLOSED_BRACE`, `UNBALANCED_PAREN`, `ORPHAN_VARIATION`, `BAD_MOVE_NUMBER`, `MISSING_RESULT`, `INVALID_DATE`, `SUSPECT_BLUNDER`.
 
 ### 2.5 Múltiplas partidas (`game_splitter.py`) — corrige D6
 

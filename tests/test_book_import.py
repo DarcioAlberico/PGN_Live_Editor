@@ -25,7 +25,6 @@ from pgn_live_editor.core.nag_table import (
     NAG_BY_CODE,
     NAG_BY_GLYPH,
     NAG_TABLE,
-    canonical_code,
     map_book_symbols,
 )
 from pgn_live_editor.core.normalizer import LiveTextNormalizer
@@ -70,10 +69,7 @@ class NagTableTests(unittest.TestCase):
 
     def test_plus_minus_is_decisive_and_plus_slash_minus_is_not(self):
         """`±` e "claramente melhor"; `+-` e "ganha". Sao NAG diferentes."""
-        self.assertEqual("$18", canonical_code("+-"))
-        self.assertEqual("$19", canonical_code("-+"))
-        self.assertEqual("$16", canonical_code("±"))
-        self.assertEqual("$17", canonical_code("∓"))
+        self.assertEqual("1. e4 $18 e5 $19 2. Nf3 $16 Nc6 $17 *", movetext("1.e4+- e5-+ 2.Nf3± Nc6∓ *"))
 
     def test_side_dependent_symbols_pick_the_number_of_the_right_player(self):
         # Compensacao e de quem jogou; zugzwang e de quem esta na vez.

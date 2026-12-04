@@ -216,7 +216,7 @@ Contrato único para parse, motor, OCR de diagrama, OCR do PDF inteiro e OCR de 
   na fila (o novo substitui o que esperava).
 - `cancel()`: marca o token de cancelamento; se o trabalho é subprocesso, `terminate()`
   e, após 2 s, `kill()`. O resultado de um pedido cancelado nunca é emitido.
-- `busy` é derivado: `current_request_id is not None`; só o resultado do pedido
+- `busy` é derivado: há um pedido corrente (`_current is not None`); só o resultado do pedido
   **corrente** o zera.
 - `shutdown(timeout)`: cancela, espera; se a thread não terminou, ela é **mantida**
   (referência guardada até `aboutToQuit`) — `deleteLater` numa thread viva

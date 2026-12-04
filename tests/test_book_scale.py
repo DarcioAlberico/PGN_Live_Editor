@@ -10,6 +10,7 @@ import io
 import json
 import os
 import unittest
+from unittest import mock
 
 import _isolation  # noqa: F401
 import chess
@@ -87,7 +88,8 @@ class GameSplitterTests(unittest.TestCase):
         segments = split_games("")
 
         self.assertEqual(1, len(segments))
-        self.assertFalse(segments[0].has_content)
+        self.assertEqual("", segments[0].body.strip())
+        self.assertFalse(segments[0].headers)
 
     def test_headers_after_a_blank_line_start_a_new_game(self):
         segments = split_games(f"{GAME_ONE}\n{GAME_TWO}")
@@ -424,6 +426,17 @@ class AsyncParserTests(unittest.TestCase):
         self.assertEqual(["d4", "d5"], [move.display_san for move in analysis.ast.moves])
         self.assertEqual([], self.received)
 
+    def test_a_book_beyond_the_digest_limit_is_not_refilled_forever(self):
+        # Com mais partidas que DIGEST_LIMIT o preenchimento expulsa os proprios
+        # resumos, nunca completa, e cada resultado pedia outro preenchimento.
+        book = "\n\n".join(f'[Event "g{n}"]\n\n1. e4 e5 2. Nf3 {n} *' for n in range(8))
+        with mock.patch.object(ParsePipeline, "DIGEST_LIMIT", 5):
+            self.parser.parse_now(book, 0)
+            QTest.qWait(600)
+
+            self.assertLessEqual(len(self.received), 1)
+            self.assertFalse(self.parser.busy)
+
     def test_shutdown_is_safe_to_call_twice(self):
         self.parser.schedule("1.e4 e5", 0)
         QTest.qWait(400)
@@ -493,12 +506,14 @@ class OtherExportFormatsTests(unittest.TestCase):
         self.assertNotIn("(", text)
         self.assertTrue(text.rstrip().endswith("1-0"))
 
-    def test_the_normalized_text_breaks_lines_instead_of_running_on(self):
-        long_game = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3 d6"
+    def test_the_normalized_text_breaks_every_four_white_moves(self):
+        long_game = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3 d6 8.c3 O-O 9.h3"
         pipeline = ParsePipeline(ParseConfig.build(locale="pt"))
         games = build_games_for_export(pipeline.analyze_all(long_game))
 
         lines = [line for line in build_normalized_text(games).splitlines() if line and not line.startswith("#")]
 
-        self.assertGreater(len(lines), 1)
-        self.assertTrue(all(len(line) < 80 for line in lines))
+        self.assertEqual(
+            ["1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6", "5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O", "9. h3"],
+            lines,
+        )

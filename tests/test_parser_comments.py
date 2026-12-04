@@ -47,16 +47,24 @@ class CommentOwnershipTests(unittest.TestCase):
 class LongProseTests(unittest.TestCase):
     def test_n16_long_prose_is_linear_in_the_parser(self):
         # So o parser: normalizar e tokenizar tem custo proprio (Fase 18). Com a
-        # juncao string a string, 200 mil palavras levavam 80 s aqui; agora 0,14 s.
-        text = "1. e4 e5 " + "pressure " * 200_000 + "2. Nf3"
-        tokens = PGNTokenizer().tokenize(LiveTextNormalizer(locale="en").normalize_with_mapping(text))
+        # juncao string a string, 200 mil palavras levavam 80 s aqui. Linear, 4x
+        # mais prosa custa ~4x; quadratico, ~16x. O limite de 8x fica no meio.
+        def parse_seconds(words: int) -> float:
+            text = "1. e4 e5 " + "pressure " * words + "2. Nf3"
+            tokens = PGNTokenizer().tokenize(LiveTextNormalizer(locale="en").normalize_with_mapping(text))
+            best = float("inf")
+            for _ in range(3):
+                started = time.perf_counter()
+                ast = TolerantParser(locale="en").parse(tokens)
+                best = min(best, time.perf_counter() - started)
+            self.assertEqual(["e4", "e5", "Nf3"], [m.san for m in ast.moves])
+            return best
 
-        started = time.perf_counter()
-        ast = TolerantParser(locale="en").parse(tokens)
-        elapsed = time.perf_counter() - started
+        short, long = parse_seconds(10_000), parse_seconds(40_000)
 
-        self.assertEqual(["e4", "e5", "Nf3"], [m.san for m in ast.moves])
-        self.assertLess(elapsed, 2.0, f"{elapsed:.1f} s para 200 mil palavras")
+        self.assertLess(
+            long / short, 8, f"{short * 1000:.0f} ms para 10 mil palavras, {long * 1000:.0f} ms para 40 mil"
+        )
 
 
 if __name__ == "__main__":

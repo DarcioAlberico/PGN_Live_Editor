@@ -5,7 +5,7 @@ import unittest
 import _isolation  # noqa: F401
 import chess
 
-from pgn_live_editor.core.candidates import _origin_file_by_square
+from pgn_live_editor.core.descriptive import origin_file_by_square
 from pgn_live_editor.core.normalizer import LiveTextNormalizer
 from pgn_live_editor.core.parser import TolerantParser
 from pgn_live_editor.core.tokenizer import PGNTokenizer
@@ -146,7 +146,7 @@ class PortugueseDescriptiveNotationTests(unittest.TestCase):
     def test_side_qualified_rook_follows_its_original_identity(self):
         board = chess.Board()
         board.push_san("Nf3")
-        file_by_square = _origin_file_by_square(board)
+        file_by_square = origin_file_by_square(board)
 
         self.assertEqual(chess.FILE_NAMES.index("g"), file_by_square[chess.F3])
 
@@ -154,7 +154,7 @@ class PortugueseDescriptiveNotationTests(unittest.TestCase):
         board = chess.Board()
         for san in ("e4", "e5", "Nf3", "Nc6", "Bc4", "Nf6", "O-O"):
             board.push_san(san)
-        file_by_square = _origin_file_by_square(board)
+        file_by_square = origin_file_by_square(board)
 
         self.assertEqual(chess.FILE_NAMES.index("h"), file_by_square[chess.F1])
 

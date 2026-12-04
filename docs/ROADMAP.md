@@ -191,7 +191,7 @@ estão marcadas como concluídas, ele é referência histórica, não uma fila a
 
 **Motor entregue.** Notas de implementação:
 
-- A regra de suspeita é **pura**: `scan_mainline` recebe uma função de avaliação, não
+- A regra de suspeita é **pura**: `scan_game` recebe uma função de avaliação, não
   um motor. A detecção inteira é testada sem Stockfish instalado, com uma busca material
   de dois lances no lugar do motor. É o que permite trocar a fonte de avaliação depois.
 - Convenção de sinal única, a mesma do UCI: toda avaliação é em centipeões do ponto de

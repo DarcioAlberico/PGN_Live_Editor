@@ -3,29 +3,7 @@ from pathlib import Path
 import _isolation  # noqa: F401
 import pytest
 
-from pgn_live_editor.core.pdf_import import PdfImportSession
 from pgn_live_editor.services.export_service import decide_export, write_pgn
-
-
-def test_pdf_import_session_preserves_origin_and_flags_scanned_page(tmp_path: Path):
-    pdf = tmp_path / "book.pdf"
-    pdf.write_bytes(b"pdf")
-    session = PdfImportSession.from_page_text(pdf, 4, "")
-    assert session.requires_ocr
-    assert session.artifacts["extraction"].source.method == "OCR-required"
-    restored = PdfImportSession.from_dict(session.to_dict())
-    assert restored.source_sha256 == session.source_sha256
-    assert restored.pages == [4]
-
-
-def test_pdf_import_session_stages_are_validated(tmp_path: Path):
-    pdf = tmp_path / "book.pdf"
-    pdf.write_bytes(b"pdf")
-    session = PdfImportSession.from_page_text(pdf, 1, "1. e4")
-    session.put("cleanup", "1. e4")
-    assert session.preview() == "1. e4"
-    with pytest.raises(ValueError):
-        session.put("unknown", "")
 
 
 @pytest.mark.parametrize(

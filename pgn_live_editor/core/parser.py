@@ -8,7 +8,7 @@ visivel com o grau de confianca que a motivou.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 import chess
 
@@ -43,6 +43,7 @@ from .issues import (
 )
 from .move_validator import MoveValidator
 from .positions import board_from_snapshot, position_snapshot
+from .substitutions import Dictionary
 from .text_hygiene import REPLACEMENT_CHARACTER
 from .tokenizer import Token, comment_is_unclosed
 
@@ -192,10 +193,6 @@ class MoveNode(ASTNode):
         return f"{self.number or ''} {self.display_san}".strip()
 
 
-class CommentNode(ASTNode):
-    pass
-
-
 class GameAST:
     def __init__(self):
         self.moves: list[MoveNode] = []
@@ -214,7 +211,7 @@ def iter_moves(moves: list[MoveNode]) -> Iterable[MoveNode]:
 class TolerantParser:
     """Consome tokens, valida contra o tabuleiro e monta a arvore da partida."""
 
-    def __init__(self, locale: str = "pt", dictionary: dict[str, str] | None = None):
+    def __init__(self, locale: str = "pt", dictionary: Dictionary | Mapping[str, str] | None = None):
         self.validator = MoveValidator()
         self.resolver = CandidateResolver(locale=locale, dictionary=dictionary)
         self.ast = GameAST()
@@ -235,7 +232,7 @@ class TolerantParser:
     def set_locale(self, locale: str) -> None:
         self.resolver.set_locale(locale)
 
-    def set_dictionary(self, dictionary) -> None:
+    def set_dictionary(self, dictionary: Dictionary | Mapping[str, str] | None) -> None:
         self.resolver.dictionary = as_dictionary(dictionary)
 
     def set_ignored_tokens(self, tokens: Iterable[str]) -> None:
@@ -271,11 +268,6 @@ class TolerantParser:
     # ------------------------------------------------------------------
     # Heuristicas de variante
     # ------------------------------------------------------------------
-
-    def _side_to_move(self, fen: str | None) -> chess.Color | None:
-        if not fen:
-            return None
-        return chess.Board(fen).turn
 
     def _append_comment(self, comments: list[str], value: str, token_type: str, floor: int = 0):
         """Acrescenta um comentario; prosa solta se junta ao anterior **depois de `floor`**.

@@ -51,20 +51,12 @@ class Issue:
     def best_candidate(self) -> Candidate | None:
         return self.candidates[0] if self.candidates else None
 
-    # Compatibilidade com o formato antigo `(posicao, mensagem, nivel)`.
-    def __getitem__(self, index: int):
-        return (self.raw_start, self.message, self.severity)[index]
-
-    def __len__(self) -> int:
-        return 3
-
 
 # Codigos usados pelo parser --------------------------------------------------
 
 UNRECOGNIZED_MOVE = "UNRECOGNIZED_MOVE"
 AUTO_CORRECTED = "AUTO_CORRECTED"
 AMBIGUOUS_MOVE = "AMBIGUOUS_MOVE"
-ILLEGAL_MOVE = "ILLEGAL_MOVE"
 UNCLOSED_BRACE = "UNCLOSED_BRACE"
 UNBALANCED_PAREN = "UNBALANCED_PAREN"
 ORPHAN_VARIATION = "ORPHAN_VARIATION"

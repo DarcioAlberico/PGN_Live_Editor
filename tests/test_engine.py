@@ -40,13 +40,11 @@ from pgn_live_editor.services.engine_service import (  # noqa: E402
     EngineUnavailable,
     ScanFindings,
     discover_engine_path,
-    engine_is_available,
     find_bundled_engine,
     is_annotated_as_bad,
     iter_mainline,
     iter_variations,
     scan_game,
-    scan_mainline,
 )
 
 PIECE_VALUE = {
@@ -105,7 +103,7 @@ class BlunderDetectionTests(unittest.TestCase):
 
     def test_hanging_a_piece_without_question_mark_raises_the_alert(self):
         ast = parse_text("1. Nd5", start_fen=HANGING_KNIGHT_FEN)
-        report = scan_mainline(ast, HANGING_KNIGHT_FEN, shallow_search, self.settings)
+        report = scan_game(ast, HANGING_KNIGHT_FEN, shallow_search, self.settings)
 
         self.assertEqual(len(report.issues), 1, report.summary())
         issue = report.issues[0]
@@ -118,7 +116,7 @@ class BlunderDetectionTests(unittest.TestCase):
     def test_book_marked_the_move_as_bad_so_the_engine_stays_quiet(self):
         """`Nd5?` e erro do mestre comentado pelo livro, nao erro de leitura."""
         ast = parse_text("1. Nd5?", start_fen=HANGING_KNIGHT_FEN)
-        report = scan_mainline(ast, HANGING_KNIGHT_FEN, shallow_search, self.settings)
+        report = scan_game(ast, HANGING_KNIGHT_FEN, shallow_search, self.settings)
 
         self.assertTrue(is_annotated_as_bad(ast.moves[0]))
         self.assertEqual(report.issues, [])
@@ -126,12 +124,12 @@ class BlunderDetectionTests(unittest.TestCase):
 
     def test_double_question_mark_is_also_respected(self):
         ast = parse_text("1. Nd5??", start_fen=HANGING_KNIGHT_FEN)
-        report = scan_mainline(ast, HANGING_KNIGHT_FEN, shallow_search, self.settings)
+        report = scan_game(ast, HANGING_KNIGHT_FEN, shallow_search, self.settings)
         self.assertEqual(report.issues, [])
 
     def test_a_sound_opening_produces_no_alert(self):
         ast = parse_text("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7")
-        report = scan_mainline(ast, chess.STARTING_FEN, shallow_search, self.settings)
+        report = scan_game(ast, chess.STARTING_FEN, shallow_search, self.settings)
 
         self.assertEqual(report.scanned_moves, 10)
         self.assertEqual(report.issues, [], [issue.message for issue in report.issues])
@@ -140,7 +138,7 @@ class BlunderDetectionTests(unittest.TestCase):
         """Numa posicao ja perdida qualquer lance 'derruba' a avaliacao."""
         lost_fen = "6k1/8/8/8/8/8/5qpp/6K1 w - - 0 1"
         ast = parse_text("1. Kh1", start_fen=lost_fen)
-        report = scan_mainline(ast, lost_fen, shallow_search, EngineSettings(threshold_cp=100))
+        report = scan_game(ast, lost_fen, shallow_search, EngineSettings(threshold_cp=100))
         self.assertEqual(report.issues, [])
 
     def test_scan_stops_at_the_first_move_that_does_not_fit(self):
@@ -160,7 +158,7 @@ class BlunderDetectionTests(unittest.TestCase):
             return material_balance(board)
 
         ast = parse_text("1. e4 e5 2. Nf3 Nc6")
-        report = scan_mainline(ast, chess.STARTING_FEN, counting, self.settings)
+        report = scan_game(ast, chess.STARTING_FEN, counting, self.settings)
 
         self.assertEqual(report.scanned_moves, 4)
         # 4 lances = 5 posicoes, nao 8.
@@ -169,7 +167,7 @@ class BlunderDetectionTests(unittest.TestCase):
 
     def test_max_moves_truncates_and_says_so(self):
         ast = parse_text("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6")
-        report = scan_mainline(ast, chess.STARTING_FEN, shallow_search, EngineSettings(max_moves=2))
+        report = scan_game(ast, chess.STARTING_FEN, shallow_search, EngineSettings(max_moves=2))
         self.assertEqual(report.scanned_moves, 2)
         self.assertTrue(report.truncated)
         self.assertIn("truncada", report.summary())
@@ -180,7 +178,7 @@ class RepairCandidateTests(unittest.TestCase):
 
     def test_unique_nearby_safe_move_becomes_an_acceptable_candidate(self):
         ast = parse_text("1. Nd5", start_fen=HANGING_KNIGHT_FEN)
-        report = scan_mainline(ast, HANGING_KNIGHT_FEN, shallow_search, EngineSettings(threshold_cp=250))
+        report = scan_game(ast, HANGING_KNIGHT_FEN, shallow_search, EngineSettings(threshold_cp=250))
 
         issue = report.issues[0]
         self.assertEqual([candidate.san for candidate in issue.candidates], ["Nd1"])
@@ -196,7 +194,7 @@ class RepairCandidateTests(unittest.TestCase):
         # a um caractere de `Qd5`, e quase todos seguros.
         fen = "7k/8/2p1p3/8/8/8/8/3QK3 w - - 0 1"
         ast = parse_text("1. Qd5", start_fen=fen)
-        report = scan_mainline(ast, fen, shallow_search, EngineSettings(threshold_cp=250))
+        report = scan_game(ast, fen, shallow_search, EngineSettings(threshold_cp=250))
 
         self.assertEqual(len(report.issues), 1)
         issue = report.issues[0]
@@ -209,7 +207,7 @@ class RepairCandidateTests(unittest.TestCase):
         # `b4` cai em axb4; o unico vizinho a um caractere, `b3`, cai em cxb3.
         fen = "6k1/8/8/p7/2p5/8/1P6/6K1 w - - 0 1"
         ast = parse_text("1. b4", start_fen=fen)
-        report = scan_mainline(ast, fen, shallow_search, EngineSettings(threshold_cp=100))
+        report = scan_game(ast, fen, shallow_search, EngineSettings(threshold_cp=100))
 
         self.assertEqual(len(report.issues), 1)
         issue = report.issues[0]
@@ -222,7 +220,7 @@ class ScanFindingsTests(unittest.TestCase):
 
     def setUp(self):
         ast = parse_text("1. Nd5", start_fen=HANGING_KNIGHT_FEN)
-        report = scan_mainline(ast, HANGING_KNIGHT_FEN, shallow_search, EngineSettings(threshold_cp=250))
+        report = scan_game(ast, HANGING_KNIGHT_FEN, shallow_search, EngineSettings(threshold_cp=250))
         self.findings = ScanFindings(segment_body="1. Nd5", raw_offset=0, issues=report.issues)
 
     def test_untouched_game_keeps_its_alerts(self):
@@ -316,7 +314,7 @@ class EngineSessionTests(unittest.TestCase):
             session.open()
 
         self.assertIn(ENGINE_ENV_VAR, str(raised.exception))
-        self.assertFalse(engine_is_available())
+        self.assertFalse(discover_engine_path(""))
 
     def test_evaluating_a_closed_session_is_an_error_not_a_crash(self):
         with self.assertRaises(EngineUnavailable):
@@ -365,7 +363,6 @@ class VariationScanTests(unittest.TestCase):
     def test_a_hanging_piece_inside_a_variation_is_reported(self):
         ast = parse_text("1. Nd1 (1. Nd5)", start_fen=HANGING_KNIGHT_FEN)
 
-        self.assertEqual([], scan_mainline(ast, HANGING_KNIGHT_FEN, shallow_search, self.settings).issues)
         report = scan_game(ast, HANGING_KNIGHT_FEN, shallow_search, self.settings)
 
         self.assertEqual(1, len(report.issues), report.summary())
@@ -396,7 +393,7 @@ class DescriptiveRepairTests(unittest.TestCase):
     def test_a_move_read_from_descriptive_gets_no_san_distance_repair(self):
         """`C5D` lido como `Nd5`: `Nd1` fica a uma letra no SAN, nao no livro."""
         ast = parse_text("1. C5D", start_fen=HANGING_KNIGHT_FEN)
-        report = scan_mainline(ast, HANGING_KNIGHT_FEN, shallow_search, EngineSettings(threshold_cp=250))
+        report = scan_game(ast, HANGING_KNIGHT_FEN, shallow_search, EngineSettings(threshold_cp=250))
 
         self.assertEqual("Nd5", ast.moves[0].display_san)
         self.assertEqual(1, len(report.issues))
@@ -408,7 +405,7 @@ class BookRefutationTests(unittest.TestCase):
 
     def test_the_book_punishing_the_move_turns_the_alert_into_info(self):
         ast = parse_text("1. Nd5 exd5", start_fen=HANGING_KNIGHT_FEN)
-        report = scan_mainline(ast, HANGING_KNIGHT_FEN, shallow_search, EngineSettings(threshold_cp=250))
+        report = scan_game(ast, HANGING_KNIGHT_FEN, shallow_search, EngineSettings(threshold_cp=250))
 
         self.assertEqual(1, len(report.issues))
         self.assertEqual("info", report.issues[0].severity)
@@ -417,7 +414,7 @@ class BookRefutationTests(unittest.TestCase):
     def test_a_reply_that_ignores_the_gift_keeps_the_warning(self):
         # O livro segue como se nada tivesse acontecido: cheiro de lance mal lido.
         ast = parse_text("1. Nd5 Kf7", start_fen=HANGING_KNIGHT_FEN)
-        report = scan_mainline(ast, HANGING_KNIGHT_FEN, shallow_search, EngineSettings(threshold_cp=250))
+        report = scan_game(ast, HANGING_KNIGHT_FEN, shallow_search, EngineSettings(threshold_cp=250))
 
         self.assertEqual("warning", report.issues[0].severity)
 

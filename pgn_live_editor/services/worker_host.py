@@ -156,10 +156,6 @@ class WorkerHost(QObject):
     def busy(self) -> bool:
         return self._current is not None
 
-    @property
-    def current_request_id(self) -> int | None:
-        return self._current
-
     def submit(self, payload: object) -> int:
         """Pede um trabalho; devolve o id do pedido, que volta no resultado."""
         self._last_id += 1
@@ -266,7 +262,8 @@ def run_process(
     `stdout` vai para DEVNULL -- os workers falam por arquivo de resultado, e
     um PIPE que ninguem le trava o filho (S-10). `stderr` e lido linha a linha
     (para progresso) e so o fim (4 KB) e guardado para a mensagem de erro.
-    Retorno diferente de zero levanta `CalledProcessError` com esse fim.
+    Retorno diferente de zero levanta `CalledProcessError` com esse fim; se
+    foi o prazo que matou o filho, o fim termina com "tempo esgotado (N s)".
     """
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
     process = subprocess.Popen(
@@ -292,8 +289,15 @@ def run_process(
         killer.daemon = True
         killer.start()
 
+    timed_out = threading.Event()
+
+    def expire() -> None:
+        if process.poll() is None:
+            timed_out.set()
+            stop()
+
     context.on_cancel(stop)
-    timer = threading.Timer(timeout, stop) if timeout else None
+    timer = threading.Timer(timeout, expire) if timeout else None
     if timer is not None:
         timer.daemon = True
         timer.start()
@@ -310,5 +314,9 @@ def run_process(
             timer.cancel()
     tail = tail.strip()
     if return_code != 0 and not context.cancelled:
+        if timed_out.is_set():
+            # O filho terminado pelo prazo nao escreve nada: sem isto o erro
+            # chegava ao usuario como um "terminou com erro" sem motivo.
+            tail = f"{tail}\ntempo esgotado ({timeout:g} s)".strip()
         raise subprocess.CalledProcessError(return_code, list(command), stderr=tail[-STDERR_TAIL_BYTES:])
     return subprocess.CompletedProcess(list(command), return_code, None, tail)

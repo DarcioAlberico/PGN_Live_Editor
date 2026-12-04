@@ -21,21 +21,45 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from types import TracebackType
 
+from PyQt6.QtCore import QObject
+from PyQt6.QtCore import pyqtSignal as Signal
+from PyQt6.QtCore import pyqtSlot as Slot
+
 LOG_FILE_NAME = "pgn-live-editor.log"
 LOG_MAX_BYTES = 1_000_000
 LOG_BACKUPS = 5
 
 logger = logging.getLogger("pgn_live_editor")
 
+
+class _MainThreadRelay(QObject):
+    """Roda uma chamada na thread em que foi criado (a principal, em `install`)."""
+
+    call = Signal(object)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.call.connect(self._run)
+
+    @Slot(object)
+    def _run(self, function: Callable[[], None]) -> None:
+        function()
+
+
 _emergency_actions: list[Callable[[], None]] = []
 _error_listeners: list[Callable[[str], None]] = []
 _installed_handler: logging.Handler | None = None
+_relay: _MainThreadRelay | None = None
 _handling = threading.local()
 
 
 def install(log_dir: Path) -> Path:
-    """Liga o log em arquivo e os hooks de excecao. Idempotente; devolve o log."""
-    global _installed_handler
+    """Liga o log em arquivo e os hooks de excecao. Idempotente; devolve o log.
+
+    Chamar na thread principal: e para ela que vai o tratamento de uma
+    excecao levantada em outra thread.
+    """
+    global _installed_handler, _relay
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / LOG_FILE_NAME
     if _installed_handler is None:
@@ -44,6 +68,8 @@ def install(log_dir: Path) -> Path:
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)
         _installed_handler = handler
+    if _relay is None:
+        _relay = _MainThreadRelay()
     sys.excepthook = _on_uncaught
     threading.excepthook = _on_thread_uncaught
     return log_path
@@ -86,16 +112,25 @@ def _on_uncaught(
     _handling.active = True
     try:
         logger.critical("Excecao nao tratada", exc_info=(exc_type, exc_value, exc_traceback))
-        for action in list(_emergency_actions):
-            try:
-                action()
-            except Exception:  # noqa: BLE001 - a emergencia nao pode piorar a emergencia
-                logger.exception("Acao de emergencia falhou")
         summary = f"{exc_type.__name__}: {exc_value}"
-        for listener in list(_error_listeners):
-            try:
-                listener(summary)
-            except Exception:  # noqa: BLE001
-                logger.exception("Aviso de erro ao usuario falhou")
+        if threading.current_thread() is threading.main_thread():
+            _save_and_warn(summary)
+        elif _relay is not None:
+            # Fora da thread principal nao se le o documento nem se cria
+            # janela: a gravacao e o aviso vao para a fila da interface.
+            _relay.call.emit(lambda: _save_and_warn(summary))
     finally:
         _handling.active = False
+
+
+def _save_and_warn(summary: str) -> None:
+    for action in list(_emergency_actions):
+        try:
+            action()
+        except Exception:  # noqa: BLE001 - a emergencia nao pode piorar a emergencia
+            logger.exception("Acao de emergencia falhou")
+    for listener in list(_error_listeners):
+        try:
+            listener(summary)
+        except Exception:  # noqa: BLE001
+            logger.exception("Aviso de erro ao usuario falhou")

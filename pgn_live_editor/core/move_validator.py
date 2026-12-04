@@ -118,10 +118,6 @@ class MoveValidator:
         """Pop the last move."""
         self.board.pop()
 
-    def get_legal_sans(self) -> list[str]:
-        """Returns all legal moves in SAN format for the current position."""
-        return [self.board.san(move) for move in self.board.legal_moves]
-
     def push_null(self) -> chess.Move:
         """Lance nulo (`--`), usado em posicoes de estudo."""
         move = chess.Move.null()

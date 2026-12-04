@@ -7,6 +7,7 @@ import chess
 from .nag_table import NAG_BY_GLYPH, Nag
 from .parser import GameAST, MoveNode
 from .pgn_headers import STANDARD_PGN_HEADERS, normalize_pgn_date, normalize_pgn_result
+from .text_ops import move_number_for
 
 #: Glifo -> `$n`, para os simbolos que nao dependem do lado. Vem da tabela
 #: unica de `nag_table`; os que dependem do lado (zugzwang, compensacao,
@@ -100,14 +101,6 @@ def resolve_selection_key(entries: Sequence[MoveEntry], selection_key: str | Non
     return best_match
 
 
-def find_entry_for_position(entries: Sequence[MoveEntry], position: int) -> MoveEntry | None:
-    containing_entries = [entry for entry in entries if entry.start_index <= position <= entry.end_index]
-    if not containing_entries:
-        return None
-
-    return min(containing_entries, key=lambda entry: (entry.end_index - entry.start_index, entry.depth))
-
-
 def find_entry_for_insertion_position(entries: Sequence[MoveEntry], position: int) -> MoveEntry | None:
     containing_entries = [entry for entry in entries if entry.start_index < position <= entry.end_index]
     if containing_entries:
@@ -164,7 +157,7 @@ def render_game_movetext(ast: GameAST, result_override: str | None = None, canon
 
         number = move.number
         if not number and (force_number or move.comments_before):
-            number = _synthetic_move_number(move)
+            number = move_number_for(move)
 
         move_label = " ".join(part for part in [number, move.display_san] if part)
         if move_label:
@@ -228,17 +221,6 @@ def _side_dependent_code(move: MoveNode, entry: Nag) -> str:
     mover_is_white = board.turn == chess.BLACK
     subject_is_white = mover_is_white if entry.side_is_mover else not mover_is_white
     return entry.code_for(subject_is_white)
-
-
-def _synthetic_move_number(move: MoveNode) -> str | None:
-    """Numero de lance deduzido da posicao, para quando o texto nao trouxe um."""
-    if not move.parent_fen:
-        return None
-
-    board = chess.Board(move.parent_fen)
-    if board.turn == chess.WHITE:
-        return f"{board.fullmove_number}."
-    return f"{board.fullmove_number}..."
 
 
 def render_game_pgn(ast: GameAST) -> str:

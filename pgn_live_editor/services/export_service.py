@@ -364,7 +364,7 @@ def build_normalized_text(games: Sequence[tuple[GameAST, str]]) -> str:
     """Texto limpo, uma partida por bloco -- para conferir ao lado do livro.
 
     Sem chaves, sem parenteses, sem cabecalho: so numero de lance e lance, com
-    quebra a cada cinco lances brancos. E a forma de passar o olho pela partida
+    quebra a cada quatro lances brancos. E a forma de passar o olho pela partida
     comparando com a pagina impressa, que e como se acha o lance trocado.
     """
     blocks: list[str] = []

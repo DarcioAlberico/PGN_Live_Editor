@@ -262,21 +262,3 @@ def suffix_nag_pattern() -> str:
         return "(?!)"
     body = "|".join(re.escape(glyph) for glyph in sorted(SUFFIX_GLYPHS, key=len, reverse=True))
     return rf"(?<={_MOVE_END_CLASS})(?:{body})(?![\w])"
-
-
-def canonical_code(glyph: str, white_to_move: bool = True) -> str | None:
-    """`$n` de um glifo, ou `None` se ele nao estiver na tabela.
-
-    `white_to_move` e o lado que **fez** o lance: e o que decide entre
-    `$22` e `$23`, `$44` e `$45`, e assim por diante.
-    """
-    nag = NAG_BY_GLYPH.get(glyph)
-    if nag is None:
-        return None
-    return nag.code_for(white_to_move)
-
-
-def describe(token: str) -> str:
-    """Nome legivel de um glifo ou de um `$n`, para dica de tela e alerta."""
-    nag = NAG_BY_GLYPH.get(token) or NAG_BY_CODE.get(token)
-    return nag.name if nag else token

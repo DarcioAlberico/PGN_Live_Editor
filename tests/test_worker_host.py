@@ -213,6 +213,24 @@ class RunProcessTests(unittest.TestCase):
         self.assertTrue(caught.exception.stderr.endswith("FIM"))
         self.assertLessEqual(len(caught.exception.stderr), 4096)
 
+    def test_a_timeout_says_so_in_the_error(self):
+        # Antes o filho morto pelo prazo chegava como rc=1 e stderr vazio: o
+        # usuario lia um "processo terminou com erro" sem saber por que.
+        sleeper = [sys.executable, "-c", "import time; time.sleep(30)"]
+
+        class Context:
+            cancelled = False
+
+            def on_cancel(self, callback):
+                pass
+
+        started = time.monotonic()
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            run_process(sleeper, Context(), timeout=0.5)
+
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertIn("tempo esgotado (0.5 s)", caught.exception.stderr)
+
     def test_a_child_flooding_stdout_does_not_hang(self):
         flooding = [sys.executable, "-c", "import sys; sys.stdout.write('y' * 2_000_000)"]
 

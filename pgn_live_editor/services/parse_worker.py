@@ -299,9 +299,6 @@ class ParsePipeline:
     def _digest_key(self, segment: GameSegment) -> tuple:
         return (self.config, segment.body, tuple(segment.headers.items()))
 
-    def cached_for(self, segment: GameSegment) -> SegmentAnalysis | None:
-        return self._cache.get(self._cache_key(segment))
-
     def digest_for(self, segment: GameSegment) -> SegmentDigest | None:
         """Resumo da partida, ja ajustado a posicao atual dela no documento."""
         digest = self._digests.get(self._digest_key(segment))
@@ -496,7 +493,13 @@ class AsyncParser(QObject):
         return analysis
 
     def _fill_if_incomplete(self, analysis: DocumentAnalysis, cursor_position: int) -> None:
-        """Partidas sem resumo sao analisadas em segundo plano, sem bloquear a interface (R-401)."""
+        """Partidas sem resumo sao analisadas em segundo plano, sem bloquear a interface (R-401).
+
+        Com mais partidas que `DIGEST_LIMIT` o preenchimento expulsaria os
+        proprios resumos e nunca ficaria completo: cada resultado pediria outro.
+        """
+        if analysis.game_count > self.pipeline.DIGEST_LIMIT:
+            return
         if len(analysis.digests) < analysis.game_count and self._pending is None:
             self._host.submit((analysis.raw_text, cursor_position, self._generation, self._config, True))
 

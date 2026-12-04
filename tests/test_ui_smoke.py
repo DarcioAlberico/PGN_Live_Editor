@@ -22,7 +22,7 @@ from test_engine import HANGING_KNIGHT_FEN, shallow_search  # noqa: E402
 from pgn_live_editor.core.issues import SUSPECT_BLUNDER  # noqa: E402
 from pgn_live_editor.services.engine_service import (  # noqa: E402
     EngineSettings,
-    scan_mainline,
+    scan_game,
 )
 from pgn_live_editor.services.project_service import load_project  # noqa: E402
 from pgn_live_editor.ui.dictionary_dialog import DictionaryDialog  # noqa: E402
@@ -452,7 +452,7 @@ class EngineIssuesInTheWindowTests(unittest.TestCase):
             segment.body if segment else self.window.editor_panel.document_text(),
             segment.raw_offset if segment else 0,
         )
-        report = scan_mainline(
+        report = scan_game(
             ast,
             self.window.editor_panel.current_start_fen,
             shallow_search,

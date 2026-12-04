@@ -11,7 +11,7 @@ Tres decisoes sustentam este modulo:
 
 1. **O motor e sempre opcional.** Sem Stockfish instalado nada aqui quebra: o
    programa segue inteiro e a varredura simplesmente nao e oferecida.
-2. **A regra de suspeita e pura.** `scan_mainline` recebe uma *funcao* de
+2. **A regra de suspeita e pura.** `scan_game` recebe uma *funcao* de
    avaliacao, nao um motor. E o que permite testar a deteccao inteira sem
    binario nenhum, e o que permite trocar a fonte de avaliacao depois.
 3. **Nada roda na thread de UI.** `EngineScanner` leva a varredura para uma
@@ -211,17 +211,13 @@ def save_engine_settings(settings: EngineSettings) -> None:
         logger.warning("Configuracao do motor nao gravada", exc_info=True)
 
 
-def engine_is_available(settings: EngineSettings | None = None) -> bool:
-    return bool(discover_engine_path((settings or EngineSettings()).path))
-
-
 # ----------------------------------------------------------------------
 # Sessao UCI
 # ----------------------------------------------------------------------
 
 
 class EngineSession:
-    """Um processo UCI vivo, com memoria das posicoes ja avaliadas.
+    """Um processo UCI vivo; a memoria das posicoes ja avaliadas e da varredura (`_memoized`).
 
     Usar sempre como gerenciador de contexto: o processo do motor precisa ser
     encerrado mesmo quando a varredura levanta excecao.
@@ -231,7 +227,6 @@ class EngineSession:
         self.settings = settings or EngineSettings()
         self.path = discover_engine_path(self.settings.path)
         self._engine = None
-        self._cache: dict[str, int] = {}
 
     # ------------------------------------------------------------------
 
@@ -291,16 +286,9 @@ class EngineSession:
         if self._engine is None:
             raise EngineUnavailable("A sessão do motor não foi aberta.")
 
-        key = board.fen()
-        cached = self._cache.get(key)
-        if cached is not None:
-            return cached
-
         info = self._engine.analyse(board, self._limit())
         score = info["score"].relative.score(mate_score=MATE_SCORE)
-        value = int(score if score is not None else 0)
-        self._cache[key] = value
-        return value
+        return int(score if score is not None else 0)
 
 
 # ----------------------------------------------------------------------
@@ -313,7 +301,6 @@ class ScannedMove:
     """Um lance da linha principal, com a posicao antes e depois avaliadas."""
 
     node: MoveNode
-    ply: int
     san: str
     board_before: chess.Board
     eval_before_cp: int
@@ -690,14 +677,13 @@ def _scan_steps(
     in_variation: bool,
     replies: dict[str, list[Step]] | None = None,
 ) -> None:
-    for ply, (node, before, after) in enumerate(steps, start=1):
+    for node, before, after in steps:
         report.scanned_moves += 1
         if in_variation:
             report.scanned_variation_moves += 1
 
         move = ScannedMove(
             node=node,
-            ply=ply,
             san=node.display_san,
             board_before=before,
             eval_before_cp=cached_evaluate(before),
@@ -727,32 +713,6 @@ def _scan_steps(
             continue
 
         report.issues.append(_blunder_issue(move, repair_candidates(move, cached_evaluate, settings)))
-
-
-def scan_mainline(
-    ast: GameAST,
-    start_fen: str,
-    evaluate: Evaluator,
-    settings: EngineSettings | None = None,
-) -> ScanReport:
-    """Percorre a linha principal e devolve as suspeitas de erro de leitura."""
-    settings = settings or EngineSettings()
-    report = ScanReport()
-
-    steps = []
-    for step in iter_mainline(ast, start_fen):
-        if len(steps) >= settings.max_moves:
-            report.truncated = True
-            break
-        steps.append(step)
-
-    if not steps:
-        return report
-
-    cached_evaluate, cache = _memoized(evaluate)
-    _scan_steps(steps, cached_evaluate, settings, report, in_variation=False, replies=_replies_by_position(steps))
-    report.evaluated_positions = len(cache)
-    return report
 
 
 def scan_game(

@@ -52,10 +52,6 @@ class GameSegment:
     def body_end_offset(self) -> int:
         return self.raw_offset + len(self.body)
 
-    @property
-    def has_content(self) -> bool:
-        return bool(self.body.strip() or self.headers)
-
     def contains(self, position: int) -> bool:
         return self.start_offset <= position < self.end_offset
 

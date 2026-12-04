@@ -18,7 +18,7 @@ from collections.abc import Mapping
 import chess
 import Levenshtein
 
-from .descriptive import descriptive_candidates, origin_file_by_square
+from .descriptive import descriptive_candidates
 from .issues import Candidate
 from .substitutions import (
     SCOPE_TOKEN,
@@ -107,10 +107,6 @@ def as_dictionary(source: Dictionary | Mapping[str, str] | None) -> Dictionary:
     if isinstance(source, Dictionary):
         return source
     return Dictionary.from_token_map(source)
-
-
-# Mantido com o nome antigo: os testes e quem importava daqui continuam valendo.
-_origin_file_by_square = origin_file_by_square
 
 
 class CandidateResolver:

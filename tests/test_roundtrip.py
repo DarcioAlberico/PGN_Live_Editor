@@ -91,7 +91,7 @@ class CorpusRoundTripTests(unittest.TestCase):
         for path in self.corpus_files():
             with self.subTest(arquivo=path.name):
                 ast, _start_fen = parse_document(path.read_text(encoding="utf-8"))
-                errors = [issue for issue in ast.issues if issue[-1] == "error"]
+                errors = [issue for issue in ast.issues if issue.severity == "error"]
                 self.assertEqual([], errors, f"{path.name} passou a gerar erros de análise")
 
 

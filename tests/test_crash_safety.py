@@ -44,12 +44,45 @@ SCRIPT = textwrap.dedent(
     """
 )
 
+# Uma thread qualquer (ex.: a do python-chess com o motor) que levanta: o
+# hook roda nela, e la nao se le o documento nem se cria janela.
+THREAD_SCRIPT = textwrap.dedent(
+    """
+    import sys
+    import threading
+    from pathlib import Path
+
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import QApplication
+
+    from pgn_live_editor.services import crash_safety
+
+    crash_safety.install(Path(sys.argv[1]))
+    seen = []
+    on_main = lambda: threading.current_thread() is threading.main_thread()
+    crash_safety.add_emergency_action(lambda: seen.append(("emergencia", on_main())))
+    crash_safety.add_error_listener(lambda summary: seen.append(("aviso", on_main())))
+
+    app = QApplication([])
+
+    def broken():
+        raise RuntimeError("defeito de proposito numa thread")
+
+    worker = threading.Thread(target=broken)
+    worker.start()
+    worker.join()
+    QTimer.singleShot(200, app.quit)
+    app.exec()
+    print(seen)
+    """
+)
+
 
 class CrashSafetyTests(unittest.TestCase):
-    def run_script(self, log_dir: Path) -> subprocess.CompletedProcess:
+    def run_script(self, log_dir: Path, script: str = SCRIPT) -> subprocess.CompletedProcess:
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
         return subprocess.run(
-            [sys.executable, "-c", SCRIPT, str(log_dir)],
+            [sys.executable, "-c", script, str(log_dir)],
             cwd=PROJECT_ROOT,
             env=env,
             capture_output=True,
@@ -67,6 +100,16 @@ class CrashSafetyTests(unittest.TestCase):
         self.assertIn("defeito de proposito num slot", log_text)
         self.assertIn("Traceback", log_text)
         self.assertEqual("snapshot", (log_dir / "emergencia.txt").read_text(encoding="utf-8"))
+
+    def test_an_exception_in_another_thread_is_handled_on_the_main_thread(self):
+        log_dir = Path(os.environ["PGN_LIVE_EDITOR_HOME"]) / "crash-thread-test"
+
+        result = self.run_script(log_dir, THREAD_SCRIPT)
+
+        self.assertEqual(0, result.returncode, result.stderr[-2000:])
+        self.assertIn("[('emergencia', True), ('aviso', True)]", result.stdout)
+        log_text = (log_dir / "pgn-live-editor.log").read_text(encoding="utf-8")
+        self.assertIn("defeito de proposito numa thread", log_text)
 
 
 class WindowEmergencyTests(unittest.TestCase):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import unittest
 
 import _isolation  # noqa: F401
@@ -12,7 +13,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from pgn_live_editor.core.layout import (  # noqa: E402
-    content_of,
     flatten_variations,
     indent_variations,
 )
@@ -36,6 +36,11 @@ def indented(text: str) -> str:
 
 def flattened(text: str) -> str:
     return apply_edits(text, flatten_variations(text).edits)
+
+
+def content_of(text: str) -> str:
+    """O texto sem espaco nenhum: dispor em arvore e voltar a corrido so mudam espaco."""
+    return re.sub(r"\s+", "", text)
 
 
 class TreeLayoutTests(unittest.TestCase):

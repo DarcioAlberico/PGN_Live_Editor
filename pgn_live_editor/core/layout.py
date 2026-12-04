@@ -204,12 +204,3 @@ def flatten_variations(text: str, segments: list[GameSegment] | None = None) -> 
         done_message="Texto voltou a ser corrido ({n} junção(ões)).",
         idle_message="O texto já esta corrido.",
     )
-
-
-def content_of(text: str) -> str:
-    """O texto sem espaco nenhum.
-
-    E a invariante do modulo, e existe para ser comparada no teste: dispor em
-    arvore e voltar a corrido nao podem mudar **nada** alem de espaco.
-    """
-    return re.sub(r"\s+", "", text)
