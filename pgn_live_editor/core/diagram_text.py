@@ -25,6 +25,18 @@ _HEADER_BLOCK_RE = re.compile(
 _TAG_LINE_RE = re.compile(r'^\[(?P<tag>[A-Za-z0-9_]+)[ \t]+"(?P<value>(?:[^"\\\n]|\\.)*)"\]', re.MULTILINE)
 _COMMENT_PREFIX = "{ Diagrama OCR "
 
+# O que cada decisao da fila escreve em `[DiagramOCRReview]`. "1" e "0" sao a pergunta
+# binaria de sempre -- pede olho humano ou nao. Rejeitar e ignorar nao sao nenhuma das duas:
+# com "0" a leitura recusada passava por conferida e em ordem, e a decisao sumia do texto e
+# do PGN exportado. Estado desconhecido (projeto de outra versao) volta a pedir revisao.
+_REVIEW_FLAGS = {
+    "pending": "1",
+    "accepted": "0",
+    "commented": "0",
+    "rejected": "rejected",
+    "ignored": "ignored",
+}
+
 
 def _pending(record: Record) -> bool:
     return str(record.get("review", "pending")) == "pending"
@@ -36,7 +48,7 @@ def _site(record: Record) -> str:
 
 
 def _review_flag(record: Record) -> str:
-    return "1" if _pending(record) else "0"
+    return _REVIEW_FLAGS.get(str(record.get("review", "pending")), "1")
 
 
 def diagram_header_block(record: Record) -> str:

@@ -120,10 +120,15 @@ class GeneratedBlockTests(unittest.TestCase):
         self.assertEqual(([], []), (sync.edits, sync.left_alone))
 
     def test_a_change_the_text_does_not_show_needs_no_edit(self):
-        rejected, ignored = {**READ, "review": "rejected"}, {**READ, "review": "ignored"}
-        text = full_pdf_text(rejected)
+        """Aceito e comentado escrevem a mesma marca: o bloco nao tem o que mudar.
 
-        sync = sync_reviewed_blocks(text, [(rejected, ignored)])
+        Rejeitar e ignorar, que antes tambem escreviam `"0"`, passaram a dizer qual foi a
+        decisao (`test_diagram_reject_ignore.py`).
+        """
+        accepted, commented = {**READ, "review": "accepted"}, {**READ, "review": "commented"}
+        text = full_pdf_text(accepted)
+
+        sync = sync_reviewed_blocks(text, [(accepted, commented)])
 
         self.assertEqual(([], []), (sync.edits, sync.left_alone))
 
