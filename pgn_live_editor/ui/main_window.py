@@ -1,7 +1,6 @@
 import copy
 import hashlib
 import sys
-import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -12,7 +11,6 @@ from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -23,22 +21,12 @@ from PyQt6.QtWidgets import (
 
 from ..core.diagram_review import apply_manual_fen, pending_only_for_side, record_key, upsert_record
 from ..core.diagram_text import diagram_comment, diagram_header_block, sync_reviewed_blocks
-from ..core.issues import ENGINE_ISSUE_CODES
 from ..core.parser import iter_moves
 from ..core.project_diff import compare_projects, format_project_diff
 from ..core.quality_report import format_quality_report, validate_book
-from ..core.recognition_record import (
-    RecognitionRecord,
-    ReviewAction,
-    build_recognition_records,
-    reconcile_with_orphans,
-)
-from ..core.review_queue import accept_identical, apply_batch_action, reject_rule
 from ..core.revision import SpanRef
-from ..core.substitutions import LAYER_PROJECT, SCOPE_TOKEN
 from ..core.text_ops import (
     OperationResult,
-    TextEdit,
     insert_comment,
     move_variation,
     promote_variation,
@@ -74,11 +62,11 @@ from .cleanup_dialog import CleanupDialog
 from .comment_editor_dialog import CommentEditorDialog
 from .controllers.engine import EngineController
 from .controllers.recovery import RecoveryController
+from .controllers.review import ReviewController
 from .controllers.session import SessionController
 from .controllers.view import ViewSettings
 from .diagram_queue_dialog import DiagramQueueDialog
 from .diagram_review_dialog import DiagramReviewDialog
-from .dictionary_dialog import DictionaryDialog
 from .editor_panel import EditorPanel
 from .games_panel import GamesPanel
 from .header_dialog import HeaderDialog
@@ -160,17 +148,11 @@ def _full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[s
 
 
 class MainWindow(QMainWindow):
-    # O inventário é auxiliar para auditoria e cria um dicionário por token.
-    # Fazer isso automaticamente em um livro de milhões de caracteres trava a
-    # interface e ainda consome centenas de MB; a análise PGN não depende dele.
-    MAX_AUTO_RECOGNITION_CHARS = 500_000
-
     def __init__(self):
         super().__init__()
         self.resize(1280, 860)
 
         preferences = load_preferences()
-        # Motor de xadrez (fase 5): opcional, sob demanda, fora da thread de UI.
         self.dictionary_service = DictionaryService(locale=preferences.effective_dictionary_locale)
         self.engine_scanner = EngineScanner(self)
         self.diagram_ocr = AsyncDiagramOcr(self)
@@ -198,10 +180,6 @@ class MainWindow(QMainWindow):
         self.pdf_panel = PdfPanel()
         self.editor_panel = EditorPanel()
         self.chess_panel = ChessPanel()
-        self.session = SessionController(self, self.dictionary_service)
-        self.recovery = self.session.recovery
-        self.view = ViewSettings(self, self.session, self.dictionary_service, preferences)
-        self.engine = EngineController(self, self.session)
 
         self.splitter.addWidget(self.games_panel)
         self.splitter.addWidget(self.pdf_panel)
@@ -218,7 +196,6 @@ class MainWindow(QMainWindow):
         self.pdf_panel.setVisible(False)
         # Escolha explicita do usuario (F10) sobre a lista; vale mais que o conteudo.
         self._games_panel_choice: bool | None = None
-        self.pdf_panel.dialog_directory = self.session.dialog_directory
 
         self.issues_panel = IssuesPanel()
         self.review_panel = ReviewPanel()
@@ -236,6 +213,14 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.lbl_book)
         self.lbl_autosave = QLabel("")
         self.statusBar().addPermanentWidget(self.lbl_autosave)
+
+        self.session = SessionController(self, self.dictionary_service)
+        self.recovery = self.session.recovery
+        self.recovery_controller = RecoveryController(self, self.session)
+        self.view = ViewSettings(self, self.session, self.dictionary_service, preferences)
+        self.engine = EngineController(self, self.session)
+        self.review = ReviewController(self, self.session, self.dictionary_service)
+        self.pdf_panel.dialog_directory = self.session.dialog_directory
 
         self._build_menu()
 
@@ -261,15 +246,15 @@ class MainWindow(QMainWindow):
             lambda node_id, annotations: self._apply_text_edit(lambda: self._annotations_edit(node_id, annotations))
         )
         self.issues_panel.issue_selected_signal.connect(self.editor_panel.focus_span)
-        self.issues_panel.accept_requested_signal.connect(self._accept_issue)
-        self.issues_panel.ignore_requested_signal.connect(self._ignore_issue)
+        self.issues_panel.accept_requested_signal.connect(self.review.accept_issue)
+        self.issues_panel.ignore_requested_signal.connect(self.review.ignore_issue)
         self.issues_panel.ignore_requested_signal.connect(self.engine.ignore)
-        self.issues_panel.learn_requested_signal.connect(self._learn_issue)
-        self.issues_panel.comment_requested_signal.connect(self._comment_issue)
-        self.review_panel.record_selected_signal.connect(self._focus_review_record)
-        self.review_panel.accept_requested_signal.connect(self._accept_review_records)
-        self.review_panel.reject_rule_requested_signal.connect(self._reject_review_rule)
-        self.review_panel.comment_requested_signal.connect(self._comment_review_records)
+        self.issues_panel.learn_requested_signal.connect(self.review.learn_issue)
+        self.issues_panel.comment_requested_signal.connect(self.review.comment_issue)
+        self.review_panel.record_selected_signal.connect(self.review.focus_record)
+        self.review_panel.accept_requested_signal.connect(self.review.accept_records)
+        self.review_panel.reject_rule_requested_signal.connect(self.review.reject_rule)
+        self.review_panel.comment_requested_signal.connect(self.review.comment_records)
         self.chess_panel.outline_panel.line_selected_signal.connect(self.editor_panel.focus_span)
         self.pdf_panel.text_requested_signal.connect(self._insert_from_pdf)
         self.pdf_panel.range_status_signal.connect(self.report)
@@ -296,7 +281,6 @@ class MainWindow(QMainWindow):
         self.session.switched.connect(self._restore_pdf)
         self.session.recent_changed.connect(self._rebuild_recent_menu)
 
-        self.recovery_controller = RecoveryController(self, self.session)
         self.editor_panel.edited_signal.connect(self.session.retitle_while_typing)
         self.editor_panel.edited_signal.connect(self.recovery_controller.on_edited)
 
@@ -448,11 +432,11 @@ class MainWindow(QMainWindow):
         self._add_action(help_menu, "Salvar diagnóstico...", None, self._save_diagnostic)
         self._add_action(review_menu, "Fila de revisão de diagramas...", "Ctrl+Alt+R", self._review_diagram_queue)
         review_menu.addSeparator()
-        self._add_action(review_menu, "Dicionário de OCR...", "Ctrl+Shift+I", self.edit_dictionary)
-        self._add_action(review_menu, "Textos ignorados...", None, self._stop_ignoring_token)
+        self._add_action(review_menu, "Dicionário de OCR...", "Ctrl+Shift+I", self.review.edit_dictionary)
+        self._add_action(review_menu, "Textos ignorados...", None, self.review.stop_ignoring_token)
         review_menu.addSeparator()
         self._add_action(review_menu, "Mostrar/ocultar alertas", "F9", self.view.toggle_issues_panel)
-        self._add_action(review_menu, "Fila de reconhecimento", "Shift+F9", self._show_review_queue)
+        self._add_action(review_menu, "Fila de reconhecimento", "Shift+F9", self.review.show_queue)
         self.action_review_mode = self._add_action(
             review_menu, "Dupla visão: só o que foi mexido", "F12", self._toggle_review_mode
         )
@@ -532,84 +516,6 @@ class MainWindow(QMainWindow):
                 self.report("Aviso: o PDF associado foi alterado desde o último salvamento.")
         self.pdf_panel.setVisible(True)
 
-    # ------------------------------------------------------------------
-    # Revisao de alertas
-    # ------------------------------------------------------------------
-
-    def _set_recognition_action(self, issue, action: ReviewAction, decision: str = "") -> None:
-        """Persist a human decision for the exact token, when it is known."""
-        start, end = int(issue.raw_start), int(issue.raw_end)
-        records = self.project.state.recognition_records
-        for index, record in enumerate(records):
-            if record.source.start == start and record.source.end == end and record.raw_text == issue.raw_text:
-                records[index] = record.decide(action, decision=decision or None, at=time.time())
-                self.session.mark_dirty(retitle=False)
-                self.review_panel.set_records(records)
-                self.session.update_window_title()
-                return
-
-    def _show_review_queue(self):
-        self.review_tabs.setCurrentWidget(self.review_panel)
-        self.review_tabs.setVisible(True)
-        self.review_panel.table.setFocus()
-
-    def _focus_review_record(self, record: RecognitionRecord):
-        start, end = record.source.start, record.source.end
-        if start >= 0 and end > start:
-            self.editor_panel.focus_span(start, end)
-        page = record.source.page
-        pdf_path = record.source.pdf_path or self.project.state.pdf_path
-        if page is not None:
-            if not self.pdf_panel.has_document() and pdf_path:
-                problem = self.pdf_panel.open_pdf(Path(pdf_path), max(0, page - 1))
-                if problem:
-                    self.report(problem)
-            elif self.pdf_panel.has_document():
-                self.pdf_panel.go_to_page(max(0, page - 1))
-            if self.pdf_panel.has_document():
-                self.pdf_panel.setVisible(True)
-
-    def _store_review_records(self, records: list[RecognitionRecord], changed: int) -> None:
-        self.project.state.recognition_records = records
-        if changed:
-            self.session.mark_dirty(retitle=False)
-            self.review_panel.set_records(records)
-
-    def _accept_review_records(self, selected: list[RecognitionRecord]):
-        records, changed = accept_identical(
-            self.project.state.recognition_records, {record.source_id for record in selected}
-        )
-        if not changed:
-            self.report("Aceitação em lote cancelada: as propostas não são idênticas.")
-            return
-        edits = [
-            TextEdit(record.source.start, record.source.end, record.proposal)
-            for record in selected
-            if record.source.end > record.source.start
-        ]
-        self.editor_panel.apply_operation(OperationResult(edits, "Correções idênticas aceitas."))
-        self._store_review_records(records, changed)
-
-    def _reject_review_rule(self, rule_id: str):
-        records, changed = reject_rule(self.project.state.recognition_records, rule_id)
-        self._store_review_records(records, changed)
-        if changed:
-            self.report(f"{changed} proposta(s) da regra '{rule_id}' rejeitada(s).")
-
-    def _comment_review_records(self, selected: list[RecognitionRecord]):
-        records, changed = apply_batch_action(
-            self.project.state.recognition_records, {record.source_id for record in selected}, ReviewAction.COMMENTED
-        )
-        text = self.editor_panel.document_text()
-        edits = [
-            TextEdit(record.source.start, record.source.end, "{" + text[record.source.start : record.source.end] + "}")
-            for record in selected
-            if 0 <= record.source.start < record.source.end
-        ]
-        if edits:
-            self.editor_panel.apply_operation(OperationResult(edits, "Itens transformados em comentário."))
-        self._store_review_records(records, changed)
-
     def _sync_start_fen(self, _ast):
         self.chess_panel.start_fen = self.editor_panel.current_start_fen
 
@@ -623,22 +529,7 @@ class MainWindow(QMainWindow):
             # dela): reconciliar contra ele rebaixava decisoes do projeto novo
             # (U-01). A analise do texto atual vem logo atras.
             return
-        if len(analysis.raw_text) > self.MAX_AUTO_RECOGNITION_CHARS:
-            # Registros antigos não podem ser associados silenciosamente ao
-            # texto novo. Para livros grandes, a fonte de verdade continua
-            # sendo o PGN e o inventário fica vazio até existir uma ação
-            # explícita para gerá-lo.
-            self.project.state.recognition_records = []
-        else:
-            records, orphans = reconcile_with_orphans(
-                build_recognition_records(analysis.raw_text), self.project.state.recognition_records
-            )
-            self.project.state.recognition_records = self._enrich_recognition_records(records, analysis)
-            if orphans:
-                # O token decidido sumiu do texto: dizer, em vez de perder calado.
-                listed = ", ".join(sorted({orphan.raw_text for orphan in orphans}))
-                self.report(f"{len(orphans)} decisão(ões) de revisão sem o trecho no texto: {listed}")
-        self.review_panel.set_records(self.project.state.recognition_records)
+        self.review.reconcile(analysis)
         self.games_panel.set_completed(self.project.state.completed_games)
         self.games_panel.set_summaries(analysis.summaries(), analysis.active_index)
         # A lista so aparece quando ha livro: uma partida sozinha nao precisa dela.
@@ -647,22 +538,6 @@ class MainWindow(QMainWindow):
         self.games_panel.setVisible(analysis.game_count > 1 if choice is None else choice)
         self._update_book_status(analysis)
         self._update_touch_status()
-
-    def _enrich_recognition_records(self, records: list[RecognitionRecord], analysis) -> list[RecognitionRecord]:
-        """Attach stable book/PDF provenance without putting it in token IDs."""
-        pdf_path = self.project.state.pdf_path or None
-        page = self.project.state.pdf_page + 1 if pdf_path else None
-        enriched = []
-        for record in records:
-            segment = analysis.segment_at(record.source.start) if record.source.start >= 0 else None
-            enriched.append(
-                record.with_provenance(
-                    game=segment.index if segment is not None else record.game,
-                    page=page if pdf_path else record.source.page,
-                    pdf_path=pdf_path or record.source.pdf_path,
-                )
-            )
-        return enriched
 
     def _update_book_status(self, analysis):
         moves = len(list(iter_moves(analysis.ast.moves)))
@@ -1466,124 +1341,6 @@ class MainWindow(QMainWindow):
             f"por conferir {counts['por_conferir']} | "
             f"não entendidos {counts['nao_entendido']}"
         )
-
-    def _issue_ref(self, issue) -> SpanRef:
-        # O painel de alertas mostra os alertas da analise que esta no editor.
-        return self.editor_panel.span_ref(issue.raw_start, issue.raw_end)
-
-    def _report_changed_span(self, issue) -> None:
-        self.editor_panel.reparse_now()
-        self.report(f"O trecho '{issue.raw_text}' mudou desde a análise; confira o alerta de novo.")
-
-    def _accept_issue(self, issue):
-        """Grava a correcao no texto bruto -- o alerta some porque a causa sumiu."""
-        candidate = issue.best_candidate
-        if not candidate:
-            return
-        text = candidate.replacement or candidate.san
-        if not self.editor_panel.replace_ref(self._issue_ref(issue), text):
-            self._report_changed_span(issue)
-            return
-        self._set_recognition_action(issue, ReviewAction.ACCEPTED, candidate.san)
-        self.statusBar().showMessage(f"'{issue.raw_text}' substituído por '{text}'.", 4000)
-        if candidate.replacement is None:
-            # Inserir um lance que faltava nao e correcao de OCR: nada a aprender.
-            self._count_acceptance(issue, candidate)
-
-    def _comment_issue(self, issue):
-        if not self.editor_panel.wrap_ref_as_comment(self._issue_ref(issue)):
-            self._report_changed_span(issue)
-            return
-        self._set_recognition_action(issue, ReviewAction.COMMENTED)
-        self.statusBar().showMessage(f"'{issue.raw_text}' virou comentário.", 4000)
-
-    def _ignore_issue(self, issue):
-        if issue.code in ENGINE_ISSUE_CODES:
-            return  # o motor cuida dos seus (`EngineController.ignore`)
-
-        token = issue.raw_text
-        if not token or token in self.project.state.ignored_issue_tokens:
-            return
-        self._set_recognition_action(issue, ReviewAction.IGNORED)
-        self.project.state.ignored_issue_tokens.append(token)
-        # Vale mesmo sem registro de reconhecimento (livros grandes nao os tem).
-        self.session.mark_dirty(retitle=False)
-        self.session.update_window_title()
-        self.editor_panel.set_ignored_tokens(self.project.state.ignored_issue_tokens)
-        self.statusBar().showMessage(f"'{token}' passa a ser tratado como texto neste projeto.", 5000)
-
-    def _stop_ignoring_token(self):
-        """O caminho de volta do "Ignorar": o trecho escolhido volta a ser analisado."""
-        tokens = self.project.state.ignored_issue_tokens
-        if not tokens:
-            QMessageBox.information(self, "Textos ignorados", "Nenhum trecho está sendo ignorado neste projeto.")
-            return
-        token, chosen = QInputDialog.getItem(
-            self, "Textos ignorados", "Voltar a analisar como lance:", tokens, 0, False
-        )
-        if not chosen or token not in tokens:
-            return
-        tokens.remove(token)
-        self.session.mark_dirty(retitle=False)
-        self.session.update_window_title()
-        self.editor_panel.set_ignored_tokens(tokens)
-        self.statusBar().showMessage(f"'{token}' volta a ser analisado neste projeto.", 5000)
-
-    def _learn_issue(self, issue):
-        candidate = issue.best_candidate
-        if not candidate or not issue.raw_text:
-            return
-        self._learn_substitution(issue.raw_text, candidate.san)
-        self.statusBar().showMessage(
-            f"Dicionário do projeto: '{issue.raw_text}' -> '{candidate.san}'. Salve o projeto para guardar.",
-            6000,
-        )
-
-    def _learn_substitution(self, pattern: str, replacement: str, layer: str = LAYER_PROJECT):
-        self.dictionary_service.learn(pattern, replacement, SCOPE_TOKEN, layer)
-        self.project.dictionary = self.dictionary_service.project
-        self.editor_panel.set_dictionary(self.dictionary_service.merged())
-        self.session.mark_dirty(retitle=False)
-        self.session.update_window_title()
-
-    def edit_dictionary(self):
-        """Editor das tres camadas, com o alcance de cada regra no texto atual."""
-        project_before = self.dictionary_service.project
-        merged_before = self.dictionary_service.merged()
-        dialog = DictionaryDialog(self.dictionary_service, self.editor_panel.document_text(), self)
-        dialog.exec()
-
-        # Abrir e fechar sem mudar nada nao reanalisa nem pede para salvar. O
-        # meu dicionario (global) muda a analise, mas nao o projeto.
-        if self.dictionary_service.merged() != merged_before:
-            self.editor_panel.set_dictionary(self.dictionary_service.merged())
-        if self.dictionary_service.project != project_before:
-            self.project.dictionary = self.dictionary_service.project
-            self.session.mark_dirty(retitle=False)
-            self.session.update_window_title()
-
-    def _count_acceptance(self, issue, candidate):
-        """Tres aceitacoes da mesma correcao e o scanner, nao acaso (SPEC 5.2)."""
-        if not issue.raw_text or not candidate:
-            return
-
-        times = DictionaryService.register_acceptance(
-            self.project.state.accepted_corrections, issue.raw_text, candidate.san
-        )
-        self.session.mark_dirty(retitle=False)
-        if not DictionaryService.should_offer_to_learn(times):
-            return
-
-        choice = QMessageBox.question(
-            self,
-            "Aprender esta correção",
-            f"Você já aceitou '{issue.raw_text}' -> '{candidate.san}' {times} vezes.\n\n"
-            "Gravar no dicionário para o programa passar a fazer isso sozinho?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
-        )
-        if choice == QMessageBox.StandardButton.Yes:
-            self._learn_substitution(issue.raw_text, candidate.san)
 
     # ------------------------------------------------------------------
     # Exportacao

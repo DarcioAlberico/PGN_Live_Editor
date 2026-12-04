@@ -5,11 +5,12 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 
-from PyQt6.QtCore import QObject, QTimer
+from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QMessageBox
 
 from ...services.recovery import discard, orphan_snapshots, restore_project
 from ..qt_helpers import single_shot
+from .base import Controller
 
 logger = logging.getLogger(__name__)
 
@@ -17,14 +18,11 @@ AUTOSAVE_INTERVAL_MS = 30_000
 AUTOSAVE_CHAR_THRESHOLD = 200
 
 
-class RecoveryController(QObject):
+class RecoveryController(Controller):
     """Guarda o trabalho nao salvo num snapshot e o oferece de volta depois de uma queda."""
 
     def __init__(self, window, session):
-        super().__init__(window)
-        self.window = window
-        self.session = session
-        self.editor = window.editor_panel
+        super().__init__(window, session)
         self._chars_since_autosave = 0
         self._last_autosaved_text = ""
         self._last_autosaved_generation = 0

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from ...services.preferences_service import LOCALE_NAME
@@ -18,6 +18,7 @@ from ...services.project_service import (
     save_project,
 )
 from ...services.recovery import RecoverySession
+from .base import Controller
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ PROJECT_FILTER = f"Projetos do PGN Live Editor (*{PROJECT_SUFFIX});;Todos os arq
 UNSAVED_QUESTION = "Há alterações que ainda não foram salvas no projeto.\n\nDeseja salvar antes de {action}?"
 
 
-class SessionController(QObject):
+class SessionController(Controller):
     """O projeto aberto, a troca de projeto e o portao de descarte.
 
     Novo, abrir, recentes, importar e recuperar trocam de projeto so por
@@ -41,8 +42,6 @@ class SessionController(QObject):
 
     def __init__(self, window, dictionary_service):
         super().__init__(window)
-        self.window = window
-        self.editor = window.editor_panel
         self.dictionary_service = dictionary_service
         self.project = Project()
         # O snapshot desta janela (R-102): um arquivo e uma trava so dela.

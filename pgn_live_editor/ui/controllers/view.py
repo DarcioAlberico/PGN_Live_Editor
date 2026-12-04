@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QByteArray, QObject, pyqtSignal
+from PyQt6.QtCore import QByteArray, pyqtSignal
 from PyQt6.QtWidgets import QApplication
 
 from ...services.preferences_service import Layout, save_preferences
 from ..preferences_dialog import PreferencesDialog
 from ..theme import apply_theme
+from .base import Controller
 
 
 def _encoded(state: QByteArray) -> str:
@@ -18,7 +19,7 @@ def _decoded(text: str) -> QByteArray:
     return QByteArray.fromBase64(text.encode("ascii"))
 
 
-class ViewSettings(QObject):
+class ViewSettings(Controller):
     """As preferencias em uso agora, e a janela como a pessoa a deixou.
 
     `preferences_applied` leva as preferencias a quem guarda uma copia delas
@@ -28,9 +29,7 @@ class ViewSettings(QObject):
     preferences_applied = pyqtSignal(object)
 
     def __init__(self, window, session, dictionary_service, preferences):
-        super().__init__(window)
-        self.window = window
-        self.session = session
+        super().__init__(window, session)
         self.dictionary_service = dictionary_service
         self.preferences = preferences
 
@@ -54,7 +53,7 @@ class ViewSettings(QObject):
         if application is not None:
             apply_theme(application, preferences.theme)
 
-        editor = self.window.editor_panel
+        editor = self.editor
         editor.set_theme(preferences.theme)
         self.window.chess_panel.outline_panel.set_theme(preferences.theme)
         editor.set_editor_font(preferences.editor_font_family, preferences.editor_font_size)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from ...core.issues import ENGINE_ISSUE_CODES
@@ -16,9 +16,10 @@ from ...services.engine_service import (
     load_engine_settings,
     save_engine_settings,
 )
+from .base import Controller
 
 
-class EngineController(QObject):
+class EngineController(Controller):
     """Os alertas do motor ao lado dos do parser, enquanto valerem para o texto.
 
     `engine_chosen` leva o executavel escolhido a quem guarda as preferencias.
@@ -27,10 +28,7 @@ class EngineController(QObject):
     engine_chosen = pyqtSignal(str)
 
     def __init__(self, window, session):
-        super().__init__(window)
-        self.window = window
-        self.session = session
-        self.editor = window.editor_panel
+        super().__init__(window, session)
         self.scanner = window.engine_scanner
         # Opcional e sob demanda: so roda quando a pessoa pede.
         self.settings = load_engine_settings()
