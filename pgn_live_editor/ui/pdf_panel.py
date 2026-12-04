@@ -92,6 +92,8 @@ class PdfPanel(QWidget):
         self.document = QPdfDocument(self)
         self._buffer: QBuffer | None = None
         self._path: Path | None = None
+        # Pasta onde o "Abrir PDF" comeca; a janela troca pela do projeto.
+        self.dialog_directory = Path.cwd
         self._loading = False
         # OCR de texto: pagina -> texto lido, e o pedido em andamento.
         self._text_ocr_available = text_ocr_available()
@@ -187,13 +189,13 @@ class PdfPanel(QWidget):
         self.btn_send = QPushButton("Mandar cru (Ctrl+Enter)")
         self.btn_send.clicked.connect(self.send_to_editor)
         self.btn_next = QPushButton("Próxima página e anexar")
-        self.btn_next.setToolTip("Manda a página inteira e avanca -- para percorrer um capítulo sem sair do teclado")
+        self.btn_next.setToolTip("Manda a página inteira e avança -- para percorrer um capítulo sem sair do teclado")
         self.btn_next.clicked.connect(self.append_and_advance)
         self.btn_ocr = QPushButton("Ler todos os diagramas")
         self.btn_ocr.setToolTip("Detecta todos os diagramas da página e gera posições FEN para o editor.")
         self.btn_ocr.clicked.connect(self.diagram_ocr_requested_signal.emit)
         self.btn_full_recognition = QPushButton("Reconhecer PDF inteiro")
-        self.btn_full_recognition.setToolTip("Carrega todo o texto e os headers/FEN dos diagramas no editor.")
+        self.btn_full_recognition.setToolTip("Carrega todo o texto e os cabeçalhos/FEN dos diagramas no editor.")
         self.btn_full_recognition.clicked.connect(self.full_pdf_recognition_requested_signal.emit)
         self.btn_cancel_full_recognition = QPushButton("Cancelar reconhecimento")
         self.btn_cancel_full_recognition.clicked.connect(self.full_pdf_recognition_cancel_requested_signal.emit)
@@ -237,9 +239,13 @@ class PdfPanel(QWidget):
         layout.addLayout(ocr_actions)
         layout.addLayout(actions)
 
+        # Cada atalho vale so com o foco no seu widget: os dois no contexto da
+        # janela eram o mesmo atalho duas vezes, e o Qt nao disparava nenhum.
         for widget in (self.txt_page, self.view):
-            QShortcut(QKeySequence("Ctrl+Return"), widget).activated.connect(self.send_to_editor)
-            QShortcut(QKeySequence("Ctrl+Shift+Return"), widget).activated.connect(self.convert_to_editor)
+            for keys, slot in (("Ctrl+Return", self.send_to_editor), ("Ctrl+Shift+Return", self.convert_to_editor)):
+                shortcut = QShortcut(QKeySequence(keys), widget)
+                shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                shortcut.activated.connect(slot)
 
         self._update_enabled()
 
@@ -268,7 +274,9 @@ class PdfPanel(QWidget):
     # ------------------------------------------------------------------
 
     def choose_pdf(self):
-        file_path, _filter = QFileDialog.getOpenFileName(self, "Abrir PDF do livro", str(Path.cwd()), PDF_FILTER)
+        file_path, _filter = QFileDialog.getOpenFileName(
+            self, "Abrir PDF do livro", str(self.dialog_directory()), PDF_FILTER
+        )
         if file_path:
             self.open_pdf(Path(file_path))
 

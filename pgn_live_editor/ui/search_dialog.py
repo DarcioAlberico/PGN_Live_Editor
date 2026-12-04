@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PyQt6.QtCore import pyqtSignal as Signal
 from PyQt6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QLabel, QLineEdit, QListWidget, QVBoxLayout, QWidget
 
@@ -9,9 +11,11 @@ from ..core.search import SearchHit, search_fen, search_san_sequence, search_tex
 class SearchDialog(QDialog):
     hit_selected_signal = Signal(int, int)
 
-    def __init__(self, raw_text: str, analyses: list[object], parent: QWidget | None = None):
+    def __init__(self, raw_text: str, analyses: Callable[[], list[object]], parent: QWidget | None = None):
         super().__init__(parent)
         self._raw_text = raw_text
+        # A busca de texto nao precisa da analise do livro inteiro, que custa
+        # segundos: so SAN e FEN a pedem, e so quando sao usadas.
         self._analyses = analyses
         self._hits: list[SearchHit] = []
         self.setWindowTitle("Buscar no documento")
@@ -36,11 +40,16 @@ class SearchDialog(QDialog):
 
     def _run(self) -> None:
         query = self.query.text()
-        self._hits = [
-            search_text(self._raw_text, query),
-            search_san_sequence(self._analyses, query),
-            search_fen(self._analyses, query),
-        ][self.mode.currentIndex()]
+        mode = self.mode.currentIndex()
+        if not query.strip():
+            # Trocar de modo com a caixa vazia nao pode custar a analise do livro.
+            self._hits = []
+        elif mode == 0:
+            self._hits = search_text(self._raw_text, query)
+        elif mode == 1:
+            self._hits = search_san_sequence(self._analyses(), query)
+        else:
+            self._hits = search_fen(self._analyses(), query)
         self.results.clear()
         self.results.addItems([hit.label for hit in self._hits])
         if self._hits:

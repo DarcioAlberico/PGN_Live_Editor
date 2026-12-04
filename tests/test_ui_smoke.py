@@ -557,7 +557,7 @@ class BookWindowTests(unittest.TestCase):
 
         self.assertEqual([1], self.window.project.state.completed_games)
         self.assertTrue(self.window._is_dirty(), "marcar como concluida não pode sumir ao fechar")
-        self.assertIn("1 concluida", self.window.lbl_book.text())
+        self.assertIn("1 concluída", self.window.lbl_book.text())
 
     def test_analyzing_the_book_fills_in_the_list(self):
         self.window._analyze_book()

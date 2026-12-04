@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import logging
 import sys
@@ -12,6 +13,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -215,7 +217,6 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("PGN Live Editor for Chess PDF Text")
         self.resize(1280, 860)
 
         self.project = Project()
@@ -270,6 +271,9 @@ class MainWindow(QMainWindow):
         # nao tem o PDF a mao nao precisa do painel dele ocupando a tela.
         self.games_panel.setVisible(False)
         self.pdf_panel.setVisible(False)
+        # Escolha explicita do usuario (F10) sobre a lista; vale mais que o conteudo.
+        self._games_panel_choice: bool | None = None
+        self.pdf_panel.dialog_directory = self._dialog_directory
 
         self.issues_panel = IssuesPanel()
         self.review_panel = ReviewPanel()
@@ -383,7 +387,7 @@ class MainWindow(QMainWindow):
 
         file_menu.addSeparator()
         file_menu.addSeparator()
-        self._add_action(file_menu, "Preferencias...", "Ctrl+,", self.edit_preferences)
+        self._add_action(file_menu, "Preferências...", "Ctrl+,", self.edit_preferences)
         file_menu.addSeparator()
         self._add_action(file_menu, "Sair", QKeySequence.StandardKey.Quit, self.close)
 
@@ -392,7 +396,7 @@ class MainWindow(QMainWindow):
         self._add_action(book_menu, "Partida anterior", "Ctrl+Shift+O", lambda: self._step_game(-1))
         book_menu.addSeparator()
         self._add_action(book_menu, "Cabeçalhos da partida...", "Ctrl+H", self.edit_headers)
-        self._add_action(book_menu, "Marcar como concluida", "Ctrl+Shift+D", self.games_panel.toggle_current_completion)
+        self._add_action(book_menu, "Marcar como concluída", "Ctrl+Shift+D", self.games_panel.toggle_current_completion)
         self._add_action(book_menu, "Analisar o livro inteiro", None, self._analyze_book)
         self._add_action(book_menu, "Relatório de qualidade", None, self._show_quality_report)
         self._add_action(book_menu, "Salvar relatório de qualidade...", None, self._save_quality_report)
@@ -405,7 +409,7 @@ class MainWindow(QMainWindow):
         self._add_action(book_menu, "Abrir o PDF do livro...", None, self.pdf_panel.choose_pdf)
         self._add_action(book_menu, "Ler todos os diagramas da página", "Ctrl+Alt+O", self._read_diagrams_from_pdf)
         self._add_action(book_menu, "Reconhecer PDF inteiro", "Ctrl+Alt+Shift+O", self._recognize_full_pdf)
-        self._add_action(book_menu, "Revisar pendências de diagramas", None, self._review_diagram_queue)
+        self._add_action(book_menu, "Fila de revisão de diagramas...", None, self._review_diagram_queue)
         self._add_action(book_menu, "Mostrar/ocultar o PDF", "F11", self._toggle_pdf_panel)
 
         structure_menu = self.menuBar().addMenu("&Estrutura")
@@ -441,7 +445,10 @@ class MainWindow(QMainWindow):
         self._add_action(structure_menu, "Converter texto de livro...", "Ctrl+Shift+L", self._convert_book_text)
         self._add_action(structure_menu, "Limpar texto colado...", "Ctrl+Shift+V", self._clean_paste)
         self._add_action(structure_menu, "Conferir delimitadores", "Ctrl+Shift+B", self._check_balance)
-        self._add_action(structure_menu, "Buscar no documento...", "Ctrl+Shift+F", self._search_document)
+        # Ctrl+F e o atalho de busca que todo mundo tenta primeiro; Ctrl+Shift+F continua.
+        self._add_action(structure_menu, "Buscar no documento...", None, self._search_document).setShortcuts(
+            [QKeySequence("Ctrl+F"), QKeySequence("Ctrl+Shift+F")]
+        )
         structure_menu.addSeparator()
         self._add_action(structure_menu, "Árvore do PGN no editor", "F5", self._toggle_pgn_tree)
         self._add_action(structure_menu, "Árvore de variantes (ao lado do tabuleiro)", "F7", self._show_outline)
@@ -461,7 +468,7 @@ class MainWindow(QMainWindow):
         self._add_action(move_menu, "Lance anterior", "Ctrl+Left", self.chess_panel.go_prev)
         self._add_action(move_menu, "Próximo lance", "Ctrl+Right", self.chess_panel.go_next)
         move_menu.addSeparator()
-        self._add_action(move_menu, "Inverter tabuleiro", "Ctrl+F", self.chess_panel.flip_board)
+        self._add_action(move_menu, "Inverter tabuleiro", "Ctrl+Alt+F", self.chess_panel.flip_board)
         move_menu.addSeparator()
         self._add_action(move_menu, "Primeiro lance", "Ctrl+Home", self.chess_panel.go_first)
         self._add_action(move_menu, "Último lance", "Ctrl+End", self.chess_panel.go_last)
@@ -481,11 +488,12 @@ class MainWindow(QMainWindow):
         self._add_action(review_menu, "Fila de revisão de diagramas...", "Ctrl+Alt+R", self._review_diagram_queue)
         review_menu.addSeparator()
         self._add_action(review_menu, "Dicionário de OCR...", "Ctrl+Shift+I", self.edit_dictionary)
+        self._add_action(review_menu, "Textos ignorados...", None, self._stop_ignoring_token)
         review_menu.addSeparator()
         self._add_action(review_menu, "Mostrar/ocultar alertas", "F9", self._toggle_issues_panel)
-        self._add_action(review_menu, "Fila de reconhecimento", "F10", self._show_review_queue)
+        self._add_action(review_menu, "Fila de reconhecimento", "Shift+F9", self._show_review_queue)
         self.action_review_mode = self._add_action(
-            review_menu, "Dupla visao: so o que foi mexido", "F12", self._toggle_review_mode
+            review_menu, "Dupla visão: só o que foi mexido", "F12", self._toggle_review_mode
         )
         self.action_review_mode.setCheckable(True)
 
@@ -549,6 +557,14 @@ class MainWindow(QMainWindow):
     def _is_dirty(self) -> bool:
         return self._state_dirty or self.editor_panel.document_text() != self.project.raw_text
 
+    def _dialog_directory(self) -> Path:
+        """Onde os dialogos de arquivo abrem: a pasta do projeto, a do PDF, ou a atual."""
+        if self.project.path is not None:
+            return self.project.path.parent
+        if self.pdf_panel.path is not None:
+            return self.pdf_panel.path.parent
+        return Path.cwd()
+
     def _confirm_discard(self) -> bool:
         if not self._is_dirty():
             return True
@@ -556,7 +572,7 @@ class MainWindow(QMainWindow):
         choice = QMessageBox.question(
             self,
             "Trabalho não salvo",
-            "Ha alterações que ainda não foram salvas no projeto.\n\nDeseja salvar antes de continuar?",
+            "Há alterações que ainda não foram salvas no projeto.\n\nDeseja salvar antes de continuar?",
             QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Save,
         )
@@ -599,7 +615,7 @@ class MainWindow(QMainWindow):
         file_path, _filter = QFileDialog.getOpenFileName(
             self,
             "Abrir projeto",
-            str(Path.cwd()),
+            str(self._dialog_directory()),
             f"Projetos do PGN Live Editor (*{PROJECT_SUFFIX});;Todos os arquivos (*)",
         )
         if file_path:
@@ -710,7 +726,7 @@ class MainWindow(QMainWindow):
         return self._write_project(self.project.path)
 
     def save_project_as(self) -> bool:
-        suggested = self.project.path or (Path.cwd() / f"projeto{PROJECT_SUFFIX}")
+        suggested = self.project.path or (self._dialog_directory() / f"projeto{PROJECT_SUFFIX}")
         file_path, _filter = QFileDialog.getSaveFileName(
             self,
             "Salvar projeto",
@@ -766,7 +782,7 @@ class MainWindow(QMainWindow):
         file_path, _filter = QFileDialog.getOpenFileName(
             self,
             "Importar PGN ou texto",
-            str(Path.cwd()),
+            str(self._dialog_directory()),
             "PGN e texto (*.pgn *.txt);;Todos os arquivos (*)",
         )
         if file_path:
@@ -894,7 +910,9 @@ class MainWindow(QMainWindow):
         self.games_panel.set_completed(self.project.state.completed_games)
         self.games_panel.set_summaries(analysis.summaries(), analysis.active_index)
         # A lista so aparece quando ha livro: uma partida sozinha nao precisa dela.
-        self.games_panel.setVisible(analysis.game_count > 1)
+        # Quem a mostrou ou escondeu com F10 manda mais que essa regra.
+        choice = self._games_panel_choice
+        self.games_panel.setVisible(analysis.game_count > 1 if choice is None else choice)
         self._update_book_status(analysis)
         self._update_touch_status()
 
@@ -919,7 +937,7 @@ class MainWindow(QMainWindow):
         if analysis.game_count > 1:
             done = len([index for index in self.project.state.completed_games if index < analysis.game_count])
             self.lbl_book.setText(
-                f"partida {analysis.active_index + 1}/{analysis.game_count} | {moves} lances | {done} concluida(s)"
+                f"partida {analysis.active_index + 1}/{analysis.game_count} | {moves} lances | {done} concluída(s)"
             )
         else:
             self.lbl_book.setText(f"{moves} lances")
@@ -939,7 +957,7 @@ class MainWindow(QMainWindow):
     def _step_game(self, delta: int):
         analysis = self.editor_panel.analysis
         if analysis.game_count <= 1:
-            self._report("Este documento tem uma partida so.")
+            self._report("Este documento tem uma partida só.")
             return
 
         target = (analysis.active_index + delta) % analysis.game_count
@@ -953,7 +971,8 @@ class MainWindow(QMainWindow):
         self._report(f"{len(analyses)} partida(s) analisada(s): {moves} lances{suffix}.")
 
     def _toggle_games_panel(self):
-        self.games_panel.setVisible(not self.games_panel.isVisible())
+        self._games_panel_choice = not self.games_panel.isVisible()
+        self.games_panel.setVisible(self._games_panel_choice)
 
     def _toggle_pdf_panel(self):
         self.pdf_panel.setVisible(not self.pdf_panel.isVisible())
@@ -1279,12 +1298,17 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, "OCR de diagramas indisponível", message)
 
     def _review_diagram_queue(self):
-        dialog = DiagramQueueDialog(self.project.state.diagram_records, self)
+        records = self.project.state.diagram_records
+        before = copy.deepcopy(records)
+        dialog = DiagramQueueDialog(records, self)
         dialog.page_requested_signal.connect(self.pdf_panel.go_to_page)
         dialog.fen_requested_signal.connect(self._apply_diagram_fen)
         dialog.exec()
-        self._state_dirty = True
-        self._report("Fila de revisão atualizada.")
+        # So olhar a fila nao e trabalho a salvar; decidir um diagrama e.
+        if records != before:
+            self._state_dirty = True
+            self._update_window_title()
+            self._report("Fila de revisão atualizada.")
 
     def _apply_diagram_fen(self, fen: str):
         """Aplica uma FEN da fila à partida sob o cursor, sem alterar a origem."""
@@ -1339,7 +1363,7 @@ class MainWindow(QMainWindow):
         file_path, _filter = QFileDialog.getSaveFileName(
             self,
             "Salvar relatório de qualidade",
-            str(Path.cwd() / f"{self.project.display_name}_qualidade.txt"),
+            str(self._dialog_directory() / f"{self.project.display_name}_qualidade.txt"),
             "Relatório de texto (*.txt);;Todos os arquivos (*)",
         )
         if not file_path:
@@ -1358,7 +1382,7 @@ class MainWindow(QMainWindow):
         file_path, _filter = QFileDialog.getOpenFileName(
             self,
             "Comparar com projeto",
-            str(Path.cwd()),
+            str(self._dialog_directory()),
             f"Projetos do PGN Live Editor (*{PROJECT_SUFFIX});;Todos os arquivos (*)",
         )
         if not file_path:
@@ -1389,7 +1413,7 @@ class MainWindow(QMainWindow):
         file_path, _filter = QFileDialog.getSaveFileName(
             self,
             "Salvar comparação de projetos",
-            str(Path.cwd() / f"{self.project.display_name}_comparacao.txt"),
+            str(self._dialog_directory() / f"{self.project.display_name}_comparacao.txt"),
             "Relatório de texto (*.txt);;Todos os arquivos (*)",
         )
         if not file_path:
@@ -1415,7 +1439,7 @@ class MainWindow(QMainWindow):
         file_path, _filter = QFileDialog.getSaveFileName(
             self,
             "Salvar diagnóstico",
-            str(Path.cwd() / "pgn-live-editor-diagnostic.txt"),
+            str(self._dialog_directory() / "pgn-live-editor-diagnostic.txt"),
             "Arquivo de texto (*.txt);;Todos os arquivos (*)",
         )
         if not file_path:
@@ -1469,7 +1493,7 @@ class MainWindow(QMainWindow):
         file_path, selected_filter = QFileDialog.getSaveFileName(
             self,
             "Exportar diagrama",
-            str(Path.cwd() / "diagrama.svg"),
+            str(self._dialog_directory() / "diagrama.svg"),
             "SVG (*.svg);;PNG (*.png)",
         )
         if not file_path:
@@ -1517,12 +1541,12 @@ class MainWindow(QMainWindow):
         self.editor_panel.ensure_current_analysis()
         entry = self.chess_panel.current_entry()
         if entry is None or len(entry.path) < 2:
-            self._report("Selecione um lance de variante para promove-la.")
+            self._report("Selecione um lance de variante para promovê-la.")
             return
 
         owner, variation_index = self.chess_panel.variation_owner_of(entry)
         if owner is None:
-            self._report("Este lance já esta na linha principal.")
+            self._report("Este lance já está na linha principal.")
             return
 
         result = promote_variation(
@@ -1556,7 +1580,7 @@ class MainWindow(QMainWindow):
     def _move_variation(self, delta: int):
         owner, variation_index = self._variation_target()
         if owner is None:
-            self._report("Selecione um lance de variante para move-la entre as irmas.")
+            self._report("Selecione um lance de variante para movê-la entre as irmãs.")
             return
 
         result = move_variation(self.editor_panel.document_text(), owner, variation_index, delta)
@@ -1612,7 +1636,7 @@ class MainWindow(QMainWindow):
 
     def _copy_outline(self):
         text = self.chess_panel.outline_panel.copy_outline()
-        self._report(f"Árvore copiada ({len(text.splitlines())} linha(s))." if text else "Não ha árvore para copiar.")
+        self._report(f"Árvore copiada ({len(text.splitlines())} linha(s))." if text else "Não há árvore para copiar.")
 
     def _toggle_nag_bar(self):
         visible = self.editor_panel.toggle_nag_bar()
@@ -1625,7 +1649,7 @@ class MainWindow(QMainWindow):
             cursor.selectedText().replace(" ", "\n") if cursor.hasSelection() else self.editor_panel.document_text()
         )
         if not source.strip():
-            self._report("Não ha texto para converter.")
+            self._report("Não há texto para converter.")
             return
 
         dialog = BookImportDialog(source, self)
@@ -1647,7 +1671,7 @@ class MainWindow(QMainWindow):
     def _clean_paste(self):
         text = self.editor_panel.document_text()
         if not text.strip():
-            self._report("Não ha texto para limpar.")
+            self._report("Não há texto para limpar.")
             return
 
         dialog = CleanupDialog(text, self)
@@ -1690,7 +1714,7 @@ class MainWindow(QMainWindow):
         # Mudar o tema nao pode trocar o idioma do livro aberto: a preferencia de
         # idioma so vale para o documento quando foi ela que mudou.
         self._apply_preferences(apply_notation_locale=self.preferences.effective_notation_locale != previous_locale)
-        self._report("Preferencias gravadas.")
+        self._report("Preferências gravadas.")
 
     def _apply_preferences(self, apply_notation_locale: bool = True):
         """Poe as preferencias em uso agora, sem precisar reabrir o programa."""
@@ -1728,7 +1752,7 @@ class MainWindow(QMainWindow):
         if layout.vertical_splitter:
             self.vertical_splitter.restoreState(QByteArray.fromBase64(layout.vertical_splitter.encode("ascii")))
 
-        self.issues_panel.setVisible(layout.issues_panel_visible)
+        self.review_tabs.setVisible(layout.issues_panel_visible)
         # A lista de partidas e o PDF continuam mandados pelo conteudo: aparecem
         # quando ha livro e quando ha PDF, nao porque estavam abertos ontem.
 
@@ -1740,11 +1764,15 @@ class MainWindow(QMainWindow):
             vertical_splitter=bytes(self.vertical_splitter.saveState().toBase64()).decode("ascii"),
             games_panel_visible=self.games_panel.isVisible(),
             pdf_panel_visible=self.pdf_panel.isVisible(),
-            issues_panel_visible=self.issues_panel.isVisible(),
+            issues_panel_visible=self.review_tabs.isVisible(),
         )
 
     def _toggle_issues_panel(self):
-        self.issues_panel.setVisible(not self.issues_panel.isVisible())
+        """F9: a faixa de alertas inteira some, e nao so o conteudo da aba."""
+        visible = not self.review_tabs.isVisible()
+        self.review_tabs.setVisible(visible)
+        if visible:
+            self.review_tabs.setCurrentWidget(self.issues_panel)
 
     def _toggle_review_mode(self):
         """Dupla visao: apaga o confirmado para sobrar o que o programa mexeu."""
@@ -1759,9 +1787,9 @@ class MainWindow(QMainWindow):
         counts = self.editor_panel.touch_counts()
         touched = counts["corrigido"] + counts["por_conferir"] + counts["nao_entendido"]
         if touched:
-            self._report(f"Dupla visao: {touched} lance(s) que o programa mexeu, de {sum(counts.values())}.")
+            self._report(f"Dupla visão: {touched} lance(s) que o programa mexeu, de {sum(counts.values())}.")
         else:
-            self._report("Dupla visao: o programa não mexeu em nenhum lance deste livro.")
+            self._report("Dupla visão: o programa não mexeu em nenhum lance deste livro.")
 
     def _update_touch_status(self):
         """A conta que o modo dupla visao existe para mostrar."""
@@ -1795,7 +1823,7 @@ class MainWindow(QMainWindow):
             self._report_changed_span(issue)
             return
         self._set_recognition_action(issue, ReviewAction.ACCEPTED, candidate.san)
-        self.statusBar().showMessage(f"'{issue.raw_text}' substituido por '{text}'.", 4000)
+        self.statusBar().showMessage(f"'{issue.raw_text}' substituído por '{text}'.", 4000)
         if candidate.replacement is None:
             # Inserir um lance que faltava nao e correcao de OCR: nada a aprender.
             self._count_acceptance(issue, candidate)
@@ -1825,6 +1853,23 @@ class MainWindow(QMainWindow):
         self._update_window_title()
         self.editor_panel.set_ignored_tokens(self.project.state.ignored_issue_tokens)
         self.statusBar().showMessage(f"'{token}' passa a ser tratado como texto neste projeto.", 5000)
+
+    def _stop_ignoring_token(self):
+        """O caminho de volta do "Ignorar": o trecho escolhido volta a ser analisado."""
+        tokens = self.project.state.ignored_issue_tokens
+        if not tokens:
+            QMessageBox.information(self, "Textos ignorados", "Nenhum trecho está sendo ignorado neste projeto.")
+            return
+        token, chosen = QInputDialog.getItem(
+            self, "Textos ignorados", "Voltar a analisar como lance:", tokens, 0, False
+        )
+        if not chosen or token not in tokens:
+            return
+        tokens.remove(token)
+        self._state_dirty = True
+        self._update_window_title()
+        self.editor_panel.set_ignored_tokens(tokens)
+        self.statusBar().showMessage(f"'{token}' volta a ser analisado neste projeto.", 5000)
 
     # ------------------------------------------------------------------
     # Motor de xadrez (fase 5)
@@ -1866,7 +1911,7 @@ class MainWindow(QMainWindow):
 
     def _scan_with_engine(self):
         if self.engine_scanner.is_running:
-            self._report("O motor já esta conferindo uma partida.")
+            self._report("O motor já está conferindo uma partida.")
             return
 
         if not discover_engine_path(self.engine_settings.path):
@@ -1875,7 +1920,7 @@ class MainWindow(QMainWindow):
 
         ast = self.editor_panel.reparse_now()
         if not ast.moves:
-            self._report("Não ha linha principal para o motor conferir.")
+            self._report("Não há linha principal para o motor conferir.")
             return
 
         segment = self.editor_panel.active_segment()
@@ -1925,7 +1970,7 @@ class MainWindow(QMainWindow):
         file_path, _filter = QFileDialog.getOpenFileName(
             self,
             "Executável do motor UCI",
-            current or str(Path.cwd()),
+            current or str(self._dialog_directory()),
             "Executáveis (*.exe);;Todos os arquivos (*)",
         )
         if not file_path:
@@ -1944,9 +1989,9 @@ class MainWindow(QMainWindow):
             self,
             "Motor de xadrez",
             "Nenhum motor UCI foi encontrado.\n\n"
-            "O motor e opcional. Ele serve para desconfiar de um lance de linha\n"
+            "O motor é opcional. Ele serve para desconfiar de um lance de linha\n"
             "principal que derruba a avaliação sem o livro marcar com '?' -- que\n"
-            "quase sempre e erro de leitura, não erro do mestre.\n\n"
+            "quase sempre é erro de leitura, não erro do mestre.\n\n"
             f"Instale o Stockfish no PATH, aponte o caminho em {ENGINE_ENV_VAR},\n"
             "ou escolha o executável agora.",
             QMessageBox.StandardButton.Open | QMessageBox.StandardButton.Cancel,
@@ -1976,13 +2021,19 @@ class MainWindow(QMainWindow):
 
     def edit_dictionary(self):
         """Editor das tres camadas, com o alcance de cada regra no texto atual."""
+        project_before = self.dictionary_service.project
+        merged_before = self.dictionary_service.merged()
         dialog = DictionaryDialog(self.dictionary_service, self.editor_panel.document_text(), self)
         dialog.exec()
 
-        self.project.dictionary = self.dictionary_service.project
-        self.editor_panel.set_dictionary(self.dictionary_service.merged())
-        self._state_dirty = True
-        self._update_window_title()
+        # Abrir e fechar sem mudar nada nao reanalisa nem pede para salvar. O
+        # meu dicionario (global) muda a analise, mas nao o projeto.
+        if self.dictionary_service.merged() != merged_before:
+            self.editor_panel.set_dictionary(self.dictionary_service.merged())
+        if self.dictionary_service.project != project_before:
+            self.project.dictionary = self.dictionary_service.project
+            self._state_dirty = True
+            self._update_window_title()
 
     def _count_acceptance(self, issue, candidate):
         """Tres aceitacoes da mesma correcao e o scanner, nao acaso (SPEC 5.2)."""
@@ -2031,7 +2082,7 @@ class MainWindow(QMainWindow):
     def export_pgn(self):
         ast = self.editor_panel.reparse_now()
         if not ast.moves and not ast.result:
-            QMessageBox.information(self, "Exportar PGN", "Não ha PGN analisado para exportar.")
+            QMessageBox.information(self, "Exportar PGN", "Não há PGN analisado para exportar.")
             return
 
         pgn_text, report = build_pgn(ast, self.editor_panel.current_start_fen)
@@ -2040,8 +2091,9 @@ class MainWindow(QMainWindow):
         if header_problems:
             QMessageBox.warning(
                 self,
-                "Headers PGN incoerentes",
-                "\n".join(f"- {problem}" for problem in header_problems) + "\n\nAjuste os headers antes de exportar.",
+                "Cabeçalhos PGN incoerentes",
+                "\n".join(f"- {problem}" for problem in header_problems)
+                + "\n\nAjuste os cabeçalhos antes de exportar.",
             )
             return
 
@@ -2078,7 +2130,7 @@ class MainWindow(QMainWindow):
         file_path, _filter = QFileDialog.getSaveFileName(
             self,
             "Exportar PGN",
-            str(Path.cwd() / suggested_name),
+            str(self._dialog_directory() / suggested_name),
             "Arquivos PGN (*.pgn);;Arquivos de texto (*.txt);;Todos os arquivos (*)",
         )
         if not file_path:
@@ -2139,13 +2191,13 @@ class MainWindow(QMainWindow):
         analyses = self.editor_panel.analyze_whole_book()
         games = build_games_for_export(analyses)
         if not games:
-            QMessageBox.information(self, title, "Não ha partida analisada para exportar.")
+            QMessageBox.information(self, title, "Não há partida analisada para exportar.")
             return
 
         file_path, _filter = QFileDialog.getSaveFileName(
             self,
             title,
-            str(Path.cwd() / f"{self.project.display_name}{suffix}"),
+            str(self._dialog_directory() / f"{self.project.display_name}{suffix}"),
             file_filter,
         )
         if not file_path:
@@ -2187,7 +2239,7 @@ class MainWindow(QMainWindow):
         file_path, _filter = QFileDialog.getSaveFileName(
             self,
             "Exportar HTML navegável",
-            str(Path.cwd() / f"{self.project.display_name}.html"),
+            str(self._dialog_directory() / f"{self.project.display_name}.html"),
             "Página HTML (*.html);;Todos os arquivos (*)",
         )
         if not file_path:
@@ -2203,14 +2255,14 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"HTML navegável gravado em {output_path}", 8000)
 
     def _search_document(self):
-        dialog = SearchDialog(self.editor_panel.document_text(), self.editor_panel.analyze_whole_book(), self)
+        dialog = SearchDialog(self.editor_panel.document_text(), self.editor_panel.analyze_whole_book, self)
         dialog.hit_selected_signal.connect(self.editor_panel.focus_span)
         dialog.exec()
 
     def export_book(self):
         analyses = self._book_analyses()
         if not analyses:
-            QMessageBox.information(self, "Exportar livro", "Não ha partida analisada para exportar.")
+            QMessageBox.information(self, "Exportar livro", "Não há partida analisada para exportar.")
             return
 
         pgn_text, report = build_book_pgn(build_games_for_export(analyses))
@@ -2220,7 +2272,7 @@ class MainWindow(QMainWindow):
         file_path, _filter = QFileDialog.getSaveFileName(
             self,
             "Exportar livro",
-            str(Path.cwd() / f"{self.project.display_name}.pgn"),
+            str(self._dialog_directory() / f"{self.project.display_name}.pgn"),
             "Arquivos PGN (*.pgn);;Todos os arquivos (*)",
         )
         if not file_path:
@@ -2241,14 +2293,14 @@ class MainWindow(QMainWindow):
     def export_games_separately(self):
         analyses = self._book_analyses()
         if not analyses:
-            QMessageBox.information(self, "Exportar partidas", "Não ha partida analisada para exportar.")
+            QMessageBox.information(self, "Exportar partidas", "Não há partida analisada para exportar.")
             return
 
         _book_text, report = build_book_pgn(build_games_for_export(analyses))
         if not self._confirm_book_report(report):
             return
 
-        directory = QFileDialog.getExistingDirectory(self, "Pasta de destino", str(Path.cwd()))
+        directory = QFileDialog.getExistingDirectory(self, "Pasta de destino", str(self._dialog_directory()))
         if not directory:
             return
 
@@ -2293,7 +2345,7 @@ class MainWindow(QMainWindow):
             self._write_snapshot(text)
         except OSError:
             logger.warning("Autosave falhou", exc_info=True)
-            self.lbl_autosave.setText("autosave indisponivel")
+            self.lbl_autosave.setText("autosave indisponível")
             return
 
         self._last_autosaved_text = text
@@ -2347,7 +2399,7 @@ class MainWindow(QMainWindow):
         snapshot = orphans[0]
 
         minutes = int(snapshot.age_seconds // 60)
-        when = f"ha {minutes} min" if minutes else "ha menos de 1 min"
+        when = f"há {minutes} min" if minutes else "há menos de 1 min"
         origin = snapshot.origin_path.name if snapshot.origin_path else "projeto sem nome"
         others = f"\n(Há mais {len(orphans) - 1} sessão(ões) para recuperar depois.)" if len(orphans) > 1 else ""
 
@@ -2381,7 +2433,7 @@ class MainWindow(QMainWindow):
             choice = QMessageBox.question(
                 self,
                 "Sair",
-                "Ha alterações que ainda não foram salvas no projeto.\n\nDeseja salvar antes de sair?",
+                "Há alterações que ainda não foram salvas no projeto.\n\nDeseja salvar antes de sair?",
                 QMessageBox.StandardButton.Save
                 | QMessageBox.StandardButton.Discard
                 | QMessageBox.StandardButton.Cancel,

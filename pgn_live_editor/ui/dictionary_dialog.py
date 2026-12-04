@@ -163,7 +163,7 @@ class DictionaryDialog(QDialog):
                     font = cell.font()
                     font.setStrikeOut(True)
                     cell.setFont(font)
-                cells[0].setToolTip("Uma camada mais especifica substituiu esta regra")
+                cells[0].setToolTip("Uma camada mais específica substituiu esta regra")
 
             for column, cell in enumerate(cells):
                 self.table.setItem(row, column, cell)
@@ -188,7 +188,7 @@ class DictionaryDialog(QDialog):
         if self.cmb_scope.currentData() == SCOPE_FREE:
             self.lbl_warning.setText(
                 "Escopo livre troca o trecho em qualquer lugar do lance. Dentro de um token de "
-                "notação isso e seguro -- prosa nunca chega aqui -- mas e o escopo que mais "
+                "notação isso é seguro -- prosa nunca chega aqui -- mas é o escopo que mais "
                 "produz lance legal errado. Confira a coluna Alcance antes de gravar."
             )
         else:

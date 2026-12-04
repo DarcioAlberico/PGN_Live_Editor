@@ -37,7 +37,7 @@ class CleanupDialog(QDialog):
         layout = QVBoxLayout(self)
 
         intro = QLabel(
-            "Escolha o que limpar. A previa abaixo mostra o resultado; nada e aplicado "
+            "Escolha o que limpar. A prévia abaixo mostra o resultado; nada é aplicado "
             "até você confirmar, e o Ctrl+Z desfaz tudo de uma vez."
         )
         intro.setWordWrap(True)

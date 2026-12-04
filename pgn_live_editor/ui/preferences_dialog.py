@@ -41,7 +41,7 @@ THEME_LABEL = {THEME_DARK: "Escuro", THEME_LIGHT: "Claro"}
 class PreferencesDialog(QDialog):
     def __init__(self, preferences: Preferences, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Preferencias")
+        self.setWindowTitle("Preferências")
         self.resize(560, 340)
         self._preferences = preferences
 
@@ -127,7 +127,7 @@ class PreferencesDialog(QDialog):
         layout.addLayout(form)
 
         note = QLabel(
-            "O layout das janelas e guardado sozinho ao fechar o programa. "
+            "O layout das janelas é guardado sozinho ao fechar o programa. "
             "Cabeçalho, dicionário do projeto e PDF pertencem ao trabalho, e ficam no .plez."
         )
         note.setWordWrap(True)

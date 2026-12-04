@@ -60,13 +60,17 @@ class IssuesPanel(QWidget):
 
         self.btn_cascade = QPushButton("Mostrar cascata")
         self.btn_cascade.setCheckable(True)
-        self.btn_cascade.setToolTip("Erros que so existem porque um lance anterior não foi entendido")
+        self.btn_cascade.setToolTip("Erros que só existem porque um lance anterior não foi entendido")
         self.btn_cascade.toggled.connect(self._on_cascade_toggled)
 
         self.btn_accept = QPushButton("Aceitar correção")
         self.btn_accept.setToolTip("Grava a correção no texto bruto (F4)")
         self.btn_comment = QPushButton("Virar comentário")
         self.btn_ignore = QPushButton("Ignorar")
+        self.btn_ignore.setToolTip(
+            "Passa a tratar este trecho como texto em todo o projeto, não só aqui.\n"
+            "Para desfazer: Revisão > Textos ignorados..."
+        )
         self.btn_learn = QPushButton("Aprender")
         self.btn_learn.setToolTip("Grava esta correção no dicionário do projeto")
 
@@ -127,7 +131,7 @@ class IssuesPanel(QWidget):
             if counts["warning"]:
                 parts.append(f"{counts['warning']} aviso(s)")
             if counts["info"]:
-                parts.append(f"{counts['info']} correção(oes)")
+                parts.append(f"{counts['info']} correção(ões)")
             summary = " | ".join(parts)
             if hidden:
                 summary += f"  (+{hidden} em cascata)"
@@ -146,7 +150,7 @@ class IssuesPanel(QWidget):
             message_item = QTableWidgetItem(issue.message)
             if issue.candidates:
                 options = ", ".join(str(candidate) for candidate in issue.candidates[:3])
-                message_item.setToolTip(f"Hipoteses: {options}")
+                message_item.setToolTip(f"Hipóteses: {options}")
 
             self.table.setItem(row, 0, icon_item)
             self.table.setItem(row, 1, snippet_item)

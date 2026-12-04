@@ -16,6 +16,7 @@ from PyQt6.QtGui import (
     QTextCursor,
 )
 from PyQt6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -84,7 +85,7 @@ class SymbolPaletteDialog(QDialog):
         self.resize(420, 320)
 
         layout = QVBoxLayout(self)
-        intro = QLabel("Clique em um símbolo para inseri-lo no cursor do Text Editor.")
+        intro = QLabel("Clique em um símbolo para inseri-lo no cursor do editor de texto.")
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
@@ -101,7 +102,7 @@ class SymbolPaletteDialog(QDialog):
 
         layout.addLayout(grid)
 
-        note = QLabel("No PGN salvo, os símbolos são convertidos para o NAG canonico correspondente.")
+        note = QLabel("No PGN salvo, os símbolos são convertidos para o NAG canônico correspondente.")
         note.setWordWrap(True)
         layout.addWidget(note)
 
@@ -234,6 +235,8 @@ class EditorPanel(QWidget):
         self.theme = THEME_DARK
         self._suspend_cursor_sync = False
         self._symbol_palette_dialog: SymbolPaletteDialog | None = None
+        # A ultima analise do livro inteiro, com o texto e a configuracao dela.
+        self._whole_book: tuple[tuple, list[SegmentAnalysis]] | None = None
         self._delimiter_pairs: dict[int, int] = {}
         self._delimiter_cache: OrderedDict[tuple[str, str], tuple[list, dict[int, int]]] = OrderedDict()
         self._loading_document = False
@@ -253,19 +256,19 @@ class EditorPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
 
         toolbar = QHBoxLayout()
-        lbl = QLabel("Text Editor (Raw PDF Text)")
+        lbl = QLabel("Editor de texto (texto bruto do PDF)")
         lbl.setStyleSheet("font-weight: bold;")
 
-        btn_clean = QPushButton("Join Lines")
-        btn_clean.setToolTip("Removes awkward newlines from PDF copy")
+        btn_clean = QPushButton("Juntar linhas")
+        btn_clean.setToolTip("Junta as linhas que a cópia do PDF quebrou no meio da frase")
         btn_clean.clicked.connect(self.action_join_lines)
 
         btn_palette = QPushButton("Paleta de Símbolos")
         btn_palette.setToolTip("Insere sinais de avaliação no cursor do editor")
         btn_palette.clicked.connect(self.open_symbol_palette)
 
-        btn_headers = QPushButton("Inserir Headers")
-        btn_headers.setToolTip("Insere ou atualiza os headers PGN padrão no topo do editor")
+        btn_headers = QPushButton("Inserir cabeçalhos")
+        btn_headers.setToolTip("Insere ou atualiza os cabeçalhos PGN padrão no topo do editor")
         btn_headers.clicked.connect(self.insert_default_headers)
 
         # Idioma do texto a vista, e nao so nas Preferencias: e a primeira coisa
@@ -447,16 +450,14 @@ class EditorPanel(QWidget):
         self.replace_all_text(clean_text)
 
     def open_symbol_palette(self):
+        # Uma paleta so, reaberta: fechar so a esconde. Criar outra a cada
+        # abertura deixava as anteriores vivas, filhas do painel.
         if self._symbol_palette_dialog is None:
             self._symbol_palette_dialog = SymbolPaletteDialog(self.insert_symbol_at_cursor, self)
-            self._symbol_palette_dialog.finished.connect(self._on_symbol_palette_closed)
 
         self._symbol_palette_dialog.show()
         self._symbol_palette_dialog.raise_()
         self._symbol_palette_dialog.activateWindow()
-
-    def _on_symbol_palette_closed(self, _result: int):
-        self._symbol_palette_dialog = None
 
     def insert_symbol_at_cursor(self, symbol: str):
         cursor = self.text_edit.textCursor()
@@ -662,10 +663,23 @@ class EditorPanel(QWidget):
         self.reparse_now()
 
     def analyze_whole_book(self) -> list[SegmentAnalysis]:
-        """Analisa todas as partidas -- exportacao em lote e contagens da lista."""
+        """Analisa todas as partidas -- exportacao em lote e contagens da lista.
+
+        Sao segundos num livro de 1 MB, na thread da interface: o cursor de
+        espera avisa, e o resultado vale ate o texto ou a configuracao mudarem --
+        buscar, exportar e o relatorio em seguida nao refazem o livro.
+        """
         raw_text = self.document_text()
-        analyses = self.async_parser.pipeline.analyze_all(raw_text)
-        self._apply_analysis(self.async_parser.parse_now(raw_text, self.cursor_position()))
+        key = (raw_text, self.async_parser.config)
+        if self._whole_book is not None and self._whole_book[0] == key:
+            return self._whole_book[1]
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            analyses = self.async_parser.pipeline.analyze_all(raw_text)
+            self._apply_analysis(self.async_parser.parse_now(raw_text, self.cursor_position()))
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._whole_book = (key, analyses)
         return analyses
 
     # ------------------------------------------------------------------
@@ -883,7 +897,7 @@ class EditorPanel(QWidget):
             edits.extend(renumber_document(text, analysis.ast).edits)
 
         if not edits:
-            return "A numeracao já esta correta."
+            return "A numeração já está correta."
         return self.apply_operation(OperationResult(edits, f"{len(edits)} número(s) de lance corrigido(s)."))
 
     def action_indent_variations(self) -> str:
@@ -915,7 +929,7 @@ class EditorPanel(QWidget):
 
         change = upsert_headers(text, updates, region_start, region_end)
         if change is None:
-            return "Os cabeçalhos já estao assim."
+            return "Os cabeçalhos já estão assim."
 
         start, end, block = change
         return self.apply_operation(OperationResult([TextEdit(start, end, block)], "Cabeçalhos atualizados."))

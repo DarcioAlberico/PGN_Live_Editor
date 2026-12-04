@@ -155,7 +155,7 @@ class GamesPanel(QWidget):
             self.lbl_progress.setText("1 partida")
         else:
             done = len([index for index in self.completed if index < total])
-            self.lbl_progress.setText(f"partida {self.active_index + 1}/{total}  ·  {done} concluida(s)")
+            self.lbl_progress.setText(f"partida {self.active_index + 1}/{total}  ·  {done} concluída(s)")
 
         self.btn_analyze.setEnabled(any(not summary.analyzed for summary in self.summaries))
 

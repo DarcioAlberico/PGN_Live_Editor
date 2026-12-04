@@ -95,7 +95,7 @@ class ChessPanel(QWidget):
         self.btn_annotate = QPushButton("Setas")
         self.btn_annotate.setCheckable(True)
         self.btn_annotate.setToolTip(
-            "Modo anotação: arrastar com o botao direito desenha seta, clicar marca a casa. "
+            "Modo anotação: arrastar com o botão direito desenha seta, clicar marca a casa. "
             "Alt vermelho, Ctrl amarelo, Shift azul. Sai como [%cal] e [%csl] no comentário."
         )
         self.btn_annotate.toggled.connect(self._on_annotate_toggled)
@@ -474,7 +474,7 @@ class ChessPanel(QWidget):
             dict(self.game_ast.headers),
         )
         if not text:
-            self.lbl_status.setText("Não ha o que copiar nesta posição.")
+            self.lbl_status.setText("Não há o que copiar nesta posição.")
             return ""
 
         QGuiApplication.clipboard().setText(text)

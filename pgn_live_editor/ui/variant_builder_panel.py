@@ -99,7 +99,7 @@ class VariantBuilderPanel(QWidget):
     def copy_text(self):
         text = self.text_box.toPlainText().strip()
         if not text:
-            self.lbl_status.setText("Não ha variante para copiar.")
+            self.lbl_status.setText("Não há variante para copiar.")
             return
 
         clipboard = QGuiApplication.clipboard()
@@ -109,7 +109,7 @@ class VariantBuilderPanel(QWidget):
     def _emit_insert_requested(self):
         text = self.text_box.toPlainText().strip()
         if not text:
-            self.lbl_status.setText("Não ha variante para inserir.")
+            self.lbl_status.setText("Não há variante para inserir.")
             return
 
         self.insert_requested_signal.emit(text)
