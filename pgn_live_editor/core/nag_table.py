@@ -30,6 +30,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .patterns import alternation
+
 WHITE_SIDE = "white"
 BLACK_SIDE = "black"
 
@@ -175,12 +177,6 @@ for _nag in NAG_TABLE:
 _PREFIX_ONLY_ALIASES = frozenset({"¹"})
 
 
-def _alternation(aliases: list[str]) -> str:
-    # Do mais longo para o mais curto: a alternancia do `re` para no primeiro
-    # que casar, e sem isso `+` casaria antes de `+-`.
-    return "|".join(re.escape(alias) for alias in sorted(aliases, key=len, reverse=True))
-
-
 #: O que pode terminar um lance em SAN. E o que a espiada-atras do sufixo
 #: exige: `12.Nf4N` tem `4` antes do `N`, e `2.Nf3 Nc6` tem um espaco.
 _MOVE_END_CLASS = "[a-h1-8QRBNO#+=]"
@@ -199,9 +195,9 @@ _GLUED_ALIASES = [alias for alias in BOOK_SYMBOL_ALIASES if alias in _GLUED_ONLY
 
 #: Padrao publico -- o normalizador o aplica no texto bruto, antes do NFKC.
 BOOK_SYMBOL_PATTERN = (
-    f"(?:{_alternation(_FREE_ALIASES)})"
-    + (f"|(?<![A-Za-z0-9])(?:{_alternation(_PREFIX_ALIASES)})" if _PREFIX_ALIASES else "")
-    + (f"|(?<={_MOVE_END_CLASS})(?:{_alternation(_GLUED_ALIASES)})" if _GLUED_ALIASES else "")
+    f"(?:{alternation(_FREE_ALIASES)})"
+    + (f"|(?<![A-Za-z0-9])(?:{alternation(_PREFIX_ALIASES)})" if _PREFIX_ALIASES else "")
+    + (f"|(?<={_MOVE_END_CLASS})(?:{alternation(_GLUED_ALIASES)})" if _GLUED_ALIASES else "")
 )
 
 _ALIAS_RE = re.compile(BOOK_SYMBOL_PATTERN)
@@ -260,5 +256,5 @@ def suffix_nag_pattern() -> str:
     """
     if not SUFFIX_GLYPHS:
         return "(?!)"
-    body = "|".join(re.escape(glyph) for glyph in sorted(SUFFIX_GLYPHS, key=len, reverse=True))
+    body = alternation(SUFFIX_GLYPHS)
     return rf"(?<={_MOVE_END_CLASS})(?:{body})(?![\w])"

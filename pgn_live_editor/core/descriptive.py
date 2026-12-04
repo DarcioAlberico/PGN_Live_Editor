@@ -23,13 +23,13 @@ daquela peca; a posicao desempata.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 
 import chess
 
 from .issues import Candidate
+from .patterns import alternation
 
 KING_SIDE = frozenset(range(4, 8))
 QUEEN_SIDE = frozenset(range(0, 4))
@@ -54,16 +54,11 @@ class DescriptiveLanguage:
 
     @property
     def piece_pattern(self) -> str:
-        return _alternation(self.pieces)
+        return alternation(self.pieces)
 
     @property
     def file_pattern(self) -> str:
-        return _alternation(self.files)
-
-
-def _alternation(names: Iterable[str]) -> str:
-    # Do nome mais longo para o mais curto: `TD` tem que casar antes de `T`.
-    return "|".join(sorted((re.escape(name) for name in names), key=len, reverse=True))
+        return alternation(self.files)
 
 
 PORTUGUESE = DescriptiveLanguage(
