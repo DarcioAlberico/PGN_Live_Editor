@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 import chess
@@ -166,68 +167,60 @@ class _Chunk:
 def _strip_lines(text: str, options: BookImportOptions, report: BookImportReport) -> list[str]:
     """Tira o que e da pagina impressa e marca onde comeca cada exercicio."""
     kept: list[str] = []
-    pending_number = ""
-    pending_chapter = ""
+    marks = _PageMarks()
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
-
-        if not line:
-            kept.append("")
-            continue
-
         # `□ 1.?` / `■ 1...?` -- a pergunta de um exercicio, com o lado que joga.
-        exercise = exercise_prompt(line)
-        if exercise is not None and options.exercises_to_games:
-            side = "brancas jogam" if exercise.color == chess.WHITE else "pretas jogam"
-            title = " — ".join(
-                part for part in (f"Exercício {pending_number}" if pending_number else "", pending_chapter) if part
-            )
-            kept.append("")
-            kept.append(f"=== {title or 'Exercício'} ===")
-            kept.append(f"{{{title or 'Exercício'} — {side}}}")
+        exercise = exercise_prompt(line) if line and options.exercises_to_games else None
+        if exercise is not None:
+            kept += marks.exercise_header(exercise.color)
             report.stats["exercises"] += 1
-            pending_number = pending_chapter = ""
             continue
-
-        if not options.strip_furniture:
-            kept.append(line)
-            continue
-
-        if line.lower() in _FURNITURE_LINES:
-            report.stats["furniture"] += 1
-            continue
-
-        if _POSITION_AFTER_RE.match(line):
-            report.stats["diagrams"] += 1
-            if options.diagram_marks == DIAGRAM_COMMENT:
-                kept.append(DIAGRAM_MARK)
-            continue
-
-        if _CHAPTER_HEADER_RE.match(line):
-            # Cabecalho corrente da pagina -- mas nos exercicios ele diz de
-            # que capitulo veio a posicao, e isso vale guardar.
-            pending_chapter = line
-            report.stats["furniture"] += 1
-            continue
-
-        if _PART_HEADER_RE.match(line):
-            report.stats["furniture"] += 1
-            continue
-
-        if _BARE_NUMBER_RE.match(line):
-            # Numero de pagina, ou o numero do exercicio. A ordem impressa
-            # distingue: o do exercicio vem **antes** do "Chapter N" de onde
-            # a posicao saiu, o da pagina vem depois. Nas duas leituras o
-            # numero sai do movetext.
-            if not pending_chapter:
-                pending_number = line
-            report.stats["furniture"] += 1
-            continue
-
-        kept.append(line)
+        replacement = _page_furniture(line, options, marks, report) if line and options.strip_furniture else None
+        kept += [line] if replacement is None else replacement
 
     return kept
+
+
+@dataclass
+class _PageMarks:
+    """O que a pagina impressa disse antes do proximo exercicio: o numero dele e o capitulo de onde veio."""
+
+    number: str = ""
+    chapter: str = ""
+
+    def exercise_header(self, color: chess.Color) -> list[str]:
+        """O separador de partida e o comentario que abrem o exercicio; as marcas recomecam."""
+        side = "brancas jogam" if color == chess.WHITE else "pretas jogam"
+        number = f"Exercício {self.number}" if self.number else ""
+        title = " — ".join(part for part in (number, self.chapter) if part) or "Exercício"
+        self.number = self.chapter = ""
+        return ["", f"=== {title} ===", f"{{{title} — {side}}}"]
+
+
+def _page_furniture(
+    line: str, options: BookImportOptions, marks: _PageMarks, report: BookImportReport
+) -> list[str] | None:
+    """O que fica no lugar de uma linha que e da pagina impressa; None se ela e do texto."""
+    if _POSITION_AFTER_RE.match(line):
+        report.stats["diagrams"] += 1
+        return [DIAGRAM_MARK] if options.diagram_marks == DIAGRAM_COMMENT else []
+    if _CHAPTER_HEADER_RE.match(line):
+        # Cabecalho corrente da pagina -- mas nos exercicios ele diz de
+        # que capitulo veio a posicao, e isso vale guardar.
+        marks.chapter = line
+    elif _BARE_NUMBER_RE.match(line):
+        # Numero de pagina, ou o numero do exercicio. A ordem impressa
+        # distingue: o do exercicio vem **antes** do "Chapter N" de onde
+        # a posicao saiu, o da pagina vem depois. Nas duas leituras o
+        # numero sai do movetext.
+        if not marks.chapter:
+            marks.number = line
+    elif line.lower() not in _FURNITURE_LINES and not _PART_HEADER_RE.match(line):
+        return None
+    report.stats["furniture"] += 1
+    return []
 
 
 #: Uma coluna de livro tem largura fixa. Abaixo disto o texto nao veio de
@@ -280,7 +273,10 @@ def join_wrapped_lines(lines: list[str]) -> list[str]:
         # Trecho pequeno, ou texto digitado a mao: sem margem para consultar,
         # cada linha vale por um paragrafo. Juntar seria adivinhar.
         return meaningful
+    return _join_at_margin(lines, width)
 
+
+def _join_at_margin(lines: list[str], width: int) -> list[str]:
     joined: list[str] = []
     # A pergunta e sempre sobre a **ultima linha fisica**, nunca sobre o
     # paragrafo ja remontado: juntar duas linhas cheias da uma cadeia com o
@@ -294,31 +290,38 @@ def join_wrapped_lines(lines: list[str]) -> list[str]:
     # linhas, ate no meio da frase): ali uma linha em branco sozinha nao diz
     # nada, e so duas ou mais seguidas separam paragrafos.
     breaking_run = 2 if _is_double_spaced(lines) else 1
-    after_blank = False
     blank_run = 0
     for line in lines:
         if not line.strip():
             blank_run += 1
-            after_blank = after_blank or blank_run >= breaking_run
             continue
+        after_blank = blank_run >= breaking_run
         blank_run = 0
-        # Um rotulo ou um separador **sempre** abre paragrafo, por mais que a
-        # linha anterior tenha batido na margem. Sem esta guarda, o `B)` que
-        # vem depois de uma linha cheia era engolido por ela e o grupo inteiro
-        # perdia um nivel.
-        starts_block = bool(LABEL_RE.match(line)) or (line.startswith("===") and line.endswith("==="))
-        # Colchete aberto nao atravessa paragrafo. `15.Bxf6 [15.Bb7 Rb8=` cai
-        # exatamente na folga da margem e termina num `=`, que sao os dois
-        # sinais de fim de paragrafo -- mas a variante embutida continua na
-        # linha de baixo, e o `]` dela ficaria orfao.
-        open_bracket = joined and joined[-1].count("[") > joined[-1].count("]")
-        if joined and not after_blank and not starts_block and (open_bracket or _reaches_margin(last_physical, width)):
+        if joined and not after_blank and _continues_paragraph(joined[-1], last_physical, line, width):
             joined[-1] = f"{joined[-1]} {line}"
         else:
             joined.append(line)
         last_physical = line
-        after_blank = False
     return joined
+
+
+def _continues_paragraph(paragraph: str, last_physical: str, line: str, width: int) -> bool:
+    # Um rotulo ou um separador **sempre** abre paragrafo, por mais que a
+    # linha anterior tenha batido na margem. Sem esta guarda, o `B)` que
+    # vem depois de uma linha cheia era engolido por ela e o grupo inteiro
+    # perdia um nivel.
+    if LABEL_RE.match(line) or _is_separator(line):
+        return False
+    # Colchete aberto nao atravessa paragrafo. `15.Bxf6 [15.Bb7 Rb8=` cai
+    # exatamente na folga da margem e termina num `=`, que sao os dois
+    # sinais de fim de paragrafo -- mas a variante embutida continua na
+    # linha de baixo, e o `]` dela ficaria orfao.
+    return paragraph.count("[") > paragraph.count("]") or _reaches_margin(last_physical, width)
+
+
+def _is_separator(line: str) -> bool:
+    """`=== Exercício 3 ===`: o separador de partida que `_strip_lines` escreve."""
+    return line.startswith("===") and line.endswith("===")
 
 
 def _to_chunks(lines: list[str]) -> list[_Chunk]:
@@ -331,7 +334,7 @@ def _to_chunks(lines: list[str]) -> list[_Chunk]:
         if not stripped:
             continue
 
-        if stripped.startswith("===") and stripped.endswith("==="):
+        if _is_separator(stripped):
             pending_separator = stripped
             continue
 
@@ -360,22 +363,15 @@ def _brackets_to_parens(text: str, report: BookImportReport) -> str:
     depth = 0
     index = 0
 
-    while index < len(text):
-        char = text[index]
-
-        if char == "{":
-            end = comment_span_end(text, index)
-            out.append(text[index:end])
-            index = end
+    while (found := _BRACKET_EVENT_RE.search(text, index)) is not None:
+        start = found.start()
+        out.append(text[index:start])
+        index = _verbatim_end(text, start)
+        if index > start:
+            out.append(text[start:index])
             continue
-
-        if char == "[" and _PROTECTED_BRACKET_RE.match(text[index:]):
-            close = text.find("]", index)
-            end = close + 1 if close != -1 else len(text)
-            out.append(text[index:end])
-            index = end
-            continue
-
+        char = text[start]
+        index = start + 1
         if char == "[":
             depth += 1
             report.stats["brackets"] += 1
@@ -390,13 +386,27 @@ def _brackets_to_parens(text: str, report: BookImportReport) -> str:
             report.stats["brackets"] += 1
         else:
             out.append(char)
-        index += 1
+    out.append(text[index:])
 
     if depth:
         report.notes.append(f"{depth} colchete(s) sem fechamento; foram fechados no fim do parágrafo.")
         out.append(")" * depth)
 
     return "".join(out)
+
+
+#: O que `_brackets_to_parens` precisa olhar; o resto do texto e copiado como esta.
+_BRACKET_EVENT_RE = re.compile(r"[{\[\];]")
+
+
+def _verbatim_end(text: str, start: int) -> int:
+    """Fim do comentario ou do colchete protegido que abre em `start`; o proprio `start` se nao abre nenhum."""
+    if text[start] == "{":
+        return comment_span_end(text, start)
+    if text[start] == "[" and _PROTECTED_BRACKET_RE.match(text[start:]):
+        close = text.find("]", start)
+        return close + 1 if close != -1 else len(text)
+    return start
 
 
 @dataclass
@@ -450,26 +460,29 @@ def _promote_adjacent_moves(tokens: list[_Tok]) -> None:
     while changed:
         changed = False
         for index, token in enumerate(tokens):
-            if token.kind != "san":
-                continue
-
-            previous = next((tokens[i] for i in range(index - 1, -1, -1) if tokens[i].kind != "nag"), None)
-            following = next((tokens[i] for i in range(index + 1, len(tokens)) if tokens[i].kind != "nag"), None)
-            if (previous and previous.kind == "notation") or (following and following.kind == "notation"):
+            if token.kind == "san" and _touches_notation(tokens, index):
                 token.kind = "notation"
                 changed = True
 
     for token in tokens:
         if token.kind == "san":
             token.kind = "prose"
+    _settle_nags(tokens)
 
-    # Um `!` ou um `=` herda o que vier antes dele: depois de lance e
-    # avaliacao, depois de prosa e pontuacao.
+
+def _settle_nags(tokens: list[_Tok]) -> None:
+    """Um `!` ou um `=` herda o que vier antes dele: depois de lance e avaliacao, depois de prosa e pontuacao."""
     for index, token in enumerate(tokens):
-        if token.kind != "nag":
-            continue
-        previous = tokens[index - 1] if index else None
-        token.kind = previous.kind if previous and previous.kind in {"notation", "prose"} else "prose"
+        if token.kind == "nag":
+            previous = tokens[index - 1].kind if index else "prose"
+            token.kind = previous if previous in {"notation", "prose"} else "prose"
+
+
+def _touches_notation(tokens: list[_Tok], index: int) -> bool:
+    """O vizinho de um dos lados, pulando os NAGs, e notacao?"""
+    before = next((tokens[i] for i in range(index - 1, -1, -1) if tokens[i].kind != "nag"), None)
+    after = next((tokens[i] for i in range(index + 1, len(tokens)) if tokens[i].kind != "nag"), None)
+    return (before is not None and before.kind == "notation") or (after is not None and after.kind == "notation")
 
 
 #: Ate quantos lances seguidos, cercados de prosa dos dois lados, ainda sao
@@ -505,47 +518,52 @@ def _demote_citations(tokens: list[_Tok], report: BookImportReport) -> None:
 
     while index < len(tokens):
         token = tokens[index]
-
-        if token.kind == "notation" and token.text == "(":
+        if token.kind != "notation":
+            index += 1
+        elif token.text == "(":
             started.append(False)
             index += 1
-            continue
-        if token.kind == "notation" and token.text == ")":
+        elif token.text == ")":
             if len(started) > 1:
                 started.pop()
             index += 1
-            continue
-        if token.kind != "notation":
-            index += 1
-            continue
+        else:
+            index = _settle_run(tokens, index, started, report)
 
-        end = index
-        while end < len(tokens) and tokens[end].kind == "notation" and tokens[end].text not in "()":
-            end += 1
 
-        run = tokens[index:end]
-        surrounded = (
-            index > 0 and end < len(tokens) and tokens[index - 1].kind == "prose" and tokens[end].kind == "prose"
-        )
-        # Frase inteira antes do lance quer dizer que ele e assunto, nao
-        # continuacao: "Placing the queen on d2 in the 6.Bg5 Najdorf..." e
-        # prosa da primeira palavra a ultima. Ate tres palavras ainda e
-        # conector de variante -- "After", "or", "e.g.", "with the idea".
-        leading_words = 0
-        cursor = index - 1
-        while cursor >= 0 and tokens[cursor].kind == "prose":
-            leading_words += 1
-            cursor -= 1
+def _settle_run(tokens: list[_Tok], index: int, started: list[bool], report: BookImportReport) -> int:
+    """A sequencia de lances que comeca em `index` volta a prosa se for citacao; devolve onde ela acaba."""
+    end = index
+    while end < len(tokens) and tokens[end].kind == "notation" and tokens[end].text not in "()":
+        end += 1
+    if _is_citation(tokens, index, end, started[-1]):
+        for item in tokens[index:end]:
+            item.kind = "prose"
+        report.stats["citations"] += 1
+    elif end > index:
+        started[-1] = True
+    return max(end, index + 1)
 
-        opened_by_prose = leading_words > _CONNECTOR_WORD_LIMIT
-        if surrounded and (started[-1] or opened_by_prose) and len(run) <= _CITATION_RUN_LIMIT:
-            for item in run:
-                item.kind = "prose"
-            report.stats["citations"] += 1
-        elif run:
-            started[-1] = True
 
-        index = max(end, index + 1)
+def _is_citation(tokens: list[_Tok], index: int, end: int, line_started: bool) -> bool:
+    """Poucos lances com prosa dos dois lados, numa linha que ja comecou ou depois de uma frase inteira."""
+    surrounded = index > 0 and end < len(tokens) and tokens[index - 1].kind == "prose" and tokens[end].kind == "prose"
+    return surrounded and end - index <= _CITATION_RUN_LIMIT and (line_started or _opened_by_prose(tokens, index))
+
+
+def _opened_by_prose(tokens: list[_Tok], index: int) -> bool:
+    """Frase inteira antes do lance quer dizer que ele e assunto, nao continuacao.
+
+    "Placing the queen on d2 in the 6.Bg5 Najdorf..." e prosa da primeira
+    palavra a ultima. Ate tres palavras ainda e conector de variante --
+    "After", "or", "e.g.", "with the idea".
+    """
+    leading_words = 0
+    cursor = index - 1
+    while cursor >= 0 and tokens[cursor].kind == "prose":
+        leading_words += 1
+        cursor -= 1
+    return leading_words > _CONNECTOR_WORD_LIMIT
 
 
 _HAS_LETTER_RE = re.compile(r"[^\W\d_]")
@@ -714,39 +732,40 @@ def convert_book_text(text: str, options: BookImportOptions | None = None) -> Bo
     """Converte o texto de um livro no movetext que o editor analisa."""
     options = options or BookImportOptions()
     report = BookImportReport(text=text)
+    chunks = _to_chunks(_strip_lines(_repair_glyphs(text, options, report), options, report))
+    for chunk in chunks:
+        _convert_paragraph(chunk, options, report)
 
+    if not chunks:
+        report.text = ""
+    elif not options.labels_to_variations:
+        report.text = "\n\n".join(" ".join(part for part in (chunk.separator, chunk.text) if part) for chunk in chunks)
+    else:
+        report.text = _assemble(chunks, options, report)
+    return report
+
+
+def _repair_glyphs(text: str, options: BookImportOptions, report: BookImportReport) -> str:
+    """Simbolos da fonte do livro e hifens que o extrator de PDF quebrou."""
     if options.map_symbols:
-        text, converted = map_book_symbols(text)
-        report.stats["symbols"] = converted
-
+        text, report.stats["symbols"] = map_book_symbols(text)
     if options.repair_broken_hyphens:
         text, repaired = _BROKEN_HYPHEN_RE.subn("-", text)
         if repaired:
             report.notes.append(f"{repaired} hífen(s) quebrado(s) pelo extrator de PDF remontado(s).")
+    return text
 
-    lines = _strip_lines(text, options, report)
-    chunks = _to_chunks(lines)
 
-    if not chunks:
-        report.text = ""
-        return report
-
-    for chunk in chunks:
-        body = chunk.text
-        if options.brackets_to_variations:
-            body = _brackets_to_parens(body, report)
-        if options.prose_to_comments:
-            body = _wrap_prose(body, report)
-        chunk.text = re.sub(r"\s{2,}", " ", body).strip()
-        if chunk.label:
-            report.stats["labels"] += 1
-
-    if not options.labels_to_variations:
-        report.text = "\n\n".join(" ".join(part for part in (chunk.separator, chunk.text) if part) for chunk in chunks)
-        return report
-
-    report.text = _assemble(chunks, options, report)
-    return report
+def _convert_paragraph(chunk: _Chunk, options: BookImportOptions, report: BookImportReport) -> None:
+    """Colchetes viram variantes e prosa vira comentario, dentro de um paragrafo."""
+    body = chunk.text
+    if options.brackets_to_variations:
+        body = _brackets_to_parens(body, report)
+    if options.prose_to_comments:
+        body = _wrap_prose(body, report)
+    chunk.text = re.sub(r"\s{2,}", " ", body).strip()
+    if chunk.label:
+        report.stats["labels"] += 1
 
 
 _NUMBERED_TOKEN_RE = re.compile(r"^(\d+)\.(\.\.)?(.*)$")
@@ -760,10 +779,23 @@ def _split_after_ply(text: str, number: int, is_black: bool) -> tuple[str, str] 
     parenteses nao conta. NAG colado ou logo depois do lance fica com ele.
     """
     target = 2 * (number - 1) + int(is_black)
+    tokens = list(re.finditer(r"\S+", text))
+    for ply, position in _line_plies(text, tokens):
+        if ply == target:
+            end = tokens[position].end()
+            for following in tokens[position + 1 :]:
+                if not re.fullmatch(r"\$\d+|[!?]{1,2}", following.group()):
+                    break
+                end = following.end()
+            return text[:end], text[end:]
+    return None
+
+
+def _line_plies(text: str, tokens: list[re.Match[str]]) -> Iterator[tuple[int, int]]:
+    """(meio-lance, indice em `tokens`) de cada lance da linha do paragrafo, contado pelos numeros dela."""
     spans = comment_spans(text)
     next_ply: int | None = None
     depth = 0
-    tokens = list(re.finditer(r"\S+", text))
     for position, match in enumerate(tokens):
         token = match.group()
         if in_comment(spans, match.start()):
@@ -776,102 +808,106 @@ def _split_after_ply(text: str, number: int, is_black: bool) -> tuple[str, str] 
         if numbered:
             next_ply = 2 * (int(numbered.group(1)) - 1) + int(bool(numbered.group(2)))
             token = numbered.group(3)
-            if not token:
-                continue
-        if next_ply is None or _NOT_A_MOVE_TOKEN_RE.match(token):
+        if next_ply is None or not token or _NOT_A_MOVE_TOKEN_RE.match(token):
             continue
-        if next_ply == target:
-            end = match.end()
-            for following in tokens[position + 1 :]:
-                if not re.fullmatch(r"\$\d+|[!?]{1,2}", following.group()):
-                    break
-                end = following.end()
-            return text[:end], text[end:]
+        yield next_ply, position
         next_ply += 1
-    return None
 
 
 def _assemble(chunks: list[_Chunk], options: BookImportOptions, report: BookImportReport) -> str:
     """Monta o documento: espinha sem rotulo + arvore de rotulos em cada no."""
-    documents: list[str] = []
-    pieces: list[str] = []
-    # Cada nivel aberto guarda o ultimo numero de lance que viu. E o que
-    # permite saber, quando um paragrafo sem rotulo reaparece, a qual linha
-    # ele esta voltando -- `8...b5` depois de uma variante que chegou ao
-    # lance 19 nao continua a variante, volta a linha principal.
-    open_levels: list[tuple[int, bool] | None] = [None]
-    # O resto do paragrafo que a regressao interrompeu (`d6 3.d4 cxd4`), um por
-    # nivel aberto: ele volta logo depois do `)` (R-211).
-    tails: list[str] = []
-
-    def close_level() -> None:
-        open_levels.pop()
-        pieces.append(")")
-        rest = tails.pop().strip()
-        if rest:
-            pieces.append(rest)
-
+    spine = _Spine(report)
     index = 0
     while index < len(chunks):
         chunk = chunks[index]
-
         if chunk.separator:
-            while len(open_levels) > 1:
-                close_level()
-            if pieces:
-                documents.append(" ".join(pieces))
-                pieces = []
-            open_levels = [None]
-            documents.append(chunk.separator)
+            spine.separate(chunk.separator)
+        if not chunk.label:
+            candidate = _first_move_number(chunk.text)
+            if options.regressions_to_variations and candidate is not None:
+                spine.regress(chunk.text, candidate)
+            spine.add_paragraph(chunk.text)
+            index += 1
+        # O grupo de rotulos que segue o paragrafo. Rotulo sem paragrafo dono
+        # antes: a pagina colada comecou no meio de um grupo. Vale como linha
+        # solta, no nivel corrente.
+        index, rendered, tail = _consume_label_group(chunks, index, report)
+        spine.add_group(rendered, tail)
+    return spine.finish()
 
-        if chunk.label:
-            # Rotulo sem paragrafo dono antes: a pagina colada comecou no
-            # meio de um grupo. Vale como linha solta, no nivel corrente.
-            index, rendered, tail = _consume_label_group(chunks, index, report)
-            if rendered:
-                pieces.append(rendered)
-                open_levels[-1] = tail or open_levels[-1]
-            continue
 
-        candidate = _first_move_number(chunk.text)
-        if options.regressions_to_variations and candidate is not None:
-            while len(open_levels) > 1 and not _continues(open_levels[-1], candidate):
-                close_level()
+@dataclass
+class _Spine:
+    """O documento em montagem: as partidas prontas e os trechos da partida aberta."""
 
-            if not _continues(open_levels[-1], candidate):
-                # A variante vem logo depois do lance que ela repete -- o lugar
-                # padrao do PGN. Antes o `(` ia para o fim do paragrafo
-                # anterior (`3.d4 cxd4 ( 2.Nc3 ... )`), e so o parser tolerante
-                # entendia (L-18). Sem achar o lance ali, fica como era.
-                number, is_white = candidate
-                split = _split_after_ply(pieces[-1], number, is_black=not is_white) if pieces else None
-                rest = ""
-                if split is not None:
-                    pieces[-1], rest = split
-                pieces.append("(")
-                open_levels.append(None)
-                tails.append(rest)
-                report.stats["regressions"] += 1
-                excerpt = chunk.text[:38].strip()
-                report.notes.append(
-                    f"'{excerpt}…' repete o lance {candidate[0]}: lido como alternativa, não como continuação."
-                )
+    report: BookImportReport
+    documents: list[str] = field(default_factory=list)
+    pieces: list[str] = field(default_factory=list)
+    #: Cada nivel aberto guarda o ultimo numero de lance que viu. E o que
+    #: permite saber, quando um paragrafo sem rotulo reaparece, a qual linha
+    #: ele esta voltando -- `8...b5` depois de uma variante que chegou ao
+    #: lance 19 nao continua a variante, volta a linha principal.
+    open_levels: list[tuple[int, bool] | None] = field(default_factory=lambda: [None])
+    #: O resto do paragrafo que a regressao interrompeu (`d6 3.d4 cxd4`), um por
+    #: nivel aberto: ele volta logo depois do `)` (R-211).
+    tails: list[str] = field(default_factory=list)
 
-        pieces.append(chunk.text)
-        open_levels[-1] = _last_move_number(chunk.text) or open_levels[-1]
+    def separate(self, separator: str) -> None:
+        """Fecha a partida aberta; o separador abre a proxima."""
+        self._end_game()
+        self.documents.append(separator)
 
-        index, rendered, tail = _consume_label_group(chunks, index + 1, report)
+    def regress(self, text: str, candidate: tuple[int, bool]) -> None:
+        """O paragrafo repete um lance: volta ao nivel que ele continua ou abre uma variante nova."""
+        while len(self.open_levels) > 1 and not _continues(self.open_levels[-1], candidate):
+            self._close_level()
+        if _continues(self.open_levels[-1], candidate):
+            return
+        # A variante vem logo depois do lance que ela repete -- o lugar
+        # padrao do PGN. Antes o `(` ia para o fim do paragrafo
+        # anterior (`3.d4 cxd4 ( 2.Nc3 ... )`), e so o parser tolerante
+        # entendia (L-18). Sem achar o lance ali, fica como era.
+        number, is_white = candidate
+        split = _split_after_ply(self.pieces[-1], number, is_black=not is_white) if self.pieces else None
+        rest = ""
+        if split is not None:
+            self.pieces[-1], rest = split
+        self.pieces.append("(")
+        self.open_levels.append(None)
+        self.tails.append(rest)
+        self.report.stats["regressions"] += 1
+        self.report.notes.append(
+            f"'{text[:38].strip()}…' repete o lance {number}: lido como alternativa, não como continuação."
+        )
+
+    def add_paragraph(self, text: str) -> None:
+        self.pieces.append(text)
+        self.open_levels[-1] = _last_move_number(text) or self.open_levels[-1]
+
+    def add_group(self, rendered: str, tail: tuple[int, bool] | None) -> None:
         if rendered:
-            pieces.append(rendered)
-            open_levels[-1] = tail or open_levels[-1]
+            self.pieces.append(rendered)
+            self.open_levels[-1] = tail or self.open_levels[-1]
 
-    while len(open_levels) > 1:
-        close_level()
-    if pieces:
-        documents.append(" ".join(pieces))
+    def finish(self) -> str:
+        self._end_game()
+        body = "\n\n".join(part for part in self.documents if part.strip())
+        return re.sub(r"[ \t]{2,}", " ", body).strip()
 
-    body = "\n\n".join(part for part in documents if part.strip())
-    return re.sub(r"[ \t]{2,}", " ", body).strip()
+    def _end_game(self) -> None:
+        while len(self.open_levels) > 1:
+            self._close_level()
+        if self.pieces:
+            self.documents.append(" ".join(self.pieces))
+            self.pieces = []
+        self.open_levels = [None]
+
+    def _close_level(self) -> None:
+        self.open_levels.pop()
+        self.pieces.append(")")
+        rest = self.tails.pop().strip()
+        if rest:
+            self.pieces.append(rest)
 
 
 def _group_tail_number(children: list[_Node]) -> tuple[int, bool] | None:
@@ -915,19 +951,8 @@ def _consume_label_group(
             index += 1
             continue
 
-        lineage = label_lineage(chunk.label)
-        parent = by_label.get(lineage[-2]) if len(lineage) > 1 else root
-
-        if parent is None:
-            # `B1.2)` sem `B1)` antes: o livro pulou um nivel, ou a pagina
-            # colada comecou no meio. Pendura no ancestral mais proximo que
-            # exista, e diz que fez isso.
-            parent = next((by_label[name] for name in reversed(lineage[:-1]) if name in by_label), root)
-            owner = parent.label or "linha principal"
-            report.notes.append(f"Rótulo {chunk.label}) apareceu sem o nível acima; foi ligado a {owner}.")
-
         node = _Node(label=chunk.label, text=chunk.text)
-        parent.children.append(node)
+        _parent_of(chunk.label, by_label, root, report).children.append(node)
         by_label[chunk.label] = node
         last_node = node
         index += 1
@@ -936,3 +961,17 @@ def _consume_label_group(
         return index, "", None
 
     return index, _render_group(root.children), _group_tail_number(root.children)
+
+
+def _parent_of(label: str, by_label: dict[str, _Node], root: _Node, report: BookImportReport) -> _Node:
+    """O no de que o rotulo e filho: `B1.2)` pendura em `B1)`, `A)` na raiz."""
+    lineage = label_lineage(label)
+    parent = by_label.get(lineage[-2]) if len(lineage) > 1 else root
+    if parent is None:
+        # `B1.2)` sem `B1)` antes: o livro pulou um nivel, ou a pagina
+        # colada comecou no meio. Pendura no ancestral mais proximo que
+        # exista, e diz que fez isso.
+        parent = next((by_label[name] for name in reversed(lineage[:-1]) if name in by_label), root)
+        owner = parent.label or "linha principal"
+        report.notes.append(f"Rótulo {label}) apareceu sem o nível acima; foi ligado a {owner}.")
+    return parent
