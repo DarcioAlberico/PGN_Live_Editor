@@ -1,11 +1,8 @@
-import copy
-import hashlib
 import sys
-from dataclasses import dataclass, replace
 from pathlib import Path
 
 import chess
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtWidgets import (
     QApplication,
@@ -19,12 +16,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ..core.diagram_review import apply_manual_fen, pending_only_for_side, record_key, upsert_record
-from ..core.diagram_text import diagram_comment, diagram_header_block, sync_reviewed_blocks
+from ..core.diagram_review import pending_only_for_side
 from ..core.parser import iter_moves
 from ..core.project_diff import compare_projects, format_project_diff
 from ..core.quality_report import format_quality_report, validate_book
-from ..core.revision import SpanRef
 from ..core.text_ops import (
     OperationResult,
     insert_comment,
@@ -33,7 +28,6 @@ from ..core.text_ops import (
     reanchor_variation,
     set_move_annotations,
 )
-from ..services import ocr_warm_up
 from ..services.clipboard_service import COPY_FORMATS
 from ..services.diagnostics import build_diagnostic_report
 from ..services.diagram_generator import render_diagram_svg, write_png, write_svg
@@ -62,12 +56,12 @@ from .cleanup_dialog import CleanupDialog
 from .comment_editor_dialog import CommentEditorDialog
 from .controllers.book import BookController
 from .controllers.engine import EngineController
+from .controllers.full_pdf import FullPdfController
+from .controllers.pdf_diagram import PdfDiagramController
 from .controllers.recovery import RecoveryController
 from .controllers.review import ReviewController
 from .controllers.session import SessionController
 from .controllers.view import ViewSettings
-from .diagram_queue_dialog import DiagramQueueDialog
-from .diagram_review_dialog import DiagramReviewDialog
 from .editor_panel import EditorPanel
 from .games_panel import GamesPanel
 from .issues_panel import IssuesPanel
@@ -80,73 +74,6 @@ from .search_dialog import SearchDialog
 TEXT_REPORT_FILTER = "Relatório de texto (*.txt);;Todos os arquivos (*)"
 
 
-@dataclass(frozen=True)
-class _DiagramDestination:
-    """Para onde vai o resultado de uma leitura de diagramas (R-306).
-
-    Guardado no pedido: o resultado chega segundos depois, e o PDF, o projeto
-    e o cursor do momento da chegada podem ser outros (U-14).
-    """
-
-    project: object
-    pdf_path: Path
-    page: int
-    insert_at: SpanRef
-    batch: bool
-    clicks: tuple[tuple[float, float], ...] = ()
-
-
-def _point_in_bbox(x: float, y: float, bbox: object, padding: float = 8.0) -> bool:
-    if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
-        return False
-    left, top, right, bottom = (float(value) for value in bbox)
-    return left - padding <= x <= right + padding and top - padding <= y <= bottom + padding
-
-
-def _same_pdf(saved: object, current: Path) -> bool:
-    try:
-        saved_path = Path(str(saved)).resolve()
-        return saved_path == current.resolve() or saved_path.name.lower() == current.name.lower()
-    except (OSError, ValueError):
-        return False
-
-
-def _full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[str, object]], str]:
-    """O texto, os registros de diagrama e o resumo do reconhecimento do PDF inteiro."""
-    blocks: list[str] = []
-    records: list[dict[str, object]] = []
-    pending = 0
-    for page in pages:
-        page_number = int(page.get("page", 0))
-        blocks.append(f"{{ PDF página {page_number} }}")
-        text = str(page.get("text", "")).strip()
-        if text:
-            blocks.append(text)
-        elif str(page.get("text_method", "")) == "no-text-layer":
-            blocks.append("{ OCR de texto necessário nesta página: não há camada de texto no PDF. }")
-        elif str(page.get("text_method", "")) == "ocr-failed":
-            blocks.append(f"{{ OCR de texto falhou nesta página: {page.get('text_error', '')} }}")
-        elif str(page.get("text_method", "")) == "interrupted":
-            blocks.append(f"{{ Reconhecimento interrompido aqui: {page.get('ocr_error', '')} }}")
-            continue
-        ocr_error = str(page.get("ocr_error", "")).strip()
-        if ocr_error:
-            blocks.append(f"{{ OCR de diagramas indisponível nesta página: {ocr_error} }}")
-        for record in page.get("diagrams", []):
-            if not isinstance(record, dict):
-                continue
-            records.append(record)
-            pending += str(record.get("review", "pending")) == "pending"
-            blocks.append(diagram_comment(record, problems=False))
-            blocks.append(diagram_header_block(record))
-        blocks.append("")
-    failed_pages = sum(bool(str(page.get("ocr_error", "")).strip()) for page in pages)
-    suffix = f", {pending} pendente(s) de revisão" if pending else ""
-    failure_suffix = f", {failed_pages} página(s) com falha de OCR" if failed_pages else ""
-    summary = f"PDF inteiro carregado: {len(pages)} página(s), {len(records)} diagrama(s){suffix}{failure_suffix}."
-    return "\n".join(blocks).strip(), records, summary
-
-
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -157,12 +84,6 @@ class MainWindow(QMainWindow):
         self.engine_scanner = EngineScanner(self)
         self.diagram_ocr = AsyncDiagramOcr(self)
         self.full_pdf_recognition = AsyncFullPdfRecognition(self)
-        self._diagram_destination: _DiagramDestination | None = None
-        self._full_pdf_source: Path | None = None
-        self._warm_up_timer = QTimer(self)
-        self._warm_up_timer.setSingleShot(True)
-        self._warm_up_timer.setInterval(3000)
-        self._warm_up_timer.timeout.connect(lambda: ocr_warm_up.warm_up_diagram_ocr())
 
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -219,6 +140,8 @@ class MainWindow(QMainWindow):
         self.engine = EngineController(self, self.session)
         self.review = ReviewController(self, self.session, self.dictionary_service)
         self.book = BookController(self, self.session, self.review)
+        self.diagrams = PdfDiagramController(self, self.session)
+        self.full_pdf = FullPdfController(self, self.session)
         self.pdf_panel.dialog_directory = self.session.dialog_directory
 
         self._build_menu()
@@ -255,29 +178,31 @@ class MainWindow(QMainWindow):
         self.review_panel.reject_rule_requested_signal.connect(self.review.reject_rule)
         self.review_panel.comment_requested_signal.connect(self.review.comment_records)
         self.chess_panel.outline_panel.line_selected_signal.connect(self.editor_panel.focus_span)
-        self.pdf_panel.text_requested_signal.connect(self._insert_from_pdf)
+        self.pdf_panel.text_requested_signal.connect(self.diagrams.insert_from_pdf)
         self.pdf_panel.range_status_signal.connect(self.report)
-        self.pdf_panel.book_text_requested_signal.connect(self._convert_from_pdf)
-        self.pdf_panel.page_changed_signal.connect(self._on_pdf_page_changed)
-        self.pdf_panel.document_opened_signal.connect(self._on_pdf_opened)
-        self.pdf_panel.diagram_ocr_requested_signal.connect(self._read_diagrams_from_pdf)
-        self.pdf_panel.full_pdf_recognition_requested_signal.connect(self._recognize_full_pdf)
-        self.pdf_panel.full_pdf_recognition_cancel_requested_signal.connect(self._cancel_full_pdf_recognition)
-        self.pdf_panel.diagram_ocr_cancel_requested_signal.connect(self._cancel_diagram_ocr)
-        self.pdf_panel.diagram_review_queue_requested_signal.connect(self._review_diagram_queue)
-        self.pdf_panel.diagram_clicked_signal.connect(self._on_diagram_clicked)
-        self.diagram_ocr.finished_signal.connect(self._on_diagrams_read)
-        self.full_pdf_recognition.finished_signal.connect(self._on_full_pdf_recognized)
-        self.full_pdf_recognition.failed_signal.connect(self._on_full_pdf_recognition_failed)
-        self.full_pdf_recognition.progress_signal.connect(self._on_full_pdf_progress)
-        self.diagram_ocr.failed_signal.connect(self._on_diagram_ocr_failed)
+        self.pdf_panel.book_text_requested_signal.connect(self.diagrams.convert_from_pdf)
+        self.pdf_panel.page_changed_signal.connect(self.diagrams.on_page_changed)
+        self.pdf_panel.document_opened_signal.connect(self.diagrams.on_pdf_opened)
+        self.pdf_panel.diagram_ocr_requested_signal.connect(self.diagrams.read_diagrams)
+        self.pdf_panel.full_pdf_recognition_requested_signal.connect(self.full_pdf.recognize)
+        self.pdf_panel.full_pdf_recognition_cancel_requested_signal.connect(self.full_pdf.cancel)
+        self.pdf_panel.diagram_ocr_cancel_requested_signal.connect(self.diagrams.cancel_reading)
+        self.pdf_panel.diagram_review_queue_requested_signal.connect(self.diagrams.review_queue)
+        self.pdf_panel.diagram_clicked_signal.connect(self.diagrams.on_diagram_clicked)
+        self.diagram_ocr.finished_signal.connect(self.diagrams.on_diagrams_read)
+        self.full_pdf_recognition.finished_signal.connect(self.full_pdf.on_recognized)
+        self.full_pdf_recognition.failed_signal.connect(self.full_pdf.on_failed)
+        self.full_pdf_recognition.progress_signal.connect(self.full_pdf.on_progress)
+        self.diagram_ocr.failed_signal.connect(self.diagrams.on_reading_failed)
         self.engine_scanner.finished_signal.connect(self.engine.on_scan_finished)
         self.engine_scanner.failed_signal.connect(self.engine.on_scan_failed)
         self.engine.engine_chosen.connect(self.view.remember_engine_path)
 
-        self.session.leaving.connect(self._cancel_background_work)
+        # O que rodava para o projeto anterior nao tem onde cair no novo.
+        self.session.leaving.connect(self.diagrams.forget_request)
+        self.session.leaving.connect(self.full_pdf_recognition.cancel)
         self.session.leaving.connect(self.engine.forget_findings)
-        self.session.switched.connect(self._restore_pdf)
+        self.session.switched.connect(self.diagrams.restore_pdf)
         self.session.recent_changed.connect(self._rebuild_recent_menu)
 
         self.editor_panel.edited_signal.connect(self.session.retitle_while_typing)
@@ -344,10 +269,10 @@ class MainWindow(QMainWindow):
         self._add_action(book_menu, "Mostrar/ocultar lista de partidas", "F10", book.toggle_games_panel)
         book_menu.addSeparator()
         self._add_action(book_menu, "Abrir o PDF do livro...", None, self.pdf_panel.choose_pdf)
-        self._add_action(book_menu, "Ler todos os diagramas da página", "Ctrl+Alt+O", self._read_diagrams_from_pdf)
-        self._add_action(book_menu, "Reconhecer PDF inteiro", "Ctrl+Alt+Shift+O", self._recognize_full_pdf)
-        self._add_action(book_menu, "Fila de revisão de diagramas...", None, self._review_diagram_queue)
-        self._add_action(book_menu, "Mostrar/ocultar o PDF", "F11", self._toggle_pdf_panel)
+        self._add_action(book_menu, "Ler todos os diagramas da página", "Ctrl+Alt+O", self.diagrams.read_diagrams)
+        self._add_action(book_menu, "Reconhecer PDF inteiro", "Ctrl+Alt+Shift+O", self.full_pdf.recognize)
+        self._add_action(book_menu, "Fila de revisão de diagramas...", None, self.diagrams.review_queue)
+        self._add_action(book_menu, "Mostrar/ocultar o PDF", "F11", self.diagrams.toggle_panel)
 
         structure_menu = self.menuBar().addMenu("&Estrutura")
         self._add_action(structure_menu, "Envolver em comentário", "Ctrl+K", self._wrap_comment)
@@ -430,7 +355,7 @@ class MainWindow(QMainWindow):
         help_menu = self.menuBar().addMenu("&Ajuda")
         self._add_action(help_menu, "Copiar diagnóstico", None, self._copy_diagnostic)
         self._add_action(help_menu, "Salvar diagnóstico...", None, self._save_diagnostic)
-        self._add_action(review_menu, "Fila de revisão de diagramas...", "Ctrl+Alt+R", self._review_diagram_queue)
+        self._add_action(review_menu, "Fila de revisão de diagramas...", "Ctrl+Alt+R", self.diagrams.review_queue)
         review_menu.addSeparator()
         self._add_action(review_menu, "Dicionário de OCR...", "Ctrl+Shift+I", self.review.edit_dictionary)
         self._add_action(review_menu, "Textos ignorados...", None, self.review.stop_ignoring_token)
@@ -485,378 +410,6 @@ class MainWindow(QMainWindow):
 
     def is_dirty(self) -> bool:
         return self.session.is_dirty()
-
-    def _cancel_background_work(self) -> None:
-        """O que estava rodando para o projeto anterior nao tem onde cair no novo."""
-        self.diagram_ocr.cancel()
-        self._diagram_destination = None
-        self.full_pdf_recognition.cancel()
-
-    def _restore_pdf(self, project):
-        """O PDF que acompanha o trabalho, na pagina em que se parou."""
-        target = project.state.pdf_path
-        if not target or not Path(target).is_file():
-            self.pdf_panel.close_pdf()
-            self.pdf_panel.setVisible(False)
-            return
-
-        # Abrir o PDF dispara `_on_pdf_opened`, que grava o hash atual no projeto:
-        # o do ultimo salvamento tem de ser guardado antes.
-        saved_hash = project.state.pdf_sha256
-        problem = self.pdf_panel.open_pdf(Path(target), project.state.pdf_page)
-        if problem:
-            self.report(problem)
-            return
-        if saved_hash:
-            try:
-                current_hash = hashlib.sha256(Path(target).read_bytes()).hexdigest()
-            except OSError:
-                current_hash = ""
-            if current_hash and current_hash != saved_hash:
-                self.report("Aviso: o PDF associado foi alterado desde o último salvamento.")
-        self.pdf_panel.setVisible(True)
-
-    def _toggle_pdf_panel(self):
-        self.pdf_panel.setVisible(not self.pdf_panel.isVisible())
-
-    # ------------------------------------------------------------------
-    # PDF ao lado (fase 5)
-    # ------------------------------------------------------------------
-
-    def _insert_from_pdf(self, text: str):
-        """O trecho escolhido no PDF entra no cursor, como uma colagem normal."""
-        self.editor_panel.insert_text_at_cursor(text)
-        self.editor_panel.text_edit.setFocus()
-        self.report(f"{len(text)} caractere(s) vindos do PDF.")
-
-    def _on_pdf_page_changed(self, page: int):
-        """A pagina fica guardada no projeto: reabrir volta onde parou."""
-        if self.project.state.pdf_page != page:
-            self.project.state.pdf_page = page
-            self.session.mark_dirty(retitle=False)
-
-    def _on_pdf_opened(self, path: str):
-        # Com PDF aberto, a leitura de diagramas e provavel: aquecer o OCR
-        # depois de a janela assentar (R-405). Uma vez por sessao, e so com o
-        # extra instalado -- `warm_up_diagram_ocr` decide.
-        self._warm_up_timer.start()
-        self.project.state.pdf_path = path
-        try:
-            self.project.state.pdf_sha256 = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-        except OSError:
-            self.project.state.pdf_sha256 = ""
-        self.session.mark_dirty(retitle=False)
-        self.pdf_panel.setVisible(True)
-        self.session.update_window_title()
-
-    def _read_diagrams_from_pdf(self):
-        """Lê os diagramas da página atual e insere posições FEN no documento.
-
-        O reconhecimento é deliberadamente explícito nesta primeira integração:
-        não altera o texto sem a solicitação do usuário. O adapter mantém o
-        OCR pesado opcional; quando indisponível, a mensagem explica como ativá-lo.
-        """
-        self._start_diagram_reading(batch=True)
-
-    def _start_diagram_reading(self, *, batch: bool, click: tuple[float, float] | None = None) -> None:
-        pdf_path = self.pdf_panel.path
-        if pdf_path is None:
-            self.report("Abra um PDF antes de ler os diagramas.")
-            return
-        if self.diagram_ocr.busy:
-            self.report("Os diagramas de uma página já estão sendo lidos; aguarde ou cancele.")
-            return
-
-        position = self.editor_panel.cursor_position()
-        self._diagram_destination = _DiagramDestination(
-            project=self.project,
-            pdf_path=pdf_path,
-            page=self.pdf_panel.current_page(),
-            insert_at=SpanRef(self.editor_panel.document_text(), position, position),
-            batch=batch,
-            clicks=(click,) if click is not None else (),
-        )
-        self.pdf_panel.btn_ocr.setEnabled(False)
-        self.pdf_panel.btn_cancel_ocr.setVisible(True)
-        self.report("Lendo diagramas da página em segundo plano…")
-        self.diagram_ocr.request(pdf_path, self._diagram_destination.page)
-
-    def _recognize_full_pdf(self):
-        pdf_path = self.pdf_panel.path
-        if pdf_path is None:
-            self.report("Abra um PDF antes de reconhecer o documento inteiro.")
-            return
-        self.pdf_panel.btn_full_recognition.setEnabled(False)
-        self.pdf_panel.btn_ocr.setEnabled(False)
-        self.pdf_panel.btn_cancel_full_recognition.setVisible(True)
-        self.pdf_panel.set_full_progress(0, 1, 0)
-        self.report("Reconhecendo texto e diagramas do PDF inteiro em segundo plano…")
-        start_page, end_page = self.pdf_panel.recognition_range()
-        # O resultado pertence a este PDF, mesmo que outro esteja aberto quando chegar.
-        self._full_pdf_source = pdf_path
-        self.full_pdf_recognition.request(pdf_path, start_page=start_page, end_page=end_page)
-
-    def _cancel_full_pdf_recognition(self):
-        self.full_pdf_recognition.cancel()
-        self.pdf_panel.btn_full_recognition.setEnabled(self.pdf_panel.has_document())
-        self.pdf_panel.btn_ocr.setEnabled(self.pdf_panel.has_document())
-        self.pdf_panel.btn_cancel_full_recognition.setVisible(False)
-        self.pdf_panel.clear_full_progress()
-        self.report("Reconhecimento integral cancelado. O resultado parcial não foi aplicado.")
-
-    def _on_full_pdf_recognized(self, pages: list[dict[str, object]]):
-        """Resultado do PDF inteiro: pergunta o destino antes de mexer no texto (R-106).
-
-        Antes trocava o documento por `setPlainText`, sem perguntar e apagando o
-        Ctrl+Z, mesmo com o usuario editando enquanto o reconhecimento corria
-        (U-04). Os registros de diagrama vao para o projeto que receber o texto.
-        """
-        try:
-            text, records, summary = _full_pdf_document(pages)
-            pdf_path = self._full_pdf_source
-            while True:
-                choice = "replace"
-                if self.editor_panel.document_text().strip():
-                    choice = self._ask_full_pdf_destination(len(pages), len(records))
-                if choice == "cancel":
-                    self.report("Resultado do PDF inteiro descartado; o texto não foi alterado.")
-                    return
-                # Desistir do "salvar?" volta a pergunta: minutos de OCR nao
-                # somem por um Cancelar.
-                if choice != "new" or self.session.confirm_discard():
-                    break
-            if choice == "new":
-                project = self.session.blank_project(title=pdf_path.stem if pdf_path else "")
-                self.session.switch_to(project, text=text)
-            else:
-                self.editor_panel.replace_all_text(text)
-            if pdf_path is not None and self.pdf_panel.path != pdf_path:
-                self.pdf_panel.open_pdf(pdf_path)
-            for record in records:
-                upsert_record(self.project.state.diagram_records, record)
-            if pdf_path is not None:
-                self.project.state.pdf_path = str(pdf_path)
-            self.session.mark_dirty(retitle=False)
-            self.session.update_window_title()
-            self.report(summary)
-        finally:
-            self.pdf_panel.btn_full_recognition.setEnabled(self.pdf_panel.has_document())
-            self.pdf_panel.btn_ocr.setEnabled(self.pdf_panel.has_document())
-            self.pdf_panel.btn_cancel_full_recognition.setVisible(False)
-            self.pdf_panel.clear_full_progress()
-
-    def _ask_full_pdf_destination(self, page_count: int, diagram_count: int) -> str:
-        """'replace' (desfazivel), 'new' (projeto novo) ou 'cancel'."""
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle("Reconhecimento do PDF concluído")
-        box.setText(
-            f"O reconhecimento terminou: {page_count} página(s), {diagram_count} diagrama(s).\n\n"
-            "O editor já tem texto. Onde colocar o resultado?"
-        )
-        replace = box.addButton("Substituir o texto (Ctrl+Z desfaz)", QMessageBox.ButtonRole.AcceptRole)
-        new = box.addButton("Abrir num projeto novo", QMessageBox.ButtonRole.ActionRole)
-        box.addButton("Descartar o resultado", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(new)
-        box.exec()
-        clicked = box.clickedButton()
-        if clicked is replace:
-            return "replace"
-        if clicked is new:
-            return "new"
-        return "cancel"
-
-    def _on_full_pdf_progress(self, page: int, total: int, diagrams: int):
-        self.pdf_panel.set_full_progress(page, total, diagrams)
-        self.statusBar().showMessage(
-            f"Reconhecendo PDF: página {page}/{total} ({page * 100 // max(1, total)}%) — "
-            f"{diagrams} diagrama(s) encontrados até agora…"
-        )
-
-    def _on_full_pdf_recognition_failed(self, message: str):
-        self.pdf_panel.btn_full_recognition.setEnabled(self.pdf_panel.has_document())
-        self.pdf_panel.btn_ocr.setEnabled(self.pdf_panel.has_document())
-        self.pdf_panel.btn_cancel_full_recognition.setVisible(False)
-        self.pdf_panel.clear_full_progress()
-        QMessageBox.warning(self, "Reconhecimento integral indisponível", message)
-
-    def _on_diagram_clicked(self, page: int, x: float, y: float):
-        """Abre no tabuleiro o diagrama sob o duplo clique."""
-        path = self.pdf_panel.path
-        if path is None:
-            return
-        page_records = [
-            record
-            for record in self.project.state.diagram_records
-            if _same_pdf(record.get("pdf_path", ""), path) and int(record.get("page", 0)) == page + 1
-        ]
-        matching = [record for record in page_records if _point_in_bbox(x, y, record.get("bbox_pdf"))]
-        if matching:
-            self._open_diagram_record(matching[0])
-            return
-        # Em páginas com um único diagrama, o reconhecimento já persistido é
-        # inequívoco. Isso também cobre pequenos deslocamentos do viewport Qt.
-        if len(page_records) == 1:
-            self._open_diagram_record(page_records[0])
-            return
-        destination = self._diagram_destination
-        if self.diagram_ocr.busy and destination is not None:
-            # Um pedido novo substituiria a leitura do botao, e o lote sumiria.
-            if destination.page == page and destination.pdf_path == path:
-                self._diagram_destination = replace(destination, clicks=(*destination.clicks, (x, y)))
-                self.report("O diagrama abre assim que a leitura desta página terminar.")
-            else:
-                self.report("Os diagramas de outra página estão sendo lidos; aguarde.")
-            return
-        self._start_diagram_reading(batch=False, click=(x, y))
-
-    def _open_diagram_record(self, record: dict[str, object]):
-        fen = str(record.get("fen", ""))
-        if not fen:
-            return
-        if str(record.get("review", "pending")) == "pending" or not bool(record.get("is_legal", True)):
-            dialog = DiagramReviewDialog.for_record(record, self)
-            if dialog.exec() != DiagramReviewDialog.DialogCode.Accepted:
-                return
-            fen = dialog.reviewed_fen()
-            before = dict(record)
-            apply_manual_fen(record, fen)
-            self.session.mark_dirty(retitle=False)
-            self._sync_diagram_blocks([(before, record)])
-        # Grava a posição no cabeçalho PGN da partida sob o foco. Assim o
-        # parser não perde a posição na próxima análise ou edição do texto.
-        self.report(self.editor_panel.action_set_start_fen(fen))
-        self.chess_panel.show_fen_position(fen)
-        self.report(f"Diagrama {record.get('diagram', '')} aberto no tabuleiro.")
-
-    def _on_diagrams_read(self, payload):
-        page_index, results = payload
-        destination, self._diagram_destination = self._diagram_destination, None
-        try:
-            if destination is None:
-                return
-            if not self._diagram_destination_holds(destination):
-                return
-            if not results:
-                self.report(f"Nenhum diagrama reconhecido na página {page_index + 1}.")
-                return
-            pdf_path, page_number = str(destination.pdf_path), destination.page + 1
-            if destination.batch:
-                self._insert_diagram_batch(destination, results)
-            for x, y in destination.clicks:
-                clicked = next((item for item in results if _point_in_bbox(x, y, item.bbox_pdf)), None)
-                if clicked is None:
-                    self.report("Nenhum diagrama foi detectado exatamente no ponto clicado.")
-                    continue
-                records = self.project.state.diagram_records
-                record = clicked.to_record(pdf_path=pdf_path, page=page_number)
-                if not destination.batch:
-                    upsert_record(records, record)
-                # O projeto guarda uma copia: a revisao tem de cair nela, e nao na leitura solta.
-                # No lote ela ja esta la, talvez revisada, e a leitura nova a desfaria.
-                self._open_diagram_record(next(item for item in records if record_key(item) == record_key(record)))
-        finally:
-            self.pdf_panel.btn_ocr.setEnabled(self.pdf_panel.has_document())
-            self.pdf_panel.btn_cancel_ocr.setVisible(False)
-
-    def _diagram_destination_holds(self, destination: _DiagramDestination) -> bool:
-        """O projeto e o PDF do pedido ainda estao na tela -- ou o usuario aceita o atual."""
-        current = self.pdf_panel.path
-        same_pdf = current is not None and current.resolve() == destination.pdf_path.resolve()
-        if destination.project is self.project and same_pdf:
-            return True
-        answer = QMessageBox.question(
-            self,
-            "Diagramas de outro documento",
-            f"Os diagramas lidos são da página {destination.page + 1} de {destination.pdf_path.name}, "
-            "mas o documento aberto mudou desde o pedido.\n\nInserir mesmo assim no texto atual?",
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            self.report("Diagramas descartados: o documento mudou durante a leitura.")
-            return False
-        return True
-
-    def _insert_diagram_batch(self, destination: _DiagramDestination, results) -> None:
-        pdf_path, page_number = str(destination.pdf_path), destination.page + 1
-        blocks = []
-        records = []
-        for result in results:
-            # A revisao manual e a mesma do duplo clique e da fila: sobre o registro (R-505).
-            record = result.to_record(pdf_path=pdf_path, page=page_number)
-            if record["review"] == "pending":
-                dialog = DiagramReviewDialog.for_record(record, self)
-                if dialog.exec() == DiagramReviewDialog.DialogCode.Accepted:
-                    apply_manual_fen(record, dialog.reviewed_fen())
-            upsert_record(self.project.state.diagram_records, record)
-            records.append(record)
-            blocks.append(diagram_comment(record, problems=True) + "\n" + diagram_header_block(record) + "\n")
-        # Onde estava o cursor ao pedir -- o usuario pode ter seguido digitando.
-        located = destination.insert_at.locate(self.editor_panel.document_text())
-        if located is not None:
-            self.editor_panel.insert_text_at(located[0], "\n".join(blocks))
-        else:
-            self.editor_panel.insert_text_at_cursor("\n".join(blocks))
-        self.session.mark_dirty(retitle=False)
-        pendentes = sum(record["review"] == "pending" for record in records)
-        suffix = f", {pendentes} pendente(s) de revisão" if pendentes else ""
-        self.report(f"{len(results)} diagrama(s) convertido(s) em FEN{suffix}.")
-
-    def _cancel_diagram_ocr(self):
-        self.diagram_ocr.cancel()
-        self._diagram_destination = None
-        self.pdf_panel.btn_ocr.setEnabled(self.pdf_panel.has_document())
-        self.pdf_panel.btn_cancel_ocr.setVisible(False)
-        self.report("Leitura de diagramas cancelada.")
-
-    def _on_diagram_ocr_failed(self, message: str):
-        self._diagram_destination = None
-        self.pdf_panel.btn_ocr.setEnabled(self.pdf_panel.has_document())
-        self.pdf_panel.btn_cancel_ocr.setVisible(False)
-        QMessageBox.warning(self, "OCR de diagramas indisponível", message)
-
-    def _review_diagram_queue(self):
-        records = self.project.state.diagram_records
-        before = copy.deepcopy(records)
-        dialog = DiagramQueueDialog(records, self)
-        dialog.page_requested_signal.connect(self.pdf_panel.go_to_page)
-        dialog.fen_requested_signal.connect(self._apply_diagram_fen)
-        dialog.exec()
-        # So olhar a fila nao e trabalho a salvar; decidir um diagrama e.
-        if records != before:
-            self.session.mark_dirty(retitle=False)
-            self.session.update_window_title()
-            # A fila so muda registros no lugar: o de antes de cada um esta na mesma posicao.
-            changed = [(old, new) for old, new in zip(before, records, strict=True) if old != new]
-            self.report(f"Fila de revisão atualizada. {self._sync_diagram_blocks(changed)}".strip())
-
-    def _sync_diagram_blocks(self, changes: list[tuple[dict, dict]]) -> str:
-        """Leva a revisao dos registros aos blocos que o editor gerou para eles, num Ctrl+Z so.
-
-        Devolve o resumo para a barra de status; os blocos mudados a mao, que ficam como
-        estao, sao ditos numa caixa: sem isso o PGN exportado contradiria a revisao calado.
-        """
-        sync = sync_reviewed_blocks(self.editor_panel.document_text(), changes)
-        if sync.edits:
-            self.editor_panel.apply_operation(OperationResult(sync.edits))
-        if sync.left_alone:
-            listed = ", ".join(f"pág. {r.get('page', '?')}/d.{r.get('diagram', '?')}" for r in sync.left_alone[:8])
-            more = f" e mais {len(sync.left_alone) - 8}" if len(sync.left_alone) > 8 else ""
-            QMessageBox.information(
-                self,
-                "Diagramas mudados no texto",
-                f"{len(sync.left_alone)} bloco(s) de diagrama no texto não estão mais como foram gerados "
-                f"(FEN, revisão ou comentário mudados à mão) e ficaram como estavam: {listed}{more}.\n\n"
-                "A revisão vale no projeto. Confira o FEN desses blocos antes de exportar.",
-            )
-        return f"{sync.updated} diagrama(s) atualizado(s) no texto." if sync.updated else ""
-
-    def _apply_diagram_fen(self, fen: str):
-        """Poe a posicao de um diagrama da fila como inicio da partida sob o cursor.
-
-        O bloco do proprio diagrama ja acompanha a revisao (`_sync_diagram_blocks`); isto e
-        para outra partida que parta da mesma posicao, como a do texto do livro.
-        """
-        self.report(self.editor_panel.action_set_start_fen(fen))
 
     # ------------------------------------------------------------------
     # Gestos de edicao estrutural
@@ -1174,16 +727,6 @@ class MainWindow(QMainWindow):
             return
 
         self.report(self.editor_panel.action_convert_book_text(dialog.options(), dialog.converted_text()))
-
-    def _convert_from_pdf(self, text: str):
-        """A pagina do PDF ja convertida, com a previa antes de entrar."""
-        dialog = BookImportDialog(text, self)
-        if dialog.exec() != BookImportDialog.DialogCode.Accepted:
-            return
-
-        converted = dialog.converted_text()
-        if converted:
-            self._insert_from_pdf(converted)
 
     def _clean_paste(self):
         text = self.editor_panel.document_text()
