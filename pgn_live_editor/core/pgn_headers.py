@@ -13,6 +13,10 @@ STANDARD_PGN_HEADERS = (
 
 SEVEN_TAG_ROSTER = tuple(tag for tag, _default in STANDARD_PGN_HEADERS) + ("Result",)
 
+# O valor que cada tag obrigatoria recebe quando ninguem informou um. Fica aqui
+# para que "qual e o padrao desta tag" seja decidido num lugar so.
+_ROSTER_DEFAULTS = dict(STANDARD_PGN_HEADERS) | {"Result": "*"}
+
 VALID_RESULTS = ("1-0", "0-1", "1/2-1/2", "*")
 
 HEADER_LINE_RE = re.compile(r'^\[(?P<tag>[A-Za-z0-9_]+)\s+"(?P<value>(?:[^"\\]|\\.)*)"\]\s*$')
@@ -155,9 +159,9 @@ def build_header_text(headers: dict[str, str] | None = None, result: str = "*") 
         elif tag != "Result":
             extras[tag] = value
 
-    lines = [f'[{tag} "{_escape_tag_value(merged[tag])}"]' for tag, _default in STANDARD_PGN_HEADERS]
-    lines.extend(f'[{tag} "{_escape_tag_value(value)}"]' for tag, value in extras.items())
-    lines.append(f'[Result "{_escape_tag_value((headers or {}).get("Result", result))}"]')
+    lines = [f'[{tag} "{escape_tag_value(merged[tag])}"]' for tag, _default in STANDARD_PGN_HEADERS]
+    lines.extend(f'[{tag} "{escape_tag_value(value)}"]' for tag, value in extras.items())
+    lines.append(f'[Result "{escape_tag_value((headers or {}).get("Result", result))}"]')
     return "\n".join(lines) + "\n\n"
 
 
@@ -171,7 +175,7 @@ def render_header_block(headers: dict[str, str]) -> str:
     """O bloco de cabecalhos como ele fica no texto bruto, com a linha em branco."""
     if not headers:
         return ""
-    lines = [f'[{tag} "{_escape_tag_value(value)}"]' for tag, value in headers.items()]
+    lines = [f'[{tag} "{escape_tag_value(value)}"]' for tag, value in headers.items()]
     return "\n".join(lines) + "\n\n"
 
 
@@ -180,11 +184,20 @@ def merge_headers(existing: dict[str, str], updates: dict[str, str | None]) -> d
 
     Valor `None` remove o cabecalho -- e assim que `SetUp` sai quando o `FEN`
     sai, sem que ninguem precise lembrar de apaga-lo a mao.
+
+    Nas sete tags obrigatorias do PGN, `None` nao remove: a tag volta ao padrao.
+    O dialogo de cabecalhos nao devolve campo vazio, e quem chama transforma o
+    que faltou em `None`; sem esta excecao, apagar ali o `Event` que o titulo do
+    separador preencheu gravava um bloco sem `[Event]`.
     """
-    source = existing or {tag: default for tag, default in STANDARD_PGN_HEADERS} | {"Result": "*"}
+    source = existing or _ROSTER_DEFAULTS
+    wanted = {
+        tag: _ROSTER_DEFAULTS[tag] if value is None and tag in _ROSTER_DEFAULTS else value
+        for tag, value in updates.items()
+    }
     # `|` deixa cada cabecalho existente onde estava e poe os novos no fim, na
     # ordem de `updates`.
-    merged = {tag: value for tag, value in (source | updates).items() if value is not None}
+    merged = {tag: value for tag, value in (source | wanted).items() if value is not None}
     # O padrao PGN exige os sete cabecalhos obrigatorios primeiro e nesta ordem;
     # o que vier depois (FEN, SetUp, ECO, Annotator) mantem a ordem que tinha.
     roster = {tag: merged[tag] for tag in SEVEN_TAG_ROSTER if tag in merged}
@@ -214,7 +227,13 @@ def upsert_headers(
     return (region_start, region_start + consumed, block)
 
 
-def _escape_tag_value(value: str) -> str:
+def escape_tag_value(value: str) -> str:
+    """Um valor pronto para morar entre as aspas de `[Tag "..."]`.
+
+    O padrao PGN exige `"` e `\\` escapados, e e assim que `extract_pgn_headers`
+    le de volta. Quem escrever linha de cabecalho passa por aqui: sem o escape,
+    a linha deixa de ser cabecalho para o leitor e o bloco acaba ali.
+    """
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 

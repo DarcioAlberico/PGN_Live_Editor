@@ -54,6 +54,22 @@ def _review_flag(record: Record) -> str:
     return _REVIEW_FLAGS.get(str(record.get("review", "pending")), "1")
 
 
+def _comment_safe(value: object) -> str:
+    """Um valor do OCR pronto para morar dentro de `{...}`.
+
+    O PGN nao tem escape para chave: ela abre ou fecha comentario. Um `}` vindo
+    do OCR fechava o comentario no meio, e o resto da linha virava prosa da
+    partida. Trocar por parentese e o que o resto do programa faz (`parser`,
+    `book_import`, `text_ops`, `clipboard_service`).
+    """
+    return str(value).replace("{", "(").replace("}", ")")
+
+
+def _diagram_label(record: Record) -> str:
+    """O inicio do comentario deste diagrama, que e tambem a ancora de `_comment_above`."""
+    return f"{_COMMENT_PREFIX}{_comment_safe(record.get('diagram', '?'))}: "
+
+
 def diagram_header_block(record: Record) -> str:
     """O diagrama como partida PGN completa, que parte da posicao do registro."""
     return "\n".join(
@@ -78,9 +94,9 @@ def diagram_comment(record: Record, *, problems: bool) -> str:
     """O comentario da linha de cima do cabecalho; a leitura de uma pagina lista tambem os problemas."""
     confidence = f"confiança {float(record.get('min_confidence', 0.0)):.1%}"
     review = " revisão necessária" if _pending(record) else ""
-    parts = [f"{_COMMENT_PREFIX}{record.get('diagram', '?')}: {confidence}{review}"]
+    parts = [f"{_diagram_label(record)}{confidence}{review}"]
     if problems:
-        parts.append(f"problemas: {', '.join(str(item) for item in record.get('problems', [])) or 'nenhum'}")
+        parts.append(f"problemas: {', '.join(_comment_safe(item) for item in record.get('problems', [])) or 'nenhum'}")
     parts.append(f"origem: página {int(record.get('page', 0))} }}")
     return " | ".join(parts)
 
@@ -247,6 +263,6 @@ def _comment_above(text: str, block_start: int, record: Record) -> tuple[int, in
         return None
     end = block_start - 1
     line_start = text.rfind("\n", 0, end) + 1
-    start = text.rfind(f"{_COMMENT_PREFIX}{record.get('diagram', '?')}: ", line_start, end)
+    start = text.rfind(_diagram_label(record), line_start, end)
     origin = f"| origem: página {int(record.get('page', 0))} }}"
     return (start, end) if start >= 0 and text.endswith(origin, start, end) else None
