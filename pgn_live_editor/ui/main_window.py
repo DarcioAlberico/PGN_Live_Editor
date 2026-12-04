@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.diagram_review import upsert_record
-from ..core.issues import SUSPECT_BLUNDER
+from ..core.issues import ENGINE_ISSUE_CODES
 from ..core.parser import iter_moves
 from ..core.project_diff import compare_projects, format_project_diff
 from ..core.quality_report import format_quality_report, validate_book
@@ -1836,11 +1836,11 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"'{issue.raw_text}' virou comentário.", 4000)
 
     def _ignore_issue(self, issue):
-        if issue.code == SUSPECT_BLUNDER:
-            # Suspeita do motor nao e token de OCR: silenciar aqui e so tirar da
+        if issue.code in ENGINE_ISSUE_CODES:
+            # Achado do motor nao e token de OCR: silenciar aqui e so tirar da
             # lista. Mandar o parser tratar o lance como texto destruiria a partida.
             self._dismiss_engine_issue(issue)
-            self.statusBar().showMessage(f"Suspeita do motor sobre '{issue.raw_text}' dispensada.", 4000)
+            self.statusBar().showMessage(f"Achado do motor sobre '{issue.raw_text}' dispensado.", 4000)
             return
 
         token = issue.raw_text

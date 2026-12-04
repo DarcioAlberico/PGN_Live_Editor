@@ -328,7 +328,12 @@ class ScanReport:
         parts = [f"{self.scanned_moves} lance(s) conferido(s) pelo motor"]
         if self.scanned_variation_moves:
             parts[0] += f" ({self.scanned_variation_moves} em variantes)"
-        parts.append(f"{len(self.issues)} suspeita(s)" if self.issues else "nenhuma suspeita")
+        # Info (erro do jogador mostrado pelo livro) nao e suspeita de leitura.
+        suspects = sum(1 for issue in self.issues if issue.severity != "info")
+        infos = len(self.issues) - suspects
+        parts.append(f"{suspects} suspeita(s)" if suspects else "nenhuma suspeita")
+        if infos:
+            parts.append(f"{infos} erro(s) do jogador mostrado(s) pelo livro")
         if self.truncated:
             parts.append("linha truncada pelo limite de lances")
         return ", ".join(parts) + "."
@@ -610,8 +615,7 @@ def _refuted_issue(move: ScannedMove, reply_san: str) -> Issue:
         raw_start=move.node.san_start_index,
         raw_end=move.node.san_end_index,
         raw_text=move.node.raw_text,
-        # Sem "Ignorar": na janela, ignorar um codigo que nao e SUSPECT_BLUNDER silencia
-        # o token no parser, e o lance viraria texto. Uma info nao precisa ser dispensada.
+        # Sem "Ignorar": uma info nao precisa ser dispensada.
         actions=[],
     )
 

@@ -77,6 +77,8 @@ SUSPECT_BLUNDER = "SUSPECT_BLUNDER"
 PLAYER_ERROR_SHOWN = "PLAYER_ERROR_SHOWN"
 # Entre leituras ambiguas de um token, o motor ve uma so que nao perde material.
 ENGINE_PREFERENCE = "ENGINE_PREFERENCE"
+# Achados do motor nao sao token de OCR: "Ignorar" so os tira da lista.
+ENGINE_ISSUE_CODES = frozenset({SUSPECT_BLUNDER, PLAYER_ERROR_SHOWN, ENGINE_PREFERENCE})
 
 SEVERITY_ORDER: dict[str, int] = {"error": 0, "warning": 1, "info": 2}
 

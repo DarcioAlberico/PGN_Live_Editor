@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 # `tests/` nao e pacote: o discover (e o pytest) poem a pasta no sys.path.
 from test_engine import HANGING_KNIGHT_FEN, shallow_search  # noqa: E402
 
-from pgn_live_editor.core.issues import SUSPECT_BLUNDER  # noqa: E402
+from pgn_live_editor.core.issues import ENGINE_PREFERENCE, SUSPECT_BLUNDER  # noqa: E402
 from pgn_live_editor.services.engine_service import (  # noqa: E402
     EngineSettings,
     scan_game,
@@ -488,6 +488,18 @@ class EngineIssuesInTheWindowTests(unittest.TestCase):
         self.assertEqual(before, self.window.editor_panel.document_text())
         self.assertEqual([], self.window.project.state.ignored_issue_tokens)
         self.assertNotIn(SUSPECT_BLUNDER, [i.code for i in self.window.issues_panel.issues])
+
+    def test_dismissing_an_engine_preference_does_not_silence_the_token(self):
+        """'Ignorar' a preferencia do motor entre leituras so a tira da lista."""
+        self.window.editor_panel.set_locale("en")
+        fen = "6k1/8/4p3/8/7N/3N4/8/6K1 w - - 0 1"
+        self._scan(f'[FEN "{fen}"]\n[SetUp "1"]\n\n1. N-B5')
+
+        issue = next(i for i in self.window.issues_panel.issues if i.code == ENGINE_PREFERENCE)
+        self.window._ignore_issue(issue)
+
+        self.assertEqual([], self.window.project.state.ignored_issue_tokens)
+        self.assertNotIn(ENGINE_PREFERENCE, [i.code for i in self.window.issues_panel.issues])
 
     def test_editing_the_scanned_game_drops_the_stale_suspicion(self):
         self._scan(f'[FEN "{HANGING_KNIGHT_FEN}"]\n[SetUp "1"]\n\n{self.GAME}')

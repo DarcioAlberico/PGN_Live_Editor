@@ -431,6 +431,8 @@ class BookRefutationTests(unittest.TestCase):
         self.assertEqual([], [issue.message for issue in report.issues if issue.severity != "info"])
         self.assertEqual([PLAYER_ERROR_SHOWN], [issue.code for issue in report.issues])
         self.assertEqual("D×C", text[report.issues[0].raw_start : report.issues[0].raw_end])
+        self.assertIn("nenhuma suspeita", report.summary())
+        self.assertIn("1 erro(s) do jogador", report.summary())
 
     def test_a_reply_that_ignores_the_gift_keeps_the_warning(self):
         # O livro segue como se nada tivesse acontecido: cheiro de lance mal lido.
