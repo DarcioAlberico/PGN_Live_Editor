@@ -31,11 +31,12 @@ class ProjectDiff:
         )
 
 
-def _verdict(record: RecognitionRecord) -> tuple[ReviewAction, str | None, str | None] | None:
-    """O que um humano decidiu sobre o token; `None` se so o reconhecimento automatico passou por ele."""
-    if not record.is_human_decision:
-        return None
-    return record.action, record.decision, record.comment_text
+def _verdicts(records: list[RecognitionRecord]) -> list[tuple[ReviewAction, str | None, str | None] | None]:
+    """O que um humano decidiu sobre cada token; `None` onde so o reconhecimento automatico passou."""
+    return [
+        (record.action, record.decision, record.comment_text) if record.is_human_decision else None
+        for record in records
+    ]
 
 
 def _decision_changes(old: list[RecognitionRecord], new: list[RecognitionRecord]) -> tuple[int, int]:
@@ -44,8 +45,8 @@ def _decision_changes(old: list[RecognitionRecord], new: list[RecognitionRecord]
     Os registros casam pelo alinhamento da reconciliacao (`align_records`), nao
     pelo `source_id`. Token novo sem decisao humana e edicao de texto, nao decisao.
     """
-    old_verdicts = [_verdict(record) for record in old]
-    new_verdicts = [_verdict(record) for record in new]
+    old_verdicts = _verdicts(old)
+    new_verdicts = _verdicts(new)
     pairs = align_records(old, new)
     before = {new_index: old_verdicts[old_index] for old_index, new_index in pairs}
     after = {old_index: new_verdicts[new_index] for old_index, new_index in pairs}
