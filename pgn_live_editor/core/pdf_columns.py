@@ -46,21 +46,37 @@ def detect_columns(blocks: list[PdfTextBlock], *, page_width: float) -> list[lis
     coluna. A ordem sai faixa a faixa: colunas da esquerda para a direita, cada
     uma de cima para baixo, depois o corte, e de novo.
     """
-    if not blocks:
-        return []
     band_width = page_width * BAND_RATIO
     gutter = max(MIN_GUTTER_PT, page_width * GUTTER_RATIO)
+    # Ordenadas pelo centro vertical: e nessa ordem que as faixas cortam a pagina.
     bands = sorted((block for block in blocks if block.width >= band_width), key=lambda band: (band.middle, band.x))
+    return _reading_order(_strips(blocks, bands, band_width), bands, gutter)
+
+
+def _strips(blocks: list[PdfTextBlock], bands: list[PdfTextBlock], band_width: float) -> list[list[PdfTextBlock]]:
+    """Os blocos de coluna repartidos pelas faixas: uma tira a mais que faixas.
+
+    A tira de indice `i` esta logo acima da faixa `bands[i]`, e a ultima fica
+    abaixo de todas. E essa correspondencia que `_reading_order` percorre.
+    """
     cuts = [band.middle for band in bands]
     strips: list[list[PdfTextBlock]] = [[] for _ in range(len(cuts) + 1)]
     for block in blocks:
         if block.width < band_width:
             strips[sum(1 for cut in cuts if cut < block.middle)].append(block)
+    return strips
 
+
+def _reading_order(
+    strips: list[list[PdfTextBlock]], bands: list[PdfTextBlock], gutter: float
+) -> list[list[PdfTextBlock]]:
+    """Cada tira virada em colunas, seguida da faixa que a fecha.
+
+    Faixas seguidas, sem coluna entre elas, ficam no mesmo grupo: numa pagina de
+    uma coluna cada paragrafo passa dos 60 % e e faixa -- ali o usuario tem uma
+    coluna para ordenar, nao uma por paragrafo.
+    """
     groups: list[list[PdfTextBlock]] = []
-    # Faixas seguidas, sem coluna entre elas, ficam no mesmo grupo: numa pagina
-    # de uma coluna cada paragrafo passa dos 60 % e e faixa -- ali o usuario
-    # tem uma coluna para ordenar, nao uma por paragrafo.
     in_band_run = False
     for index, strip in enumerate(strips):
         columns = _columns(strip, gutter)
