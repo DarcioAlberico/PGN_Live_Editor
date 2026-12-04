@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import chess
-from PyQt6.QtCore import QByteArray, Qt, QTimer
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtWidgets import (
     QApplication,
@@ -74,7 +74,7 @@ from ..services.export_service import (
 )
 from ..services.full_pdf_recognition_worker import AsyncFullPdfRecognition
 from ..services.parse_worker import SegmentAnalysis, build_games_for_export
-from ..services.preferences_service import Layout, load_preferences, save_preferences
+from ..services.preferences_service import load_preferences
 from ..services.project_service import PROJECT_SUFFIX, Project, load_project, load_recent_files
 from .book_import_dialog import BookImportDialog
 from .chess_panel import ChessPanel
@@ -82,6 +82,7 @@ from .cleanup_dialog import CleanupDialog
 from .comment_editor_dialog import CommentEditorDialog
 from .controllers.recovery import RecoveryController
 from .controllers.session import SessionController
+from .controllers.view import ViewSettings
 from .diagram_queue_dialog import DiagramQueueDialog
 from .diagram_review_dialog import DiagramReviewDialog
 from .dictionary_dialog import DictionaryDialog
@@ -91,11 +92,9 @@ from .header_dialog import HeaderDialog
 from .issues_panel import IssuesPanel
 from .legal_move_dialog import LegalMoveDialog
 from .pdf_panel import PdfPanel
-from .preferences_dialog import PreferencesDialog
 from .qt_helpers import single_shot
 from .review_panel import ReviewPanel
 from .search_dialog import SearchDialog
-from .theme import apply_theme
 
 TEXT_REPORT_FILTER = "Relatório de texto (*.txt);;Todos os arquivos (*)"
 
@@ -177,10 +176,10 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.resize(1280, 860)
 
-        self.preferences = load_preferences()
+        preferences = load_preferences()
         # Motor de xadrez (fase 5): opcional, sob demanda, fora da thread de UI.
         self.engine_settings: EngineSettings = load_engine_settings()
-        self.dictionary_service = DictionaryService(locale=self.preferences.effective_dictionary_locale)
+        self.dictionary_service = DictionaryService(locale=preferences.effective_dictionary_locale)
         self.engine_scanner = EngineScanner(self)
         self.diagram_ocr = AsyncDiagramOcr(self)
         self.full_pdf_recognition = AsyncFullPdfRecognition(self)
@@ -211,6 +210,7 @@ class MainWindow(QMainWindow):
         self.chess_panel = ChessPanel()
         self.session = SessionController(self, self.dictionary_service)
         self.recovery = self.session.recovery
+        self.view = ViewSettings(self, self.session, self.dictionary_service, preferences)
 
         self.splitter.addWidget(self.games_panel)
         self.splitter.addWidget(self.pdf_panel)
@@ -306,8 +306,9 @@ class MainWindow(QMainWindow):
         self.editor_panel.edited_signal.connect(self.session.retitle_while_typing)
         self.editor_panel.edited_signal.connect(self.recovery_controller.on_edited)
 
-        self._apply_preferences()
-        self._restore_layout()
+        self.view.preferences_applied.connect(self._apply_engine_preferences)
+        self.view.apply_preferences()
+        self.view.restore_layout()
         self.session.update_window_title()
         # Com dono: uma janela ja destruida nao pode abrir dialogo de
         # recuperacao. Ver `qt_helpers.single_shot`.
@@ -345,7 +346,7 @@ class MainWindow(QMainWindow):
 
         file_menu.addSeparator()
         file_menu.addSeparator()
-        self._add_action(file_menu, "Preferências...", "Ctrl+,", self.edit_preferences)
+        self._add_action(file_menu, "Preferências...", "Ctrl+,", self.view.edit_preferences)
         file_menu.addSeparator()
         self._add_action(file_menu, "Sair", QKeySequence.StandardKey.Quit, self.close)
 
@@ -456,7 +457,7 @@ class MainWindow(QMainWindow):
         self._add_action(review_menu, "Dicionário de OCR...", "Ctrl+Shift+I", self.edit_dictionary)
         self._add_action(review_menu, "Textos ignorados...", None, self._stop_ignoring_token)
         review_menu.addSeparator()
-        self._add_action(review_menu, "Mostrar/ocultar alertas", "F9", self._toggle_issues_panel)
+        self._add_action(review_menu, "Mostrar/ocultar alertas", "F9", self.view.toggle_issues_panel)
         self._add_action(review_menu, "Fila de reconhecimento", "Shift+F9", self._show_review_queue)
         self.action_review_mode = self._add_action(
             review_menu, "Dupla visão: só o que foi mexido", "F12", self._toggle_review_mode
@@ -1445,76 +1446,15 @@ class MainWindow(QMainWindow):
     # Preferencias e layout (fase 6)
     # ------------------------------------------------------------------
 
-    def edit_preferences(self):
-        dialog = PreferencesDialog(self.preferences, self)
-        if dialog.exec() != PreferencesDialog.DialogCode.Accepted:
-            return
-
-        previous_locale = self.preferences.effective_notation_locale
-        self.preferences = dialog.values()
-        save_preferences(self.preferences)
-        # Mudar o tema nao pode trocar o idioma do livro aberto: a preferencia de
-        # idioma so vale para o documento quando foi ela que mudou.
-        self._apply_preferences(apply_notation_locale=self.preferences.effective_notation_locale != previous_locale)
-        self.report("Preferências gravadas.")
-
-    def _apply_preferences(self, apply_notation_locale: bool = True):
-        """Poe as preferencias em uso agora, sem precisar reabrir o programa."""
-        application = QApplication.instance()
-        if application is not None:
-            apply_theme(application, self.preferences.theme)
-
-        self.editor_panel.set_theme(self.preferences.theme)
-        self.chess_panel.outline_panel.set_theme(self.preferences.theme)
-        self.editor_panel.set_editor_font(self.preferences.editor_font_family, self.preferences.editor_font_size)
-        self.editor_panel.text_edit.auto_close_enabled = self.preferences.auto_close_delimiters
-        if apply_notation_locale:
-            self.editor_panel.set_locale(self.preferences.effective_notation_locale)
-            self.project.meta.notation_locale = self.editor_panel.locale
-        self.dictionary_service.set_locale(self.preferences.effective_dictionary_locale)
-
+    def _apply_engine_preferences(self, preferences) -> None:
         self.engine_settings = replace(
             self.engine_settings,
-            path=self.preferences.engine_path,
-            movetime_ms=self.preferences.engine_movetime_ms,
-            threshold_cp=self.preferences.engine_threshold_cp,
-            include_variations=self.preferences.engine_include_variations,
+            path=preferences.engine_path,
+            movetime_ms=preferences.engine_movetime_ms,
+            threshold_cp=preferences.engine_threshold_cp,
+            include_variations=preferences.engine_include_variations,
         )
         save_engine_settings(self.engine_settings)
-
-    def _restore_layout(self):
-        """Devolve a janela ao tamanho e a divisao em que foi fechada."""
-        layout = self.preferences.layout
-        if layout.geometry:
-            self.restoreGeometry(QByteArray.fromBase64(layout.geometry.encode("ascii")))
-        if layout.window_state:
-            self.restoreState(QByteArray.fromBase64(layout.window_state.encode("ascii")))
-        if layout.horizontal_splitter:
-            self.splitter.restoreState(QByteArray.fromBase64(layout.horizontal_splitter.encode("ascii")))
-        if layout.vertical_splitter:
-            self.vertical_splitter.restoreState(QByteArray.fromBase64(layout.vertical_splitter.encode("ascii")))
-
-        self.review_tabs.setVisible(layout.issues_panel_visible)
-        # A lista de partidas e o PDF continuam mandados pelo conteudo: aparecem
-        # quando ha livro e quando ha PDF, nao porque estavam abertos ontem.
-
-    def _capture_layout(self) -> Layout:
-        return Layout(
-            geometry=bytes(self.saveGeometry().toBase64()).decode("ascii"),
-            window_state=bytes(self.saveState().toBase64()).decode("ascii"),
-            horizontal_splitter=bytes(self.splitter.saveState().toBase64()).decode("ascii"),
-            vertical_splitter=bytes(self.vertical_splitter.saveState().toBase64()).decode("ascii"),
-            games_panel_visible=self.games_panel.isVisible(),
-            pdf_panel_visible=self.pdf_panel.isVisible(),
-            issues_panel_visible=self.review_tabs.isVisible(),
-        )
-
-    def _toggle_issues_panel(self):
-        """F9: a faixa de alertas inteira some, e nao so o conteudo da aba."""
-        visible = not self.review_tabs.isVisible()
-        self.review_tabs.setVisible(visible)
-        if visible:
-            self.review_tabs.setCurrentWidget(self.issues_panel)
 
     def _toggle_review_mode(self):
         """Dupla visao: apaga o confirmado para sobrar o que o programa mexeu."""
@@ -1716,8 +1656,7 @@ class MainWindow(QMainWindow):
         save_engine_settings(self.engine_settings)
         # A abertura aplica as preferencias por cima do engine.json: sem isto o
         # motor escolhido voltava a vazio no proximo inicio.
-        self.preferences.engine_path = file_path
-        save_preferences(self.preferences)
+        self.view.remember_engine_path(file_path)
         self.report(f"Motor de xadrez: {Path(file_path).name}")
 
     def _offer_engine_setup(self):
@@ -2039,8 +1978,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
 
-        self.preferences.layout = self._capture_layout()
-        save_preferences(self.preferences)
+        self.view.save_layout()
         self.diagram_ocr.shutdown()
         self.full_pdf_recognition.shutdown()
         self.editor_panel.shutdown()
