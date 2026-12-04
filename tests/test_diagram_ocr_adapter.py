@@ -74,3 +74,60 @@ def test_adapter_uses_native_package_without_external_root():
     assert isinstance(available, bool)
     if not available:
         assert "OCR nativo" in message
+
+
+class _CheckpointRefused(ValueError):
+    """Mesmo nome da excecao de `chess_diagram_ocr.checkpoint`, sem o torch."""
+
+
+_CheckpointRefused.__name__ = "CheckpointRefused"
+
+
+def _fake_native_api(created: list[dict]):
+    class Service:
+        def __init__(self, **kwargs):
+            created.append(kwargs)
+
+        def recognize_page(self, *_args, **_kwargs):
+            raise _CheckpointRefused("modelo nao confirmado")
+
+    class Options:
+        def __init__(self, **_kwargs):
+            pass
+
+    return Service, Options
+
+
+def test_an_external_model_carries_the_sha256_the_user_confirmed(tmp_path: Path, monkeypatch):
+    from pgn_live_editor.services import diagram_ocr
+
+    model = tmp_path / "meu_modelo.pt"
+    model.write_bytes(b"pesos")
+    created: list[dict] = []
+    monkeypatch.setenv(diagram_ocr.MODEL_PATH_ENV, str(model))
+    monkeypatch.setenv(diagram_ocr.MODEL_SHA256_ENV, "abc123")
+    monkeypatch.setattr(diagram_ocr, "_load_native_api", lambda: _fake_native_api(created))
+
+    diagram_ocr.DiagramOcrAdapter()._api()
+
+    assert created == [{"model_path": model, "confirmed_sha256": "abc123"}]
+
+
+def test_a_refused_model_says_how_to_confirm_it(tmp_path: Path, monkeypatch):
+    import hashlib
+
+    import pytest
+
+    from pgn_live_editor.services import diagram_ocr
+
+    model = tmp_path / "meu_modelo.pt"
+    model.write_bytes(b"pesos")
+    monkeypatch.setenv(diagram_ocr.MODEL_PATH_ENV, str(model))
+    monkeypatch.delenv(diagram_ocr.MODEL_SHA256_ENV, raising=False)
+    monkeypatch.setattr(diagram_ocr, "_load_native_api", lambda: _fake_native_api([]))
+
+    with pytest.raises(diagram_ocr.DiagramOcrUnavailable) as raised:
+        diagram_ocr.DiagramOcrAdapter().recognize_pdf_page(tmp_path / "livro.pdf", 0)
+
+    digest = hashlib.sha256(b"pesos").hexdigest()
+    assert f"{diagram_ocr.MODEL_SHA256_ENV}={digest}" in str(raised.value)

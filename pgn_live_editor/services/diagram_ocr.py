@@ -17,6 +17,9 @@ from typing import Any
 
 NATIVE_SOURCE_ROOT = Path(__file__).resolve().parents[1]
 MODEL_PATH_ENV = "PGN_DIAGRAM_OCR_MODEL"
+# Confirmacao de um modelo de fora (R-507): o sha256 que o usuario conferiu. O
+# subprocesso do OCR herda o ambiente, entao a confirmacao viaja com o caminho.
+MODEL_SHA256_ENV = "PGN_DIAGRAM_OCR_MODEL_SHA256"
 _DLL_DIRECTORIES: list[Any] = []
 
 
@@ -159,15 +162,32 @@ class DiagramOcrAdapter:
         self.source_root = configured_source_root(source_root)
         configured_model = os.environ.get(MODEL_PATH_ENV, "").strip()
         self.model_path = model_path or (Path(configured_model).expanduser() if configured_model else None)
+        self.confirmed_sha256 = os.environ.get(MODEL_SHA256_ENV, "").strip() or None
         self._service: Any = None
         self._options_type: Any = None
 
     def _api(self) -> tuple[Any, Any]:
         if self._service is None or self._options_type is None:
             service_type, options_type = _load_native_api()
-            self._service = service_type(model_path=self.model_path) if self.model_path else service_type()
+            if self.model_path:
+                self._service = service_type(model_path=self.model_path, confirmed_sha256=self.confirmed_sha256)
+            else:
+                self._service = service_type()
             self._options_type = options_type
         return self._service, self._options_type
+
+    def _refusal_hint(self, exc: Exception) -> str:
+        """Como confirmar o modelo de fora que a carga recusou."""
+        if exc.__class__.__name__ != "CheckpointRefused" or self.model_path is None:
+            return ""
+        try:
+            digest = hashlib.sha256(self.model_path.read_bytes()).hexdigest()
+        except OSError:
+            return ""
+        return (
+            f"\n\nSe você confia neste modelo, confirme o conteúdo dele definindo "
+            f"{MODEL_SHA256_ENV}={digest} antes de abrir o programa."
+        )
 
     def available(self) -> tuple[bool, str]:
         try:
@@ -185,7 +205,7 @@ class DiagramOcrAdapter:
             if exc.__class__.__name__ == "NoBoardDetectedError":
                 return []
             raise DiagramOcrUnavailable(
-                _torch_error_message(f"Falha no OCR da página {page_index + 1}: {exc}")
+                _torch_error_message(f"Falha no OCR da página {page_index + 1}: {exc}") + self._refusal_hint(exc)
             ) from exc
         return [self._adapt(item, source_root=self.source_root) for item in results]
 
@@ -195,7 +215,9 @@ class DiagramOcrAdapter:
         try:
             results = service.recognize_image(image, options=options)
         except (OSError, ValueError, RuntimeError) as exc:
-            raise DiagramOcrUnavailable(_torch_error_message(f"Falha no OCR da imagem: {exc}")) from exc
+            raise DiagramOcrUnavailable(
+                _torch_error_message(f"Falha no OCR da imagem: {exc}") + self._refusal_hint(exc)
+            ) from exc
         return [self._adapt(item, source_root=self.source_root) for item in results]
 
     @staticmethod
