@@ -8,6 +8,7 @@ transcrever a mesma linha de cabecalho 64 vezes.
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 from PyQt6.QtWidgets import (
@@ -22,6 +23,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+logger = logging.getLogger(__name__)
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
@@ -42,18 +45,31 @@ EDITABLE_TAGS: tuple[tuple[str, str], ...] = (
 BOOK_TAGS: tuple[str, ...] = ("Event", "Site", "Date", "Round", "Annotator")
 
 
-def load_builtin_templates() -> dict[str, dict[str, str]]:
+def load_builtin_templates() -> tuple[dict[str, dict[str, str]], list[str]]:
+    """Os templates embutidos, mais o que nao deu para ler deles (R-906).
+
+    `data/header_templates.json` e parte do programa, nao configuracao do
+    usuario: nao existe o caso "ausente e normal". Ausente, truncado ou com
+    outra raiz, a caixa de templates nasce vazia e desligada, e o usuario volta
+    a digitar evento, local, data e comentarista 64 vezes -- antes isso
+    acontecia calado (SPEC v3 par. 3.2, como em `load_base_dictionary`).
+
+    O aviso sai daqui como **dado**, em texto para o usuario. Quem chama e o
+    dialogo logo abaixo, que o registra no log e o mostra numa linha.
+    """
+    path = DATA_DIR / "header_templates.json"
+    fallback = "nenhum template para aplicar nesta partida"
     try:
-        payload = json.loads((DATA_DIR / "header_templates.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {}, [f"{path.name}: não deu para ler ({exc}); {fallback}."]
     if not isinstance(payload, dict):
-        return {}
+        return {}, [f"{path.name}: o conteúdo não é um objeto JSON; {fallback}."]
     return {
         str(name): {str(tag): str(value) for tag, value in values.items()}
         for name, values in payload.items()
         if isinstance(values, dict)
-    }
+    }, []
 
 
 class HeaderDialog(QDialog):
@@ -93,7 +109,9 @@ class HeaderDialog(QDialog):
         template_row.addWidget(QLabel("Template:"))
 
         self.combo_templates = QComboBox()
-        self._templates = load_builtin_templates()
+        self._templates, template_warnings = load_builtin_templates()
+        for warning in template_warnings:
+            logger.warning("%s", warning)
         if self._book_template:
             self._templates = {"Template deste livro": dict(self._book_template)} | self._templates
         self.combo_templates.addItems(self._templates.keys())
@@ -112,6 +130,14 @@ class HeaderDialog(QDialog):
         template_row.addWidget(btn_save)
 
         layout.addLayout(template_row)
+
+        # A caixa de templates nasceu vazia e desligada: e aqui, ao lado dela,
+        # que o usuario descobre por que o atalho do livro desapareceu (R-906).
+        self.lbl_templates = QLabel(" ".join(template_warnings))
+        self.lbl_templates.setWordWrap(True)
+        self.lbl_templates.setStyleSheet("color: #f0c05a;")
+        self.lbl_templates.setVisible(bool(template_warnings))
+        layout.addWidget(self.lbl_templates)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)

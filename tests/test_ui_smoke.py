@@ -38,12 +38,14 @@ from pgn_live_editor.services.preferences_service import (  # noqa: E402
     save_preferences,
 )
 from pgn_live_editor.services.project_service import load_project  # noqa: E402
+from pgn_live_editor.ui import header_dialog  # noqa: E402
 from pgn_live_editor.ui.dictionary_dialog import DictionaryDialog  # noqa: E402
 from pgn_live_editor.ui.editor_panel import EditorPanel  # noqa: E402
 from pgn_live_editor.ui.header_dialog import HeaderDialog  # noqa: E402
 from pgn_live_editor.ui.main_window import MainWindow  # noqa: E402
 
 BOOK_TEXT = "{Defesa Siciliana} 1.e4 c5 2.Nf3 e6 3.d4 cxd4 (3... Nf6 4.e5) 4.Nxd4"
+HEADER_DIALOG_LOGGER = "pgn_live_editor.ui.header_dialog"
 
 _app = QApplication.instance() or QApplication([])
 
@@ -370,13 +372,13 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         self.assertIn(("projeto", "Bh5", 2), rows)
         self.assertTrue(any(layer == "base" for layer, _pattern, _count in rows))
 
-    def test_an_intact_embedded_layer_shows_no_warning_in_the_dialog(self):
+    def test_intact_layers_show_no_warning_in_the_dialog(self):
         dialog = DictionaryDialog(self.window.dictionary_service)
         self.addCleanup(dialog.deleteLater)
 
         # `isVisibleTo` responde sem precisar abrir o dialogo de verdade.
-        self.assertFalse(dialog.lbl_base.isVisibleTo(dialog))
-        self.assertEqual("", dialog.lbl_base.text())
+        self.assertFalse(dialog.lbl_layers.isVisibleTo(dialog))
+        self.assertEqual("", dialog.lbl_layers.text())
 
     def test_a_broken_embedded_layer_is_said_in_the_dialog(self):
         """A camada de baixo encolheu: o dialogo e onde o usuario ve as camadas (R-906)."""
@@ -386,8 +388,19 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         dialog = DictionaryDialog(service)
         self.addCleanup(dialog.deleteLater)
 
-        self.assertIn("substitutions.json", dialog.lbl_base.text())
-        self.assertTrue(dialog.lbl_base.isVisibleTo(dialog))
+        self.assertIn("substitutions.json", dialog.lbl_layers.text())
+        self.assertTrue(dialog.lbl_layers.isVisibleTo(dialog))
+
+    def test_a_broken_user_layer_is_said_in_the_dialog_too(self):
+        """O dicionario do usuario voltou vazio: a mesma linha serve, a camada e outra (R-906)."""
+        service = self.window.dictionary_service
+        service.user_warnings = ["dictionary.json: não deu para ler; o dicionário salvo não vale nesta sessão."]
+
+        dialog = DictionaryDialog(service)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertIn("dictionary.json", dialog.lbl_layers.text())
+        self.assertTrue(dialog.lbl_layers.isVisibleTo(dialog))
 
 
 REVIEW_MODE = "Dupla visão: só o que foi mexido"
@@ -657,7 +670,80 @@ class BookWindowTests(unittest.TestCase):
         self.assertNotIn("partida", self.window.lbl_book.text())
 
 
+class BuiltinHeaderTemplatesTests(unittest.TestCase):
+    """`data/header_templates.json` quebrado nao pode sumir calado (R-906).
+
+    O arquivo e parte do programa, nao configuracao do usuario: nao existe o
+    caso "ausente e normal". Sem ele, a caixa de templates nasce vazia e
+    desligada, e o usuario volta a digitar evento, local, data e comentarista
+    64 vezes sem nada que explique por que o atalho desapareceu.
+    """
+
+    def _templates_from(self, directory: Path):
+        with mock.patch.object(header_dialog, "DATA_DIR", directory):
+            return header_dialog.load_builtin_templates()
+
+    def test_the_file_that_ships_with_the_program_loads_without_a_word(self):
+        templates, warnings = header_dialog.load_builtin_templates()
+
+        self.assertIn("Date", next(iter(templates.values())))
+        self.assertEqual([], warnings)
+
+    def test_a_truncated_file_leaves_no_template_and_says_what_was_lost(self):
+        folder = Path(tempfile.mkdtemp(prefix="templates-truncado-"))
+        (folder / "header_templates.json").write_text('{"Livro": {"Event": "Torneio"', encoding="utf-8")
+
+        templates, warnings = self._templates_from(folder)
+
+        self.assertEqual({}, templates)
+        self.assertEqual(1, len(warnings))
+        self.assertIn("header_templates.json", warnings[0])
+
+    def test_a_missing_file_is_also_a_loss_worth_saying(self):
+        templates, warnings = self._templates_from(Path(tempfile.mkdtemp(prefix="templates-vazio-")))
+
+        self.assertEqual({}, templates)
+        self.assertEqual(1, len(warnings))
+        self.assertIn("header_templates.json", warnings[0])
+
+    def test_a_file_whose_root_is_not_an_object_is_reported_too(self):
+        folder = Path(tempfile.mkdtemp(prefix="templates-lista-"))
+        (folder / "header_templates.json").write_text("[1, 2]", encoding="utf-8")
+
+        templates, warnings = self._templates_from(folder)
+
+        self.assertEqual({}, templates)
+        self.assertEqual(1, len(warnings))
+
+
 class HeaderDialogTests(unittest.TestCase):
+    def test_a_broken_template_file_is_said_in_the_dialog_and_in_the_log(self):
+        """E aqui que o usuario usa os templates, entao e aqui que ele descobre a falta (R-906)."""
+        folder = Path(tempfile.mkdtemp(prefix="templates-dialogo-"))
+        (folder / "header_templates.json").write_text("nao e json", encoding="utf-8")
+
+        with (
+            mock.patch.object(header_dialog, "DATA_DIR", folder),
+            self.assertLogs(HEADER_DIALOG_LOGGER, level="WARNING") as logs,
+        ):
+            dialog = HeaderDialog({"White": "Smyslov"})
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertIn("header_templates.json", logs.output[0])
+        self.assertIn("header_templates.json", dialog.lbl_templates.text())
+        self.assertTrue(dialog.lbl_templates.isVisibleTo(dialog))
+        self.assertFalse(dialog.combo_templates.isEnabled())
+
+    def test_intact_templates_leave_the_dialog_quiet(self):
+        with self.assertNoLogs(HEADER_DIALOG_LOGGER, level="WARNING"):
+            dialog = HeaderDialog({"White": "Smyslov"})
+        self.addCleanup(dialog.deleteLater)
+
+        # `isVisibleTo` responde sem precisar abrir o dialogo de verdade.
+        self.assertFalse(dialog.lbl_templates.isVisibleTo(dialog))
+        self.assertEqual("", dialog.lbl_templates.text())
+        self.assertTrue(dialog.combo_templates.isEnabled())
+
     def test_empty_fields_do_not_become_empty_headers(self):
         dialog = HeaderDialog({"Event": "Torneio", "White": "Smyslov"})
         self.addCleanup(dialog.deleteLater)

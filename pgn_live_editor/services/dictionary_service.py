@@ -46,9 +46,18 @@ def global_dictionary_path() -> Path:
     return app_data_dir() / GLOBAL_DICTIONARY_FILE
 
 
-def load_global_dictionary() -> Dictionary:
+def load_global_dictionary() -> tuple[Dictionary, list[str]]:
+    """A camada "meu dicionario", mais o que nao deu para ler dela (R-906).
+
+    Ilegivel, a camada do usuario abre vazia -- como em S-15 --, e o que ele
+    corrigiu a mao em todos os livros para de valer. O aviso vem como dado,
+    para `DictionaryService` logar e o dialogo do dicionario mostrar.
+    """
     return load_json(
-        global_dictionary_path(), lambda payload: Dictionary.from_payload(payload, LAYER_GLOBAL), Dictionary
+        global_dictionary_path(),
+        lambda payload: Dictionary.from_payload(payload, LAYER_GLOBAL),
+        Dictionary,
+        fallback='a camada "meu dicionário" abre vazia nesta sessão',
     )
 
 
@@ -80,12 +89,14 @@ class DictionaryService:
 
     def __init__(self, locale: str = "pt"):
         self.locale = locale
-        # Camada embutida quebrada vai para o log e fica a mao do dialogo do
-        # dicionario, que e onde o usuario ve as camadas (R-906).
+        # Camada que veio quebrada do disco -- a embutida ou a do usuario -- vai
+        # para o log e fica a mao do dialogo do dicionario, que e onde o
+        # usuario ve as camadas (R-906). A do projeto nao entra aqui: ela chega
+        # pronta pelo `.plez`, por `set_project`.
         self.base, self.base_warnings = load_base_dictionary()
-        for warning in self.base_warnings:
+        self.user, self.user_warnings = load_global_dictionary()
+        for warning in self.base_warnings + self.user_warnings:
             logger.warning("%s", warning)
-        self.user = load_global_dictionary()
         self.project = Dictionary()
 
     # ------------------------------------------------------------------

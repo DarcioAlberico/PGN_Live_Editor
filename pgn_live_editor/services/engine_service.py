@@ -227,7 +227,21 @@ def _settings_file() -> Path:
 
 
 def load_engine_settings() -> EngineSettings:
-    return load_json(_settings_file(), EngineSettings.from_dict, EngineSettings)
+    """As regulagens gravadas, ou o padrao. Arquivo ilegivel vai ao log (R-906).
+
+    Nao ha dialogo a avisar: quem abre as preferencias ve os valores que
+    valem agora, e o que se perdeu e o caminho do motor e os limites que o
+    usuario escolheu. O log e o unico lugar onde isso fica.
+    """
+    settings, warnings = load_json(
+        _settings_file(),
+        EngineSettings.from_dict,
+        EngineSettings,
+        fallback="valem as regulagens padrão do motor",
+    )
+    for warning in warnings:
+        logger.warning("%s", warning)
+    return settings
 
 
 def save_engine_settings(settings: EngineSettings) -> None:

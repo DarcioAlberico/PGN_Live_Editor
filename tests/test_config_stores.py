@@ -4,6 +4,10 @@ O que cada arquivo promete hoje, pela API publica de cada servico, no diretorio
 de dados isolado dos testes:
 
 - ausente, ilegivel ou que nao e JSON: o programa abre com o padrao, sem excecao;
+  ausente e normal e nao diz nada, mas ilegivel e **perda do que o usuario
+  salvou**: vai para o log, o arquivo ilegivel fica guardado ao lado como
+  `.corrompido` para a proxima gravacao nao apaga-lo, e o aviso do dicionario
+  do usuario chega ao dialogo do dicionario (R-906, SPEC v3 par. 3.2);
 - gravado de forma duravel (troca atomica, sem `.bak`), em UTF-8 legivel e indentado;
 - falha de gravacao nao derruba o programa, deixa o arquivo anterior intacto e
   vai para o log **do servico**, com a mensagem dele.
@@ -21,6 +25,7 @@ from pgn_live_editor.core.substitutions import LAYER_GLOBAL, SCOPE_PREFIX, Dicti
 from pgn_live_editor.services import durable_io
 from pgn_live_editor.services.dictionary_service import (
     GLOBAL_DICTIONARY_FILE,
+    DictionaryService,
     global_dictionary_path,
     load_global_dictionary,
     save_global_dictionary,
@@ -64,23 +69,51 @@ class GlobalDictionaryFileTests(_DataDirFile, unittest.TestCase):
     def test_it_lives_in_the_data_dir(self):
         self.assertEqual(self.path, global_dictionary_path())
 
-    def test_a_missing_file_is_an_empty_dictionary(self):
-        self.assertEqual([], load_global_dictionary().to_list())
+    def test_a_missing_file_is_an_empty_dictionary_without_a_warning(self):
+        loaded, warnings = load_global_dictionary()
 
-    def test_a_file_that_is_not_json_is_an_empty_dictionary(self):
+        self.assertEqual([], loaded.to_list())
+        self.assertEqual([], warnings)
+
+    def test_a_file_that_is_not_json_is_an_empty_dictionary_with_a_warning(self):
         self.path.write_text('{"entries": [', encoding="utf-8")
 
-        self.assertEqual([], load_global_dictionary().to_list())
+        loaded, warnings = load_global_dictionary()
 
-    def test_a_file_that_is_not_utf8_is_an_empty_dictionary(self):
+        self.assertEqual([], loaded.to_list())
+        self.assertEqual(1, len(warnings))
+        self.assertIn(GLOBAL_DICTIONARY_FILE, warnings[0])
+
+    def test_a_file_that_is_not_utf8_is_an_empty_dictionary_with_a_warning(self):
         self.path.write_bytes(b"\xff\xfe\x00{")
 
-        self.assertEqual([], load_global_dictionary().to_list())
+        loaded, warnings = load_global_dictionary()
+
+        self.assertEqual([], loaded.to_list())
+        self.assertEqual(1, len(warnings))
+
+    def test_the_unreadable_file_is_kept_so_the_next_save_cannot_erase_it(self):
+        """O que o usuario poderia recuperar a mao nao pode ir embora calado (R-906).
+
+        A gravacao do dicionario nao guarda `.bak` (`backups=0`), entao a
+        primeira correcao aprendida depois da abertura passava por cima do
+        arquivo ilegivel -- junto com as correcoes que ainda estavam legiveis
+        dentro dele.
+        """
+        self.path.write_text('{"entries": [{"pattern": "tD", "replacement": "N"', encoding="utf-8")
+        broken = self.path.read_bytes()
+
+        _loaded, warnings = load_global_dictionary()
+        save_global_dictionary(Dictionary([Substitution(pattern="a", replacement="b")]))
+
+        kept = self.path.with_name(GLOBAL_DICTIONARY_FILE + ".corrompido")
+        self.assertEqual(broken, kept.read_bytes())
+        self.assertIn(kept.name, warnings[0])
 
     def test_the_old_map_format_still_opens_in_the_global_layer(self):
         self.path.write_text(json.dumps({"Bh5": "Bb5"}), encoding="utf-8")
 
-        loaded = load_global_dictionary()
+        loaded, _warnings = load_global_dictionary()
 
         self.assertEqual({"Bh5": "Bb5"}, loaded.token_map("pt"))
         self.assertEqual([LAYER_GLOBAL], [entry.layer for entry in loaded])
@@ -89,7 +122,7 @@ class GlobalDictionaryFileTests(_DataDirFile, unittest.TestCase):
         entry = Substitution(pattern="4)", replacement="Q", scope=SCOPE_PREFIX, locale="pt", note="scanner Ç")
 
         save_global_dictionary(Dictionary([entry]))
-        loaded = load_global_dictionary()
+        loaded, _warnings = load_global_dictionary()
 
         self.assertEqual([entry.to_dict()], loaded.to_list())
         self.assertEqual([LAYER_GLOBAL], [item.layer for item in loaded])
@@ -121,6 +154,26 @@ class GlobalDictionaryFileTests(_DataDirFile, unittest.TestCase):
         self.assertEqual(["Dicionario global nao gravado"], [record.getMessage() for record in logs.records])
         self.assertIsInstance(logs.records[0].exc_info[1], OSError)
 
+    def test_the_service_logs_the_broken_user_layer_and_keeps_it_in_reach(self):
+        """O dialogo do dicionario e onde o usuario ve as camadas; e la que ele ve a falta."""
+        self.path.write_text("nao e json", encoding="utf-8")
+
+        with self.assertLogs(DICTIONARY_LOGGER, level="WARNING") as logs:
+            service = DictionaryService(locale="pt")
+
+        self.assertEqual(1, len(service.user_warnings))
+        self.assertIn(GLOBAL_DICTIONARY_FILE, logs.output[0])
+        self.assertEqual([], service.user.to_list())
+
+    def test_a_whole_user_layer_leaves_the_service_quiet(self):
+        save_global_dictionary(Dictionary([Substitution(pattern="tD", replacement="N")]))
+
+        with self.assertNoLogs(DICTIONARY_LOGGER, level="WARNING"):
+            service = DictionaryService(locale="pt")
+
+        self.assertEqual([], service.user_warnings)
+        self.assertEqual({"tD": "N"}, service.user.token_map("pt"))
+
 
 class EngineSettingsStoreTests(_DataDirFile, unittest.TestCase):
     file_name = ENGINE_SETTINGS_FILE
@@ -129,10 +182,15 @@ class EngineSettingsStoreTests(_DataDirFile, unittest.TestCase):
         with self.assertNoLogs(ENGINE_LOGGER, level="WARNING"):
             self.assertEqual(EngineSettings(), load_engine_settings())
 
-    def test_a_file_that_is_not_json_is_the_default(self):
+    def test_a_file_that_is_not_json_is_the_default_with_a_warning(self):
+        """As regulagens que o usuario escolheu voltaram ao padrao: ele tem de poder saber."""
         self.path.write_text("{movetime_ms: 500", encoding="utf-8")
 
-        self.assertEqual(EngineSettings(), load_engine_settings())
+        with self.assertLogs(ENGINE_LOGGER, level="WARNING") as logs:
+            self.assertEqual(EngineSettings(), load_engine_settings())
+
+        self.assertIn(ENGINE_SETTINGS_FILE, logs.output[0])
+        self.assertTrue(self.path.with_name(ENGINE_SETTINGS_FILE + ".corrompido").is_file())
 
     def test_a_null_root_is_the_default_with_a_warning(self):
         self.path.write_text("null", encoding="utf-8")
