@@ -11,7 +11,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QMessageBox
 
 from ...core.diagram_review import apply_manual_fen, record_key, upsert_record
-from ...core.diagram_text import diagram_comment, diagram_header_block, sync_reviewed_blocks
+from ...core.diagram_text import diagram_block, has_block, sync_reviewed_blocks
 from ...core.revision import SpanRef
 from ...core.text_ops import OperationResult
 from ...services import ocr_warm_up
@@ -213,7 +213,7 @@ class PdfDiagramController(Controller):
             return
         self._start_reading(batch=False, click=(x, y))
 
-    def open_record(self, record: dict[str, object]):
+    def open_record(self, record: dict[str, object], destination: DiagramDestination | None = None):
         fen = str(record.get("fen", ""))
         if not fen:
             return
@@ -226,11 +226,23 @@ class PdfDiagramController(Controller):
             apply_manual_fen(record, fen)
             self.session.mark_dirty(retitle=False)
             self._sync_blocks([(before, record)])
-        # Grava a posicao no cabecalho PGN da partida sob o foco. Assim o
-        # parser nao perde a posicao na proxima analise ou edicao do texto.
-        self.window.report(self.editor.action_set_start_fen(fen))
+        self.window.report(self._ensure_block(record, destination))
         self.window.chess_panel.show_fen_position(fen)
         self.window.report(f"Diagrama {record.get('diagram', '')} aberto no tabuleiro.")
+
+    def _ensure_block(self, record: dict[str, object], destination: DiagramDestination | None) -> str:
+        """O bloco deste diagrama no texto, escrito quando ainda nao esta la.
+
+        A posicao de um diagrama entra no texto so como o bloco dele, com a ancora (`Site` e
+        `DiagramOCR`) de que a revisao precisa depois. Na partida sob o cursor ela seria um FEN
+        sem dono, numa partida que a pessoa nao pediu para mudar. Com o bloco la -- lido em lote
+        ou por um clique antes -- nada muda: `sync_reviewed_blocks` e quem o mantem em dia.
+        """
+        if has_block(self.editor.document_text(), record):
+            return ""
+        self._insert_blocks(destination, diagram_block(record))
+        self.session.mark_dirty(retitle=False)
+        return f"Diagrama {record.get('diagram', '')} escrito no texto como partida própria."
 
     def on_diagrams_read(self, payload):
         page_index, results = payload
@@ -257,7 +269,7 @@ class PdfDiagramController(Controller):
                     upsert_record(records, record)
                 # O projeto guarda uma copia: a revisao tem de cair nela, e nao na leitura solta.
                 # No lote ela ja esta la, talvez revisada, e a leitura nova a desfaria.
-                self.open_record(next(item for item in records if record_key(item) == record_key(record)))
+                self.open_record(next(item for item in records if record_key(item) == record_key(record)), destination)
         finally:
             self._reset_buttons()
 
@@ -291,17 +303,20 @@ class PdfDiagramController(Controller):
                     apply_manual_fen(record, dialog.reviewed_fen())
             upsert_record(self.records, record)
             records.append(record)
-            blocks.append(diagram_comment(record, problems=True) + "\n" + diagram_header_block(record) + "\n")
-        # Onde estava o cursor ao pedir -- o usuario pode ter seguido digitando.
-        located = destination.insert_at.locate(self.editor.document_text())
-        if located is not None:
-            self.editor.insert_text_at(located[0], "\n".join(blocks))
-        else:
-            self.editor.insert_text_at_cursor("\n".join(blocks))
+            blocks.append(diagram_block(record))
+        self._insert_blocks(destination, "\n".join(blocks))
         self.session.mark_dirty(retitle=False)
         pending = sum(record["review"] == "pending" for record in records)
         suffix = f", {pending} pendente(s) de revisão" if pending else ""
         self.window.report(f"{len(results)} diagrama(s) convertido(s) em FEN{suffix}.")
+
+    def _insert_blocks(self, destination: DiagramDestination | None, blocks: str) -> None:
+        """Escreve onde estava o cursor ao pedir -- o usuario pode ter seguido digitando (R-306)."""
+        located = destination.insert_at.locate(self.editor.document_text()) if destination is not None else None
+        if located is not None:
+            self.editor.insert_text_at(located[0], blocks)
+        else:
+            self.editor.insert_text_at_cursor(blocks)
 
     def _reset_buttons(self) -> None:
         self.pdf.btn_ocr.setEnabled(self.pdf.has_document())

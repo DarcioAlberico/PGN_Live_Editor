@@ -82,6 +82,26 @@ def diagram_comment(record: Record, *, problems: bool) -> str:
     return " | ".join(parts)
 
 
+def diagram_block(record: Record) -> str:
+    """O diagrama como o editor o escreve no texto: o comentario e, abaixo, o cabecalho.
+
+    Termina em nova linha: inserido no meio do texto, o `[DiagramOCRReview]` nao pode colar
+    na linha seguinte -- um cabecalho emendado em lances nao e mais o bloco deste diagrama.
+    """
+    return diagram_comment(record, problems=True) + "\n" + diagram_header_block(record) + "\n"
+
+
+def has_block(text: str, record: Record) -> bool:
+    """O texto ja tem o bloco deste diagrama, achado pela ancora de `sync_reviewed_blocks`.
+
+    E o que decide se o FEN de um diagrama ja tem onde morar no texto. Sem isto, o duplo
+    clique gravava a posicao na partida sob o cursor -- outra partida, e sem a ancora que
+    liga o FEN ao diagrama, entao nenhuma revisao depois chegava nele.
+    """
+    anchor = (_site(record), str(record.get("diagram", "?")))
+    return any(found[0] == anchor for block in _HEADER_BLOCK_RE.finditer(text) if (found := _block_anchor(text, block)))
+
+
 @dataclass(frozen=True)
 class _Generated:
     """O que a revisao pode mudar no bloco que um registro gerou."""
@@ -159,10 +179,8 @@ def _changed_by_anchor(changes: Iterable[tuple[Record, Record]]) -> dict[tuple[s
     return by_anchor
 
 
-def _block_reviews(
-    text: str, block: re.Match[str], by_anchor: dict[tuple[str, str], list[_Review]]
-) -> tuple[_Tags, list[_Review]] | None:
-    """Os cabecalhos do bloco e as revisoes do diagrama dele; None se o bloco nao e de um diagrama revisado."""
+def _block_anchor(text: str, block: re.Match[str]) -> tuple[tuple[str, str], _Tags] | None:
+    """A ancora (`Site`, `DiagramOCR`) do bloco e os cabecalhos dele; None se ele nao e de um diagrama."""
     if '[DiagramOCR "' not in block.group():
         return None
     tags: _Tags = {}
@@ -171,7 +189,18 @@ def _block_reviews(
     sites, diagrams = tags.get("Site", []), tags.get("DiagramOCR", [])
     if len(sites) != 1 or len(diagrams) != 1:
         return None
-    reviews = by_anchor.get((sites[0]["value"], diagrams[0]["value"]))
+    return (sites[0]["value"], diagrams[0]["value"]), tags
+
+
+def _block_reviews(
+    text: str, block: re.Match[str], by_anchor: dict[tuple[str, str], list[_Review]]
+) -> tuple[_Tags, list[_Review]] | None:
+    """Os cabecalhos do bloco e as revisoes do diagrama dele; None se o bloco nao e de um diagrama revisado."""
+    found = _block_anchor(text, block)
+    if found is None:
+        return None
+    anchor, tags = found
+    reviews = by_anchor.get(anchor)
     return None if reviews is None else (tags, reviews)
 
 
