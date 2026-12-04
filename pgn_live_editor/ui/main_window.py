@@ -60,6 +60,7 @@ from .book_import_dialog import BookImportDialog
 from .chess_panel import ChessPanel
 from .cleanup_dialog import CleanupDialog
 from .comment_editor_dialog import CommentEditorDialog
+from .controllers.book import BookController
 from .controllers.engine import EngineController
 from .controllers.recovery import RecoveryController
 from .controllers.review import ReviewController
@@ -69,7 +70,6 @@ from .diagram_queue_dialog import DiagramQueueDialog
 from .diagram_review_dialog import DiagramReviewDialog
 from .editor_panel import EditorPanel
 from .games_panel import GamesPanel
-from .header_dialog import HeaderDialog
 from .issues_panel import IssuesPanel
 from .legal_move_dialog import LegalMoveDialog
 from .pdf_panel import PdfPanel
@@ -194,8 +194,6 @@ class MainWindow(QMainWindow):
         # nao tem o PDF a mao nao precisa do painel dele ocupando a tela.
         self.games_panel.setVisible(False)
         self.pdf_panel.setVisible(False)
-        # Escolha explicita do usuario (F10) sobre a lista; vale mais que o conteudo.
-        self._games_panel_choice: bool | None = None
 
         self.issues_panel = IssuesPanel()
         self.review_panel = ReviewPanel()
@@ -220,6 +218,7 @@ class MainWindow(QMainWindow):
         self.view = ViewSettings(self, self.session, self.dictionary_service, preferences)
         self.engine = EngineController(self, self.session)
         self.review = ReviewController(self, self.session, self.dictionary_service)
+        self.book = BookController(self, self.session, self.review)
         self.pdf_panel.dialog_directory = self.session.dialog_directory
 
         self._build_menu()
@@ -233,15 +232,15 @@ class MainWindow(QMainWindow):
         self.chess_panel.variant_builder.insert_requested_signal.connect(self.editor_panel.insert_text_at_cursor)
 
         self.editor_panel.text_parsed_signal.connect(self.engine.on_parsed)
-        self.editor_panel.text_parsed_signal.connect(self._sync_start_fen)
-        self.editor_panel.document_analyzed_signal.connect(self._on_document_analyzed)
+        self.editor_panel.text_parsed_signal.connect(self.book.on_parsed)
+        self.editor_panel.document_analyzed_signal.connect(self.book.on_document_analyzed)
         self.editor_panel.status_message_signal.connect(self.report)
         self.editor_panel.notation_locale_changed_signal.connect(self.session.on_notation_locale_changed)
         self.editor_panel.notation_locale_changed_signal.connect(self.engine.on_locale_changed)
         self.games_panel.game_selected_signal.connect(self.editor_panel.go_to_segment)
-        self.games_panel.completion_toggled_signal.connect(self._on_completion_toggled)
-        self.games_panel.analyze_book_requested_signal.connect(self._analyze_book)
-        self.chess_panel.start_fen_requested_signal.connect(self._set_start_fen_from_board)
+        self.games_panel.completion_toggled_signal.connect(self.book.on_completion_toggled)
+        self.games_panel.analyze_book_requested_signal.connect(self.book.analyze_book)
+        self.chess_panel.start_fen_requested_signal.connect(self.book.set_start_fen_from_board)
         self.chess_panel.annotations_changed_signal.connect(
             lambda node_id, annotations: self._apply_text_edit(lambda: self._annotations_edit(node_id, annotations))
         )
@@ -329,19 +328,20 @@ class MainWindow(QMainWindow):
         self._add_action(file_menu, "Sair", QKeySequence.StandardKey.Quit, self.close)
 
         book_menu = self.menuBar().addMenu("&Partidas")
-        self._add_action(book_menu, "Próxima partida", "Ctrl+Shift+P", lambda: self._step_game(1))
-        self._add_action(book_menu, "Partida anterior", "Ctrl+Shift+O", lambda: self._step_game(-1))
+        book = self.book
+        self._add_action(book_menu, "Próxima partida", "Ctrl+Shift+P", lambda: book.step_game(1))
+        self._add_action(book_menu, "Partida anterior", "Ctrl+Shift+O", lambda: book.step_game(-1))
         book_menu.addSeparator()
-        self._add_action(book_menu, "Cabeçalhos da partida...", "Ctrl+H", self.edit_headers)
+        self._add_action(book_menu, "Cabeçalhos da partida...", "Ctrl+H", book.edit_headers)
         self._add_action(book_menu, "Marcar como concluída", "Ctrl+Shift+D", self.games_panel.toggle_current_completion)
-        self._add_action(book_menu, "Analisar o livro inteiro", None, self._analyze_book)
+        self._add_action(book_menu, "Analisar o livro inteiro", None, book.analyze_book)
         self._add_action(book_menu, "Relatório de qualidade", None, self._show_quality_report)
         self._add_action(book_menu, "Salvar relatório de qualidade...", None, self._save_quality_report)
         book_menu.addSeparator()
-        self._add_action(book_menu, "Usar a posição do tabuleiro como inicial", None, self._set_start_fen_from_board)
-        self._add_action(book_menu, "Converter marcadores de diagrama", None, self._normalize_diagrams)
+        self._add_action(book_menu, "Usar a posição do tabuleiro como inicial", None, book.set_start_fen_from_board)
+        self._add_action(book_menu, "Converter marcadores de diagrama", None, book.normalize_diagrams)
         book_menu.addSeparator()
-        self._add_action(book_menu, "Mostrar/ocultar lista de partidas", "F10", self._toggle_games_panel)
+        self._add_action(book_menu, "Mostrar/ocultar lista de partidas", "F10", book.toggle_games_panel)
         book_menu.addSeparator()
         self._add_action(book_menu, "Abrir o PDF do livro...", None, self.pdf_panel.choose_pdf)
         self._add_action(book_menu, "Ler todos os diagramas da página", "Ctrl+Alt+O", self._read_diagrams_from_pdf)
@@ -438,7 +438,7 @@ class MainWindow(QMainWindow):
         self._add_action(review_menu, "Mostrar/ocultar alertas", "F9", self.view.toggle_issues_panel)
         self._add_action(review_menu, "Fila de reconhecimento", "Shift+F9", self.review.show_queue)
         self.action_review_mode = self._add_action(
-            review_menu, "Dupla visão: só o que foi mexido", "F12", self._toggle_review_mode
+            review_menu, "Dupla visão: só o que foi mexido", "F12", self.book.toggle_review_mode
         )
         self.action_review_mode.setCheckable(True)
 
@@ -515,71 +515,6 @@ class MainWindow(QMainWindow):
             if current_hash and current_hash != saved_hash:
                 self.report("Aviso: o PDF associado foi alterado desde o último salvamento.")
         self.pdf_panel.setVisible(True)
-
-    def _sync_start_fen(self, _ast):
-        self.chess_panel.start_fen = self.editor_panel.current_start_fen
-
-    # ------------------------------------------------------------------
-    # Escala de livro (fase 4)
-    # ------------------------------------------------------------------
-
-    def _on_document_analyzed(self, analysis):
-        if analysis.raw_text != self.editor_panel.document_text():
-            # Analise de um texto que ja saiu do editor (troca de projeto no meio
-            # dela): reconciliar contra ele rebaixava decisoes do projeto novo
-            # (U-01). A analise do texto atual vem logo atras.
-            return
-        self.review.reconcile(analysis)
-        self.games_panel.set_completed(self.project.state.completed_games)
-        self.games_panel.set_summaries(analysis.summaries(), analysis.active_index)
-        # A lista so aparece quando ha livro: uma partida sozinha nao precisa dela.
-        # Quem a mostrou ou escondeu com F10 manda mais que essa regra.
-        choice = self._games_panel_choice
-        self.games_panel.setVisible(analysis.game_count > 1 if choice is None else choice)
-        self._update_book_status(analysis)
-        self._update_touch_status()
-
-    def _update_book_status(self, analysis):
-        moves = len(list(iter_moves(analysis.ast.moves)))
-        if analysis.game_count > 1:
-            done = len([index for index in self.project.state.completed_games if index < analysis.game_count])
-            self.lbl_book.setText(
-                f"partida {analysis.active_index + 1}/{analysis.game_count} | {moves} lances | {done} concluída(s)"
-            )
-        else:
-            self.lbl_book.setText(f"{moves} lances")
-
-    def _on_completion_toggled(self, index: int, completed: bool):
-        marked = set(self.project.state.completed_games)
-        if completed:
-            marked.add(index)
-        else:
-            marked.discard(index)
-
-        self.project.state.completed_games = sorted(marked)
-        self.session.mark_dirty(retitle=False)
-        self._update_book_status(self.editor_panel.analysis)
-        self.session.update_window_title()
-
-    def _step_game(self, delta: int):
-        analysis = self.editor_panel.analysis
-        if analysis.game_count <= 1:
-            self.report("Este documento tem uma partida só.")
-            return
-
-        target = (analysis.active_index + delta) % analysis.game_count
-        self.editor_panel.go_to_segment(target)
-
-    def _analyze_book(self):
-        analyses = self.editor_panel.analyze_whole_book()
-        moves = sum(analysis.move_count for analysis in analyses)
-        errors = sum(analysis.issue_counts["error"] for analysis in analyses)
-        suffix = f", {errors} erro(s)" if errors else ""
-        self.report(f"{len(analyses)} partida(s) analisada(s): {moves} lances{suffix}.")
-
-    def _toggle_games_panel(self):
-        self._games_panel_choice = not self.games_panel.isVisible()
-        self.games_panel.setVisible(self._games_panel_choice)
 
     def _toggle_pdf_panel(self):
         self.pdf_panel.setVisible(not self.pdf_panel.isVisible())
@@ -922,32 +857,6 @@ class MainWindow(QMainWindow):
         para outra partida que parta da mesma posicao, como a do texto do livro.
         """
         self.report(self.editor_panel.action_set_start_fen(fen))
-
-    def _set_start_fen_from_board(self):
-        self.report(self.editor_panel.action_set_start_fen(self.chess_panel.board.fen()))
-
-    def _normalize_diagrams(self):
-        self.report(self.editor_panel.action_normalize_diagrams())
-
-    def edit_headers(self):
-        segment = self.editor_panel.active_segment()
-        headers = dict(segment.headers) if segment else {}
-
-        dialog = HeaderDialog(headers, self.project.header_template, self)
-        if dialog.exec() != HeaderDialog.DialogCode.Accepted:
-            return
-
-        if dialog.should_save_template:
-            self.project.header_template = dialog.book_template_values()
-            self.session.mark_dirty(retitle=False)
-
-        values = dialog.values()
-        # A posicao inicial nao passa pelo dialogo; nao pode sumir por causa dele.
-        for tag in ("FEN", "SetUp"):
-            if tag in headers:
-                values[tag] = headers[tag]
-
-        self.report(self.editor_panel.action_apply_headers(values))
 
     # ------------------------------------------------------------------
     # Gestos de edicao estrutural
@@ -1306,41 +1215,6 @@ class MainWindow(QMainWindow):
             first_line = text.splitlines()[0]
             preview = first_line[:60] + ("..." if len(first_line) > 60 else "")
             self.report(f"Copiado: {preview}")
-
-    # ------------------------------------------------------------------
-    # Preferencias e layout (fase 6)
-    # ------------------------------------------------------------------
-
-    def _toggle_review_mode(self):
-        """Dupla visao: apaga o confirmado para sobrar o que o programa mexeu."""
-        enabled = self.action_review_mode.isChecked()
-        self.editor_panel.set_review_mode(enabled)
-        self._update_touch_status()
-
-        if not enabled:
-            self.report("Realce normal.")
-            return
-
-        counts = self.editor_panel.touch_counts()
-        touched = counts["corrigido"] + counts["por_conferir"] + counts["nao_entendido"]
-        if touched:
-            self.report(f"Dupla visão: {touched} lance(s) que o programa mexeu, de {sum(counts.values())}.")
-        else:
-            self.report("Dupla visão: o programa não mexeu em nenhum lance deste livro.")
-
-    def _update_touch_status(self):
-        """A conta que o modo dupla visao existe para mostrar."""
-        if not self.editor_panel.review_mode:
-            self.lbl_touched.setText("")
-            return
-
-        counts = self.editor_panel.touch_counts()
-        self.lbl_touched.setText(
-            f"confirmados {counts['confirmado']} | "
-            f"corrigidos {counts['corrigido']} | "
-            f"por conferir {counts['por_conferir']} | "
-            f"não entendidos {counts['nao_entendido']}"
-        )
 
     # ------------------------------------------------------------------
     # Exportacao
