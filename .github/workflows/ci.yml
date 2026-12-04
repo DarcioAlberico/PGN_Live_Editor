@@ -42,6 +42,53 @@ jobs:
           uv run coverage run -m pytest -q
           uv run coverage report
 
+  # Windows e o sistema do usuario (Q-05 da docs/AUDITORIA_2026-11.md): o produto tem o
+  # OCR do WinRT, e empacotado com PyInstaller e abre arquivos em caminhos com acento,
+  # e nada disso o `ubuntu-latest` prova. Aqui a suite roda no Windows, o executavel e
+  # construido e um smoke o aciona de fora -- a suite roda do codigo-fonte, e os
+  # defeitos que o empacotamento causa so existem no exe (S-11).
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      # `--extra package` traz o PyInstaller. O extra `diagram-ocr` fica **fora** de
+      # proposito: e o pacote que o packaging/README.md descreve, e o torch sozinho
+      # multiplica a pasta de 120 MiB por varias vezes. Sem ele o `--worker diagram-ocr`
+      # tem de falhar dizendo o que instalar, e o smoke confere justamente isso.
+      - name: Instalar dependencias
+        run: uv sync --frozen --extra dev --extra package
+
+      # Lint, formatacao, tipos e cobertura ficam no job `test`: nao dependem do sistema.
+      - name: Testes
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run pytest -q
+
+      - name: Construir o executavel
+        run: uv run pyinstaller packaging/pgn-live-editor.spec --noconfirm
+
+      # `--diagnostico`, `--diagnostico` em caminho com acento e `--worker diagram-ocr`,
+      # cada um com prazo: num exe `--windowed` a excecao que escapa abre uma caixa de
+      # dialogo modal que ninguem ve, e sem prazo o job e que travaria.
+      - name: Smoke do executavel
+        run: uv run python tools/ci/smoke_exe.py "dist/PGN Live Editor/PGN Live Editor.exe"
+
+      # O artefato sobe mesmo com o smoke vermelho: e com ele na mao que se descobre
+      # por que. 14 dias porque sao ~120 MiB por execucao.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pgn-live-editor-windows
+          path: dist/PGN Live Editor/
+          if-no-files-found: ignore
+          retention-days: 14
+
   # OCR de diagramas com o extra `diagram-ocr` (R-701 do docs/ROADMAP_V3.md). O job
   # `test` nao instala torch/OpenCV/PyMuPDF e pula estes testes; aqui eles rodam com o
   # modelo embutido, e `chess_diagram_ocr/` tem piso de 60 % de cobertura (SPEC_V3 §9).
