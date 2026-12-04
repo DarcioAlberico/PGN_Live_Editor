@@ -18,6 +18,7 @@ rodada, e o teste passaria sem provar nada.
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -52,7 +53,8 @@ class EnginePathSearchTests(unittest.TestCase):
         os.environ.pop(ENGINE_ENV_VAR, None)
         os.environ.pop(CURDIR_VAR, None)
 
-        self.tmp = Path(os.path.realpath(os.environ["TEMP"])) / f"r806-{os.getpid()}"
+        # `TEMP` so existe no Windows; o `tempfile` acha a pasta temporaria nos dois.
+        self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="r806-")))
         self.workdir = self.tmp / "pasta-do-usuario"
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.addCleanup(self._clean)
