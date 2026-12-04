@@ -49,29 +49,54 @@ def confirm_save(window, title: str, text: str) -> bool:
     return choice == QMessageBox.StandardButton.Save
 
 
+def diagram_preview(records: list[dict]) -> str:
+    """Os oito primeiros diagramas por página e índice -- o que cabe numa caixa de aviso."""
+    return ", ".join(f"pág. {record.get('page', '?')}/d.{record.get('diagram', '?')}" for record in records[:8])
+
+
 class ExportController(Controller):
     """Cada saida pergunta o que falta conferir antes e grava pelo dialogo comum."""
 
-    def _pending_diagrams(self) -> list[dict]:
+    def _diagrams_reviewed_as(self, state: str) -> list[dict]:
         return [
             record
             for record in self.session.project.state.diagram_records
-            if str(record.get("review", "pending")) == "pending"
+            if str(record.get("review", "pending")) == state
         ]
 
+    def _pending_diagrams(self) -> list[dict]:
+        return self._diagrams_reviewed_as("pending")
+
+    def _rejected_diagrams(self) -> list[dict]:
+        return self._diagrams_reviewed_as("rejected")
+
     def confirm_diagram_export(self) -> bool:
+        """Avisa dos diagramas que a revisao nao aprovou, contando pendente e rejeitado a parte.
+
+        Sao duas coisas diferentes: o pendente ninguem olhou, e o rejeitado a pessoa olhou e
+        reprovou -- e o FEN reprovado continua no bloco e sai no PGN, que e o que ela precisa
+        saber para decidir. Antes so o pendente aparecia aqui, e o rejeitado saia calado.
+        """
         pending = self._pending_diagrams()
-        if not pending:
+        rejected = self._rejected_diagrams()
+        if not pending and not rejected:
             return True
-        preview = ", ".join(f"pág. {record.get('page', '?')}/d.{record.get('diagram', '?')}" for record in pending[:8])
-        side_only = sum(map(pending_only_for_side, pending))
-        side_note = f"Destas, {side_only} só pelo lado a jogar, que a fila de revisão decide em lote.\n\n"
-        return confirm_save(
-            self.window,
-            "Diagramas por conferir",
-            f"Há {len(pending)} posição(ões) de diagrama ainda pendente(s) de revisão.\n\n"
-            f"{preview}\n\n{side_note if side_only else ''}Exportar mesmo assim?",
-        )
+
+        blocks: list[str] = []
+        if pending:
+            blocks.append(
+                f"Há {len(pending)} posição(ões) de diagrama ainda pendente(s) de revisão.\n\n"
+                f"{diagram_preview(pending)}"
+            )
+            if side_only := sum(map(pending_only_for_side, pending)):
+                blocks.append(f"Destas, {side_only} só pelo lado a jogar, que a fila de revisão decide em lote.")
+        if rejected:
+            blocks.append(
+                f"Há {len(rejected)} posição(ões) de diagrama rejeitada(s) na revisão; "
+                f"o FEN lido vai ao PGN como está.\n\n{diagram_preview(rejected)}"
+            )
+        blocks.append("Exportar mesmo assim?")
+        return confirm_save(self.window, "Diagramas não aprovados", "\n\n".join(blocks))
 
     def export_pgn(self):
         ast = self.editor.reparse_now()
@@ -116,12 +141,14 @@ class ExportController(Controller):
         def write(output_path: Path) -> None:
             write_pgn(output_path, pgn_text)
             pending_diagrams = len(self._pending_diagrams())
+            rejected_diagrams = len(self._rejected_diagrams())
             write_durable_text(
                 output_path.with_suffix(output_path.suffix + ".report.txt"),
                 export_audit_text(
                     report,
                     pending_diagrams=pending_diagrams,
-                    policy="exportado após confirmação" if pending_diagrams else "sem pendências",
+                    rejected_diagrams=rejected_diagrams,
+                    policy="exportado após confirmação" if pending_diagrams or rejected_diagrams else "sem pendências",
                 ),
             )
 

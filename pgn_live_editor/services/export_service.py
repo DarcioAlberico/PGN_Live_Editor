@@ -216,23 +216,42 @@ class BookExportReport:
     games: int = 0
     nodes: int = 0
     failed_games: list[tuple[int, RoundTripReport]] = field(default_factory=list)
+    header_problems: list[tuple[int, list[str]]] = field(default_factory=list)
+    """Os problemas de `validate_pgn_headers` de cada partida que os tem, pelo indice dela.
+
+    Separado de `failed_games` porque e outra coisa: o round-trip compara o PGN gerado com a
+    AST, e nem toca no `Result` nem na coerencia de `SetUp` com `FEN`. Um FEN que o
+    python-chess recusa aparece nos dois, com a mensagem crua do leitor la e a nossa aqui.
+    """
 
     @property
     def ok(self) -> bool:
-        return not self.failed_games
+        return not self.failed_games and not self.header_problems
 
     def summary(self) -> str:
         if self.ok:
             return f"{self.games} partida(s) exportada(s), {self.nodes} lances conferidos."
 
-        detail = "\n".join(
-            f"- partida {index + 1}: {report.problems[0] if report.problems else 'divergencia'}"
-            for index, report in self.failed_games[:8]
-        )
-        return f"{len(self.failed_games)} de {self.games} partida(s) não conferem:\n{detail}"
+        blocks: list[str] = []
+        if self.failed_games:
+            detail = "\n".join(
+                f"- partida {index + 1}: {report.problems[0] if report.problems else 'divergencia'}"
+                for index, report in self.failed_games[:8]
+            )
+            blocks.append(f"{len(self.failed_games)} de {self.games} partida(s) não conferem:\n{detail}")
+        if self.header_problems:
+            detail = "\n".join(f"- partida {index + 1}: {problems[0]}" for index, problems in self.header_problems[:8])
+            blocks.append(f"{len(self.header_problems)} de {self.games} partida(s) com cabeçalho incoerente:\n{detail}")
+        return "\n\n".join(blocks)
 
 
-def export_audit_text(report: RoundTripReport, *, pending_diagrams: int = 0, policy: str = "confirmado") -> str:
+def export_audit_text(
+    report: RoundTripReport,
+    *,
+    pending_diagrams: int = 0,
+    rejected_diagrams: int = 0,
+    policy: str = "confirmado",
+) -> str:
     """Gera um laudo humano legível da exportação realizada."""
     lines = [
         "PGN Live Editor — relatório de exportação",
@@ -242,6 +261,9 @@ def export_audit_text(report: RoundTripReport, *, pending_diagrams: int = 0, pol
         f"Nós relidos: {report.actual_nodes}",
         f"Lances inválidos: {len(report.invalid_moves)}",
         f"Pendências de diagramas: {pending_diagrams}",
+        # O rejeitado conta em separado: o FEN dele saiu neste arquivo mesmo depois de a
+        # pessoa dizer que a posicao esta errada, e e aqui que isso fica escrito.
+        f"Diagramas rejeitados: {rejected_diagrams}",
         f"Política: {policy}",
     ]
     if report.problems:
@@ -261,6 +283,11 @@ def build_book_pgn(games: Sequence[tuple[GameAST, str]]) -> tuple[str, BookExpor
         report.nodes += game_report.actual_nodes
         if not game_report.ok:
             report.failed_games.append((index, game_report))
+        # Relatar, nao impedir: a partida de cabecalho incoerente vai para o arquivo como
+        # esta. Um FEN que o python-chess recusa nao e dado que a exportacao possa consertar
+        # sozinha -- quem conserta e quem le o livro.
+        if header_problems := validate_pgn_headers(dict(ast.headers), start_fen):
+            report.header_problems.append((index, header_problems))
 
     # Duas quebras entre partidas: e o separador que o padrao PGN exige.
     return ("\n\n".join(texts) + "\n" if texts else "", report)
