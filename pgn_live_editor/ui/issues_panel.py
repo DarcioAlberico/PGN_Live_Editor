@@ -31,6 +31,7 @@ from ..core.issues import (
     count_by_severity,
     sort_issues,
 )
+from .qt_helpers import selected_row_item
 
 SEVERITY_ICON = {"error": "✖", "warning": "⚠", "info": "ℹ"}
 SEVERITY_COLOR = {"error": "#ff8c8c", "warning": "#f0c05a", "info": "#9ce1a5"}
@@ -187,12 +188,7 @@ class IssuesPanel(QWidget):
     # ------------------------------------------------------------------
 
     def selected_issue(self) -> Issue | None:
-        rows = self.table.selectionModel().selectedRows() if self.table.selectionModel() else []
-        if not rows:
-            return None
-        visible = self._visible_issues()
-        index = rows[0].row()
-        return visible[index] if 0 <= index < len(visible) else None
+        return selected_row_item(self.table, self._visible_issues())
 
     def _update_buttons(self):
         issue = self.selected_issue()

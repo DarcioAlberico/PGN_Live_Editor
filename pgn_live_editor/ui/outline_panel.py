@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
 from ..core.outline import OutlineLine, build_outline, render_outline_text
 from ..core.parser import GameAST
 from ..services.preferences_service import THEME_DARK
+from .qt_helpers import span_at
 from .theme import palette_of
 
 _SPAN_ROLE = Qt.ItemDataRole.UserRole
@@ -127,9 +128,9 @@ class OutlinePanel(QWidget):
         return item
 
     def _on_item_clicked(self, item: QTreeWidgetItem, _column: int):
-        span = item.data(0, _SPAN_ROLE)
-        if span and span[1] > span[0]:
-            self.line_selected_signal.emit(int(span[0]), int(span[1]))
+        span = span_at(item, _SPAN_ROLE)
+        if span:
+            self.line_selected_signal.emit(*span)
 
     def _toggle_expansion(self):
         expand = self.btn_expand.text().startswith("Expandir")

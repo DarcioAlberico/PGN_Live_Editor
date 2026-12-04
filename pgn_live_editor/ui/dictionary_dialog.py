@@ -36,6 +36,7 @@ from ..core.substitutions import (
     SCOPES,
 )
 from ..services.dictionary_service import DictionaryService
+from .qt_helpers import selected_row_item
 
 LAYER_COLOR = {
     LAYER_BASE: "#8a8f98",
@@ -183,11 +184,7 @@ class DictionaryDialog(QDialog):
         self._update_buttons()
 
     def _selected_row(self):
-        rows = self.table.selectionModel().selectedRows() if self.table.selectionModel() else []
-        if not rows:
-            return None
-        index = rows[0].row()
-        return self._rows[index] if 0 <= index < len(self._rows) else None
+        return selected_row_item(self.table, self._rows)
 
     def _update_buttons(self):
         selected = self._selected_row()

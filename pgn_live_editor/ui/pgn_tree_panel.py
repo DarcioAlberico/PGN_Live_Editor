@@ -54,6 +54,7 @@ from ..core.pgn_tree import (
     find_move_at,
 )
 from ..services.preferences_service import THEME_DARK
+from .qt_helpers import span_at
 from .theme import color_for_depth, palette_of
 
 _SPAN_ROLE = Qt.ItemDataRole.UserRole
@@ -309,9 +310,9 @@ class PgnTreePanel(QWidget):
     def _on_item_clicked(self, item: QTreeWidgetItem, _column: int):
         if self._syncing:
             return
-        span = item.data(0, _SPAN_ROLE)
-        if span and span[1] > span[0]:
-            self.move_selected_signal.emit(int(span[0]), int(span[1]))
+        span = span_at(item, _SPAN_ROLE)
+        if span:
+            self.move_selected_signal.emit(*span)
 
     def select_at(self, position: int):
         """Segue o cursor do editor. Nao emite sinal: quem chamou ja sabe."""
