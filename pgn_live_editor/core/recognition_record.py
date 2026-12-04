@@ -278,7 +278,7 @@ def reconcile_with_orphans(
     """
     new = list(fresh)
     old = list(previous)
-    pairs = _aligned_pairs([_alignment_key(r) for r in old], [_alignment_key(r) for r in new])
+    pairs = align_records(old, new)
     result = list(new)
     for old_index, new_index in pairs:
         decided = old[old_index]
@@ -294,6 +294,15 @@ def reconcile_with_orphans(
     matched = {old_index for old_index, _ in pairs}
     orphans = [record for index, record in enumerate(old) if index not in matched and record.is_human_decision]
     return result, orphans
+
+
+def align_records(old: list[RecognitionRecord], new: list[RecognitionRecord]) -> list[tuple[int, int]]:
+    """Pares (indice antigo, indice novo) dos registros do mesmo token nas duas versoes.
+
+    E a chave estavel entre versoes do texto: o `source_id` conta ocorrencias
+    e muda quando se insere um token igual antes.
+    """
+    return _aligned_pairs([_alignment_key(r) for r in old], [_alignment_key(r) for r in new])
 
 
 def _alignment_key(record: RecognitionRecord) -> tuple[str, str]:

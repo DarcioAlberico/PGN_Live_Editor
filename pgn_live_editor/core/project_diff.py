@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..services.project_service import Project
+from .recognition_record import RecognitionRecord, ReviewAction, align_records
 
 
 @dataclass(frozen=True)
@@ -30,11 +31,31 @@ class ProjectDiff:
         )
 
 
+def _verdict(record: RecognitionRecord) -> tuple[ReviewAction, str | None, str | None] | None:
+    """O que um humano decidiu sobre o token; `None` se so o reconhecimento automatico passou por ele."""
+    if not record.is_human_decision:
+        return None
+    return record.action, record.decision, record.comment_text
+
+
+def _decision_changes(old: list[RecognitionRecord], new: list[RecognitionRecord]) -> tuple[int, int]:
+    """Decisoes humanas novas ou alteradas, e decisoes humanas que sumiram.
+
+    Os registros casam pelo alinhamento da reconciliacao (`align_records`), nao
+    pelo `source_id`. Token novo sem decisao humana e edicao de texto, nao decisao.
+    """
+    old_verdicts = [_verdict(record) for record in old]
+    new_verdicts = [_verdict(record) for record in new]
+    pairs = align_records(old, new)
+    before = {new_index: old_verdicts[old_index] for old_index, new_index in pairs}
+    after = {old_index: new_verdicts[new_index] for old_index, new_index in pairs}
+    added = sum(1 for index, verdict in enumerate(new_verdicts) if verdict is not None and verdict != before.get(index))
+    removed = sum(1 for index, verdict in enumerate(old_verdicts) if verdict is not None and after.get(index) is None)
+    return added, removed
+
+
 def compare_projects(old: Project, new: Project) -> ProjectDiff:
-    old_decisions = {record.source_id: record.action for record in old.state.recognition_records}
-    new_decisions = {record.source_id: record.action for record in new.state.recognition_records}
-    added = sum(1 for key, value in new_decisions.items() if old_decisions.get(key) != value)
-    removed = sum(1 for key in old_decisions if key not in new_decisions)
+    added, removed = _decision_changes(old.state.recognition_records, new.state.recognition_records)
     return ProjectDiff(
         text_changed=old.raw_text != new.raw_text,
         headers_changed=old.header_template != new.header_template,
