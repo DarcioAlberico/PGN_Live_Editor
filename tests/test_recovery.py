@@ -231,6 +231,23 @@ class WindowRecoveryTests(unittest.TestCase):
         self.assertEqual(4, reopened.state.diagram_records[0]["page"])
         self.assertFalse(window.recovery.snapshot_path.exists(), "salvo: o snapshot nao e mais preciso")
 
+    def test_work_outside_the_text_reaches_the_snapshot(self):
+        from pgn_live_editor.ui.main_window import MainWindow
+
+        window = MainWindow()
+        self.addCleanup(window.deleteLater)
+        # Um snapshot esquecido vira "sessao para recuperar" na proxima janela da suite.
+        self.addCleanup(window.recovery.clear)
+        window.editor_panel.load_document_text("1. e4 e5 2. Nf3 Nc6")
+        window._autosave()
+        self.assertTrue(window.recovery.snapshot_path.exists())
+
+        window._on_completion_toggled(0, True)
+        window._autosave()
+
+        snapshot = json.loads(window.recovery.snapshot_path.read_text(encoding="utf-8"))
+        self.assertEqual([0], snapshot["project"]["state"]["completed_games"])
+
 
 if __name__ == "__main__":
     unittest.main()

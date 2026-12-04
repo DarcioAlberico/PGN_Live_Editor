@@ -524,6 +524,22 @@ class MainWindow(QMainWindow):
     # Ciclo de vida do projeto
     # ------------------------------------------------------------------
 
+    # Cada mudanca fora do texto (partida concluida, alerta ignorado, decisao
+    # de revisao) avanca a geracao: e por ela que o autosave sabe que ha estado
+    # novo para guardar mesmo com o texto parado.
+    _state_generation = 0
+    _last_autosaved_generation = 0
+
+    @property
+    def _state_dirty(self) -> bool:
+        return self._state_dirty_flag
+
+    @_state_dirty.setter
+    def _state_dirty(self, value: bool) -> None:
+        self._state_dirty_flag = value
+        if value:
+            self._state_generation += 1
+
     def _update_window_title(self):
         name = self.project.display_name
         dirty = "*" if self._is_dirty() else ""
@@ -654,6 +670,7 @@ class MainWindow(QMainWindow):
         self._last_autosaved_text = project.raw_text
         self._chars_since_autosave = 0
         self._state_dirty = False
+        self._last_autosaved_generation = self._state_generation
         self._update_window_title()
 
     def _cancel_background_work(self) -> None:
@@ -705,6 +722,10 @@ class MainWindow(QMainWindow):
         return self._write_project(path)
 
     def _write_project(self, path: Path) -> bool:
+        # `_is_dirty` compara o editor com `raw_text`: se a gravacao falhar, o
+        # texto antigo volta, senao o programa fecharia sem perguntar e apagaria
+        # a recuperacao.
+        saved_text = self.project.raw_text
         self.project.raw_text = self.editor_panel.document_text()
         # O idioma gravado e o que esta analisando o texto agora, e nao o padrao
         # com que o projeto nasceu -- senao reabrir o `.plez` trocava o idioma.
@@ -718,12 +739,14 @@ class MainWindow(QMainWindow):
             # defeito -- mas o texto continua no editor e o programa, aberto: o
             # usuario pode tentar "Salvar como" noutro lugar.
             logger.exception("Falha ao salvar %s", path)
+            self.project.raw_text = saved_text
             QMessageBox.critical(self, "Salvar projeto", f"Não foi possível salvar o projeto.\n\n{exc}")
             return False
 
         self._last_autosaved_text = self.project.raw_text
         self._chars_since_autosave = 0
         self._state_dirty = False
+        self._last_autosaved_generation = self._state_generation
         self.editor_panel.text_edit.document().setModified(False)
         self.recovery.clear()
         remember_recent_file(saved_path)
@@ -769,6 +792,7 @@ class MainWindow(QMainWindow):
                 records[index] = record.decide(action, decision=decision or None, at=time.time())
                 self._state_dirty = True
                 self.review_panel.set_records(records)
+                self._update_window_title()
                 return
 
     def _show_review_queue(self):
@@ -1787,6 +1811,9 @@ class MainWindow(QMainWindow):
             return
         self._set_recognition_action(issue, ReviewAction.IGNORED)
         self.project.state.ignored_issue_tokens.append(token)
+        # Vale mesmo sem registro de reconhecimento (livros grandes nao os tem).
+        self._state_dirty = True
+        self._update_window_title()
         self.editor_panel.set_ignored_tokens(self.project.state.ignored_issue_tokens)
         self.statusBar().showMessage(f"'{token}' passa a ser tratado como texto neste projeto.", 5000)
 
@@ -2245,7 +2272,8 @@ class MainWindow(QMainWindow):
         text = self.editor_panel.document_text()
         self._chars_since_autosave = 0
 
-        if not text.strip() or text == self._last_autosaved_text:
+        generation = self._state_generation
+        if not text.strip() or (text == self._last_autosaved_text and generation == self._last_autosaved_generation):
             return
 
         try:
@@ -2256,6 +2284,7 @@ class MainWindow(QMainWindow):
             return
 
         self._last_autosaved_text = text
+        self._last_autosaved_generation = generation
         self.lbl_autosave.setText("recuperação gravada")
         single_shot(self, 4000, lambda: self.lbl_autosave.setText(""))
 
@@ -2263,8 +2292,10 @@ class MainWindow(QMainWindow):
         """Grava a recuperacao ja, sem olhar contador: chamado por `crash_safety`."""
         text = self.editor_panel.document_text()
         if text.strip():
+            generation = self._state_generation
             self._write_snapshot(text)
             self._last_autosaved_text = text
+            self._last_autosaved_generation = generation
 
     def _write_snapshot(self, text: str) -> None:
         """O projeto inteiro com o texto do editor -- sem mexer em `self.project`.

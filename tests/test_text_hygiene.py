@@ -130,6 +130,7 @@ class SaveDefenseTests(unittest.TestCase):
         self.assertFalse(saved)
         critical.assert_called_once()
         self.assertEqual("1. e4 e5 {meu trabalho}", window.editor_panel.document_text())
+        self.assertTrue(window._is_dirty(), "nada foi gravado: fechar ainda tem de perguntar")
 
 
 if __name__ == "__main__":
