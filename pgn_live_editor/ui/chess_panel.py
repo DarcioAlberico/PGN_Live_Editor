@@ -248,22 +248,14 @@ class ChessPanel(QWidget):
 
         return (owner, parts[-2])
 
-    def _reset_board_position(self):
-        self.current_entry_index = -1
-        self.current_selection_key = None
-        self.selected_square = None
-        self.input_mode = None
-        self.input_origin_label = None
-        self.annotations = VisualAnnotations([], [])
-        self.board.set_fen(self.start_fen)
-        self.render_board(None)
-        self._restore_status_label()
-        self._refresh_preview()
-        self._update_controls()
-        self.current_move_span_signal.emit(-1, -1)
+    def _show_loose_position(self, fen: str):
+        """Mostra `fen` como posicao solta: nenhum lance do texto fica selecionado.
 
-    def show_fen_position(self, fen: str):
-        """Mostra uma posição externa (por exemplo, um diagrama do PDF)."""
+        Sai a selecao, sai o modo de entrada e saem as anotacoes visuais -- elas
+        pertencem ao lance que estava selecionado, e manter qualquer uma delas
+        deixa seta de um lance apontando para outra posicao. Quem chama diz
+        depois o que vai na barra de estado.
+        """
         self.current_entry_index = -1
         self.current_selection_key = None
         self.selected_square = None
@@ -272,6 +264,17 @@ class ChessPanel(QWidget):
         self.annotations = VisualAnnotations([], [])
         self.board.set_fen(fen)
         self.render_board(None)
+
+    def _reset_board_position(self):
+        self._show_loose_position(self.start_fen)
+        self._restore_status_label()
+        self._refresh_preview()
+        self._update_controls()
+        self.current_move_span_signal.emit(-1, -1)
+
+    def show_fen_position(self, fen: str):
+        """Mostra uma posição externa (por exemplo, um diagrama do PDF)."""
+        self._show_loose_position(fen)
         self.lbl_status.setText("Posição do diagrama PDF")
         self._refresh_preview()
         self._update_controls()
@@ -335,22 +338,31 @@ class ChessPanel(QWidget):
 
         self.lbl_status.setText(self._entry_label(current_entry))
 
-    def _anchor_variant_builder_to_current(self):
-        current_entry = self._current_entry()
-        if current_entry is None:
-            self.variant_builder.set_anchor(self.start_fen, "posição inicial")
-            return
+    def _fen_after(self, path) -> str:
+        """A posicao ao fim de `path`, partindo de `start_fen`.
 
+        Para no primeiro lance invalido ou ilegal e devolve a posicao ate ali: o
+        construtor de variantes ancora onde o texto ainda e jogavel, e nao numa
+        posicao inventada depois do erro.
+        """
         board = chess.Board(self.start_fen)
-        for move in current_entry.path:
+        for move in path:
             if not move.is_valid:
                 break
             try:
                 board.push_san(move.display_san)
             except ValueError:
                 break
+        return board.fen()
 
-        self.variant_builder.set_anchor(board.fen(), self._current_position_label(current_entry))
+    def _anchor_variant_builder_to_current(self):
+        current_entry = self._current_entry()
+        if current_entry is None:
+            self.variant_builder.set_anchor(self.start_fen, "posição inicial")
+            return
+
+        anchor = self._fen_after(current_entry.path)
+        self.variant_builder.set_anchor(anchor, self._current_position_label(current_entry))
 
     def _anchor_variant_builder_to_previous(self):
         current_entry = self._current_entry()
@@ -358,16 +370,8 @@ class ChessPanel(QWidget):
             self.variant_builder.set_anchor(self.start_fen, "posição inicial")
             return
 
-        board = chess.Board(self.start_fen)
-        for move in current_entry.path[:-1]:
-            if not move.is_valid:
-                break
-            try:
-                board.push_san(move.display_san)
-            except ValueError:
-                break
-
-        self.variant_builder.set_anchor(board.fen(), f"antes de {self._entry_label(current_entry)}")
+        anchor = self._fen_after(current_entry.path[:-1])
+        self.variant_builder.set_anchor(anchor, f"antes de {self._entry_label(current_entry)}")
 
     def _set_board_from_path(self, path) -> chess.Move | None:
         self.board.set_fen(self.start_fen)
