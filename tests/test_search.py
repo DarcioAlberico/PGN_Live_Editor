@@ -24,9 +24,9 @@ def test_blank_queries_find_nothing():
     assert search_fen(games, "  ") == []
 
 
-def test_san_sequence_ignores_extra_spaces_and_case():
+def test_san_sequence_ignores_extra_spaces():
     games = [_game(_move("e4", 3), _move("e5", 6), _move("Nf3", 10))]
-    hits = search_san_sequence(games, "  E5   nf3 ")
+    hits = search_san_sequence(games, "  e5   Nf3 ")
     assert [(hit.start, hit.end, hit.label) for hit in hits] == [(6, 13, "Partida 1: e5 Nf3")]
 
 
@@ -51,9 +51,10 @@ def test_game_with_unreadable_start_position_is_skipped():
 
 def test_walk_stops_at_an_invalid_or_illegal_move():
     # Depois de um lance invalido (ou ilegal apesar de marcado valido) as
-    # posicoes seguintes nao existem: a busca para onde a linha parou.
+    # posicoes seguintes nao existem: a busca para onde a linha parou, e a
+    # posicao em que parou sai uma vez so.
     unreadable = _game(_move("e4", 0), _move("Zz9", 3, valid=False), _move("Nf3", 7))
     illegal = _game(_move("e4", 0), _move("Ke3", 3), _move("Nf3", 7))
     for game in (unreadable, illegal):
         labels = [hit.label for hit in search_fen([game], AFTER_E4)]
-        assert labels == ["Partida 1: posição antes de " + game.ast.moves[1].san, "Partida 1: posição final"]
+        assert labels == ["Partida 1: posição antes de " + game.ast.moves[1].san]

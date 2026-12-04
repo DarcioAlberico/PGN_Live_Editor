@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,17 +23,12 @@ def search_text(raw_text: str, query: str) -> list[SearchHit]:
     needle = query.strip()
     if not needle:
         return []
-    hits: list[SearchHit] = []
-    lower_text = raw_text.casefold()
-    lower_needle = needle.casefold()
-    offset = 0
-    while True:
-        start = lower_text.find(lower_needle, offset)
-        if start < 0:
-            break
-        hits.append(SearchHit("texto", needle, -1, start, start + len(needle), f'Texto: "{needle}"'))
-        offset = start + max(1, len(needle))
-    return hits
+    # Os offsets tem de sair do texto original: `casefold()` muda o tamanho
+    # (`ß` virava `ss`, `İ` ganhava um ponto) e desloca o destaque.
+    return [
+        SearchHit("texto", needle, -1, match.start(), match.end(), f'Texto: "{needle}"')
+        for match in re.finditer(re.escape(needle), raw_text, re.IGNORECASE)
+    ]
 
 
 def _mainline_moves(analysis: Any) -> list[Any]:
@@ -41,19 +37,19 @@ def _mainline_moves(analysis: Any) -> list[Any]:
 
 def search_san_sequence(analyses: list[Any], query: str) -> list[SearchHit]:
     # `split()` sem argumento ja descarta espacos e pedacos vazios.
-    normalized = query.split()
-    if not normalized:
+    wanted = query.split()
+    if not wanted:
         return []
     hits: list[SearchHit] = []
-    wanted = [value.casefold() for value in normalized]
     for game_index, analysis in enumerate(analyses):
         moves = _mainline_moves(analysis)
         sans = [getattr(move, "display_san", getattr(move, "san", "")) for move in moves]
-        for index in range(len(sans) - len(normalized) + 1):
-            if [value.casefold() for value in sans[index : index + len(normalized)]] != wanted:
+        for index in range(len(sans) - len(wanted) + 1):
+            # Em SAN a caixa diz a peca: `bxb5` e peao e `Bxb5` e bispo.
+            if sans[index : index + len(wanted)] != wanted:
                 continue
             first = moves[index]
-            last = moves[index + len(normalized) - 1]
+            last = moves[index + len(wanted) - 1]
             hits.append(
                 SearchHit(
                     "san",
@@ -61,7 +57,7 @@ def search_san_sequence(analyses: list[Any], query: str) -> list[SearchHit]:
                     game_index,
                     getattr(first, "start_index", 0),
                     getattr(last, "end_index", getattr(last, "start_index", 0)),
-                    f"Partida {game_index + 1}: {' '.join(sans[index : index + len(normalized)])}",
+                    f"Partida {game_index + 1}: {' '.join(sans[index : index + len(wanted)])}",
                 )
             )
     return hits
@@ -97,9 +93,10 @@ def _fen_hits(game_index: int, analysis: Any, query: str, needle: str) -> list[S
                 )
             )
         if not _played(board, move):
-            break
-    # Depois de uma linha interrompida o tabuleiro fica onde ela parou -- e e
-    # essa a posicao comparada como "final".
+            # A linha parou aqui: as posicoes seguintes nao existem, e a atual
+            # ja saiu acima como "antes de" este lance.
+            return hits
+    # So a linha inteira tem posicao final: a de depois do ultimo lance.
     if moves and _same_position(board, needle):
         last = moves[-1]
         hits.append(
