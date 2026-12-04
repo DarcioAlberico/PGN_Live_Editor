@@ -249,68 +249,61 @@ def _relative_rank(rank: int, color: chess.Color) -> int:
 
 
 def parse_descriptive(token: str, language: DescriptiveLanguage) -> DescriptiveQuery | None:
-    text = prepare_token(token)
-    if not text or not text[0].isalpha():
-        return None
-    match = _grammar(language.code).fullmatch(text)
+    # A gramatica comeca por letra de peca: token vazio ou que comeca por outra
+    # coisa nao casa.
+    match = _grammar(language.code).fullmatch(prepare_token(token))
     if not match or not (match.group("drank") or match.group("dfile") or match.group("victim")):
         # `P`, `N`, `R` soltos nao sao lance.
         return None
     groups = match.groupdict()
-
-    def files(name: str | None) -> frozenset[int] | None:
-        return language.files.get(name) if name else None
-
     piece = language.pieces[groups["piece"]]
-    mover_files: frozenset[int] | None = None
-    mover_is_wing = False
-    if groups["mq"]:
-        qualifier = groups["mq"]
-        if piece == chess.PAWN:
-            mover_files = files(qualifier)
-        elif qualifier in language.wings:
-            mover_files = language.wings[qualifier]
-            mover_is_wing = True
-        else:
-            # `TR` como qualificador de torre nao existe; `KB` em ingles e o
-            # bispo do rei, que e a mesma ala que `K`.
-            wing = qualifier[:1]
-            if wing not in language.wings:
-                return None
-            mover_files = language.wings[wing]
-            mover_is_wing = True
-
-    victim = language.pieces.get(groups["victim"]) if groups["victim"] else None
-    victim_files: frozenset[int] | None = None
-    victim_is_wing = False
-    if groups["vq"]:
-        if victim == chess.PAWN:
-            victim_files = files(groups["vq"])
-        elif groups["vq"][:1] in language.wings:
-            victim_files = language.wings[groups["vq"][:1]]
-            victim_is_wing = True
-
-    promotion = language.pieces.get(groups["promo"]) if groups["promo"] else None
-    if promotion in (chess.PAWN, chess.KING):
+    victim = language.pieces.get(groups["victim"])
+    promotion = language.pieces.get(groups["promo"])
+    mover = _qualifier(language, piece, groups["mq"])
+    if mover is None or promotion in (chess.PAWN, chess.KING):
         return None
+    victim_files, victim_is_wing = _qualifier(language, victim, groups["vq"]) or _UNQUALIFIED
 
     return DescriptiveQuery(
         language=language,
         piece=piece,
-        mover_files=mover_files,
-        mover_is_wing=mover_is_wing,
-        origin_rank=int(groups["orank"]) if groups["orank"] else None,
-        origin_files=files(groups["ofile"]),
-        dest_rank=int(groups["drank"]) if groups["drank"] else None,
-        dest_files=files(groups["dfile"]),
+        mover_files=mover[0],
+        mover_is_wing=mover[1],
+        origin_rank=_rank_number(groups["orank"]),
+        origin_files=language.files.get(groups["ofile"]),
+        dest_rank=_rank_number(groups["drank"]),
+        dest_files=language.files.get(groups["dfile"]),
         capture=bool(groups["victim"]),
         victim=victim,
         victim_files=victim_files,
         victim_is_wing=victim_is_wing,
-        victim_rank=int(groups["vrank"]) if groups["vrank"] else None,
-        victim_square_files=files(groups["vfile"]),
+        victim_rank=_rank_number(groups["vrank"]),
+        victim_square_files=language.files.get(groups["vfile"]),
         promotion=promotion,
     )
+
+
+_UNQUALIFIED: tuple[frozenset[int] | None, bool] = (None, False)
+
+
+def _qualifier(
+    language: DescriptiveLanguage, piece: int | None, name: str | None
+) -> tuple[frozenset[int] | None, bool] | None:
+    """(colunas, e_ala) do que qualifica a peca: a coluna do peao (`PBD`) ou a ala da peca (`CR`, `QN`).
+
+    None quando a ala nao existe: `TR` como qualificador de torre nao existe; `KB`
+    em ingles e o bispo do rei, que e a mesma ala que `K`.
+    """
+    if not name:
+        return _UNQUALIFIED
+    if piece == chess.PAWN:
+        return language.files.get(name), False
+    wing = name[:1]
+    return (language.wings[wing], True) if wing in language.wings else None
+
+
+def _rank_number(digit: str | None) -> int | None:
+    return int(digit) if digit else None
 
 
 def origin_file_by_square(board: chess.Board) -> dict[int, int]:
@@ -358,86 +351,78 @@ def _victim_square(board: chess.Board, move: chess.Move) -> int:
 
 
 def _matches(query: DescriptiveQuery, board: chess.Board, move: chess.Move, origins: dict[int, int] | None) -> bool:
-    color = board.turn
     piece = board.piece_at(move.from_square)
-    if piece is None or piece.piece_type != query.piece:
-        return False
+    return (
+        piece is not None
+        and piece.piece_type == query.piece
+        and _identity_matches(query.piece, query.mover_files, query.mover_is_wing, move.from_square, origins)
+        and _square_matches(move.from_square, query.origin_rank, query.origin_files, board.turn)
+        and _square_matches(move.to_square, query.dest_rank, query.dest_files, board.turn)
+        and (query.promotion is None or move.promotion == query.promotion)
+        and _capture_matches(query, board, move, origins)
+    )
 
-    from_file = chess.square_file(move.from_square)
-    if query.mover_files is not None:
-        if query.mover_is_wing and origins is not None:
-            home = HOME_FILE.get((query.piece, query.mover_files == KING_SIDE))
-            if home is not None and origins.get(move.from_square) != home:
-                return False
-        elif from_file not in query.mover_files:
-            return False
 
-    if query.origin_rank is not None and chess.square_rank(move.from_square) != _relative_rank(
-        query.origin_rank, color
-    ):
-        return False
-    if query.origin_files is not None and from_file not in query.origin_files:
-        return False
+def _identity_matches(
+    piece: int | None, files: frozenset[int] | None, is_wing: bool, square: int, origins: dict[int, int] | None
+) -> bool:
+    """A peca em `square` e a qualificada: pela coluna (`PBD`) ou, com a historia, pela ala de nascenca (`CR`)."""
+    if files is None:
+        return True
+    if is_wing and origins is not None and piece is not None:
+        home = HOME_FILE.get((piece, files == KING_SIDE))
+        return home is None or origins.get(square) == home
+    return chess.square_file(square) in files
 
-    if query.dest_rank is not None and chess.square_rank(move.to_square) != _relative_rank(query.dest_rank, color):
-        return False
-    if query.dest_files is not None and chess.square_file(move.to_square) not in query.dest_files:
-        return False
 
-    if query.promotion is not None and move.promotion != query.promotion:
-        return False
+def _square_matches(square: int, rank: int | None, files: frozenset[int] | None, color: chess.Color) -> bool:
+    """A casa esta na fileira (vista de `color`) e numa das colunas pedidas; o que o token nao diz vale qualquer."""
+    return (rank is None or chess.square_rank(square) == _relative_rank(rank, color)) and (
+        files is None or chess.square_file(square) in files
+    )
 
+
+def _capture_matches(
+    query: DescriptiveQuery, board: chess.Board, move: chess.Move, origins: dict[int, int] | None
+) -> bool:
     if board.is_capture(move) != query.capture:
         return False
-    if query.capture:
-        victim_square = _victim_square(board, move)
-        victim = board.piece_at(victim_square)
-        if query.victim is not None and (victim is None or victim.piece_type != query.victim):
-            return False
-        victim_file = chess.square_file(victim_square)
-        if query.victim_files is not None:
-            if query.victim_is_wing and origins is not None and query.victim is not None:
-                home = HOME_FILE.get((query.victim, query.victim_files == KING_SIDE))
-                if home is not None and origins.get(victim_square) != home:
-                    return False
-            elif victim_file not in query.victim_files:
-                return False
-        if query.victim_rank is not None:
-            # O livro nomeia a casa da vitima ora do lado de quem captura, ora
-            # do lado da vitima (`DxC3C` para o cavalo branco em b3). Vale qualquer um.
-            rank = chess.square_rank(victim_square)
-            if rank not in {_relative_rank(query.victim_rank, color), _relative_rank(query.victim_rank, not color)}:
-                return False
-        if query.victim_square_files is not None and victim_file not in query.victim_square_files:
-            return False
-    return True
+    if not query.capture:
+        return True
+    victim_square = _victim_square(board, move)
+    victim = board.piece_at(victim_square)
+    if query.victim is not None and (victim is None or victim.piece_type != query.victim):
+        return False
+    # O livro nomeia a casa da vitima ora do lado de quem captura, ora do lado
+    # da vitima (`DxC3C` para o cavalo branco em b3). Vale qualquer um.
+    return _identity_matches(query.victim, query.victim_files, query.victim_is_wing, victim_square, origins) and any(
+        _square_matches(victim_square, query.victim_rank, query.victim_square_files, color) for color in chess.COLORS
+    )
 
 
 def _rank_ocr_variants(token: str) -> list[str]:
     """`P-KS` -> `P-K5`, `P-K3`; `K-Kl` -> `K-K1`. So troca onde cabe uma fileira."""
     text = token.upper()
     variants: list[str] = []
-    for index, char in enumerate(text):
-        options = _RANK_OCR.get(char)
-        if char == "8" and index > 0 and text[index - 1].isdigit():
-            # `C1-38`: o `B` de coluna lido como `8`, logo depois da fileira.
+    # A primeira letra e sempre a peca, nunca uma fileira.
+    for index, char in enumerate(text[1:], start=1):
+        if char == "8" and _b_read_as_eight(text, index):
             variants.append(text[:index] + "B" + text[index + 1 :])
-            continue
-        if char == "8" and index > 0 and text[index - 1] in "KQ" and text[index + 1 : index + 2].isdigit():
-            # `P-Q84`, `N-K83`: o mesmo `B` no ingles, entre a ala e a fileira.
-            variants.append(text[:index] + "B" + text[index + 1 :])
-            continue
-        if not options or index == 0:
-            continue
-        before = text[index - 1]
-        after = text[index + 1 : index + 2]
-        # Uma fileira fica depois de letra de coluna (`KS`, `BS`) no ingles, ou
-        # antes dela (`SR`) no portugues/espanhol. Nunca e a primeira letra.
-        if not (before.isalpha() or before == "-" or (after and after.isalpha())):
-            continue
-        for option in options:
-            variants.append(text[:index] + option + text[index + 1 :])
+        elif _rank_fits(text, index):
+            variants += [text[:index] + option + text[index + 1 :] for option in _RANK_OCR.get(char, "")]
     return variants
+
+
+def _b_read_as_eight(text: str, index: int) -> bool:
+    """O `B` de coluna lido como `8`: logo depois da fileira (`C1-38`) ou, no ingles, entre a ala e a fileira (`P-Q84`)."""
+    before = text[index - 1]
+    return before.isdigit() or (before in "KQ" and text[index + 1 : index + 2].isdigit())
+
+
+def _rank_fits(text: str, index: int) -> bool:
+    """Uma fileira fica depois de letra de coluna (`KS`, `BS`) no ingles, ou antes dela (`SR`) no portugues/espanhol."""
+    before = text[index - 1]
+    return before.isalpha() or before == "-" or text[index + 1 : index + 2].isalpha()
 
 
 def _origin_mask(query: DescriptiveQuery, board: chess.Board) -> chess.Bitboard:
@@ -462,30 +447,50 @@ def _destination_mask(query: DescriptiveQuery, board: chess.Board) -> chess.Bitb
 
 
 def _resolve_query(query: DescriptiveQuery, board: chess.Board, token: str) -> list[tuple[chess.Move, str]]:
-    uses_identity = query.mover_is_wing or query.victim_is_wing
-    origins = origin_file_by_square(board) if uses_identity and _history_proves_identity(board) else None
-    notes: list[tuple[chess.Move, str]] = []
-    for move in board.generate_legal_moves(_origin_mask(query, board), _destination_mask(query, board)):
-        if _matches(query, board, move, origins):
-            notes.append((move, f"notação descritiva {query.language.label} {token} convertida pela posição legal"))
-    if query.promotion is None and len(notes) > 1:
-        # `P8D` sem dizer a peca: o livro quis a dama.
-        queens = [(move, note) for move, note in notes if move.promotion in (None, chess.QUEEN)]
-        if queens and len(queens) < len(notes):
-            notes = queens
-    if query.mover_is_wing and origins is None and len(notes) > 1:
-        # Sem historia (partida a partir de diagrama) a identidade nao e
-        # provavel: fica a peca mais perto da casa de origem da ala (`TD1B`
-        # com torres em b1 e d1 e a de b1).
-        home = HOME_FILE.get((query.piece, query.mover_files == KING_SIDE))
-        if home is not None:
-            best = min(abs(chess.square_file(move.from_square) - home) for move, _note in notes)
-            notes = [
-                (move, note + "; preferência pela peça mais próxima da ala indicada")
-                for move, note in notes
-                if abs(chess.square_file(move.from_square) - home) == best
-            ]
+    origins = _known_origins(query, board)
+    note = f"notação descritiva {query.language.label} {token} convertida pela posição legal"
+    moves = board.generate_legal_moves(_origin_mask(query, board), _destination_mask(query, board))
+    notes = [(move, note) for move in moves if _matches(query, board, move, origins)]
+    if query.promotion is None:
+        notes = _prefer_queen(notes)
+    if query.mover_is_wing and origins is None:
+        notes = _prefer_nearest_to_wing(query, notes)
     return notes
+
+
+def _known_origins(query: DescriptiveQuery, board: chess.Board) -> dict[int, int] | None:
+    """A coluna de nascenca de cada peca, quando o token fala de ala e a partida veio da posicao inicial."""
+    if (query.mover_is_wing or query.victim_is_wing) and _history_proves_identity(board):
+        return origin_file_by_square(board)
+    return None
+
+
+def _prefer_queen(notes: list[tuple[chess.Move, str]]) -> list[tuple[chess.Move, str]]:
+    """`P8D` sem dizer a peca: o livro quis a dama."""
+    if len(notes) <= 1:
+        return notes
+    queens = [(move, note) for move, note in notes if move.promotion in (None, chess.QUEEN)]
+    return queens if queens and len(queens) < len(notes) else notes
+
+
+def _prefer_nearest_to_wing(
+    query: DescriptiveQuery, notes: list[tuple[chess.Move, str]]
+) -> list[tuple[chess.Move, str]]:
+    """Sem historia (partida a partir de diagrama) a identidade nao e provavel.
+
+    Fica a peca mais perto da casa de origem da ala (`TD1B` com torres em b1 e
+    d1 e a de b1).
+    """
+    home = HOME_FILE.get((query.piece, query.mover_files == KING_SIDE))
+    if home is None or len(notes) <= 1:
+        return notes
+    distances = [abs(chess.square_file(move.from_square) - home) for move, _note in notes]
+    best = min(distances)
+    return [
+        (move, note + "; preferência pela peça mais próxima da ala indicada")
+        for (move, note), distance in zip(notes, distances, strict=True)
+        if distance == best
+    ]
 
 
 def descriptive_candidates(token: str, board: chess.Board, locale: str) -> list[Candidate]:
@@ -495,38 +500,45 @@ def descriptive_candidates(token: str, board: chess.Board, locale: str) -> list[
     espanhol aberto com o programa em portugues continua legivel, e o painel diz
     em que notacao o lance foi lido.
     """
-    stripped = _ANNOTATION_RE.sub("", token.strip())
-    # Livros descritivos escrevem a peca em maiuscula. Manter essa exigencia
-    # impede que `d4` (SAN) vire `D4` (dama em portugues). Minusculas toleradas:
-    # o `x` de captura (`PxP`) e o `l`/`i` que o OCR poe no lugar do `1` (`K-Kl`).
-    # A guarda olha o token **sem** os sufixos que sao minusculos por natureza
-    # (`ch`, `dis.ch`, `e.p.`) e com o `Kt` do ingles antigo -- antes ela recusava
-    # `Kt-KB3`, `Q-R5ch` e `PxPe.p.`, que o modulo entende (L-01).
-    guarded = _MIXED_CASE_TAIL_RE.sub("", stripped).replace("Kt", "KT")
-    if not guarded[:1].isupper() or re.search(r"[a-z]", re.sub(r"[xli]", "", guarded[1:])):
-        return []
-    if re.search(r"[li]", stripped[1:]) and not re.search(r"[A-Z]", stripped[1:]):
-        # `Ali`, `Bil`: palavra, nao lance.
+    if not _written_like_descriptive(token):
         return []
 
-    order = [locale] if locale in LANGUAGES else []
-    order += [code for code in FALLBACK_ORDER if code not in order]
-
+    # O idioma configurado primeiro, os outros depois (um idioma desconhecido fica de fora).
+    order = [code for code in dict.fromkeys((locale, *FALLBACK_ORDER)) if code in LANGUAGES]
     for attempt, code in enumerate(order):
-        language = LANGUAGES[code]
-        penalty = 0.0 if attempt == 0 else 0.02
-        found = _candidates_for(token, board, language, penalty)
+        found = _candidates_for(token, board, LANGUAGES[code], 0.0 if attempt == 0 else 0.02)
         if found:
             return found
 
     # Ultima tentativa: fileira mal lida pelo OCR (`P-KS`, `K-Kl`), no idioma
     # configurado apenas. Vale menos e sempre passa pela revisao.
     primary = LANGUAGES.get(locale)
-    if primary is None:
-        return []
+    return _misread_rank_candidates(token, board, primary) if primary is not None else []
+
+
+def _written_like_descriptive(token: str) -> bool:
+    """Livros descritivos escrevem a peca em maiuscula.
+
+    Manter essa exigencia impede que `d4` (SAN) vire `D4` (dama em portugues).
+    Minusculas toleradas: o `x` de captura (`PxP`) e o `l`/`i` que o OCR poe no
+    lugar do `1` (`K-Kl`). A guarda olha o token **sem** os sufixos que sao
+    minusculos por natureza (`ch`, `dis.ch`, `e.p.`) e com o `Kt` do ingles
+    antigo -- antes ela recusava `Kt-KB3`, `Q-R5ch` e `PxPe.p.`, que o modulo
+    entende (L-01).
+    """
+    stripped = _ANNOTATION_RE.sub("", token.strip())
+    guarded = _MIXED_CASE_TAIL_RE.sub("", stripped).replace("Kt", "KT")
+    if not guarded[:1].isupper() or re.search(r"[a-z]", re.sub(r"[xli]", "", guarded[1:])):
+        return False
+    # `Ali`, `Bil`: palavra, nao lance.
+    return not (re.search(r"[li]", stripped[1:]) and not re.search(r"[A-Z]", stripped[1:]))
+
+
+def _misread_rank_candidates(token: str, board: chess.Board, language: DescriptiveLanguage) -> list[Candidate]:
+    stripped = _ANNOTATION_RE.sub("", token.strip())
     moves: dict[str, Candidate] = {}
     for variant in _rank_ocr_variants(stripped):
-        for candidate in _candidates_for(variant, board, primary, 0.0):
+        for candidate in _candidates_for(variant, board, language, 0.0):
             if candidate.san not in moves:
                 moves[candidate.san] = Candidate(
                     candidate.san,
@@ -574,36 +586,41 @@ def _candidates_for(token: str, board: chess.Board, language: DescriptiveLanguag
     if query is None:
         return []
     found = _resolve_query(query, board, token)
-    if not found:
-        return []
     if len(found) > 1:
         found = _prefer_announced_check(found, board, token)
 
     candidates = [Candidate(board.san(move), 0.97 - penalty, "descritiva", note) for move, note in found]
-    if len(candidates) == 1:
+    if len(candidates) <= 1:
         return candidates
 
-    if query.capture and board.move_stack and query.mover_files is None and query.victim_files is None:
-        # `PxP` logo depois de `P4R`: capturar a peca que acabou de se mover e
-        # a leitura que o livro quis. As outras continuam visiveis quando nao ha
-        # captura assim.
-        last_square = board.move_stack[-1].to_square
-        recaptures = [c for c, (move, _note) in zip(candidates, found, strict=True) if move.to_square == last_square]
-        if recaptures:
-            return (
-                [
-                    Candidate(c.san, 0.94 - penalty, c.source, c.rationale + "; captura da peça recém-movida")
-                    for c in recaptures
-                ]
-                if len(recaptures) == 1
-                else [
-                    Candidate(c.san, 0.82 - penalty, c.source, c.rationale + "; captura da peça recém-movida")
-                    for c in recaptures
-                ]
-            )
-
-    if query.mover_is_wing and all("preferência" in note for _move, note in found):
-        return [Candidate(c.san, 0.96 - penalty, c.source, c.rationale) for c in candidates]
-
-    confidence = (0.82 if query.fully_located else 0.72) - penalty
+    recaptures = _recaptures(query, board, candidates, found, penalty)
+    if recaptures:
+        return recaptures
+    confidence = _shared_confidence(query, found, penalty)
     return [Candidate(c.san, confidence, c.source, c.rationale) for c in candidates]
+
+
+def _recaptures(
+    query: DescriptiveQuery,
+    board: chess.Board,
+    candidates: list[Candidate],
+    found: list[tuple[chess.Move, str]],
+    penalty: float,
+) -> list[Candidate]:
+    """`PxP` logo depois de `P4R`: capturar a peca que acabou de se mover e a leitura que o livro quis.
+
+    As outras continuam visiveis quando nao ha captura assim.
+    """
+    if not (query.capture and board.move_stack and query.mover_files is None and query.victim_files is None):
+        return []
+    last_square = board.move_stack[-1].to_square
+    recaptures = [c for c, (move, _note) in zip(candidates, found, strict=True) if move.to_square == last_square]
+    confidence = (0.94 if len(recaptures) == 1 else 0.82) - penalty
+    return [Candidate(c.san, confidence, c.source, c.rationale + "; captura da peça recém-movida") for c in recaptures]
+
+
+def _shared_confidence(query: DescriptiveQuery, found: list[tuple[chess.Move, str]], penalty: float) -> float:
+    """Quanto vale cada leitura quando sobram varias; a ala desempatada pela proximidade vale quase como unica."""
+    if query.mover_is_wing and all("preferência" in note for _move, note in found):
+        return 0.96 - penalty
+    return (0.82 if query.fully_located else 0.72) - penalty
