@@ -7,7 +7,7 @@ import platform
 import sys
 from pathlib import Path
 
-from .observability import metrics_path, read_metrics, summarize_metrics
+from .observability import metrics_path, read_metrics_with_losses, summarize_metrics
 
 
 def _model_part() -> list[str]:
@@ -64,9 +64,13 @@ def _optional_parts() -> list[str]:
     except Exception as exc:  # noqa: BLE001 - diagnostico nunca levanta
         engine = f"erro ao procurar ({exc})"
     try:
-        from .text_ocr import text_ocr_available
+        from .text_ocr import text_ocr_unavailable_reason
 
-        ocr = "disponível (Windows)" if text_ocr_available() else "indisponível"
+        # A razao distingue pacote `winrt` que falta de idioma de OCR que falta
+        # (R-906): sao consertos diferentes, e antes o relatorio dizia so
+        # "indisponível" para os dois.
+        reason = text_ocr_unavailable_reason()
+        ocr = f"indisponível — {reason}" if reason else "disponível (Windows)"
     except Exception as exc:  # noqa: BLE001
         ocr = f"erro ({exc})"
     return [
@@ -89,7 +93,10 @@ def build_diagnostic_report(*, project_path: Path | None = None, pdf_path: Path 
         f"Métricas locais: {metrics_path()}",
         *_optional_parts(),
     ]
-    metrics = read_metrics()
+    metrics, losses = read_metrics_with_losses()
+    # O que o relatorio deixou de fora vem antes dos numeros, nao depois: quem
+    # le a media tem de saber sobre quantas medidas ela e (R-906).
+    lines.extend(f"Métricas: {loss}" for loss in losses)
     if metrics:
         operations = sorted({str(item["operation"]) for item in metrics})
         lines.append(f"Métricas registradas: {len(metrics)} ({', '.join(operations)})")

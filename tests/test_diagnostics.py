@@ -23,19 +23,29 @@ class DiagnosticReportTests(unittest.TestCase):
     def test_the_optional_parts_are_reported(self):
         with (
             mock.patch("pgn_live_editor.services.engine_service.discover_engine_path", return_value="C:/motor/sf.exe"),
-            mock.patch("pgn_live_editor.services.text_ocr.text_ocr_available", return_value=False),
+            mock.patch(
+                "pgn_live_editor.services.text_ocr.text_ocr_unavailable_reason",
+                return_value="faltam os pacotes do extra 'text-ocr'",
+            ),
         ):
             report = build_diagnostic_report()
 
         self.assertIn("Motor de xadrez: C:/motor/sf.exe", report)
         self.assertIn("OCR de texto: indisponível", report)
+        self.assertIn("text-ocr", report)
+
+    def test_an_available_ocr_is_said_without_a_reason(self):
+        with mock.patch("pgn_live_editor.services.text_ocr.text_ocr_unavailable_reason", return_value=""):
+            self.assertIn("OCR de texto: disponível (Windows)", build_diagnostic_report())
 
     def test_missing_engine_is_said_plainly(self):
         with mock.patch("pgn_live_editor.services.engine_service.discover_engine_path", return_value=""):
             self.assertIn("Motor de xadrez: nenhum encontrado", build_diagnostic_report())
 
     def test_a_broken_optional_part_does_not_break_the_report(self):
-        with mock.patch("pgn_live_editor.services.text_ocr.text_ocr_available", side_effect=RuntimeError("winrt")):
+        with mock.patch(
+            "pgn_live_editor.services.text_ocr.text_ocr_unavailable_reason", side_effect=RuntimeError("winrt")
+        ):
             self.assertIn("OCR de texto: erro (winrt)", build_diagnostic_report())
 
 

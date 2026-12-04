@@ -9,8 +9,10 @@ parte usa o OCR real do Windows e pula onde ele nao existe.
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -22,6 +24,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from pdf_fixture import write_pdf  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
+from pgn_live_editor.services import text_ocr  # noqa: E402
+from pgn_live_editor.services.diagnostics import build_diagnostic_report  # noqa: E402
 from pgn_live_editor.services.text_ocr import (  # noqa: E402
     OCR_DPIS,
     Line,
@@ -34,6 +38,7 @@ from pgn_live_editor.services.text_ocr import (  # noqa: E402
     recognize_renders,
     rgb_to_bgra,
     text_ocr_available,
+    text_ocr_unavailable_reason,
     tidy_ocr_notation,
 )
 from pgn_live_editor.ui.pdf_panel import PdfPanel  # noqa: E402
@@ -128,12 +133,81 @@ class RgbConversionTests(unittest.TestCase):
             rgb_to_bgra(b"\x00" * 5, 2, 1)
 
 
+def no_winrt():
+    """Os pacotes do extra `text-ocr` nao instalados."""
+    return mock.patch.dict(sys.modules, {"winrt.windows.media.ocr": None})
+
+
+def winrt_without_ocr_language(failure: Exception | None = None):
+    """Os pacotes instalados, mas o Windows sem pacote de idioma de OCR.
+
+    `try_create_from_user_profile_languages` erra das duas formas: levanta
+    `OSError` ou devolve `None`, como toda API `try_` do WinRT.
+    """
+    module = types.ModuleType("winrt.windows.media.ocr")
+
+    class FakeOcrEngine:
+        @staticmethod
+        def try_create_from_user_profile_languages():
+            if failure is not None:
+                raise failure
+            return None
+
+    module.OcrEngine = FakeOcrEngine  # type: ignore[attr-defined]
+    return mock.patch.dict(sys.modules, {"winrt.windows.media.ocr": module})
+
+
 class AvailabilityTests(unittest.TestCase):
     def test_without_the_windows_engine_nothing_breaks(self):
-        with mock.patch("pgn_live_editor.services.text_ocr._engine", return_value=None):
+        with no_winrt():
             self.assertFalse(text_ocr_available())
             with self.assertRaises(TextOcrUnavailable):
                 recognize_bgra(b"\xff" * 16, 2, 2)
+
+
+class UnavailableReasonTests(unittest.TestCase):
+    """Pacote que falta e pacote de idioma que falta nao sao o mesmo problema (R-906).
+
+    Os dois davam `None` e a mesma mensagem, "instale os pacotes do extra" --
+    quem ja os tinha instalados ficava sem saber o que fazer. Sao conserto
+    diferente: um e `uv pip install`, o outro e um idioma no Windows.
+    """
+
+    def test_an_available_engine_has_no_reason_to_report(self):
+        with mock.patch.object(text_ocr, "_engine_or_reason", return_value=(object(), "")):
+            self.assertEqual("", text_ocr_unavailable_reason())
+            self.assertTrue(text_ocr_available())
+
+    def test_missing_packages_and_missing_ocr_language_give_different_reasons(self):
+        with no_winrt():
+            packages = text_ocr_unavailable_reason()
+        with winrt_without_ocr_language(OSError("nenhum idioma")):
+            language = text_ocr_unavailable_reason()
+
+        self.assertNotEqual(packages, language)
+        self.assertIn("text-ocr", packages)
+        self.assertNotIn("text-ocr", language)
+        self.assertIn("idioma", language)
+
+    def test_try_create_returning_none_is_the_language_problem_too(self):
+        with winrt_without_ocr_language():
+            self.assertFalse(text_ocr_available())
+            self.assertIn("idioma", text_ocr_unavailable_reason())
+
+    def test_the_failure_the_user_hits_carries_the_same_reason(self):
+        with winrt_without_ocr_language(OSError("nenhum idioma")):
+            with self.assertRaises(TextOcrUnavailable) as raised:
+                recognize_bgra(b"\xff" * 16, 2, 2)
+
+        self.assertIn("idioma", str(raised.exception))
+        self.assertNotIn("text-ocr", str(raised.exception))
+
+    def test_the_diagnostic_report_names_which_of_the_two_it_is(self):
+        with winrt_without_ocr_language(OSError("nenhum idioma")):
+            report = build_diagnostic_report()
+
+        self.assertIn("OCR de texto: indisponível", report)
+        self.assertIn("idioma", report.split("OCR de texto:")[1].splitlines()[0])
 
 
 class ScannedPagePanelTests(unittest.TestCase):

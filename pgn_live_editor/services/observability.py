@@ -129,24 +129,47 @@ atexit.register(flush_metrics)
 
 def read_metrics() -> list[dict[str, object]]:
     """Read valid local metrics for diagnostics without exposing document data."""
+    return read_metrics_with_losses()[0]
+
+
+def read_metrics_with_losses() -> tuple[list[dict[str, object]], list[str]]:
+    """As medidas validas e o que ficou de fora, em texto para o relatorio.
+
+    O arquivo cresce por append e o processo pode morrer no meio de um: a
+    ultima linha fica truncada. Antes isso so encurtava o relatorio -- a media
+    e o maximo passavam a sair sobre um pedaco das medidas, e nada dizia que
+    era um pedaco (R-906). Arquivo que **nao existe** nao e perda: e o caso
+    normal de quem ainda nao mediu nada, ou nao teve rotacao.
+    """
     flush_metrics()
     path = metrics_path()
     lines: list[str] = []
+    losses: list[str] = []
     with _FILE_LOCK:
         for source in (_rotated(path), path):
             try:
                 lines.extend(source.read_text(encoding="utf-8", errors="replace").splitlines())
-            except OSError:
+            except FileNotFoundError:
                 continue
+            except OSError as exc:
+                losses.append(f"{source.name} não pôde ser lido ({exc}); as medidas dele ficaram de fora")
     result: list[dict[str, object]] = []
+    skipped = 0
     for line in lines:
+        if not line.strip():
+            continue
         try:
             item = json.loads(line)
         except ValueError:
+            skipped += 1
             continue
         if isinstance(item, dict) and isinstance(item.get("operation"), str):
             result.append(item)
-    return result
+        else:
+            skipped += 1
+    if skipped:
+        losses.append(f"{skipped} linha(s) de medida ilegível(eis); os números abaixo não as contam")
+    return result, losses
 
 
 def summarize_metrics(metrics: list[dict[str, object]] | None = None) -> dict[str, dict[str, float]]:

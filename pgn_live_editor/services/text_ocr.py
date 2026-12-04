@@ -40,20 +40,48 @@ class TextOcrUnavailable(RuntimeError):
     """Nao ha OCR de texto utilizavel nesta maquina."""
 
 
-def _engine():
-    """O motor de OCR do Windows no idioma do usuario, ou `None`."""
+#: Faltam os pacotes `winrt-*`: conserto de instalacao.
+NO_WINRT_PACKAGES = (
+    "O OCR de texto precisa do Windows 10/11 e dos pacotes do extra 'text-ocr' "
+    "(uv pip install winrt-Windows.Media.Ocr ...)."
+)
+#: Os pacotes estao la, o Windows nao tem idioma de OCR: conserto no sistema.
+NO_OCR_LANGUAGE = (
+    "Os pacotes do OCR de texto estão instalados, mas o Windows não tem nenhum idioma de OCR "
+    "para este perfil. Adicione um em Configurações > Hora e idioma > Idioma e região, "
+    "em Opções do idioma > Reconhecimento óptico de caracteres."
+)
+
+
+def _engine_or_reason() -> tuple[object | None, str]:
+    """O motor de OCR do Windows no idioma do usuario, ou `None` e a razao.
+
+    As duas razoes sao problemas diferentes, e antes davam a mesma resposta --
+    `None` e a mensagem de instalar os pacotes (R-906). Quem ja os tinha
+    instalados lia que faltavam. `try_create_from_user_profile_languages` erra
+    das duas formas que toda API `try_` do WinRT erra: levantando ou devolvendo
+    `None`; as duas sao idioma de OCR que falta, nao pacote.
+    """
     try:
         from winrt.windows.media.ocr import OcrEngine
     except ImportError:
-        return None
+        return None, NO_WINRT_PACKAGES
     try:
-        return OcrEngine.try_create_from_user_profile_languages()
-    except OSError:
-        return None
+        engine = OcrEngine.try_create_from_user_profile_languages()
+    except OSError as exc:
+        return None, f"{NO_OCR_LANGUAGE} ({exc})"
+    if engine is None:
+        return None, NO_OCR_LANGUAGE
+    return engine, ""
 
 
 def text_ocr_available() -> bool:
-    return _engine() is not None
+    return _engine_or_reason()[0] is not None
+
+
+def text_ocr_unavailable_reason() -> str:
+    """Vazio quando ha OCR; senao, qual dos dois problemas e e como se conserta."""
+    return _engine_or_reason()[1]
 
 
 @dataclass(frozen=True)
@@ -211,12 +239,9 @@ def recognize_renders(renders: Sequence[tuple[bytes, int, int, int]]) -> OcrPage
     Cada item e `(bgra, largura, altura, dpi)` -- o `QImage.Format_ARGB32` na
     memoria. Bloqueia: chamar fora da thread da interface.
     """
-    engine = _engine()
+    engine, reason = _engine_or_reason()
     if engine is None:
-        raise TextOcrUnavailable(
-            "O OCR de texto precisa do Windows 10/11 e dos pacotes do extra 'text-ocr' "
-            "(uv pip install winrt-Windows.Media.Ocr ...)."
-        )
+        raise TextOcrUnavailable(reason)
     # Pagina inteira: `FULL_PAGE_PASSES` leituras. Medido nos livros de teste,
     # uma segunda leitura inteira custa 4x e acrescenta ~1 lance por pagina --
     # a releitura dos buracos, que so recorta o que falta, rende o mesmo por
