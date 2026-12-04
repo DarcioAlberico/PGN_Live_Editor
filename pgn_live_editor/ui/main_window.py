@@ -52,15 +52,7 @@ from ..services.diagram_generator import render_diagram_svg, write_png, write_sv
 from ..services.diagram_ocr_worker import AsyncDiagramOcr
 from ..services.dictionary_service import DictionaryService
 from ..services.durable_io import write_durable_text
-from ..services.engine_service import (
-    ENGINE_ENV_VAR,
-    EngineScanner,
-    EngineSettings,
-    ScanFindings,
-    discover_engine_path,
-    load_engine_settings,
-    save_engine_settings,
-)
+from ..services.engine_service import EngineScanner
 from ..services.export_service import (
     build_book_pgn,
     build_html,
@@ -80,6 +72,7 @@ from .book_import_dialog import BookImportDialog
 from .chess_panel import ChessPanel
 from .cleanup_dialog import CleanupDialog
 from .comment_editor_dialog import CommentEditorDialog
+from .controllers.engine import EngineController
 from .controllers.recovery import RecoveryController
 from .controllers.session import SessionController
 from .controllers.view import ViewSettings
@@ -178,13 +171,10 @@ class MainWindow(QMainWindow):
 
         preferences = load_preferences()
         # Motor de xadrez (fase 5): opcional, sob demanda, fora da thread de UI.
-        self.engine_settings: EngineSettings = load_engine_settings()
         self.dictionary_service = DictionaryService(locale=preferences.effective_dictionary_locale)
         self.engine_scanner = EngineScanner(self)
         self.diagram_ocr = AsyncDiagramOcr(self)
         self.full_pdf_recognition = AsyncFullPdfRecognition(self)
-        self._engine_findings: ScanFindings | None = None
-        self._pending_engine_segment: tuple[str, int] = ("", 0)
         self._diagram_destination: _DiagramDestination | None = None
         self._full_pdf_source: Path | None = None
         self._warm_up_timer = QTimer(self)
@@ -211,6 +201,7 @@ class MainWindow(QMainWindow):
         self.session = SessionController(self, self.dictionary_service)
         self.recovery = self.session.recovery
         self.view = ViewSettings(self, self.session, self.dictionary_service, preferences)
+        self.engine = EngineController(self, self.session)
 
         self.splitter.addWidget(self.games_panel)
         self.splitter.addWidget(self.pdf_panel)
@@ -256,11 +247,12 @@ class MainWindow(QMainWindow):
         self.chess_panel.move_insert_requested_signal.connect(self.editor_panel.insert_board_move)
         self.chess_panel.variant_builder.insert_requested_signal.connect(self.editor_panel.insert_text_at_cursor)
 
-        self.editor_panel.text_parsed_signal.connect(self._on_parsed)
+        self.editor_panel.text_parsed_signal.connect(self.engine.on_parsed)
+        self.editor_panel.text_parsed_signal.connect(self._sync_start_fen)
         self.editor_panel.document_analyzed_signal.connect(self._on_document_analyzed)
         self.editor_panel.status_message_signal.connect(self.report)
         self.editor_panel.notation_locale_changed_signal.connect(self.session.on_notation_locale_changed)
-        self.editor_panel.notation_locale_changed_signal.connect(self._on_notation_locale_changed)
+        self.editor_panel.notation_locale_changed_signal.connect(self.engine.on_locale_changed)
         self.games_panel.game_selected_signal.connect(self.editor_panel.go_to_segment)
         self.games_panel.completion_toggled_signal.connect(self._on_completion_toggled)
         self.games_panel.analyze_book_requested_signal.connect(self._analyze_book)
@@ -271,6 +263,7 @@ class MainWindow(QMainWindow):
         self.issues_panel.issue_selected_signal.connect(self.editor_panel.focus_span)
         self.issues_panel.accept_requested_signal.connect(self._accept_issue)
         self.issues_panel.ignore_requested_signal.connect(self._ignore_issue)
+        self.issues_panel.ignore_requested_signal.connect(self.engine.ignore)
         self.issues_panel.learn_requested_signal.connect(self._learn_issue)
         self.issues_panel.comment_requested_signal.connect(self._comment_issue)
         self.review_panel.record_selected_signal.connect(self._focus_review_record)
@@ -294,11 +287,12 @@ class MainWindow(QMainWindow):
         self.full_pdf_recognition.failed_signal.connect(self._on_full_pdf_recognition_failed)
         self.full_pdf_recognition.progress_signal.connect(self._on_full_pdf_progress)
         self.diagram_ocr.failed_signal.connect(self._on_diagram_ocr_failed)
-        self.engine_scanner.finished_signal.connect(self._on_engine_scan_finished)
-        self.engine_scanner.failed_signal.connect(self._on_engine_scan_failed)
+        self.engine_scanner.finished_signal.connect(self.engine.on_scan_finished)
+        self.engine_scanner.failed_signal.connect(self.engine.on_scan_failed)
+        self.engine.engine_chosen.connect(self.view.remember_engine_path)
 
         self.session.leaving.connect(self._cancel_background_work)
-        self.session.leaving.connect(self._forget_engine_findings)
+        self.session.leaving.connect(self.engine.forget_findings)
         self.session.switched.connect(self._restore_pdf)
         self.session.recent_changed.connect(self._rebuild_recent_menu)
 
@@ -306,7 +300,7 @@ class MainWindow(QMainWindow):
         self.editor_panel.edited_signal.connect(self.session.retitle_while_typing)
         self.editor_panel.edited_signal.connect(self.recovery_controller.on_edited)
 
-        self.view.preferences_applied.connect(self._apply_engine_preferences)
+        self.view.preferences_applied.connect(self.engine.apply_preferences)
         self.view.apply_preferences()
         self.view.restore_layout()
         self.session.update_window_title()
@@ -447,8 +441,8 @@ class MainWindow(QMainWindow):
         self._add_action(review_menu, "Alerta anterior", "Shift+F8", lambda: self.issues_panel.go_to_next_issue(-1))
         self._add_action(review_menu, "Aceitar correção", "F4", self.issues_panel.accept_selected)
         review_menu.addSeparator()
-        self._add_action(review_menu, "Conferir a partida com o motor", "Ctrl+E", self._scan_with_engine)
-        self._add_action(review_menu, "Motor de xadrez...", None, self._configure_engine)
+        self._add_action(review_menu, "Conferir a partida com o motor", "Ctrl+E", self.engine.scan)
+        self._add_action(review_menu, "Motor de xadrez...", None, self.engine.configure_engine)
         help_menu = self.menuBar().addMenu("&Ajuda")
         self._add_action(help_menu, "Copiar diagnóstico", None, self._copy_diagnostic)
         self._add_action(help_menu, "Salvar diagnóstico...", None, self._save_diagnostic)
@@ -513,9 +507,6 @@ class MainWindow(QMainWindow):
         self.diagram_ocr.cancel()
         self._diagram_destination = None
         self.full_pdf_recognition.cancel()
-
-    def _forget_engine_findings(self) -> None:
-        self._engine_findings = None
 
     def _restore_pdf(self, project):
         """O PDF que acompanha o trabalho, na pagina em que se parou."""
@@ -619,8 +610,7 @@ class MainWindow(QMainWindow):
             self.editor_panel.apply_operation(OperationResult(edits, "Itens transformados em comentário."))
         self._store_review_records(records, changed)
 
-    def _on_parsed(self, ast):
-        self.issues_panel.set_issues(ast.issues + self._live_engine_issues())
+    def _sync_start_fen(self, _ast):
         self.chess_panel.start_fen = self.editor_panel.current_start_fen
 
     # ------------------------------------------------------------------
@@ -1446,16 +1436,6 @@ class MainWindow(QMainWindow):
     # Preferencias e layout (fase 6)
     # ------------------------------------------------------------------
 
-    def _apply_engine_preferences(self, preferences) -> None:
-        self.engine_settings = replace(
-            self.engine_settings,
-            path=preferences.engine_path,
-            movetime_ms=preferences.engine_movetime_ms,
-            threshold_cp=preferences.engine_threshold_cp,
-            include_variations=preferences.engine_include_variations,
-        )
-        save_engine_settings(self.engine_settings)
-
     def _toggle_review_mode(self):
         """Dupla visao: apaga o confirmado para sobrar o que o programa mexeu."""
         enabled = self.action_review_mode.isChecked()
@@ -1519,11 +1499,7 @@ class MainWindow(QMainWindow):
 
     def _ignore_issue(self, issue):
         if issue.code in ENGINE_ISSUE_CODES:
-            # Achado do motor nao e token de OCR: silenciar aqui e so tirar da
-            # lista. Mandar o parser tratar o lance como texto destruiria a partida.
-            self._dismiss_engine_issue(issue)
-            self.statusBar().showMessage(f"Achado do motor sobre '{issue.raw_text}' dispensado.", 4000)
-            return
+            return  # o motor cuida dos seus (`EngineController.ignore`)
 
         token = issue.raw_text
         if not token or token in self.project.state.ignored_issue_tokens:
@@ -1552,130 +1528,6 @@ class MainWindow(QMainWindow):
         self.session.update_window_title()
         self.editor_panel.set_ignored_tokens(tokens)
         self.statusBar().showMessage(f"'{token}' volta a ser analisado neste projeto.", 5000)
-
-    # ------------------------------------------------------------------
-    # Motor de xadrez (fase 5)
-    # ------------------------------------------------------------------
-
-    def _on_notation_locale_changed(self, _locale: str) -> None:
-        # Os alertas do motor falavam da leitura antiga dos lances.
-        self._engine_findings = None
-        self._refresh_issues()
-
-    def _live_engine_issues(self) -> list:
-        """Alertas do motor que ainda valem para a partida sob o cursor.
-
-        A varredura custa segundos e a reanalise acontece a cada tecla: sem esta
-        conferencia, os alertas do motor ou sumiriam no primeiro caractere ou
-        ficariam apontando para o lugar errado.
-        """
-        findings = self._engine_findings
-        segment = self.editor_panel.active_segment()
-        if findings is None:
-            return []
-
-        body = segment.body if segment else self.editor_panel.document_text()
-        if not findings.matches(body):
-            # O texto desta partida mudou: a varredura falava de outro texto.
-            self._engine_findings = None
-            return []
-
-        return findings.shifted_to(segment.raw_offset if segment else 0)
-
-    def _refresh_issues(self):
-        self.issues_panel.set_issues(self.editor_panel.current_ast.issues + self._live_engine_issues())
-
-    def _scan_with_engine(self):
-        if self.engine_scanner.is_running:
-            self.report("O motor já está conferindo uma partida.")
-            return
-
-        if not discover_engine_path(self.engine_settings.path):
-            self._offer_engine_setup()
-            return
-
-        ast = self.editor_panel.reparse_now()
-        if not ast.moves:
-            self.report("Não há linha principal para o motor conferir.")
-            return
-
-        segment = self.editor_panel.active_segment()
-        self._pending_engine_segment = (
-            segment.body if segment else self.editor_panel.document_text(),
-            segment.raw_offset if segment else 0,
-        )
-        self.statusBar().showMessage(
-            "Motor conferindo a linha principal e as variantes..."
-            if self.engine_settings.include_variations
-            else "Motor conferindo a linha principal..."
-        )
-        self.engine_scanner.scan(ast, self.editor_panel.current_start_fen, self.engine_settings)
-
-    def _on_engine_scan_finished(self, report):
-        body, offset = self._pending_engine_segment
-        self._engine_findings = ScanFindings(segment_body=body, raw_offset=offset, issues=list(report.issues))
-
-        live = self._live_engine_issues()
-        self._refresh_issues()
-
-        if report.issues and not live:
-            self.report("O texto mudou durante a conferência; rode o motor de novo.")
-            return
-        self.report(report.summary())
-
-    def _on_engine_scan_failed(self, message: str):
-        self.statusBar().clearMessage()
-        QMessageBox.warning(self, "Motor de xadrez", message)
-
-    def _dismiss_engine_issue(self, issue):
-        """Tira uma suspeita do motor da lista, sem tocar no texto bruto."""
-        findings = self._engine_findings
-        if findings is None:
-            return
-
-        segment = self.editor_panel.active_segment()
-        delta = (segment.raw_offset if segment else 0) - findings.raw_offset
-        original_start = issue.raw_start - delta
-        findings.issues = [
-            other for other in findings.issues if not (other.code == issue.code and other.raw_start == original_start)
-        ]
-        self._refresh_issues()
-
-    def _configure_engine(self):
-        current = discover_engine_path(self.engine_settings.path)
-        file_path, _filter = QFileDialog.getOpenFileName(
-            self,
-            "Executável do motor UCI",
-            current or str(self.session.dialog_directory()),
-            "Executáveis (*.exe);;Todos os arquivos (*)",
-        )
-        if not file_path:
-            return
-
-        self.engine_settings = replace(self.engine_settings, path=file_path)
-        save_engine_settings(self.engine_settings)
-        # A abertura aplica as preferencias por cima do engine.json: sem isto o
-        # motor escolhido voltava a vazio no proximo inicio.
-        self.view.remember_engine_path(file_path)
-        self.report(f"Motor de xadrez: {Path(file_path).name}")
-
-    def _offer_engine_setup(self):
-        choice = QMessageBox.question(
-            self,
-            "Motor de xadrez",
-            "Nenhum motor UCI foi encontrado.\n\n"
-            "O motor é opcional. Ele serve para desconfiar de um lance de linha\n"
-            "principal que derruba a avaliação sem o livro marcar com '?' -- que\n"
-            "quase sempre é erro de leitura, não erro do mestre.\n\n"
-            f"Instale o Stockfish no PATH, aponte o caminho em {ENGINE_ENV_VAR},\n"
-            "ou escolha o executável agora.",
-            QMessageBox.StandardButton.Open | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Open,
-        )
-        if choice == QMessageBox.StandardButton.Open:
-            self._configure_engine()
-
-    # ------------------------------------------------------------------
 
     def _learn_issue(self, issue):
         candidate = issue.best_candidate
