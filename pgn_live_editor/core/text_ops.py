@@ -84,6 +84,15 @@ def _trim_selection(text: str, start: int, end: int) -> tuple[int, int]:
     return (start, end)
 
 
+def _space_before(text: str, position: int) -> str:
+    """O espaco que separa o que entra em `position` do que vem antes; vazio se ja ha espaco ali."""
+    return "" if position == 0 or text[position - 1].isspace() else " "
+
+
+def _space_after(text: str, position: int) -> str:
+    return "" if position >= len(text) or text[position].isspace() else " "
+
+
 def _sanitize_comment_body(body: str) -> str:
     """Limpa prosa para caber em uma única linha de comentário PGN.
 
@@ -216,34 +225,34 @@ def wrap_as_variation(text: str, start: int, end: int, ast: GameAST) -> Operatio
         return OperationResult([], "Este trecho já é uma variante.")
 
     inner_moves = moves_in_span(ast, start, end)
-    edits: list[TextEdit] = []
-
-    # 1. O primeiro lance da variante precisa se identificar.
-    prefix = ""
-    if inner_moves:
-        first = inner_moves[0]
-        if not first.number and first.san_start_index == start:
-            number = move_number_for(first)
-            if number:
-                prefix = f"{number} "
-
-    replacement = f"({prefix}{body})"
-    edits.append(TextEdit(start, end, replacement))
-
-    # 2. O lance seguinte da linha principal volta a ter numero, senao o leitor
-    #    tem de contar lances para saber de quem e a vez depois do parentese.
-    following = first_move_after(ast, end)
-    if following is not None and not following.number and following not in inner_moves:
-        number = move_number_for(following)
-        if number:
-            edits.append(TextEdit(following.san_start_index, following.san_start_index, f"{number} "))
-
+    replacement = f"({_opening_number(inner_moves, start)}{body})"
     return OperationResult(
-        edits,
+        [TextEdit(start, end, replacement), *_following_number(ast, end, inner_moves)],
         "Trecho transformado em variante.",
         select_start=start,
         select_end=start + len(replacement),
     )
+
+
+def _opening_number(inner_moves: list[MoveNode], start: int) -> str:
+    """O primeiro lance da variante precisa se identificar: `4... ` quando ele nao traz o proprio numero."""
+    first = inner_moves[0] if inner_moves else None
+    if first is None or first.number or first.san_start_index != start:
+        return ""
+    number = move_number_for(first)
+    return f"{number} " if number else ""
+
+
+def _following_number(ast: GameAST, end: int, inner_moves: list[MoveNode]) -> list[TextEdit]:
+    """O lance seguinte da linha principal volta a ter numero.
+
+    Senao o leitor tem de contar lances para saber de quem e a vez depois do parentese.
+    """
+    following = first_move_after(ast, end)
+    if following is None or following.number or following in inner_moves:
+        return []
+    number = move_number_for(following)
+    return [TextEdit(following.san_start_index, following.san_start_index, f"{number} ")] if number else []
 
 
 def unwrap_at(text: str, position: int) -> OperationResult:
@@ -352,9 +361,8 @@ def insert_comment(text: str, move: MoveNode, body: str, *, before: bool) -> Ope
             select_end=open_index + len(replacement),
         )
 
-    prefix = "" if position == 0 or text[position - 1].isspace() else " "
-    suffix = "" if position >= len(text) or text[position].isspace() else " "
-    replacement = f"{prefix}{{{body}}}{suffix}"
+    prefix = _space_before(text, position)
+    replacement = f"{prefix}{{{body}}}{_space_after(text, position)}"
     return OperationResult(
         [TextEdit(position, position, replacement)],
         f"Comentário colado {'antes' if before else 'depois'} de {label}.",
@@ -370,55 +378,56 @@ def renumber_document(text: str, ast: GameAST) -> OperationResult:
     depois dé uma variante e a numeracao que o livro trouxe errada.
     """
     edits: list[TextEdit] = []
-
-    def walk(moves: list[MoveNode]):
-        # Depois de um lance nao reconhecido o tabuleiro esta dessincronizado:
-        # renumerar dali em diante inventaria numeros a partir de uma posicao
-        # que nao existe -- inclusive trocando um lance das pretas por um das
-        # brancas. Melhor deixar como esta e o alerta pedir a correcao.
-        trustworthy = True
-
-        for position, move in enumerate(moves):
-            if not move.is_valid:
-                trustworthy = False
-
-            if trustworthy and move.parent_fen:
-                board = chess.Board(move.parent_fen)
-                is_white = board.turn == chess.WHITE
-
-                # Um lance das pretas so precisa de numero quando algo foi
-                # impresso entre ele e o lance anterior. Testar isso no texto
-                # -- e nao na arvore -- cobre comentario e variante de uma vez,
-                # sem depender de onde a heuristica ancorou a variante.
-                gap = text[moves[position - 1].san_end_index : move.start_index] if position else ""
-                interrupted = ")" in gap or "}" in gap
-
-                needs_number = (
-                    is_white or position == 0 or bool(move.number) or bool(move.comments_before) or interrupted
-                )
-                between = text[move.number_end : move.san_start_index] if move.number_end is not None else ""
-                if between.strip(" \t\n."):
-                    # Prosa ou comentario entre o numero e o lance (`2. {boa ideia} Nf3`):
-                    # reescrever o numero, e so ele (N-05). Pontos soltos (`10. ... Nc6`,
-                    # o D5 do OCR) sao pedaco do numero quebrado, nao texto do autor.
-                    assert move.number_start is not None and move.number_end is not None
-                    number = move_number_for(move) if needs_number else ""
-                    if text[move.number_start : move.number_end] != number:
-                        edits.append(TextEdit(move.number_start, move.number_end, number or ""))
-                else:
-                    desired = f"{move_number_for(move)} " if needs_number else ""
-                    current = text[move.start_index : move.san_start_index]
-                    if current != desired:
-                        edits.append(TextEdit(move.start_index, move.san_start_index, desired))
-
-            for variation in move.variations:
-                walk(variation)
-
-    walk(ast.moves)
-
+    _renumber_line(text, ast.moves, edits)
     if not edits:
         return OperationResult([], "A numeracao já esta correta.")
     return OperationResult(edits, f"{len(edits)} número(s) de lance corrigido(s).")
+
+
+def _renumber_line(text: str, moves: list[MoveNode], edits: list[TextEdit]) -> None:
+    # Depois de um lance nao reconhecido o tabuleiro esta dessincronizado:
+    # renumerar dali em diante inventaria numeros a partir de uma posicao
+    # que nao existe -- inclusive trocando um lance das pretas por um das
+    # brancas. Melhor deixar como esta e o alerta pedir a correcao.
+    trustworthy = True
+    for position, move in enumerate(moves):
+        trustworthy = trustworthy and move.is_valid
+        if trustworthy and move.parent_fen:
+            edit = _number_edit(text, moves, position)
+            if edit is not None:
+                edits.append(edit)
+        for variation in move.variations:
+            _renumber_line(text, variation, edits)
+
+
+def _number_edit(text: str, moves: list[MoveNode], position: int) -> TextEdit | None:
+    """O numero que o lance `moves[position]` pede, se o texto traz outro."""
+    move = moves[position]
+    needs_number = _needs_number(text, moves, position)
+    between = text[move.number_end : move.san_start_index] if move.number_end is not None else ""
+    if between.strip(" \t\n."):
+        # Prosa ou comentario entre o numero e o lance (`2. {boa ideia} Nf3`):
+        # reescrever o numero, e so ele (N-05). Pontos soltos (`10. ... Nc6`,
+        # o D5 do OCR) sao pedaco do numero quebrado, nao texto do autor.
+        assert move.number_start is not None and move.number_end is not None
+        start, end = move.number_start, move.number_end
+        desired = (move_number_for(move) or "") if needs_number else ""
+    else:
+        start, end = move.start_index, move.san_start_index
+        desired = f"{move_number_for(move)} " if needs_number else ""
+    return TextEdit(start, end, desired) if text[start:end] != desired else None
+
+
+def _needs_number(text: str, moves: list[MoveNode], position: int) -> bool:
+    move = moves[position]
+    if chess.Board(move.parent_fen).turn == chess.WHITE or position == 0 or move.number or move.comments_before:
+        return True
+    # Um lance das pretas so precisa de numero quando algo foi impresso entre
+    # ele e o lance anterior. Testar isso no texto -- e nao na arvore -- cobre
+    # comentario e variante de uma vez, sem depender de onde a heuristica
+    # ancorou a variante.
+    gap = text[moves[position - 1].san_end_index : move.start_index]
+    return ")" in gap or "}" in gap
 
 
 def promote_variation(text: str, ast: GameAST, owner: MoveNode, variation_index: int) -> OperationResult:
@@ -427,13 +436,10 @@ def promote_variation(text: str, ast: GameAST, owner: MoveNode, variation_index:
     `A ( V ) M` vira `V ( A M )` quando a variante e alternativa a `A`, e
     `( V ) M` vira `V ( M )` quando ela parte da posicao depois de `A`.
     """
-    if not 0 <= variation_index < len(owner.variations):
-        return OperationResult([], "Variante sem posição registrada no texto.")
-
+    problem = _span_problem(owner, variation_index)
+    if problem:
+        return OperationResult([], problem)
     open_index, close_index = owner.variations[variation_index].span
-    if close_index <= open_index:
-        return OperationResult([], "Variante sem parentese de fechamento.")
-
     anchor_after = owner.variations[variation_index].anchor_after
 
     variation_body = text[open_index + 1 : close_index - 1].strip()
@@ -454,7 +460,7 @@ def promote_variation(text: str, ast: GameAST, owner: MoveNode, variation_index:
         return OperationResult([], "Não ha linha principal para trocar com a variante.")
 
     # A regiao comeca colada ao lance ancora; sem isto sairia `e52.Bc4`.
-    separator = "" if region_start == 0 or text[region_start - 1].isspace() else " "
+    separator = _space_before(text, region_start)
     replacement = f"{separator}{variation_body} ({demoted})"
 
     return OperationResult(
@@ -508,61 +514,75 @@ def reanchor_variation(
     inteira -- parenteses incluidos -- para logo depois (ou logo antes) do lance
     escolhido, e o primeiro lance dela ganha o numero certo da posicao nova.
     """
-    if not 0 <= variation_index < len(owner.variations):
-        return OperationResult([], "Variante sem posição registrada no texto.")
+    problem = _span_problem(owner, variation_index) or _reanchor_problem(
+        text, owner, variation_index, new_owner, anchor_after
+    )
+    if problem:
+        return OperationResult([], problem)
 
     open_index, close_index = owner.variations[variation_index].span
-    if close_index <= open_index:
-        return OperationResult([], "Variante sem parentese de fechamento.")
-
-    if new_owner is owner:
-        return OperationResult([], "A variante já esta neste lance.")
-
-    destination = move_end(text, new_owner) if anchor_after else new_owner.start_index
-    if open_index <= destination <= close_index:
-        return OperationResult([], "Não da para pendurar a variante nela mesma.")
-
-    body = text[open_index + 1 : close_index - 1].strip()
-    if not body:
-        return OperationResult([], "Variante vazia.")
-
-    if anchor_after and not new_owner.is_valid:
-        # A variante partiria da posicao **depois** de um lance que nao foi
-        # reconhecido -- posicao que nao existe. Antes isto levantava
-        # InvalidMoveError no meio do gesto (N-13).
-        return OperationResult(
-            [],
-            f"'{new_owner.raw_text}' não foi reconhecido: corrija o lance antes de pendurar uma variante depois dele.",
-        )
-
-    # O numero de lance de dentro da variante fala da posicao **antiga**: sem
-    # trocar, `(12... Be6)` continuaria dizendo 12 depois de mudar de lugar.
-    number = move_number_for(new_owner) if anchor_after else move_number_for(new_owner, force=False)
-    body = re.sub(r"^\d+\s*\.+\s*", "", body)
-    if number:
-        # Depois do lance ancora, quem joga e o outro lado.
-        board = chess.Board(new_owner.parent_fen) if new_owner.parent_fen else None
-        if board is not None and anchor_after:
-            board.push_san(new_owner.display_san)
-            number = f"{board.fullmove_number}." if board.turn == chess.WHITE else f"{board.fullmove_number}..."
-        body = f"{number} {body}"
-
-    separator = "" if destination == 0 or text[destination - 1].isspace() else " "
-
+    destination = _anchor_point(text, new_owner, anchor_after)
+    body = _renumbered_body(text[open_index + 1 : close_index - 1].strip(), new_owner, anchor_after)
     # Tirar a variante deixaria dois espacos onde ela estava.
-    removal_start = open_index
-    if removal_start > 0 and text[removal_start - 1] == " ":
-        removal_start -= 1
+    removal_start = open_index - 1 if open_index > 0 and text[open_index - 1] == " " else open_index
 
     # Ambas as posicoes sao do texto **original**: `apply_edits` aplica de tras
     # para frente justamente para que uma edicao nao desloque a outra.
     return OperationResult(
         [
             TextEdit(removal_start, close_index, ""),
-            TextEdit(destination, destination, f"{separator}({body})"),
+            TextEdit(destination, destination, f"{_space_before(text, destination)}({body})"),
         ],
         "Variante reancorada.",
     )
+
+
+def _span_problem(owner: MoveNode, variation_index: int) -> str:
+    """Por que a variante nao tem um trecho de texto para mover; vazio se tem."""
+    if not 0 <= variation_index < len(owner.variations):
+        return "Variante sem posição registrada no texto."
+    open_index, close_index = owner.variations[variation_index].span
+    return "Variante sem parentese de fechamento." if close_index <= open_index else ""
+
+
+def _reanchor_problem(text: str, owner: MoveNode, variation_index: int, new_owner: MoveNode, anchor_after: bool) -> str:
+    """Por que a variante nao pode ir para `new_owner`; vazio se pode."""
+    open_index, close_index = owner.variations[variation_index].span
+    if new_owner is owner:
+        return "A variante já esta neste lance."
+    if open_index <= _anchor_point(text, new_owner, anchor_after) <= close_index:
+        return "Não da para pendurar a variante nela mesma."
+    if not text[open_index + 1 : close_index - 1].strip():
+        return "Variante vazia."
+    if anchor_after and not new_owner.is_valid:
+        # A variante partiria da posicao **depois** de um lance que nao foi
+        # reconhecido -- posicao que nao existe. Antes isto levantava
+        # InvalidMoveError no meio do gesto (N-13).
+        return (
+            f"'{new_owner.raw_text}' não foi reconhecido: corrija o lance antes de pendurar uma variante depois dele."
+        )
+    return ""
+
+
+def _anchor_point(text: str, new_owner: MoveNode, anchor_after: bool) -> int:
+    """Onde a variante entra: logo depois do lance (com NAGs e comentario) ou logo antes dele."""
+    return move_end(text, new_owner) if anchor_after else new_owner.start_index
+
+
+def _renumbered_body(body: str, new_owner: MoveNode, anchor_after: bool) -> str:
+    """O corpo da variante com o numero do primeiro lance tirado da posicao nova.
+
+    O numero de dentro da variante fala da posicao **antiga**: sem trocar,
+    `(12... Be6)` continuaria dizendo 12 depois de mudar de lugar.
+    """
+    body = re.sub(r"^\d+\s*\.+\s*", "", body)
+    number = move_number_for(new_owner, force=anchor_after)
+    if number and anchor_after:
+        # Depois do lance ancora, quem joga e o outro lado.
+        board = chess.Board(new_owner.parent_fen)
+        board.push_san(new_owner.display_san)
+        number = f"{board.fullmove_number}." if board.turn == chess.WHITE else f"{board.fullmove_number}..."
+    return f"{number} {body}" if number else body
 
 
 def renumber_movetext(movetext: str, board: chess.Board) -> str:
@@ -574,41 +594,40 @@ def renumber_movetext(movetext: str, board: chess.Board) -> str:
     diz **se a linha e legal** naquela posicao -- e quando nao e, o texto volta
     intocado em vez de sair numerado errado.
     """
-    tokens = movetext.split()
-    if not tokens:
-        return movetext
-
     working = board.copy(stack=False)
     parts: list[str] = []
 
-    for token in tokens:
+    for token in movetext.split():
         # O numero antigo sai fora -- solto (`12...`) ou colado ao lance
         # (`13.Bb5`), que e como o livro escreve. O novo vem da posicao. O
         # ponto e obrigatorio: sem ele a regra comia o `0` de `0-0` (N-14).
         san = re.sub(r"^\d+\s*\.+\s*", "", token)
-        if not san:
-            continue
         if _STANDALONE_NAG_RE.fullmatch(san):
             parts.append(san)
-            continue
-        # `e4!`: o sinal de avaliacao fica com o lance, mas nao entra na SAN.
-        core = san.rstrip("!?") or san
-        suffix = san[len(core) :]
-
-        try:
-            move = working.parse_san(core)
-        except (ValueError, AssertionError):
-            return movetext
-
-        if working.turn == chess.WHITE:
-            parts.append(f"{working.fullmove_number}.")
-        elif not parts:
-            parts.append(f"{working.fullmove_number}...")
-
-        parts.append(working.san(move) + suffix)
-        working.push(move)
+        elif san:
+            numbered = _numbered_move(working, san, first=not parts)
+            if numbered is None:
+                return movetext
+            parts += numbered
 
     return " ".join(parts) if parts else movetext
+
+
+def _numbered_move(board: chess.Board, san: str, *, first: bool) -> list[str] | None:
+    """O lance jogado em `board` com o numero que a posicao pede; None se ele nao e legal ali."""
+    # `e4!`: o sinal de avaliacao fica com o lance, mas nao entra na SAN.
+    core = san.rstrip("!?") or san
+    try:
+        move = board.parse_san(core)
+    except (ValueError, AssertionError):
+        return None
+    if board.turn == chess.WHITE:
+        number = [f"{board.fullmove_number}."]
+    else:
+        number = [f"{board.fullmove_number}..."] if first else []
+    numbered = [*number, board.san(move) + san[len(core) :]]
+    board.push(move)
+    return numbered
 
 
 # ---------------------------------------------------------------------------
