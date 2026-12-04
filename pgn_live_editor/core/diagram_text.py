@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import PureWindowsPath
 from typing import Any
 
 from .text_ops import TextEdit
@@ -43,7 +43,10 @@ def _pending(record: Record) -> bool:
 
 
 def _site(record: Record) -> str:
-    pdf_name = Path(str(record.get("pdf_path", ""))).name or "PDF"
+    # `PureWindowsPath` separa nos dois: o registro gravado no Windows traz `C:\livros\x.pdf`,
+    # e `Path` no Linux devolveria o caminho inteiro como nome -- o `Site` mudaria de maquina
+    # para maquina e a ancora do bloco nao casaria mais.
+    pdf_name = PureWindowsPath(str(record.get("pdf_path", ""))).name or "PDF"
     return f"{pdf_name} - página {int(record.get('page', 0))}"
 
 

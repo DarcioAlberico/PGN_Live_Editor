@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import os
+import sys
 import sysconfig
 from dataclasses import dataclass
 from pathlib import Path
@@ -202,7 +203,7 @@ def _prepare_torch_dlls() -> None:
     automaticamente na busca de dependências nativas. Mantemos os objetos
     retornados por ``add_dll_directory`` vivos durante toda a sessão.
     """
-    if os.name != "nt":
+    if sys.platform != "win32":  # o mypy so estreita por `sys.platform`
         return
     torch_lib = os.path.join(sysconfig.get_paths()["purelib"], "torch", "lib")
     if not os.path.isdir(torch_lib) or any(getattr(handle, "name", "") == torch_lib for handle in _DLL_DIRECTORIES):
