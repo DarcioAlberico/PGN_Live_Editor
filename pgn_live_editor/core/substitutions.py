@@ -20,7 +20,7 @@ mais gera lance legal errado.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -52,6 +52,30 @@ LAYER_LABEL = {
 ANY_LOCALE = "*"
 
 
+def _whole_token(token: str, pattern: str, replacement: str) -> str | None:
+    return replacement if token == pattern else None
+
+
+def _prefix(token: str, pattern: str, replacement: str) -> str | None:
+    # O prefixo precisa deixar algo depois dele: `4J` sozinho nao e `4Jf3`.
+    if token.startswith(pattern) and len(token) > len(pattern):
+        return replacement + token[len(pattern) :]
+    return None
+
+
+def _anywhere(token: str, pattern: str, replacement: str) -> str | None:
+    converted = token.replace(pattern, replacement)
+    return converted if converted != token else None
+
+
+# O que cada escopo faz com o token; escopo desconhecido nao casa nada.
+_APPLIERS: dict[str, Callable[[str, str, str], str | None]] = {
+    SCOPE_TOKEN: _whole_token,
+    SCOPE_PREFIX: _prefix,
+    SCOPE_FREE: _anywhere,
+}
+
+
 @dataclass(frozen=True)
 class Substitution:
     pattern: str
@@ -71,24 +95,10 @@ class Substitution:
 
     def apply(self, token: str) -> str | None:
         """O token depois desta substituicao, ou `None` se ela nao casa."""
-        if not self.pattern:
+        applier = _APPLIERS.get(self.scope)
+        if not self.pattern or applier is None:
             return None
-
-        if self.scope == SCOPE_TOKEN:
-            return self.replacement if token == self.pattern else None
-
-        if self.scope == SCOPE_PREFIX:
-            if token.startswith(self.pattern) and len(token) > len(self.pattern):
-                return self.replacement + token[len(self.pattern) :]
-            return None
-
-        if self.scope == SCOPE_FREE:
-            if self.pattern in token:
-                converted = token.replace(self.pattern, self.replacement)
-                return converted if converted != token else None
-            return None
-
-        return None
+        return applier(token, self.pattern, self.replacement)
 
     def to_dict(self) -> dict:
         return {

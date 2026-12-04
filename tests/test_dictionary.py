@@ -63,6 +63,15 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual("Bl5", entry.apply("B15"))
         self.assertIsNone(entry.apply("Bb5"))
 
+    def test_free_scope_that_changes_nothing_does_not_match(self):
+        entry = Substitution(pattern="1", replacement="1", scope=SCOPE_FREE)
+
+        self.assertIsNone(entry.apply("B15"))
+
+    def test_empty_pattern_or_unknown_scope_never_match(self):
+        self.assertIsNone(Substitution(pattern="", replacement="N", scope=SCOPE_FREE).apply("Nf3"))
+        self.assertIsNone(Substitution(pattern="N", replacement="B", scope="arquivo").apply("N"))
+
 
 class LayerTests(unittest.TestCase):
     """Embutido -> meu -> deste projeto; a mais especifica vence."""
