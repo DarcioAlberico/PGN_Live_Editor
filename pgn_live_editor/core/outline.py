@@ -15,6 +15,13 @@ alternativas, o livro chama a **continuacao** de `A)` e as variantes de
 `B)`, `C)`... -- e e assim que sao rotuladas aqui, e nao com a variante 0
 virando `A)`. Sem isso, todo rotulo sairia deslocado de um em relacao a
 pagina impressa, que e pior do que nao ter rotulo nenhum.
+
+E quando o texto traz o rotulo que o livro imprimiu -- um comentario que e so
+ele na cabeca da linha, `( {A2)} 10.Nxc6 bxc6 )` -- e esse que vale, nao o
+contado por nivel. A contagem por nivel conta as variantes do PGN e o livro
+conta as alternativas que ele rotulou, entao os dois divergem (`A2)` saia
+como `D)`, L-09); quem le `A2` na pagina tem de achar `A2` aqui. Quem decide
+e `tree_walk.book_label`, para que as tres vistas digam o mesmo rotulo.
 """
 
 from __future__ import annotations

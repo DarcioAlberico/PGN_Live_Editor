@@ -12,6 +12,7 @@ na outra caissem em lances diferentes.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -20,6 +21,29 @@ from .text_ops import move_number_for
 
 #: Alfabeto do primeiro nivel. Passando de `Z`, segue `AA`, `AB`...
 _LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+#: O rotulo que o livro imprime, quando o texto o trouxe: um comentario que e
+#: so ele, na cabeca da linha -- `( {A2)} 10.Nxc6 bxc6 )`. A forma e a mesma
+#: que `book_import.LABEL_RE` le na pagina (`A`, `A1`, `B1.2`), com o `)` que
+#: o livro escreve exigido: sem ele, um `{A}` de prosa viraria rotulo.
+_BOOK_LABEL_RE = re.compile(r"([A-Z]\d*(?:\.\d+)*)\)")
+
+
+def book_label(moves: Sequence[MoveNode]) -> str:
+    """O rotulo que o livro deu a esta linha, ou `""` quando o texto nao o traz.
+
+    O contado por nivel localiza a linha na arvore, nada mais: ele conta as
+    variantes do PGN, e o livro conta as alternativas que **ele** rotulou no
+    ponto de ramificacao. Os dois divergem assim que o livro tem uma variante
+    entre colchetes ou duas ramificacoes na mesma linha, e ai quem le `A2` na
+    pagina procura `A2` na arvore e acha `D)` (L-09). Quando o livro trouxe o
+    rotulo, ele ganha.
+    """
+    for comment in moves[0].comments_before if moves else ():
+        match = _BOOK_LABEL_RE.fullmatch(comment.strip())
+        if match:
+            return match.group(1)
+    return ""
 
 
 def _letter(index: int) -> str:
@@ -94,6 +118,10 @@ class Line:
         deixa de localizar, que e a unica coisa que ele serve para fazer.
         Variante vazia nao vira linha nem gasta rotulo, mas o indice dela
         continua contando no endereco das irmas.
+
+        O rotulo do livro, quando o texto o traz, ganha do contado aqui -- mas
+        so para a propria linha: a contagem das irmas segue pela posicao, para
+        que a irma sem rotulo do livro continue tendo o que sempre teve.
         """
         branches: list[Line] = []
         for move_index, move in enumerate(self.moves):
@@ -104,7 +132,7 @@ class Line:
                     Line(
                         moves=variation,
                         path=(*self.path, move_index, variation_index),
-                        label=child_label(self.label, len(branches) + 1),
+                        label=book_label(variation) or child_label(self.label, len(branches) + 1),
                         anchor=move,
                         replaces=move_index + 1 if variation.anchor_after else move_index,
                     )

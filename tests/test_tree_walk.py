@@ -124,6 +124,55 @@ class PreviewTests(unittest.TestCase):
         )
 
 
+class BookLabelTests(unittest.TestCase):
+    """O rotulo que o livro imprimiu ganha do contado por nivel (L-09, R-803).
+
+    O exemplo da auditoria: o livro escreve
+
+        A1) 3.d4 cxd4
+        A2) 3.Bb5+ Bd7
+
+    e o rotulo de cada linha chega ao texto num comentario na cabeca dela.
+    `A1` e a continuacao, que no sumario e a propria linha-mae; `A2` e a
+    variante, e o sumario tinha de dizer `A2)` e dizia `D)` -- a terceira
+    letra da contagem por nivel. Quem le `A2` na pagina nao acha `A2` na
+    arvore, que e a unica coisa para que o rotulo serve.
+    """
+
+    #: Duas variantes sem rotulo do livro antes da `A2)`, para que a contagem
+    #: por nivel chegue justo em `D)`, como na auditoria.
+    BOOK = "1.e4 c5 ( 1...e5 ) 2.Nf3 d6 ( 2...Nc6 ) 3.d4 ( {A2)} 3.Bb5+ Bd7 ) cxd4"
+
+    def test_the_line_the_book_called_a2_is_called_a2_in_the_outline(self):
+        lines = flatten_outline(build_outline(parse(self.BOOK)))
+
+        labeled = next(line for line in lines if line.preview.startswith("3. Bb5+"))
+        self.assertEqual("A2)", labeled.title)
+
+    def test_the_sisters_the_book_left_unlabeled_keep_the_numbering_by_level(self):
+        """Numeracao por nivel quando o livro nao traz: as outras duas nao mudam."""
+        labels = list(outline_by_first_move(parse(self.BOOK)).values())
+
+        self.assertEqual(["B", "C", "A2"], labels)
+
+    def test_a_variation_inside_a_labeled_line_numbers_from_the_book_label(self):
+        """O livro chama de `A2.1)` a continuacao de `A2)`, entao a primeira variante e `A2.2)`."""
+        book = "1.e4 c5 ( {A2)} 2.Nf3 d6 ( 2...Nc6 ) ) 2.Nc3"
+
+        self.assertEqual(["A2", "A2.2"], list(outline_by_first_move(parse(book)).values()))
+
+    def test_a_comment_that_is_not_a_book_label_is_not_taken_for_one(self):
+        book = "1.e4 c5 ( {Uma ideia antiga.} 1...e5 2.Nf3 ) 2.Nf3"
+
+        self.assertEqual(["B"], list(outline_by_first_move(parse(book)).values()))
+
+    def test_the_other_trees_say_the_same_label(self):
+        """R-604: o rotulo do livro vale nas tres vistas, ou clicar numa nao casa com a outra."""
+        ast = parse(self.BOOK)
+
+        self.assertEqual(outline_by_first_move(ast), tree_by_first_move(ast))
+
+
 class AnchorTests(unittest.TestCase):
     def test_the_anchor_is_numbered_even_when_the_book_did_not_print_the_number(self):
         """`2.Nc3` fica guardada em `e5`, que o livro escreveu sem numero."""
