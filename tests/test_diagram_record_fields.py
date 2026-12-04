@@ -3,13 +3,14 @@
 O registro e um dicionario plano que viaja em JSON: do subprocesso do OCR para o
 editor, e do editor para o `.plez` e de volta. Ninguem garante o tipo de um campo
 no caminho -- processo de outra versao, arquivo editado a mao, linha cortada no
-JSONL. Quatro lugares abriam esse registro, cada um com uma resposta propria para
+JSONL. Cinco lugares abriam esse registro, cada um com uma resposta propria para
 o mesmo campo fora de forma:
 
 - `DiagramProvenance.from_record` (de onde veio cada parte do FEN);
 - `DiagramRecognition.from_record` (o resultado inteiro, vindo do subprocesso);
 - `full_pdf_document` (o envelope de pagina do reconhecimento integral);
-- `diagram_review.record_key` / `record_review_reasons` (o registro do projeto).
+- `diagram_review.record_key` / `record_review_reasons` (o registro do projeto);
+- `diagram_text` (o texto que o editor escreve para o diagrama, e a ancora dele).
 
 Este arquivo fixa a regra, que agora e uma so: **um campo que nao da para
 converter vale o mesmo que um campo ausente** -- o padrao daquele campo, e nunca
@@ -29,6 +30,7 @@ import pytest
 
 from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance, ReviewReason
 from pgn_live_editor.core.diagram_review import record_key, record_review_reasons
+from pgn_live_editor.core.diagram_text import diagram_block, has_block, sync_reviewed_blocks
 from pgn_live_editor.services.diagram_ocr import DiagramRecognition
 from pgn_live_editor.ui.controllers.full_pdf import full_pdf_document
 
@@ -146,6 +148,58 @@ def test_an_item_that_is_not_a_record_is_skipped_not_fatal():
 
     assert len(records) == 1
     assert '[FEN "' + FEN + '"]' in text
+
+
+# ----------------------------------------------------------------------
+# O texto escrito para o diagrama, e a ancora dele
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", NOT_A_NUMBER)
+def test_a_page_or_confidence_out_of_shape_still_writes_the_diagram_block(value: object):
+    """O bloco escrito era o ultimo leitor cru do registro.
+
+    `page` e `min_confidence` chegavam a `int()` e `float()` crus dentro do
+    `diagram_text`. O `full_pdf_document` ja nao levantava, e o caminho do PDF
+    inteiro passava a levantar uma linha depois, ao escrever o bloco do diagrama:
+    de novo a entrega de todas as paginas perdida por causa de um registro.
+    """
+    torn = record(page=value, min_confidence=value)
+
+    block = diagram_block(torn)
+
+    assert "{ Diagrama OCR 3: confiança 0.0%" in block
+    assert "origem: página 0 }" in block
+    assert '[Site "livro.pdf - página 0"]' in block
+    assert '[DiagramOCRConfidence "0.0000"]' in block
+
+
+@pytest.mark.parametrize("value", NOT_A_NUMBER)
+def test_the_anchor_of_a_torn_record_still_finds_its_own_block(value: object):
+    """A ancora (`Site`, `DiagramOCR`) liga a revisao ao bloco que o registro gerou.
+
+    Sem ela o duplo clique gravaria o FEN na partida sob o cursor, e nenhuma
+    revisao depois chegaria naquele diagrama. Um numero de pagina torto nao pode
+    cortar a ligacao nem levantar no meio do clique.
+    """
+    torn = record(page=value, min_confidence=value, review="pending")
+    block = diagram_block(torn)
+
+    assert has_block(block, torn)
+    assert not has_block("", torn)
+    # O caminho inteiro: o comentario, o `FEN` e a marca do bloco seguem a revisao.
+    assert sync_reviewed_blocks(block, [(torn, {**torn, "review": "accepted"})]).updated == 1
+
+
+@pytest.mark.parametrize("value", NOT_A_NUMBER)
+def test_a_torn_diagram_does_not_lose_the_whole_recognition(value: object):
+    """O PDF inteiro escreve o bloco de cada diagrama; um torto entra com os padroes dele."""
+    text, records, summary = full_pdf_document([page(diagrams=[record(page=value, min_confidence=value), record()])])
+
+    assert len(records) == 2
+    assert '[Site "livro.pdf - página 0"]' in text
+    assert '[Site "livro.pdf - página 8"]' in text
+    assert summary.startswith("PDF inteiro carregado: 1 página(s), 2 diagrama(s)")
 
 
 # ----------------------------------------------------------------------
@@ -267,19 +321,32 @@ def test_the_record_from_the_ocr_process_rebuilds_the_same_result():
 
 
 @pytest.mark.parametrize("value", [None, "", "x", 0, 1, [1]])
-def test_an_unknown_review_state_does_not_count_as_pending(value: object):
-    """Divergencia conhecida, fixada aqui como esta e **nao** corrigida nesta mudanca.
+def test_an_unknown_review_state_counts_as_pending(value: object):
+    """O resumo conta o que o texto ao lado dele pede.
 
-    `diagram_text._REVIEW_FLAGS` decide o oposto para o mesmo registro: estado
-    desconhecido vira `[DiagramOCRReview "1"]`, "volta a pedir revisao", diz o
-    comentario dela. O resumo contado aqui diz "0 pendente(s)" e o texto escrito ao
-    lado pede revisao. Acertar os dois pede a tabela de estados que mora em
-    `core/diagram_text.py` -- outro arquivo, outra mao. Ver o relatorio da R-903.
+    Eram duas respostas para o mesmo registro: a tabela de estados do
+    `diagram_text` manda um estado desconhecido (projeto de outra versao) voltar a
+    pedir revisao, e o contador do resumo tinha a sua propria regra,
+    `review == "pending"`. O resumo dizia "0 pendente(s)" e o texto escrito ao lado
+    pedia revisao. Agora a pergunta e uma, `diagram_text.needs_review`.
     """
-    _text, records, summary = full_pdf_document([page(diagrams=[record(review=value)])])
+    text, records, summary = full_pdf_document([page(diagrams=[record(review=value)])])
 
     assert len(records) == 1
-    assert "pendente(s)" not in summary
+    assert '[DiagramOCRReview "1"]' in text
+    assert "revisão necessária" in text
+    assert "1 pendente(s) de revisão" in summary
+
+
+@pytest.mark.parametrize(
+    ("state", "pendentes"),
+    [("pending", 1), ("accepted", 0), ("commented", 0), ("rejected", 0), ("ignored", 0)],
+)
+def test_a_decided_state_does_not_go_back_to_the_pending_count(state: str, pendentes: int):
+    """Rejeitar e ignorar sao decisoes tomadas: nenhuma das duas pede olho humano de novo."""
+    _text, _records, summary = full_pdf_document([page(diagrams=[record(review=state)])])
+
+    assert (f"{pendentes} pendente(s) de revisão" in summary) if pendentes else ("pendente(s)" not in summary)
 
 
 # ----------------------------------------------------------------------

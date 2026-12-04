@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QMessageBox
 
 from ...chess_diagram_ocr.record_fields import as_int, as_sequence
 from ...core.diagram_review import upsert_record
-from ...core.diagram_text import diagram_comment, diagram_header_block
+from ...core.diagram_text import diagram_comment, diagram_header_block, needs_review
 from .base import Controller
 
 
@@ -44,7 +44,10 @@ def full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[st
             if not isinstance(record, dict):
                 continue
             records.append(record)
-            pending += str(record.get("review", "pending")) == "pending"
+            # A mesma pergunta que escreve `[DiagramOCRReview]` duas linhas abaixo. Com a
+            # regra propria daqui o resumo dizia "0 pendente(s)" ao lado de um texto que
+            # pedia revisao, em todo registro com estado de revisao desconhecido.
+            pending += needs_review(record)
             blocks.append(diagram_comment(record, problems=False))
             blocks.append(diagram_header_block(record))
         blocks.append("")

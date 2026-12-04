@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import PureWindowsPath
 from typing import Any
 
+from ..chess_diagram_ocr.record_fields import as_float, as_int
 from .text_ops import TextEdit
 
 Record = Mapping[str, Any]
@@ -38,8 +39,30 @@ _REVIEW_FLAGS = {
 }
 
 
-def _pending(record: Record) -> bool:
-    return str(record.get("review", "pending")) == "pending"
+def _review_flag(record: Record) -> str:
+    return _REVIEW_FLAGS.get(str(record.get("review", "pending")), "1")
+
+
+def needs_review(record: Record) -> bool:
+    """Este diagrama pede olho humano, pela mesma tabela que escreve `[DiagramOCRReview]`.
+
+    "1" e exatamente isso, e nao ha segunda resposta: o contador de pendentes do
+    reconhecimento integral tinha a sua (`review == "pending"`), e dizia "0
+    pendente(s)" ao lado de um texto que pedia revisao.
+    """
+    return _review_flag(record) == "1"
+
+
+# Os dois numeros que este modulo escreve, pelos leitores comuns da R-903. O registro e um
+# dicionario plano que viaja em JSON, e nada no caminho garante o tipo de um campo: aqui eles
+# chegavam a `int()` e `float()` crus, e um campo torto levantava ao escrever o bloco -- a
+# entrega de todas as paginas do PDF perdida, depois de ate uma hora de OCR.
+def _page(record: Record) -> int:
+    return as_int(record.get("page"))
+
+
+def _confidence(record: Record) -> float:
+    return as_float(record.get("min_confidence"))
 
 
 def _site(record: Record) -> str:
@@ -47,11 +70,7 @@ def _site(record: Record) -> str:
     # e `Path` no Linux devolveria o caminho inteiro como nome -- o `Site` mudaria de maquina
     # para maquina e a ancora do bloco nao casaria mais.
     pdf_name = PureWindowsPath(str(record.get("pdf_path", ""))).name or "PDF"
-    return f"{pdf_name} - página {int(record.get('page', 0))}"
-
-
-def _review_flag(record: Record) -> str:
-    return _REVIEW_FLAGS.get(str(record.get("review", "pending")), "1")
+    return f"{pdf_name} - página {_page(record)}"
 
 
 def _comment_safe(value: object) -> str:
@@ -84,7 +103,7 @@ def diagram_header_block(record: Record) -> str:
             '[SetUp "1"]',
             f'[FEN "{record.get("fen", "")}"]',
             f'[DiagramOCR "{record.get("diagram", "?")}"]',
-            f'[DiagramOCRConfidence "{float(record.get("min_confidence", 0.0)):.4f}"]',
+            f'[DiagramOCRConfidence "{_confidence(record):.4f}"]',
             f'[DiagramOCRReview "{_review_flag(record)}"]',
         ]
     )
@@ -92,12 +111,12 @@ def diagram_header_block(record: Record) -> str:
 
 def diagram_comment(record: Record, *, problems: bool) -> str:
     """O comentario da linha de cima do cabecalho; a leitura de uma pagina lista tambem os problemas."""
-    confidence = f"confiança {float(record.get('min_confidence', 0.0)):.1%}"
-    review = " revisão necessária" if _pending(record) else ""
+    confidence = f"confiança {_confidence(record):.1%}"
+    review = " revisão necessária" if needs_review(record) else ""
     parts = [f"{_diagram_label(record)}{confidence}{review}"]
     if problems:
         parts.append(f"problemas: {', '.join(_comment_safe(item) for item in record.get('problems', [])) or 'nenhum'}")
-    parts.append(f"origem: página {int(record.get('page', 0))} }}")
+    parts.append(f"origem: página {_page(record)} }}")
     return " | ".join(parts)
 
 
@@ -264,5 +283,5 @@ def _comment_above(text: str, block_start: int, record: Record) -> tuple[int, in
     end = block_start - 1
     line_start = text.rfind("\n", 0, end) + 1
     start = text.rfind(_diagram_label(record), line_start, end)
-    origin = f"| origem: página {int(record.get('page', 0))} }}"
+    origin = f"| origem: página {_page(record)} }}"
     return (start, end) if start >= 0 and text.endswith(origin, start, end) else None
