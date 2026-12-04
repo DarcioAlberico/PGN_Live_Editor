@@ -32,6 +32,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 16 | Parar a corrupção silenciosa — parte 2 | 13 | ✅ 2026-11-10 (branch `fase-16`) |
 | 17 | Coerência assíncrona (inclui o registro de revisão tipado) | 10 | ✅ 2026-11-11 (branch `fase-17`) |
 | 18 | Escala de livro — desempenho | 5 | ✅ 2026-11-11 (branch `fase-18`; orçamento de throughput revisto) |
+| — | Correções da auditoria de 2026-12-03 (fora das fases) | 7 commits | ✅ 2026-12-04 (branches `correcoes-auditoria-2026-12` e `melhorias-p2-p3-2026-12`, já na `master`) |
 | 19 | Proveniência de diagramas e relatórios | 6 | ⬜ |
 | 20 | Make it Right — estrutura | 8 | ⬜ |
 | 21 | Dívida de testes e CI | 6 | ⬜ |
@@ -257,6 +258,61 @@ reconciliação) vêm antes dos casos.
 
 ---
 
+## Correções da auditoria de 2026-12-03 (fora das fases)
+
+**Origem:** uma varredura do programa inteiro em quatro frentes (core, services, interface,
+OCR de diagramas + saúde dos testes), procurando só o que as fases 19–22 ainda não
+listavam. Cada achado foi reproduzido antes de virar correção, e cada correção tem um
+teste que falha sem ela. Os ids `D-` são desta auditoria.
+
+> **Concluída em 2026-12-04**, já na `master` (enviada ao `origin`). Suíte 833 → 887
+> testes (+3 que só rodam com o extra de OCR), em ~30 s. Produção: cerca de 1.100 linhas
+> a menos.
+
+### Prioridade 1 — resultado errado ou trabalho perdido
+
+| Id | Achado | Correção | Commit |
+|---|---|---|---|
+| D-01 | Em português, o conserto de "erro de digitação" lia a continuação como SAN inglês (`Re6` = rei lido como torre) e trocava um lance certo: `13. g3 d4 14. f3 Re6` → `13. g3 g5`, com um `info` só. Fuzz: 4 de 400 partidas erradas. | Desiste quando a continuação não é SAN inglês sem ambiguidade. | `5758552` |
+| D-02 | A volta da partida depois de citação (N-02/R-204) só funcionava em inglês: `Compare 1. d4 d5 3. Cg5…` engolia o resto. | `_resumes_game` lê o lance no idioma do livro. | `5758552` |
+| D-03 | Promoção localizada (`b8=D`, `b8=T`) nunca era lida: o tokenizador partia em `b8` + NAG `=`. | Token inteiro vai ao resolvedor, que traduz a peça depois do `=`. | `5758552` |
+| D-04 | Salvar que falha esquecia o trabalho: `_is_dirty()` virava False e fechar apagava a recuperação. | O texto antigo volta ao projeto quando a gravação falha. | `255dd73` |
+| D-05 | O autosave ignorava o que não é texto (partidas concluídas, ignorados, decisões de revisão). | Marcar sujo avança uma geração; o autosave grava quando texto ou geração mudam. | `255dd73` |
+| D-06 | Motor que ignora `quit` ficava órfão (processo e thread). | `close()` chama `engine.close()` no `finally`. | `37947b6` |
+| D-07 | O motor escolhido no menu voltava a vazio ao reabrir (duas fontes de verdade). | O caminho vai também para as preferências. | `37947b6` |
+| D-08 | O aviso "o PDF associado foi alterado" nunca aparecia: abrir o PDF já gravava o hash novo. | O hash salvo é lido antes de abrir. | `379bbc8` |
+| D-09 | O resultado do "PDF inteiro" ia para o PDF aberto na chegada, não para o lido; Cancelar no "salvar?" descartava o OCR. | A janela guarda o PDF pedido; desistir volta à pergunta de destino. | `379bbc8` |
+
+Teste-guia novo: a propriedade "nenhum lance some" (R-212) também roda com o livro em
+português — teria pegado D-01 a D-03.
+
+### Prioridades 2 e 3 — o que o usuário sente, limpeza e testes
+
+| Id | Achado | Correção | Commit |
+|---|---|---|---|
+| D-10 | Busca, exportação e relatório paravam a janela 9–19 s num livro de 1 MB, sem cursor de espera; a busca de texto esperava uma análise que não usa. | Cursor de espera; análise do livro guardada até texto ou `ParseConfig` mudarem; a busca só analisa no modo que precisa. Busca de texto 17–19 s → 0,02 s; relatório 7–9 s → 0,04 s; exportar 11–15 s → 4,1 s. | `6f67d23` |
+| D-11 | Atalhos que não disparavam: F10 em duas ações; Ctrl+Enter ambíguo no painel de PDF; Ctrl+F invertia o tabuleiro. | Atalhos únicos (fila → Shift+F9; Ctrl+F busca; inverter → Ctrl+Alt+F), com teste de unicidade. | `6f67d23` |
+| D-12 | "Ignorar" não tinha volta nem explicava o alcance. | Dica no botão; Revisão > "Textos ignorados…". | `6f67d23` |
+| D-13 | "*" falso depois de diálogo cancelado e ausente depois de revisar diagramas; F10/F9 desfeitos pela janela; diálogos de arquivo em `Path.cwd()`; rótulos em inglês e sem acento; paleta de símbolos recriada a cada abertura. | Corrigidos um a um em `ui/`, 27 testes em `tests/test_ui_polish.py`. | `6f67d23` |
+| D-14 | A vez de jogar do diagrama ignorava o lance da legenda (`64...Kd7?`): 21 de 61 diagramas com as brancas por padrão. | Fonte `caption-move` entre texto explícito e legalidade; o FEN ganha o número do lance. 21 → 0 discordâncias. Adianta parte da R-506. | `d83e4bb` |
+| D-15 | Timeout de subprocesso aparecia como "terminou com erro"; exceção em outra thread lia o documento e criava janela fora da thread principal; acima de 50 mil partidas o preenchimento recomeçava para sempre. | "tempo esgotado (N s)"; relay por sinal enfileirado; sem preenchimento acima do limite. | `d5a8358` |
+| D-16 | Código sem chamador: `core/pdf_import.py`, o OCR de legenda S-43 inteiro (`caption_reader`, `procedencias.py`), `preprocess.py`, ~30 funções em core, services e `chess_diagram_ocr`. | Removido; OCR real idêntico byte a byte em 79 diagramas antes e depois. | `d5a8358`, `d83e4bb` |
+| D-17 | Teste de razão de métricas intermitente (4 falhas em 18); teste de prosa longa gastava 2,4 s fora do cronômetro. | O primeiro sai (o custo absoluto já é medido); o segundo compara 10 mil × 40 mil palavras em 0,5 s. | `d5a8358` |
+
+### O que ficou aberto
+
+- **Primeira análise do livro inteiro** ainda leva ~7 s na thread da interface (agora com
+  cursor de espera). Tirá-la dali é trabalho de `services/` — vai com a Fase 20.
+- **Exportar** ainda leva ~4 s: é a conferência de ida e volta em
+  `export_service.build_book_pgn`.
+- **`□` na legenda** ainda vence o lance escrito como texto explícito — continua na R-506.
+- **`tests/test_preferences.py`** não confere mais que a faixa de alertas inteira é salva e
+  restaurada com o layout (passa porque a janela não é mostrada).
+- **Premissa descartada:** "diálogos modais nunca são liberados" vinha de testes que
+  trocavam `exec` por mock; o `exec()` real libera ao fechar. Só a paleta vazava.
+
+---
+
 ## Fase 19 — Proveniência de diagramas e relatórios · ~4 dias
 
 **Objetivo:** cumprir de fato a SPEC 7.1–7.3 e a Fase 9: cada diagrama diz de onde
@@ -270,7 +326,7 @@ não refatorar um subsistema com 0 % de cobertura.
 | R-503 | P | Diff de projeto e relatório de qualidade sobre registros tipados: chave estável, mudança de texto detectada, deduplicação por span, cascatas filtradas. | L-11, L-12 | 1 lance ruim + 2 ambíguos = "1 erro, 2 avisos"; edição sem decisão humana = "0 decisões adicionadas". |
 | R-504 | M | **`DiagramProvenance`** (§6.3) carregada do serviço até o `.plez`: FEN canônico único, origem do lado a jogar, origem do roque, casas reparadas, confiança por casa, sha256 + arquitetura do modelo. O adaptador para de reconstruir FEN. | O-02, O-03, O-04, O-09, O-12 | O `.plez` guarda os campos (margem de orientação **com sinal**, avisos de detecção); o FEN do adaptador = o FEN do serviço. |
 | R-505 | P | **Política de revisão numa função só** (§6.4): baixa confiança, ilegal, rei ausente, orientação ambígua, lado `default`/conflitante, roque inferido, casas reparadas → `needs_review`. | O-02, O-08 | Tabela de casos da SPEC vira teste paramétrico. |
-| R-506 | P | Vocabulário de "quem joga" num módulo compartilhado (`core/side_to_move.py`) com padrões ancorados; `□` só vale no formato de exercício; texto explícito vence símbolo; teste cruzado com `nag_table`. | O-01 | `Black to move □` → pretas; `23...Rxe5□` não decide lado. |
+| R-506 | P | Vocabulário de "quem joga" num módulo compartilhado (`core/side_to_move.py`) com padrões ancorados; `□` só vale no formato de exercício; texto explícito vence símbolo; teste cruzado com `nag_table`. Já feito: o lance numerado da legenda decide a vez (D-14, `semantics.py`, fonte `caption-move`). | O-01 | `Black to move □` → pretas; `23...Rxe5□` não decide lado. |
 | R-507 | P | Carga do modelo: `weights_only=True` sem fallback; sha256 conferido para o modelo embutido; caminho vindo de env/UI exige confirmação. | O-07 | Teste: checkpoint com pickle malicioso é recusado. |
 | R-508 | P | Motor: "erro do jogador mostrado pelo livro" vira `info` (`PLAYER_ERROR_SHOWN`), não alerta; a regra fica num lugar só junto de `SUSPECT_BLUNDER`. | Q-03 | Linha da celada do Panov: 0 alertas, 1 info. |
 
@@ -352,7 +408,7 @@ Só depois de as fases 14–17 estarem verdes: são melhorias, não proteção.
 
 ## Revisões deste roadmap
 
-O roadmap passou por cinco revisões, cada uma com uma lente diferente. O que cada
+O roadmap passou por seis revisões, cada uma com uma lente diferente. O que cada
 uma mudou fica registrado aqui para que a próxima pessoa veja o porquê da forma
 final.
 
@@ -363,6 +419,7 @@ final.
 | 3 | **Verificabilidade** — cada aceite é um teste ou um número? | A Fase 16a não tinha coluna de aceite: ganhou. R-007, R-302a e R-401 tinham aceites vagos ("coerente", "ilegal não construível", "máquina de referência") e foram trocados por condições checáveis. Na SPEC, limiares inventados (0,85; 0,1) foram trocados pelas constantes reais do código (`ACCEPT_MIN_CONFIDENCE = 0,80`) ou marcados "a calibrar", e o item 4 da §5.4, confuso, foi reescrito. |
 | 4 | **Causa raiz** — algum item é um guarda que só esconde o crash? | R-207: a causa do L-02 é o parser guardar FEN; conferido que o FEN preserva roque e en passant e perde só o histórico, então a correção virou `board.copy(stack=True)` num ponto só, e o `DescriptiveContext` paralelo da SPEC foi rejeitado (seria uma segunda verdade). R-107: surrogates passaram a ser tratados onde **entram** (colagem, importação, OCR); a captura no salvar ficou como segunda linha. R-005: explicitado que o excepthook não corrige achado nenhum. |
 | 5 | **Caça ao que faltou** — rodar a mutação contra a suíte inteira e reler o caminho de desenvolvimento | Desligar a trava do D4 deixa os 601 testes verdes → novo achado Q-07 e item R-010 (fixar travas históricas antes de qualquer refatoração). O README documenta `unittest discover`, que pula o `conftest.py` e roda contra o perfil real → Q-08 e R-011 (um runner só, isolamento importado por todo teste, CI com `uv sync --frozen`). O mutator precisa de timeout por mutante (um mutante de `layout.py` travou) → R-004. `hypothesis` precisa entrar no extra `dev` → R-212. |
+| 6 | **Auditoria de 2026-12-03** — o que as fases ainda não listavam, reproduzido antes de virar item | 17 achados (D-01 a D-17) corrigidos fora das fases, na seção própria. A R-204 só tinha sido provada em inglês (D-02). O aceite da R-601 ("testes de UI sem alteração") era impossível com testes tocando membros privados, e foi reescrito. Na R-608 o cache do `CandidateResolver` já estava feito e o shim de tupla de `Issue` saiu. `pdf_import` saiu da lista da R-704, porque o módulo foi removido. |
 
 ### Matriz de rastreabilidade (achado → item)
 
