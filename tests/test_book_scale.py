@@ -132,6 +132,13 @@ class GameSplitterTests(unittest.TestCase):
 
         self.assertNotIn("=", segments[1].body)
 
+    def test_a_separator_on_the_first_line_does_not_open_an_empty_game(self):
+        segments = split_games("=== Partida 1 ===\n1.e4 e5\n=== Partida 2 ===\n1.d4 d5")
+
+        self.assertEqual(2, len(segments))
+        self.assertEqual((0, len("=== Partida 1 ===\n")), (segments[0].start_offset, segments[0].content_offset))
+        self.assertEqual("1.e4 e5\n", segments[0].body)
+
     def test_segments_tile_the_whole_document(self):
         segments = split_games(BOOK)
 

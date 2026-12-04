@@ -77,32 +77,26 @@ def _boundaries(raw_text: str, separator_pattern: str | None) -> list[tuple[int,
 
     for offset, line in _iter_lines(raw_text):
         stripped = line.strip()
-
-        if separator_re is not None and stripped and separator_re.match(stripped):
-            end_of_line = offset + len(line)
-            if offset == boundaries[-1][0]:
-                boundaries[-1] = (offset, end_of_line)
-            else:
-                boundaries.append((offset, end_of_line))
-            saw_body = False
-            continue
-
         if not stripped:
             continue
-
-        is_header = HEADER_LINE_RE.match(stripped) is not None
-
+        if separator_re is not None and separator_re.match(stripped):
+            # Separador logo no inicio de um segmento nao abre outro: so empurra
+            # o comeco do conteudo para depois dele.
+            if offset == boundaries[-1][0]:
+                boundaries.pop()
+            boundaries.append((offset, offset + len(line)))
+            saw_body = False
+        elif HEADER_LINE_RE.match(stripped) is None:
+            saw_body = True
         # O corte e "cabecalho depois de movetext", e nao "cabecalho depois de
         # linha em branco". O padrao PGN exige a linha em branco entre partidas,
         # mas arquivo concatenado a mao e texto de OCR nem sempre a trazem -- e
         # ali, fundir as duas partidas produz lance ilegal, que e pior do que
         # qualquer corte errado. `saw_body` tambem garante o inverso: uma linha
         # em branco no meio do bloco de tags nao parte a partida ao meio.
-        if is_header and saw_body and offset > boundaries[-1][0]:
+        elif saw_body:
             boundaries.append((offset, offset))
             saw_body = False
-        elif not is_header:
-            saw_body = True
 
     return boundaries
 
@@ -180,17 +174,15 @@ def _body_snippet(body: str, limit: int = 46) -> str:
 def build_segment_title(index: int, headers: dict[str, str], body: str) -> str:
     """`13. Smyslov - Rudakovsky, Moscou 1945`, com o que houver disponivel."""
     number = index + 1
+    label = _players_label(headers) or _clean(headers.get("Event")) or _body_snippet(body)
+    return f"{number}. {label}" if label else f"Partida {number}"
 
+
+def _players_label(headers: dict[str, str]) -> str:
     white = _clean(headers.get("White"))
     black = _clean(headers.get("Black"))
-    if white or black:
-        title = f"{number}. {white or '?'} - {black or '?'}"
-        tail = " ".join(part for part in (_clean(headers.get("Site")), _year_of(headers.get("Date"))) if part)
-        return f"{title}, {tail}" if tail else title
-
-    event = _clean(headers.get("Event"))
-    if event:
-        return f"{number}. {event}"
-
-    snippet = _body_snippet(body)
-    return f"{number}. {snippet}" if snippet else f"Partida {number}"
+    if not (white or black):
+        return ""
+    players = f"{white or '?'} - {black or '?'}"
+    tail = " ".join(part for part in (_clean(headers.get("Site")), _year_of(headers.get("Date"))) if part)
+    return f"{players}, {tail}" if tail else players
