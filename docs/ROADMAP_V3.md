@@ -35,7 +35,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 19 | Proveniência de diagramas e relatórios (com a R-701 da Fase 21) | 7 | ✅ 2026-12-04 (branch `fase-19`) |
 | — | Correções da auditoria de 2026-12-03 (fora das fases) | 7 commits | ✅ 2026-12-04 (branches `correcoes-auditoria-2026-12` e `melhorias-p2-p3-2026-12`, já na `master`) |
 | 20 | Make it Right — estrutura (com 4 correções achadas no caminho) | 8 | ✅ 2026-12-04 (branch `fase-20`) |
-| 21 | Dívida de testes e CI | 6 | ⬜ |
+| 21 | Dívida de testes e CI (com 5 correções achadas no caminho) | 6 | ✅ 2026-12-04 (branch `fase-21`) |
 | 22 | Ferramentas do usuário | 7 | ⬜ |
 
 ---
@@ -435,9 +435,9 @@ mudou (suíte + corpus + mutação no módulo tocado).
 > O que ficou aberto:
 > - **532 partidas de um projeto real** têm FEN que o python-chess recusa (vez `em`, peças
 >   `x`, linhas de 7 colunas), e a exportação de livro não roda `validate_pgn_headers`.
-> - "Rejeitar"/"Ignorar" na fila gravam `DiagramOCRReview "0"`; projetos revisados antes de
+> - ~~"Rejeitar"/"Ignorar" gravam `DiagramOCRReview "0"`~~ (corrigido na Fase 21, `88b9659`); projetos revisados antes de
 >   `0c6ccdb` guardam blocos velhos; Ctrl+Z desfaz a sincronia do texto mas não o registro.
-> - Duplo clique num diagrama escreve o FEN na partida sob o cursor, não na do diagrama.
+> - ~~Duplo clique num diagrama escreve o FEN na partida sob o cursor~~ — corrigido na Fase 21 (`54e33e4`).
 > - `text_ops.move_number_for` pode usar `MoveNode.parent_move_identity()` (mesmo PGN, mais
 >   rápido).
 > - **`move_tree.py` acima de CRAP 10:** os cinco renderizadores repetem a mesma decisão
@@ -459,6 +459,59 @@ mudou (suíte + corpus + mutação no módulo tocado).
 ---
 
 ## Fase 21 — Dívida de testes e CI · ~1 semana (corre ao lado, a partir da 15)
+
+> **Concluída em 2026-12-04**, no branch `fase-21` (worktree própria, porque a pasta
+> principal tinha trabalho de outra sessão em `core/`). R-701 já estava feita na Fase 19.
+> R-704 → `720f83d` + `2851fba` + `ff7b847` (CI); R-702 → `ed7bb9e`; R-706 → `564a65f`;
+> R-703 → `626d282`; R-707 → `def640c`. Correções achadas no caminho, cada uma em commit
+> próprio: worker que falha travava o exe numa caixa invisível (`90e009d`); a suíte trocava
+> de QApplication entre testes e morria de forma intermitente (`d8dd9c4`); Rejeitar/Ignorar
+> gravavam `DiagramOCRReview "0"` (`88b9659`); duplo clique no diagrama escrevia o FEN na
+> partida do cursor (`54e33e4`); "Ordenar colunas do PDF" quebrava ao abrir e ao aplicar
+> (`9730dee`).
+>
+> Medido:
+> - **Mutação exaustiva (R-704), antes → depois:** tokenizer 76,7 → 90,0 %, normalizer
+>   68,1 → 87,1 %, notation_detect 73,7 → 94,7 %, game_splitter 76,9 → 89,2 %, descriptive
+>   65,6 → 91,3 %, candidates 67,9 → 85,0 %, parser 66,1 → 80,1 %. Os sobreviventes que
+>   sobram são equivalentes, com o motivo de cada um (os de descriptive e candidates
+>   passaram por um conferidor de força bruta, que reprovou uma alegação). Só testes novos,
+>   nenhuma mudança de fonte. O CI mede os sete numa amostra de 60 por módulo.
+> - **Windows (R-702):** ambiente limpo, build em ~60 s, pasta de 119 MiB, smoke 6 de 6
+>   nesta máquina. O exe do CI não leva o extra `diagram-ocr` (294 → 1 003 MiB com ele).
+> - **Sessão (R-706):** cobertura `session.py` 92 → 100 %, `recovery.py` 92 → 100 %,
+>   `main_window.py` 97 → 98 % (só o bloco `__main__`).
+> - **Tipos (R-703):** `services/` 16 → 0 erros sem nenhum `type: ignore`; `ui/` 142 → 130
+>   erros, 19 → 11 arquivos, com teto por arquivo no `pyproject.toml` que o CI não deixa
+>   subir.
+> - **Corpus (R-707):** 8 → 20 páginas, cada página nova vermelha no commit anterior à
+>   correção do seu defeito.
+> - **Suíte:** 1 248 → 1 435 testes, em ~45 s, verde em cada um dos 12 commits numa worktree limpa (era 60–75 s: uma QApplication por processo
+>   em vez de dezenas).
+>
+> Decisões:
+> - **Uma QApplication por sessão de teste** (`tests/conftest.py`), e a fixture falha o teste
+>   que trocar de aplicação. Na master, dois arquivos de interface juntos morriam em 10 de 20
+>   rodadas. O `unittest discover` não lê o conftest; o runner suportado é o pytest.
+> - **Marca da revisão no bloco:** `pending` "1", `accepted`/`commented` "0", `rejected`
+>   "rejected", `ignored` "ignored"; estado desconhecido volta a "1".
+> - **Duplo clique** garante o bloco do próprio diagrama (âncora `Site` + `DiagramOCR`); sem
+>   bloco no texto, insere-o no ponto do pedido. "Usar FEN na partida" segue indo para o cursor.
+> - **Catraca do mypy por arquivo**, não lista de `ignore_errors`: 67 dos 130 erros estão em
+>   `editor/edit_operations.py`, que com `ignore_errors` poderia crescer sem aviso.
+>
+> O que ficou aberto:
+> - O job `windows` e o passo novo de mutação ainda não rodaram no GitHub.
+> - O exe embala `models/piece_classifier.pt` (8,8 MiB) mesmo sem torch (junto da R-807).
+> - A exportação avisa só de diagrama pendente; um rejeitado ainda leva ao PGN o FEN lido.
+> - A leitura do registro que vem do subprocesso existe três vezes (`provenance._items`,
+>   `diagram_ocr`, `controllers/full_pdf`): falta um módulo comum.
+> - `editor_panel.locale` (propriedade) sombreia `QWidget.locale()`.
+> - `WorkerHost.shutdown` solta o `_Runner` da thread principal, contra o próprio comentário
+>   do arquivo; não causa defeito visível hoje.
+> - O comentário de `notation_detect.py:52-53` diz que `T` ajuda o bispo `B` a decidir o
+>   português, mas o padrão só tem `[CD]`.
+> - `services/diagram_ocr.pgn_headers()` só é chamado por teste.
 
 | Item | Tam. | O quê | Achados | Aceite verificável |
 |---|---|---|---|---|
