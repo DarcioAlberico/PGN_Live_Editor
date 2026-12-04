@@ -100,19 +100,18 @@ def load_model(
         # detectados: 1", e `cvoff-infer` saindo com código 0 -- a FEN falsa no stdout e o único
         # aviso no stderr. Quem redirecionava a saída ficava com um arquivo limpo de mentiras.
         #
-        # E `models/*.pt` está no `.gitignore`: este era o estado de **100% dos clones novos**.
-        # A primeira FEN da vida de quem instala era ruído de pesos aleatórios, e nada dizia
-        # isso -- a conclusão razoável é "este programa é ruim", e não "falta um arquivo".
-        #
-        # A mensagem segue o molde de `text/modelo.py`, que já acertou esta: o que falta, por
-        # que não vem no git, e como obter.
+        # A mensagem diz o que falta, onde se procurou e como apontar o arquivo. Aqui o
+        # modelo **está** no repositório, mas não vai no pacote instalável (R-807): os 8,8 MB
+        # de pesos não viajam num wheel que a maioria instala só para o texto. Então a falta
+        # tem uma causa comum e uma saída curta, e as duas cabem na mensagem.
         raise FileNotFoundError(
             f"O classificador de peças não está em {model_path}.\n\n"
-            "Ele não vem no repositório: é um binário treinado, e o `.gitignore` manda `*.pt` "
-            "para fora. Aponte o arquivo no campo 'Modelo (.pt)' da aba Configuração, ou treine "
-            "um com `cvoff-train` depois de corrigir alguns diagramas na janela e salvá-los com "
-            "Ctrl+S. Sem ele não há leitura de peça: uma rede não treinada devolve uma posição "
-            "inventada, e é por isso que este caminho recusa em vez de seguir."
+            "Ele vai no repositório (`pgn_live_editor/models/piece_classifier.pt`) e dentro do "
+            "executável, mas não no pacote que o `pip` instala. Copie o arquivo para o caminho "
+            "acima, ou aponte outro em `PGN_DIAGRAM_OCR_MODEL` (um modelo de fora só carrega com "
+            "o sha256 dele em `PGN_DIAGRAM_OCR_MODEL_SHA256`). Sem ele não há leitura de peça: "
+            "uma rede não treinada devolve uma posição inventada, e é por isso que este caminho "
+            "recusa em vez de seguir."
         )
 
     checkpoint = load_checkpoint(model_path, map_location=dev, confirmed_sha256=confirmed_sha256)

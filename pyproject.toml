@@ -51,8 +51,14 @@ pgn-live-editor = "pgn_live_editor.__main__:main"
 [tool.setuptools.packages.find]
 include = ["pgn_live_editor*"]
 
+# O `piece_classifier.pt` (8,8 MB) **nao entra aqui** (R-807, O-13 da auditoria): ele
+# faria todo wheel carregar os pesos, inclusive o de quem instala so o editor de texto.
+# Ele continua no repositorio (`pgn_live_editor/models/`), de onde o checkout o acha, e
+# continua indo dentro do `.exe` (`packaging/pgn-live-editor.spec`). Numa instalacao por
+# wheel, aponte o arquivo com `PGN_DIAGRAM_OCR_MODEL`; sem ele o `--diagnostico` diz que
+# falta e onde o programa procurou.
 [tool.setuptools.package-data]
-pgn_live_editor = ["data/*.json", "models/*.pt"]
+pgn_live_editor = ["data/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

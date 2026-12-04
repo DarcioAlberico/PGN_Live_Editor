@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..chess_diagram_ocr.config import DEFAULT_MODEL_PATH
 from ..chess_diagram_ocr.provenance import DiagramProvenance, ReviewReason, review_reasons
 
 NATIVE_SOURCE_ROOT = Path(__file__).resolve().parents[1]
@@ -159,6 +160,24 @@ def configured_source_root(source_root: Path | None = None) -> Path:
     return NATIVE_SOURCE_ROOT
 
 
+def model_path_in_use(model_path: Path | None = None) -> Path:
+    """Qual `.pt` o OCR vai abrir, sem abrir nenhum.
+
+    Em ordem: o pedido por quem chama, o de `PGN_DIAGRAM_OCR_MODEL`, e o
+    `models/` do proprio pacote.
+
+    O ultimo e o caminho do repositorio num checkout e a pasta interna do
+    PyInstaller num `.exe`. Numa instalacao por wheel ele **nao existe**: o
+    modelo tem 8,8 MB e nao vai no pacote (R-807), e ai `PGN_DIAGRAM_OCR_MODEL`
+    e o jeito de apontar o arquivo. Responder "qual" num lugar so e o que faz o
+    diagnostico falar do mesmo arquivo que a leitura vai abrir.
+    """
+    if model_path is not None:
+        return Path(model_path).expanduser()
+    configured = os.environ.get(MODEL_PATH_ENV, "").strip()
+    return Path(configured).expanduser() if configured else DEFAULT_MODEL_PATH
+
+
 def _load_native_api() -> tuple[Any, Any]:
     _prepare_torch_dlls()
     try:
@@ -201,8 +220,7 @@ class DiagramOcrAdapter:
 
     def __init__(self, source_root: Path | None = None, model_path: Path | None = None) -> None:
         self.source_root = configured_source_root(source_root)
-        configured_model = os.environ.get(MODEL_PATH_ENV, "").strip()
-        self.model_path = model_path or (Path(configured_model).expanduser() if configured_model else None)
+        self.model_path = model_path_in_use(model_path)
         self.confirmed_sha256 = os.environ.get(MODEL_SHA256_ENV, "").strip() or None
         self._service: Any = None
         self._options_type: Any = None
@@ -210,16 +228,13 @@ class DiagramOcrAdapter:
     def _api(self) -> tuple[Any, Any]:
         if self._service is None or self._options_type is None:
             service_type, options_type = _load_native_api()
-            if self.model_path:
-                self._service = service_type(model_path=self.model_path, confirmed_sha256=self.confirmed_sha256)
-            else:
-                self._service = service_type()
+            self._service = service_type(model_path=self.model_path, confirmed_sha256=self.confirmed_sha256)
             self._options_type = options_type
         return self._service, self._options_type
 
     def _refusal_hint(self, exc: Exception) -> str:
         """Como confirmar o modelo de fora que a carga recusou."""
-        if exc.__class__.__name__ != "CheckpointRefused" or self.model_path is None:
+        if exc.__class__.__name__ != "CheckpointRefused":
             return ""
         try:
             digest = hashlib.sha256(self.model_path.read_bytes()).hexdigest()
@@ -239,7 +254,7 @@ class DiagramOcrAdapter:
 
     def recognize_pdf_page(self, pdf_path: Path, page_index: int, *, dpi: int = 220) -> list[DiagramRecognition]:
         service, options_type = self._api()
-        options = options_type(dpi=dpi, **({"model_path": self.model_path} if self.model_path else {}))
+        options = options_type(dpi=dpi, model_path=self.model_path)
         try:
             results = service.recognize_page(Path(pdf_path), int(page_index), options=options)
         except (OSError, ValueError, RuntimeError) as exc:
@@ -252,7 +267,7 @@ class DiagramOcrAdapter:
 
     def recognize_image(self, image: Any, *, dpi: int = 220) -> list[DiagramRecognition]:
         service, options_type = self._api()
-        options = options_type(dpi=dpi, **({"model_path": self.model_path} if self.model_path else {}))
+        options = options_type(dpi=dpi, model_path=self.model_path)
         try:
             results = service.recognize_image(image, options=options)
         except (OSError, ValueError, RuntimeError) as exc:

@@ -2,11 +2,56 @@
 
 from __future__ import annotations
 
+import hashlib
 import platform
 import sys
 from pathlib import Path
 
 from .observability import metrics_path, read_metrics, summarize_metrics
+
+
+def _model_part() -> list[str]:
+    """O classificador de pecas: qual arquivo, e os bytes dele (R-807).
+
+    O modelo nao vai no pacote instalavel -- 8,8 MB de pesos num wheel que a
+    maioria usa so para texto. Num checkout ele esta no repositorio e num `.exe`
+    ele vai dentro do pacote; quem instala por wheel aponta o arquivo com
+    `PGN_DIAGRAM_OCR_MODEL`. Isso cria tres jeitos de o programa achar (ou nao
+    achar) o modelo, e o diagnostico e onde o suporte descobre qual aconteceu.
+
+    O sha256 e a identidade do modelo: e ele que `checkpoint.load_checkpoint`
+    confere e ele que vai na proveniencia de cada diagrama (R-504). Nao se le
+    metadado nenhum aqui de proposito -- isso exigiria o torch, que pode nem
+    estar instalado, e o diagnostico tem de sair justamente quando o ambiente
+    esta incompleto.
+    """
+    # Import tardio, igual as pecas opcionais: o diagnostico sai de qualquer jeito.
+    try:
+        from .diagram_ocr import MODEL_PATH_ENV, model_path_in_use
+
+        path = model_path_in_use()
+    except Exception as exc:  # noqa: BLE001 - diagnostico nunca levanta
+        return [f"Modelo de diagramas: erro ao procurar ({exc})"]
+
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return [
+            f"Modelo de diagramas: ausente em {path}",
+            "  Sem ele nao ha leitura de diagrama. Ele nao vai no pacote instalavel: copie "
+            f"o `piece_classifier.pt` do repositorio para esse caminho, ou aponte outro com {MODEL_PATH_ENV} "
+            "(um modelo de fora so carrega com o sha256 dele em PGN_DIAGRAM_OCR_MODEL_SHA256).",
+        ]
+
+    from ..chess_diagram_ocr.checkpoint import BUNDLED_MODEL_SHA256
+
+    digest = hashlib.sha256(data).hexdigest()
+    origem = "o modelo que acompanha o programa" if digest == BUNDLED_MODEL_SHA256 else "modelo de fora"
+    tamanho = f"{len(data) / 1048576:.1f}".replace(".", ",")
+    return [
+        f"Modelo de diagramas: {path.name} ({tamanho} MiB) em {path}",
+        f"  sha256 {digest} -- {origem}",
+    ]
 
 
 def _optional_parts() -> list[str]:
@@ -27,6 +72,7 @@ def _optional_parts() -> list[str]:
     return [
         f"Motor de xadrez: {engine or 'nenhum encontrado'}",
         f"OCR de texto: {ocr}",
+        *_model_part(),
     ]
 
 

@@ -35,10 +35,15 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 # `tests/` nao e pacote; `pdf_fixture` escreve um PDF de verdade sem dependencia
-# nova, e e o mesmo PDF que os testes do painel usam.
+# nova, e e o mesmo PDF que os testes do painel usam. A raiz entra tambem: o
+# `BUNDLED_MODEL_SHA256` vem do codigo-fonte, e assim o smoke roda sem depender de
+# como o pacote esta instalado no ambiente.
 sys.path.insert(0, str(PROJECT_ROOT / "tests"))
+sys.path.insert(0, str(PROJECT_ROOT))
 
 from pdf_fixture import write_pdf  # noqa: E402
+
+from pgn_live_editor.chess_diagram_ocr.checkpoint import BUNDLED_MODEL_SHA256  # noqa: E402
 
 #: Nenhuma destas chamadas faz trabalho de verdade; o que passar disto travou.
 TIMEOUT_S = 90.0
@@ -98,7 +103,16 @@ def check_diagnostic(executable: Path, scratch: Path, home: Path) -> str:
     for expected in ("PGN Live Editor", "Python:", "Sistema:", str(executable)):
         if expected not in report:
             raise SmokeFailure(f"o diagnostico nao traz {expected!r}:\n{report}")
-    return f"{len(report.splitlines())} linhas, aponta para o proprio exe"
+    # O modelo saiu do `package-data` e entra no exe pelo spec (R-807). Este e o unico
+    # lugar que confere, de fora, que o exe **levou** os pesos e que o programa os acha
+    # dentro do bundle: o sha256 no relatorio e o dos bytes que ele leu do disco.
+    if BUNDLED_MODEL_SHA256 not in report:
+        raise SmokeFailure(
+            "o diagnostico nao traz o sha256 do classificador de pecas "
+            f"({BUNDLED_MODEL_SHA256[:16]}...): o exe nao levou o modelo, ou o programa "
+            f"procurou no lugar errado. Relatorio:\n{report}"
+        )
+    return f"{len(report.splitlines())} linhas, aponta para o proprio exe, modelo embutido conferido"
 
 
 def check_diagnostic_at_an_accented_path(executable: Path, scratch: Path, home: Path) -> str:

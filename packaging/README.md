@@ -25,6 +25,23 @@ importam por caminho que ele não segue. Sem isso o executável constrói, abre,
 quebra na primeira vez que se abre um PDF — que é o pior tipo de falha, porque
 só aparece na mão do usuário.
 
+## O modelo de diagramas vai junto
+
+O `piece_classifier.pt` (8,8 MB) entra no pacote, e é o único jeito de o `.exe`
+ler diagrama. Ele vem de `pgn_live_editor/models/` no repositório, e não do
+pacote instalado: ele saiu do `package-data` para não pesar em todo wheel
+(R-807), então um ambiente com o programa instalado não editável não o teria.
+Se o arquivo não estiver lá, o build para com uma mensagem — um `.exe` sem o
+modelo constrói, abre, e só falha na primeira leitura de diagrama.
+
+Para conferir no executável pronto: `"PGN Live Editor.exe" --diagnostico d.txt`
+traz o nome do modelo e o sha256 dele. É o que o `tools/ci/smoke_exe.py` checa.
+
+Ao construir um wheel no próprio checkout, apague antes `pgn_live_editor.egg-info/`:
+o setuptools relê o `SOURCES.txt` da construção anterior, e um `.pt` que entrou uma
+vez volta em todo wheel seguinte, mesmo com o `package-data` limpo (medido na R-807).
+No CI a pasta não existe e o problema não aparece.
+
 ## Stockfish junto (opcional)
 
 Por padrão o motor **não** vai no pacote: o executável tem ~100 MB e o programa

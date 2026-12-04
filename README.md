@@ -34,7 +34,10 @@ uv run pgn-live-editor
 
 Para ativar a leitura nativa de diagramas baseada no `ChessVisionOFF_Puro`,
 instale o extra opcional (o código e o modelo padrão já fazem parte deste
-projeto; um modelo alternativo pode ser indicado por `PGN_DIAGRAM_OCR_MODEL`,
+projeto — o modelo fica em `pgn_live_editor/models/` e não vai no pacote que o
+`pip` instala, só no repositório e dentro do `.exe`; o `--diagnostico` mostra
+qual arquivo o programa achou e o sha256 dele; um modelo alternativo pode ser
+indicado por `PGN_DIAGRAM_OCR_MODEL`,
 e só carrega depois que você confirma o conteúdo dele com o sha256 em
 `PGN_DIAGRAM_OCR_MODEL_SHA256`; sem isso o programa recusa o arquivo e mostra o
 valor a conferir):

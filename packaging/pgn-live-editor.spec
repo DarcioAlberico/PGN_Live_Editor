@@ -20,7 +20,24 @@ from PyInstaller.utils.hooks import collect_data_files
 PROJECT_ROOT = Path(SPECPATH).parent
 
 # `substitutions.json` e `header_templates.json` sao lidos em tempo de execucao.
-datas = collect_data_files("pgn_live_editor", includes=["data/*.json", "models/*.pt"])
+datas = collect_data_files("pgn_live_editor", includes=["data/*.json"])
+
+# O classificador de pecas vai no exe, mas **nao** no wheel (R-807): os 8,8 MB de pesos
+# nao tem por que viajar num pacote que a maioria instala so para o texto. Como ele saiu
+# do `package-data`, o caminho aqui e o do repositorio, e nao o do pacote instalado: assim
+# o exe leva o modelo mesmo que o ambiente que empacota tenha o programa instalado nao
+# editavel. Em tempo de execucao o programa o procura pela pasta do pacote
+# (`config.DEFAULT_MODEL_PATH`), que num bundle e `_internal/pgn_live_editor/models/`.
+#
+# Se o arquivo nao estiver ali, o build **para**. Um exe sem o modelo constroi, abre e so
+# falha na mao do usuario, na primeira leitura de diagrama -- o pior momento para descobrir.
+model_files = sorted((PROJECT_ROOT / "pgn_live_editor" / "models").glob("*.pt"))
+if not model_files:
+    raise SystemExit(
+        f"nenhum *.pt em {PROJECT_ROOT / 'pgn_live_editor' / 'models'}: o exe sairia sem o "
+        "classificador de pecas, e a falta so apareceria na primeira leitura de diagrama."
+    )
+datas += [(str(path), "pgn_live_editor/models") for path in model_files]
 
 # O adapter importa o serviço nativo sob demanda; estes módulos precisam ser
 # conhecidos pelo PyInstaller mesmo que a importação aconteça dentro de uma
