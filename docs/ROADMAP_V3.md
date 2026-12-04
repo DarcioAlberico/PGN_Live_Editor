@@ -36,7 +36,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | — | Correções da auditoria de 2026-12-03 (fora das fases) | 7 commits | ✅ 2026-12-04 (branches `correcoes-auditoria-2026-12` e `melhorias-p2-p3-2026-12`, já na `master`) |
 | 20 | Make it Right — estrutura (com 4 correções achadas no caminho) | 8 | ✅ 2026-12-04 (branch `fase-20`) |
 | 21 | Dívida de testes e CI (com 5 correções achadas no caminho) | 6 | ✅ 2026-12-04 (branch `fase-21`) |
-| 22 | Ferramentas do usuário | 7 | ⬜ |
+| 22 | Ferramentas do usuário (com 3 correções achadas no caminho) | 7 | ✅ 2026-12-04 (branch `fase-22`) |
 
 ---
 
@@ -501,16 +501,18 @@ mudou (suíte + corpus + mutação no módulo tocado).
 >   `editor/edit_operations.py`, que com `ignore_errors` poderia crescer sem aviso.
 >
 > O que ficou aberto:
-> - O job `windows` e o passo novo de mutação ainda não rodaram no GitHub.
-> - O exe embala `models/piece_classifier.pt` (8,8 MiB) mesmo sem torch (junto da R-807).
+> - ~~O job `windows` e o passo novo de mutação ainda não rodaram no GitHub.~~ O `windows`
+>   passou no push da Fase 21; o `quality` caiu antes da mutação (corrigido em `fd683b5`).
+> - O exe embala `models/piece_classifier.pt` (8,8 MiB) mesmo sem torch. A R-807 tirou o
+>   modelo do wheel, não do exe.
 > - A exportação avisa só de diagrama pendente; um rejeitado ainda leva ao PGN o FEN lido.
 > - A leitura do registro que vem do subprocesso existe três vezes (`provenance._items`,
 >   `diagram_ocr`, `controllers/full_pdf`): falta um módulo comum.
 > - `editor_panel.locale` (propriedade) sombreia `QWidget.locale()`.
 > - `WorkerHost.shutdown` solta o `_Runner` da thread principal, contra o próprio comentário
 >   do arquivo; não causa defeito visível hoje.
-> - O comentário de `notation_detect.py:52-53` diz que `T` ajuda o bispo `B` a decidir o
->   português, mas o padrão só tem `[CD]`.
+> - ~~O comentário de `notation_detect.py:52-53` diz que `T` ajuda o bispo `B` a decidir o
+>   português, mas o padrão só tem `[CD]`.~~ Corrigido na R-805 (`f6924ff`).
 > - `services/diagram_ocr.pgn_headers()` só é chamado por teste.
 
 | Item | Tam. | O quê | Achados | Aceite verificável |
@@ -525,6 +527,63 @@ mudou (suíte + corpus + mutação no módulo tocado).
 ---
 
 ## Fase 22 — Ferramentas do usuário · ~1 semana
+
+> **Concluída em 2026-12-04**, no branch `fase-22` (worktree própria; a pasta principal
+> segue com trabalho de outra sessão em `core/`). R-801 → `fe44f2e`; R-802 → `cea03cd`;
+> R-803 → `039d9d2`; R-804 → `e1dcbd0`; R-805 → `f6924ff`; R-806 → `1c70849` (cópia) +
+> `6f1c4f2` (motor); R-807 → `fe52c5f`. Correções achadas no caminho, cada uma em commit
+> próprio: a busca de FEN ignorava a caixa, que em FEN é a cor da peça, e nunca achava
+> partida sem lances (`58e16e2`); "Ordenar colunas" falhava calado com PyMuPDF quebrado ou
+> página ilegível (`ccd2071`); o CI do Linux quebrou no push da Fase 21 — mypy no
+> `os.add_dll_directory` e o `[Site]` do diagrama montado com `Path` de Windows (`fd683b5`).
+>
+> Medido:
+> - **Colunas (R-801):** A4 de 595 pt com colunas 40–287 e 308–555 era lida `L1 R1 L2 R2`
+>   numa coluna só; agora `L1 L2 R1 R2`, título de largura total antes das colunas.
+> - **Notação (R-805):** partida espanhola de 24 lances dava es 8,37 × it 6,03 (1,39×,
+>   abaixo do limiar de 1,5×). As letras do SAN espanhol e do italiano são as mesmas:
+>   nenhum peso de letra resolve sem chutar.
+> - **Mutação:** game_splitter 88 → 93 %, notation_detect 95 → 95 % (`--max 60`, as listas
+>   do CI).
+> - **Wheel (R-807):** 8,2 MiB com o modelo → 0,43 MiB sem ele (construído de árvore limpa).
+> - **Suíte:** 1 435 → 1 476 testes, verde em cada um dos 12 commits numa worktree
+>   limpa; ruff, `mypy` (Windows e `--platform linux`) limpos; catraca da `ui/` em 130.
+>
+> Decisões:
+> - **Rótulo do livro (R-803)** é um comentário que é só ele na cabeça da linha,
+>   `( {A2)} 10.Nxc6 ... )`, com o `)` exigido. Ele ganha do contado só para a própria linha;
+>   as irmãs sem rótulo seguem numeradas por nível. Mora em `tree_walk`, para as três vistas
+>   dizerem o mesmo rótulo (R-604).
+> - **Título do separador vira `Event`** (R-804), não `White`: `Event` é o que a lista, a
+>   exportação e o nome de arquivo já usam quando faltam jogadores. `Event` escrito no texto
+>   ganha.
+> - **A prosa desempata, não decide** (R-805): palavra espanhola só soma a idioma que as letras
+>   já apontam, e no máximo o que elas valiam. `negras` conta para pt e es. Movetext
+>   espanhol sem prosa segue sem sugestão.
+> - **`}` em comentário copiado vira `)`** (R-806), a mesma troca que o parser e o importador
+>   fazem na entrada; o PGN não tem escape para `}`.
+> - **Busca do motor (R-806):** passar `path=` ao `shutil.which` não tira o diretório
+>   corrente no Windows; a busca percorre só as pastas absolutas do PATH.
+> - **Modelo (R-807):** sem download e sem extra novo. O `.pt` saiu do `package-data`,
+>   continua no repositório e no exe (o spec para o build se faltar); por wheel, aponta-se
+>   com `PGN_DIAGRAM_OCR_MODEL`. O `--diagnostico` mostra caminho e sha256, e o smoke do exe
+>   exige o sha256 do modelo embutido.
+>
+> O que ficou aberto:
+> - **O importador de livro descarta os rótulos** (`book_import._to_chunks`): ponta a ponta,
+>   o `A2)` só chega ao sumário se for digitado. Emitir `{A2)}` muda todos os PGN esperados
+>   do corpus e pode divergir do PGN oficial que serve de gabarito: decisão do dono.
+> - Movetext espanhol sem prosa não é sugerido (es e it são letra a letra iguais).
+> - Construir wheel no checkout exige apagar `pgn_live_editor.egg-info/` antes: o
+>   setuptools relê o `SOURCES.txt` antigo e o `.pt` volta (nota em `packaging/README.md`).
+> - A regra de escape de tag existe em três lugares (`pgn_headers._escape_tag_value`,
+>   `move_tree.render_game_pgn` e o que a cópia agora reusa).
+> - `diagram_text.diagram_comment` monta `{ Diagrama OCR ... }` com texto do OCR sem trocar
+>   chaves.
+> - `pgn_headers.merge_headers`: sem bloco de tags no texto, um campo apagado no diálogo some
+>   do bloco em vez de voltar ao padrão.
+> - `range_status_signal` do painel de PDF já é o status geral do painel; o nome ficou velho.
+> - O grupo de faixa (título) aparece como "Coluna N" no diálogo de colunas.
 
 Só depois de as fases 14–17 estarem verdes: são melhorias, não proteção.
 
