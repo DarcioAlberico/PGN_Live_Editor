@@ -46,6 +46,7 @@ LOCALE_PIECE_MAPS: dict[str, dict[str, str]] = {
 }
 
 ENGLISH_PIECE_LETTERS = frozenset("KQRBN")
+PROMOTION_RE = re.compile(r"=([A-Z])")
 
 # Um token so e considerado candidato a lance se tiver cara de notacao:
 # ao menos uma letra, ao menos um digito de casa, e nenhum caractere estranho.
@@ -285,8 +286,12 @@ class CandidateResolver:
     def _locale_piece(self, token: str):
         mapping = self._piece_map()
         letter = token[:1]
-        if letter in mapping and mapping[letter] != letter and len(token) > 1:
+        converted = token
+        if letter in mapping and len(token) > 1:
             converted = mapping[letter] + token[1:]
+        # A peca promovida tambem vem no idioma do livro: `b8=D`, `dxc8=T`.
+        converted = PROMOTION_RE.sub(lambda m: "=" + mapping.get(m.group(1), m.group(1)), converted)
+        if converted != token:
             return (converted, 0.95, "idioma", f"notação {self.locale}: {token} -> {converted}")
         return None
 

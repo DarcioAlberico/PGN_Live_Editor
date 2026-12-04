@@ -629,7 +629,8 @@ class TolerantParser:
         following = next((t for t in itertools.islice(tokens, index + 1, None) if t.type in MOVE_TOKEN_TYPES), None)
         if following is None:
             return False
-        return self.validator.is_legal(following.value)
+        # Lido no idioma do livro: `3. Cg5` em portugues tambem e a partida voltando.
+        return bool(self._legal_readings(following.value, self.validator.board))
 
     # ------------------------------------------------------------------
     # Resolucao de um token de lance
@@ -971,6 +972,11 @@ class TolerantParser:
             if following.type in {"MOVE_NUMBER", "NAG"}:
                 continue
             if following.type == "SAN_MOVE" or (following.type == "MOVE_CANDIDATE" and following.in_notation_context):
+                # A continuacao so serve de prova lida como SAN ingles. `Cf3`, ou
+                # `Re6` num livro em portugues (rei, nao torre), nao provam nada:
+                # "consertar" o lance por eles trocava um lance certo.
+                if following.type == "MOVE_CANDIDATE" or self._reading_is_disputed(following):
+                    return None
                 continuation.append(following.value)
                 if len(continuation) == 2:
                     break

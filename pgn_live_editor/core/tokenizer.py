@@ -77,7 +77,9 @@ class PGNTokenizer:
             r"[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[KQRBN])?[\+#]?|"
             r"[O0]-[O0]-[O0][\+#]?|"
             r"[O0]-[O0][\+#]?"
-            rf")(?=\s|$|[(){{}}]|{NAG_PATTERN})",
+            # `b8=D` (promocao noutro idioma) nao e `b8` seguido do NAG `=`:
+            # o token inteiro vai para o resolvedor como candidato.
+            rf")(?!=[A-Za-z])(?=\s|$|[(){{}}]|{NAG_PATTERN})",
         ),
         ("NULL_MOVE", r"(?<![\w-])(?:--|Z0)(?=\s|$|[(){}])"),
         ("VARIANT_OPEN", r"\("),
