@@ -17,14 +17,17 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _isolation  # noqa: F401
 
 from pgn_live_editor.core.substitutions import SCOPE_PREFIX, Dictionary, Substitution
+from pgn_live_editor.services import recovery
 from pgn_live_editor.services.project_service import Project, load_project, recovery_dir, save_project
 from pgn_live_editor.services.recovery import RecoverySession, discard, orphan_snapshots, restore_project
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+RECOVERY_LOGGER = "pgn_live_editor.services.recovery"
 
 
 def rich_project(directory: Path) -> Project:
@@ -189,6 +192,37 @@ class RecoveryTests(unittest.TestCase):
         run_instance(UNTITLED_AND_CRASH, "{}", "   \n  ")
 
         self.assertEqual([], orphan_snapshots())
+
+    def test_a_lock_that_will_not_release_is_logged_and_still_does_not_hide_a_snapshot(self):
+        """Soltar a trava pode falhar; o que nao pode e ninguem saber (R-906).
+
+        Fechar o arquivo solta a trava do sistema operacional de qualquer
+        jeito, e so por isso a proxima abertura nao fica presa num lock orfao
+        -- se ficasse, o snapshot de um crash seguinte nao seria oferecido. O
+        teste prende as duas coisas: o aviso no log e a oferta que sobrevive.
+        """
+        session = RecoverySession()
+        session.write(Project(raw_text="1. e4 e5"), "1. e4 e5")
+        snapshot_path = session.snapshot_path
+
+        with (
+            mock.patch.object(recovery, "_unlock", side_effect=OSError(13, "Acesso negado")),
+            self.assertLogs(RECOVERY_LOGGER, level="WARNING") as logs,
+        ):
+            session.clear()
+
+        self.assertIn("trava", logs.output[0])
+        snapshot_path.write_text(
+            json.dumps({"saved_at": time.time(), "project": {"raw_text": "depois do crash"}}), encoding="utf-8"
+        )
+        self.assertEqual(["depois do crash"], [snapshot.raw_text for snapshot in orphan_snapshots()])
+
+    def test_a_clean_close_says_nothing(self):
+        session = RecoverySession()
+        session.write(Project(raw_text="1. e4 e5"), "1. e4 e5")
+
+        with self.assertNoLogs(RECOVERY_LOGGER, level="WARNING"):
+            session.clear()
 
 
 class WindowRecoveryTests(unittest.TestCase):

@@ -150,7 +150,11 @@ class RecoverySession:
             try:
                 _unlock(self._lock_handle)
             except OSError:
-                pass
+                # Fechar o arquivo logo abaixo solta a trava do sistema
+                # operacional de qualquer jeito, e por isso a proxima abertura
+                # nao fica presa num lock orfao -- mas quem mexer nesta ordem
+                # tem de encontrar o aviso no log, nao o silencio (R-906).
+                logger.warning("trava %s nao soltou; o fechamento vai solta-la", self.lock_path, exc_info=True)
             self._lock_handle.close()
             self._lock_handle = None
         try:
