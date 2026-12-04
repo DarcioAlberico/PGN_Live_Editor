@@ -46,17 +46,14 @@ class CleanupReport:
     mapped_symbols: int = 0
 
     def summary(self) -> str:
-        parts: list[str] = []
-        if self.mapped_symbols:
-            parts.append(f"{self.mapped_symbols} símbolo(s) de livro convertido(s)")
-        if self.joined_hyphens:
-            parts.append(f"{self.joined_hyphens} palavra(s) remontada(s)")
-        if self.joined_lines:
-            parts.append(f"{self.joined_lines} quebra(s) de linha juntada(s)")
-        if self.removed_lines:
-            parts.append(f"{len(self.removed_lines)} linha(s) removida(s)")
-        if self.removed_marks:
-            parts.append(f"{self.removed_marks} marca(s) de nota removida(s)")
+        counts = (
+            (self.mapped_symbols, "{n} símbolo(s) de livro convertido(s)"),
+            (self.joined_hyphens, "{n} palavra(s) remontada(s)"),
+            (self.joined_lines, "{n} quebra(s) de linha juntada(s)"),
+            (len(self.removed_lines), "{n} linha(s) removida(s)"),
+            (self.removed_marks, "{n} marca(s) de nota removida(s)"),
+        )
+        parts = [template.format(n=count) for count, template in counts if count]
         return " | ".join(parts) if parts else "Nada a limpar."
 
 
@@ -88,43 +85,43 @@ def clean_pdf_text(text: str, options: CleanupOptions | None = None) -> CleanupR
     if options.dehyphenate:
         # So junta quando a continuacao vem em minuscula: preserva "Ruy-\nLopez"
         # e nomes compostos que quebraram no fim da linha.
-        text, count = re.subn(r"(\w)[-‐‑]\s*\n\s*([a-zà-ÿ])", r"\1\2", text)
-        report.joined_hyphens = count
+        text, report.joined_hyphens = re.subn(r"(\w)[-‐‑]\s*\n\s*([a-zà-ÿ])", r"\1\2", text)
 
-    lines = text.splitlines()
-
-    if options.remove_page_numbers or options.remove_repeated_headers:
-        repeated = _repeated_lines(lines) if options.remove_repeated_headers else set()
-        kept: list[str] = []
-        for line in lines:
-            stripped = line.strip()
-            if options.remove_page_numbers and stripped and PAGE_NUMBER_RE.match(stripped):
-                report.removed_lines.append(stripped)
-                continue
-            if repeated and stripped in repeated:
-                report.removed_lines.append(stripped)
-                continue
-            kept.append(line)
-        lines = kept
-
-    text = "\n".join(lines)
+    # Partir e juntar as linhas acontece sempre: e o que uniformiza `\r\n` e cia.
+    text = "\n".join(_without_page_furniture(text.splitlines(), options, report))
 
     if options.remove_footnote_marks:
-        text, count = FOOTNOTE_MARK_RE.subn("", text)
-        report.removed_marks = count
+        text, report.removed_marks = FOOTNOTE_MARK_RE.subn("", text)
 
     if options.join_wrapped_lines:
         # Quebra simples vira espaco; linha em branco (parágrafo) e preservada.
         # Linha so com espacos tambem e linha em branco (N-11).
         text = re.sub(r"(?m)^[ \t]+$", "", text)
-        text, count = re.subn(r"(?<!\n)\n(?!\n)", " ", text)
-        report.joined_lines = count
+        text, report.joined_lines = re.subn(r"(?<!\n)\n(?!\n)", " ", text)
 
     if options.collapse_whitespace:
-        text = re.sub(r"[ \t]{2,}", " ", text)
-        text = re.sub(r" +([,.;:!?])", r"\1", text)
-        text = re.sub(r"\n{3,}", "\n\n", text)
-        text = "\n".join(line.rstrip() for line in text.splitlines())
+        text = _collapse_whitespace(text)
 
     report.text = text.strip()
     return report
+
+
+def _without_page_furniture(lines: list[str], options: CleanupOptions, report: CleanupReport) -> list[str]:
+    """As linhas sem numero de pagina e sem cabecalho corrente; o que sai vai para o relatorio."""
+    repeated = _repeated_lines(lines) if options.remove_repeated_headers else set()
+    kept: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        page_number = options.remove_page_numbers and stripped and PAGE_NUMBER_RE.match(stripped)
+        if page_number or stripped in repeated:
+            report.removed_lines.append(stripped)
+        else:
+            kept.append(line)
+    return kept
+
+
+def _collapse_whitespace(text: str) -> str:
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r" +([,.;:!?])", r"\1", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return "\n".join(line.rstrip() for line in text.splitlines())
