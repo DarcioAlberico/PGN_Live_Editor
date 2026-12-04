@@ -1,7 +1,11 @@
+"""A janela principal: monta paineis, controladores e menus e os liga (R-601).
+
+O trabalho mora nos controladores de `ui/controllers`; a janela so compoe.
+"""
+
 import sys
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -12,19 +16,18 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ..services.clipboard_service import COPY_FORMATS
 from ..services.diagram_ocr_worker import AsyncDiagramOcr
 from ..services.dictionary_service import DictionaryService
 from ..services.engine_service import EngineScanner
 from ..services.full_pdf_recognition_worker import AsyncFullPdfRecognition
 from ..services.preferences_service import load_preferences
-from ..services.project_service import load_recent_files
 from .chess_panel import ChessPanel
 from .controllers.book import BookController
 from .controllers.edit_commands import EditCommands
 from .controllers.engine import EngineController
 from .controllers.export import ExportController
 from .controllers.full_pdf import FullPdfController
+from .controllers.menus import Menus
 from .controllers.pdf_diagram import PdfDiagramController
 from .controllers.recovery import RecoveryController
 from .controllers.reports import ReportsController
@@ -50,6 +53,24 @@ class MainWindow(QMainWindow):
         self.diagram_ocr = AsyncDiagramOcr(self)
         self.full_pdf_recognition = AsyncFullPdfRecognition(self)
 
+        self._build_panels()
+        self._build_controllers(preferences)
+        self.menus = Menus(self, self.session)
+        self.menus.build()
+        self.recent_menu = self.menus.recent_menu
+        self.action_review_mode = self.menus.action_review_mode
+        self._connect_panels()
+        self._connect_session()
+
+        self.view.preferences_applied.connect(self.engine.apply_preferences)
+        self.view.apply_preferences()
+        self.view.restore_layout()
+        self.session.update_window_title()
+        # Com dono: uma janela ja destruida nao pode abrir dialogo de
+        # recuperacao. Ver `qt_helpers.single_shot`.
+        single_shot(self, 0, self.recovery_controller.offer_session_recovery)
+
+    def _build_panels(self) -> None:
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
 
@@ -98,6 +119,7 @@ class MainWindow(QMainWindow):
         self.lbl_autosave = QLabel("")
         self.statusBar().addPermanentWidget(self.lbl_autosave)
 
+    def _build_controllers(self, preferences) -> None:
         self.session = SessionController(self, self.dictionary_service)
         self.recovery = self.session.recovery
         self.recovery_controller = RecoveryController(self, self.session)
@@ -112,8 +134,7 @@ class MainWindow(QMainWindow):
         self.reports = ReportsController(self, self.session)
         self.pdf_panel.dialog_directory = self.session.dialog_directory
 
-        self._build_menu()
-
+    def _connect_panels(self) -> None:
         # Ligacoes de parsing em tempo real
         self.editor_panel.text_parsed_signal.connect(self.chess_panel.on_game_parsed)
         self.editor_panel.cursor_position_changed_signal.connect(self.chess_panel.on_editor_cursor_moved)
@@ -164,215 +185,16 @@ class MainWindow(QMainWindow):
         self.engine_scanner.failed_signal.connect(self.engine.on_scan_failed)
         self.engine.engine_chosen.connect(self.view.remember_engine_path)
 
+    def _connect_session(self) -> None:
         # O que rodava para o projeto anterior nao tem onde cair no novo.
         self.session.leaving.connect(self.diagrams.forget_request)
         self.session.leaving.connect(self.full_pdf_recognition.cancel)
         self.session.leaving.connect(self.engine.forget_findings)
         self.session.switched.connect(self.diagrams.restore_pdf)
-        self.session.recent_changed.connect(self._rebuild_recent_menu)
+        self.session.recent_changed.connect(self.menus.rebuild_recent)
 
         self.editor_panel.edited_signal.connect(self.session.retitle_while_typing)
         self.editor_panel.edited_signal.connect(self.recovery_controller.on_edited)
-
-        self.view.preferences_applied.connect(self.engine.apply_preferences)
-        self.view.apply_preferences()
-        self.view.restore_layout()
-        self.session.update_window_title()
-        # Com dono: uma janela ja destruida nao pode abrir dialogo de
-        # recuperacao. Ver `qt_helpers.single_shot`.
-        single_shot(self, 0, self.recovery_controller.offer_session_recovery)
-
-    # ------------------------------------------------------------------
-    # Menu
-    # ------------------------------------------------------------------
-
-    def _build_menu(self):
-        file_menu = self.menuBar().addMenu("&Arquivo")
-
-        session = self.session
-        self._add_action(file_menu, "Novo", QKeySequence.StandardKey.New, session.new_project)
-        self._add_action(file_menu, "Abrir projeto...", QKeySequence.StandardKey.Open, session.open_project)
-
-        self.recent_menu = file_menu.addMenu("Abrir recente")
-        self._rebuild_recent_menu()
-
-        file_menu.addSeparator()
-        self._add_action(file_menu, "Salvar projeto", QKeySequence.StandardKey.Save, session.save_project)
-        self._add_action(file_menu, "Salvar projeto como...", QKeySequence.StandardKey.SaveAs, session.save_project_as)
-
-        file_menu.addSeparator()
-        self._add_action(file_menu, "Importar PGN ou texto...", "Ctrl+I", session.import_text)
-        self._add_action(file_menu, "Exportar esta partida...", "Ctrl+Shift+E", self.exports.export_pgn)
-        self._add_action(file_menu, "Exportar o livro num arquivo...", None, self.exports.export_book)
-        self._add_action(file_menu, "Exportar uma partida por arquivo...", None, self.exports.export_games_separately)
-        self._add_action(file_menu, "Exportar análise em .json...", None, self.exports.export_structural_json)
-        self._add_action(file_menu, "Exportar texto normalizado em .txt...", None, self.exports.export_normalized_text)
-        self._add_action(file_menu, "Exportar HTML navegável...", None, self.exports.export_html)
-        self._add_action(
-            file_menu, "Exportar diagrama da posição atual...", "Ctrl+Alt+G", self.exports.export_current_diagram
-        )
-        self._add_action(file_menu, "Comparar com outro projeto...", None, self.reports.compare_with_project)
-        self._add_action(file_menu, "Salvar comparação de projetos...", None, self.reports.save_project_comparison)
-
-        file_menu.addSeparator()
-        file_menu.addSeparator()
-        self._add_action(file_menu, "Preferências...", "Ctrl+,", self.view.edit_preferences)
-        file_menu.addSeparator()
-        self._add_action(file_menu, "Sair", QKeySequence.StandardKey.Quit, self.close)
-
-        book_menu = self.menuBar().addMenu("&Partidas")
-        book = self.book
-        self._add_action(book_menu, "Próxima partida", "Ctrl+Shift+P", lambda: book.step_game(1))
-        self._add_action(book_menu, "Partida anterior", "Ctrl+Shift+O", lambda: book.step_game(-1))
-        book_menu.addSeparator()
-        self._add_action(book_menu, "Cabeçalhos da partida...", "Ctrl+H", book.edit_headers)
-        self._add_action(book_menu, "Marcar como concluída", "Ctrl+Shift+D", self.games_panel.toggle_current_completion)
-        self._add_action(book_menu, "Analisar o livro inteiro", None, book.analyze_book)
-        self._add_action(book_menu, "Relatório de qualidade", None, self.reports.show_quality_report)
-        self._add_action(book_menu, "Salvar relatório de qualidade...", None, self.reports.save_quality_report)
-        book_menu.addSeparator()
-        self._add_action(book_menu, "Usar a posição do tabuleiro como inicial", None, book.set_start_fen_from_board)
-        self._add_action(book_menu, "Converter marcadores de diagrama", None, book.normalize_diagrams)
-        book_menu.addSeparator()
-        self._add_action(book_menu, "Mostrar/ocultar lista de partidas", "F10", book.toggle_games_panel)
-        book_menu.addSeparator()
-        self._add_action(book_menu, "Abrir o PDF do livro...", None, self.pdf_panel.choose_pdf)
-        self._add_action(book_menu, "Ler todos os diagramas da página", "Ctrl+Alt+O", self.diagrams.read_diagrams)
-        self._add_action(book_menu, "Reconhecer PDF inteiro", "Ctrl+Alt+Shift+O", self.full_pdf.recognize)
-        self._add_action(book_menu, "Fila de revisão de diagramas...", None, self.diagrams.review_queue)
-        self._add_action(book_menu, "Mostrar/ocultar o PDF", "F11", self.diagrams.toggle_panel)
-
-        structure_menu = self.menuBar().addMenu("&Estrutura")
-        edits, editor = self.edits, self.editor_panel
-        for label, shortcut, action in (
-            ("Envolver em comentário", "Ctrl+K", editor.action_wrap_comment),
-            ("Envolver em variante", "Ctrl+9", editor.action_wrap_variation),
-            ("Desenvolver (tirar delimitador)", "Ctrl+Shift+K", editor.action_unwrap),
-            ("Parágrafo vira comentário", "Ctrl+Shift+C", editor.action_paragraph_to_comment),
-        ):
-            self._add_action(structure_menu, label, shortcut, lambda _checked=False, a=action: edits.run(a))
-        self._add_action(
-            structure_menu, "Editar comentário do lance atual", "Ctrl+Alt+E", lambda: edits.apply(edits.comment_edit)
-        )
-        structure_menu.addSeparator()
-        self._add_action(
-            structure_menu, "Colar comentário antes do lance", "Ctrl+Alt+A", lambda: edits.paste_comment(before=True)
-        )
-        self._add_action(
-            structure_menu, "Colar comentário depois do lance", "Ctrl+Alt+D", lambda: edits.paste_comment(before=False)
-        )
-        structure_menu.addSeparator()
-        self._add_action(
-            structure_menu,
-            "Dispor em árvore de variantes",
-            "Ctrl+T",
-            lambda: edits.run(editor.action_indent_variations),
-        )
-        self._add_action(
-            structure_menu,
-            "Voltar a texto corrido",
-            "Ctrl+Shift+T",
-            lambda: edits.run(editor.action_flatten_variations),
-        )
-        structure_menu.addSeparator()
-        self._add_action(structure_menu, "Renumerar documento", "Ctrl+R", lambda: edits.run(editor.action_renumber))
-        for label, shortcut, op in (
-            ("Promover variante", "Ctrl+Shift+Up", edits.promotion),
-            ("Rebaixar a linha principal", "Ctrl+Shift+Down", edits.demotion),
-            ("Subir a variante", "Alt+Up", lambda: edits.variation_move(-1)),
-            ("Descer a variante", "Alt+Down", lambda: edits.variation_move(1)),
-            ("Reancorar a variante aqui", "Ctrl+Shift+A", edits.reanchoring),
-        ):
-            self._add_action(structure_menu, label, shortcut, lambda _checked=False, op=op: edits.apply(op))
-        structure_menu.addSeparator()
-        self._add_action(structure_menu, "Converter texto de livro...", "Ctrl+Shift+L", edits.convert_book_text)
-        self._add_action(structure_menu, "Limpar texto colado...", "Ctrl+Shift+V", edits.clean_paste)
-        self._add_action(structure_menu, "Conferir delimitadores", "Ctrl+Shift+B", edits.check_balance)
-        # Ctrl+F e o atalho de busca que todo mundo tenta primeiro; Ctrl+Shift+F continua.
-        self._add_action(structure_menu, "Buscar no documento...", None, edits.search_document).setShortcuts(
-            [QKeySequence("Ctrl+F"), QKeySequence("Ctrl+Shift+F")]
-        )
-        structure_menu.addSeparator()
-        self._add_action(structure_menu, "Árvore do PGN no editor", "F5", edits.toggle_pgn_tree)
-        self._add_action(
-            structure_menu, "Árvore de variantes (ao lado do tabuleiro)", "F7", self.chess_panel.show_outline
-        )
-        self._add_action(structure_menu, "Copiar a árvore indentada", None, edits.copy_outline)
-        self._add_action(structure_menu, "Mostrar/ocultar o rodapé de símbolos", "F6", edits.toggle_nag_bar)
-
-        copy_menu = self.menuBar().addMenu("&Copiar")
-        for copy_format in COPY_FORMATS:
-            self._add_action(
-                copy_menu,
-                copy_format.label,
-                None,
-                lambda _checked=False, key=copy_format.key: edits.copy_excerpt(key),
-            )
-
-        move_menu = self.menuBar().addMenu("&Lances")
-        self._add_action(move_menu, "Lance anterior", "Ctrl+Left", self.chess_panel.go_prev)
-        self._add_action(move_menu, "Próximo lance", "Ctrl+Right", self.chess_panel.go_next)
-        move_menu.addSeparator()
-        self._add_action(move_menu, "Inverter tabuleiro", "Ctrl+Alt+F", self.chess_panel.flip_board)
-        move_menu.addSeparator()
-        self._add_action(move_menu, "Primeiro lance", "Ctrl+Home", self.chess_panel.go_first)
-        self._add_action(move_menu, "Último lance", "Ctrl+End", self.chess_panel.go_last)
-        self._add_action(move_menu, "Sugerir lance legal", "Ctrl+Space", self.edits.suggest_legal_move)
-        self._add_action(move_menu, "Paleta de símbolos", "Ctrl+D", self.editor_panel.open_symbol_palette)
-
-        review_menu = self.menuBar().addMenu("&Revisão")
-        self._add_action(review_menu, "Próximo alerta", "F8", lambda: self.issues_panel.go_to_next_issue(1))
-        self._add_action(review_menu, "Alerta anterior", "Shift+F8", lambda: self.issues_panel.go_to_next_issue(-1))
-        self._add_action(review_menu, "Aceitar correção", "F4", self.issues_panel.accept_selected)
-        review_menu.addSeparator()
-        self._add_action(review_menu, "Conferir a partida com o motor", "Ctrl+E", self.engine.scan)
-        self._add_action(review_menu, "Motor de xadrez...", None, self.engine.configure_engine)
-        help_menu = self.menuBar().addMenu("&Ajuda")
-        self._add_action(help_menu, "Copiar diagnóstico", None, self.reports.copy_diagnostic)
-        self._add_action(help_menu, "Salvar diagnóstico...", None, self.reports.save_diagnostic)
-        self._add_action(review_menu, "Fila de revisão de diagramas...", "Ctrl+Alt+R", self.diagrams.review_queue)
-        review_menu.addSeparator()
-        self._add_action(review_menu, "Dicionário de OCR...", "Ctrl+Shift+I", self.review.edit_dictionary)
-        self._add_action(review_menu, "Textos ignorados...", None, self.review.stop_ignoring_token)
-        review_menu.addSeparator()
-        self._add_action(review_menu, "Mostrar/ocultar alertas", "F9", self.view.toggle_issues_panel)
-        self._add_action(review_menu, "Fila de reconhecimento", "Shift+F9", self.review.show_queue)
-        self.action_review_mode = self._add_action(
-            review_menu, "Dupla visão: só o que foi mexido", "F12", self.book.toggle_review_mode
-        )
-        self.action_review_mode.setCheckable(True)
-
-    def _add_action(self, menu, title: str, shortcut, slot) -> QAction:
-        action = QAction(title, self)
-        if shortcut is not None:
-            action.setShortcut(QKeySequence(shortcut) if isinstance(shortcut, str) else shortcut)
-        action.triggered.connect(slot)
-        menu.addAction(action)
-        return action
-
-    def _rebuild_recent_menu(self):
-        self.recent_menu.clear()
-        entries = load_recent_files()
-        if not entries:
-            # Filhas do menu: o `clear()` as apaga. Filhas da janela, cada
-            # reconstrucao deixava as anteriores na memoria (U-13).
-            empty = QAction("(nenhum)", self.recent_menu)
-            empty.setEnabled(False)
-            self.recent_menu.addAction(empty)
-            return
-
-        for path in entries:
-            if path.is_file():
-                action = QAction(path.name, self.recent_menu)
-                action.setStatusTip(str(path))
-                action.triggered.connect(lambda _checked=False, target=path: self.session.open_path(target))
-            else:
-                # Cinza e com o motivo, mas na lista (R-108): o arquivo pode
-                # voltar quando a pasta de rede ou o OneDrive voltarem.
-                action = QAction(f"{path.name} (não encontrado)", self.recent_menu)
-                action.setStatusTip(f"{path} -- não encontrado agora; pasta de rede ou sincronização?")
-                action.setEnabled(False)
-            self.recent_menu.addAction(action)
 
     # ------------------------------------------------------------------
     # Ciclo de vida do projeto
@@ -387,7 +209,7 @@ class MainWindow(QMainWindow):
         return self.session.is_dirty()
 
     # ------------------------------------------------------------------
-    # Gestos de edicao estrutural
+    # Barra de status
     # ------------------------------------------------------------------
 
     def report(self, message: str | None, timeout: int = 5000) -> None:

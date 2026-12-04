@@ -50,11 +50,13 @@ def full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[st
 class FullPdfController(Controller):
     """Pede o reconhecimento em segundo plano e decide com a pessoa onde o resultado entra."""
 
+    # O PDF do pedido em curso: o resultado e dele, mesmo com outro aberto.
+    _source: Path | None = None
+
     def __init__(self, window, session):
         super().__init__(window, session)
         self.pdf = window.pdf_panel
         self.worker = window.full_pdf_recognition
-        self._source: Path | None = None
 
     def recognize(self):
         pdf_path = self.pdf.path

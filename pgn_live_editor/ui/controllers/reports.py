@@ -21,9 +21,12 @@ TEXT_REPORT_FILTER = "Relatório de texto (*.txt);;Todos os arquivos (*)"
 class ReportsController(Controller):
     """Cada relatorio aparece numa caixa ou vai para um `.txt` ao lado do projeto."""
 
-    def _save_text_report(self, title: str, slug: str, report: str, failure_title: str) -> Path | None:
-        """Grava um relatorio de texto ao lado do projeto: `<projeto>_<slug>.txt`."""
-        return self.save_via_dialog(
+    def _save_text_report(self, title: str, slug: str, report: str, *, failure_title: str, saved: str) -> None:
+        """Grava um relatorio de texto ao lado do projeto, `<projeto>_<slug>.txt`, e conta onde.
+
+        `saved` e a mensagem da barra de status, com `{path}` no lugar do arquivo gravado.
+        """
+        path = self.save_via_dialog(
             title,
             f"{self.session.project.display_name}_{slug}.txt",
             TEXT_REPORT_FILTER,
@@ -31,6 +34,8 @@ class ReportsController(Controller):
             suffix=".txt",
             failure_title=failure_title,
         )
+        if path is not None:
+            self.window.report(saved.format(path=path), 8000)
 
     def _quality_findings(self):
         return validate_book((index, analysis.ast) for index, analysis in enumerate(book_analyses(self.editor)))
@@ -44,10 +49,13 @@ class ReportsController(Controller):
         dialog.exec()
 
     def save_quality_report(self):
-        report = format_quality_report(self._quality_findings())
-        saved = self._save_text_report("Salvar relatório de qualidade", "qualidade", report, "Relatório de qualidade")
-        if saved is not None:
-            self.window.report(f"Relatório de qualidade gravado em {saved}", 8000)
+        self._save_text_report(
+            "Salvar relatório de qualidade",
+            "qualidade",
+            format_quality_report(self._quality_findings()),
+            failure_title="Relatório de qualidade",
+            saved="Relatório de qualidade gravado em {path}",
+        )
 
     def _build_project_comparison(self):
         file_path, _filter = QFileDialog.getOpenFileName(
@@ -77,13 +85,14 @@ class ReportsController(Controller):
 
     def save_project_comparison(self):
         diff = self._build_project_comparison()
-        if diff is None:
-            return
-        saved = self._save_text_report(
-            "Salvar comparação de projetos", "comparacao", format_project_diff(diff), "Comparar projetos"
-        )
-        if saved is not None:
-            self.window.report(f"Comparação gravada em {saved}", 8000)
+        if diff is not None:
+            self._save_text_report(
+                "Salvar comparação de projetos",
+                "comparacao",
+                format_project_diff(diff),
+                failure_title="Comparar projetos",
+                saved="Comparação gravada em {path}",
+            )
 
     def _diagnostic_text(self) -> str:
         return build_diagnostic_report(project_path=self.session.project.path, pdf_path=self.window.pdf_panel.path)
