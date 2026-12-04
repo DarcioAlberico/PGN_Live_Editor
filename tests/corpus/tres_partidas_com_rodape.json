@@ -1,0 +1,8 @@
+{
+  "locale": "pt",
+  "cleanup": true,
+  "games": 3,
+  "prose_must_survive": [
+    "[Result \"1-0\"]"
+  ]
+}

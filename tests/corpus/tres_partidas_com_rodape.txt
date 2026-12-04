@@ -1,0 +1,20 @@
+=== Partida 1: Botvinnik-Bronstein ===
+
+1.d4 d5 2.c4 e6 3.Cc3 Cf6 4.Bg5 Be7 5.e3 O-O
+1-0
+   
+CAMPEONATO DE 1951
+
+=== Partida 2: Bronstein-Smyslov ===
+
+1.e4 e5 2.Cf3 Cc6 3.Bb5 a6 4.Ba4 Cf6 5.O-O Be7
+1-0
+   
+CAMPEONATO DE 1951
+
+=== Partida 3: Smyslov-Keres ===
+
+1.c4 Cf6 2.Cc3 e6 3.Cf3 d5 4.d4 Be7 5.Bg5 O-O
+1-0
+   
+CAMPEONATO DE 1951

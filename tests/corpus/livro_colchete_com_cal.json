@@ -1,0 +1,9 @@
+{
+  "locale": "en",
+  "book_import": true,
+  "games": 1,
+  "prose_must_survive": [
+    "is the move order of the main line",
+    "[%cal Ge4]"
+  ]
+}

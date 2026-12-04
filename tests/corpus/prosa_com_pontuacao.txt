@@ -1,0 +1,8 @@
+[Event "Torneio de Candidatos"]
+[White "V. SMYSLOV"]
+[Black "I. BOLESLAVSKY"]
+[Result "1/2-1/2"]
+
+1.e4 e5 2.Cf3 Cc6 3.Bb5 a6 Isto e bom. As negras estao bem.
+4.Ba4 Cf6 5.O-O Be7 As brancas ainda nao decidiram o plano...
+6.Te1 b5 1/2-1/2
