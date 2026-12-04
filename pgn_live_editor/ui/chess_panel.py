@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 import chess
 import chess.svg
 from PyQt6.QtCore import Qt
@@ -34,6 +36,7 @@ from ..core.move_tree import (
 )
 from ..core.parser import GameAST
 from ..services.clipboard_service import COPY_FORMATS, copy_text
+from .board_input import BoardAction, Deselect, Illegal, Play, Select, legal_targets, movable_piece, press, release
 from .board_view import InteractiveBoardView
 from .outline_panel import OutlinePanel
 from .promotion_dialog import PromotionDialog, wants_default_promotion
@@ -193,7 +196,7 @@ class ChessPanel(QWidget):
 
         if self.selected_square is not None:
             fill[self.selected_square] = "#f1c75b88"
-            for target in self._legal_targets_for(self.selected_square):
+            for target in legal_targets(self.board, self.selected_square):
                 fill[target] = "#6ecf8b88"
         return fill
 
@@ -489,19 +492,11 @@ class ChessPanel(QWidget):
         if entry:
             self._apply_entry(entry, focus_editor=True)
 
-    def _legal_targets_for(self, square: chess.Square) -> list[chess.Square]:
-        return [move.to_square for move in self.board.legal_moves if move.from_square == square]
-
-    def _matching_moves(self, from_square: chess.Square, to_square: chess.Square) -> list[chess.Move]:
-        return [
-            move for move in self.board.legal_moves if move.from_square == from_square and move.to_square == to_square
-        ]
-
     def _select_square(self, square: chess.Square | None):
         self.selected_square = square
         self.render_board(self.current_last_move)
 
-    def _resolve_candidate_move(self, moves: list[chess.Move], force_queen: bool = False) -> chess.Move | None:
+    def _resolve_candidate_move(self, moves: Sequence[chess.Move], force_queen: bool = False) -> chess.Move | None:
         """Um so lance possivel: e ele. Varios: e promocao, e quem decide e o usuario.
 
         `force_queen` (soltar com Shift) atalha a pergunta -- e a resposta em
@@ -534,23 +529,24 @@ class ChessPanel(QWidget):
         self._suppress_next_editor_sync = True
         self.move_insert_requested_signal.emit(san, is_white_turn, fullmove_number)
 
-    def _try_commit_move_to_square(self, target_square: chess.Square, force_queen: bool = False) -> bool:
-        if self.selected_square is None:
-            return False
-
-        matching_moves = self._matching_moves(self.selected_square, target_square)
-        if not matching_moves:
-            return False
-
-        move = self._resolve_candidate_move(matching_moves, force_queen)
-        if move is None:
-            # Promocao cancelada: a peca volta para onde estava.
-            self._select_square(None)
-            self._restore_status_label()
-            return True
-
-        self._commit_board_move(move)
-        return True
+    def _apply_board_action(self, action: BoardAction, force_queen: bool = False):
+        match action:
+            case Select(square):
+                self._select_square(square)
+                self.lbl_status.setText(f"Selecionado {chess.square_name(square)}")
+            case Deselect():
+                self._select_square(None)
+                self._restore_status_label()
+            case Play(moves):
+                move = self._resolve_candidate_move(moves, force_queen)
+                if move is not None:
+                    self._commit_board_move(move)
+                    return
+                # Promocao cancelada: a peca volta para onde estava.
+                self._select_square(None)
+                self._restore_status_label()
+            case Illegal():
+                self.lbl_status.setText("Destino ilegal para a peça selecionada")
 
     def _on_board_square_pressed(self, square: chess.Square, button_value: int):
         button = Qt.MouseButton(button_value)
@@ -565,30 +561,12 @@ class ChessPanel(QWidget):
                 self._restore_synced_board()
             return
 
-        piece = self.board.piece_at(square)
         # A peca fantasma so aparece se o arrasto realmente comecar.
-        self.board_view.set_ghost_piece(piece if piece and piece.color == self.board.turn else None)
+        self.board_view.set_ghost_piece(movable_piece(self.board, square))
+        self._apply_board_action(press(self.board, self.selected_square, square, button_value))
 
-        if self.selected_square is None:
-            if piece and piece.color == self.board.turn:
-                self._select_square(square)
-                self.lbl_status.setText(f"Selecionado {chess.square_name(square)}")
-            return
-
-        if square == self.selected_square:
-            self._select_square(None)
-            self._restore_status_label()
-            return
-
-        if self._try_commit_move_to_square(square):
-            return
-
-        if piece and piece.color == self.board.turn:
-            self._select_square(square)
-            self.lbl_status.setText(f"Selecionado {chess.square_name(square)}")
-            return
-
-        self.lbl_status.setText("Destino ilegal para a peça selecionada")
+    def _on_board_square_released(self, square: chess.Square, button_value: int):
+        self._apply_board_action(release(self.board, self.selected_square, square, button_value))
 
     def _on_board_drag_finished(self, origin: int, target: int, button_value: int, modifiers: int):
         """Arrastar da origem ao destino: lance com o botao esquerdo, seta com o direito."""
@@ -601,7 +579,10 @@ class ChessPanel(QWidget):
 
         if self.selected_square != origin:
             self._select_square(origin)
-        self._try_commit_move_to_square(target, force_queen=wants_default_promotion(Qt.KeyboardModifier(modifiers)))
+        self._apply_board_action(
+            release(self.board, self.selected_square, target, button_value),
+            force_queen=wants_default_promotion(Qt.KeyboardModifier(modifiers)),
+        )
 
     # ------------------------------------------------------------------
     # Setas e casas coloridas (SPEC 4.4)
@@ -649,16 +630,6 @@ class ChessPanel(QWidget):
         """As anotacoes vem do comentario do lance -- e onde o PGN as guarda."""
         comments = list(entry.node.comments_after) + list(entry.node.comments_before) if entry else []
         self.annotations = parse_annotations(" ".join(comments))
-
-    def _on_board_square_released(self, square: chess.Square, button_value: int):
-        button = Qt.MouseButton(button_value)
-        if button != Qt.MouseButton.LeftButton:
-            return
-
-        if self.selected_square is None or square == self.selected_square:
-            return
-
-        self._try_commit_move_to_square(square)
 
     @Slot(int)
     def on_editor_cursor_moved(self, position: int):

@@ -16,7 +16,6 @@ e o scanner fazendo sempre a mesma coisa.
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,7 +31,7 @@ from ..core.substitutions import (
     merge_layers,
 )
 from ..core.tokenizer import PGNTokenizer
-from .durable_io import write_durable_text
+from .json_store import load_json, save_json
 from .project_service import app_data_dir
 
 logger = logging.getLogger(__name__)
@@ -48,25 +47,20 @@ def global_dictionary_path() -> Path:
 
 
 def load_global_dictionary() -> Dictionary:
-    path = global_dictionary_path()
-    if not path.is_file():
-        return Dictionary()
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return Dictionary()
-    return Dictionary.from_payload(payload, LAYER_GLOBAL)
+    return load_json(
+        global_dictionary_path(), lambda payload: Dictionary.from_payload(payload, LAYER_GLOBAL), Dictionary
+    )
 
 
 def save_global_dictionary(dictionary: Dictionary) -> None:
-    try:
-        write_durable_text(
-            global_dictionary_path(), json.dumps({"entries": dictionary.to_list()}, ensure_ascii=False, indent=2)
-        )
-    except OSError:
-        # Nao trava o programa, mas fica no log: antes a falha sumia e um
-        # arquivo pela metade voltava como dicionario vazio (S-15).
-        logger.warning("Dicionario global nao gravado", exc_info=True)
+    # Falha fica no log: antes sumia, e um arquivo pela metade voltava como
+    # dicionario vazio (S-15).
+    save_json(
+        global_dictionary_path(),
+        {"entries": dictionary.to_list()},
+        log=logger,
+        failure="Dicionario global nao gravado",
+    )
 
 
 @dataclass

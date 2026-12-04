@@ -29,7 +29,6 @@ da +900 para o outro lado, e a soma da os 900 de queda direto.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import shutil
@@ -53,7 +52,7 @@ from ..core.issues import (
     Issue,
 )
 from ..core.parser import GameAST, MoveNode
-from .durable_io import write_durable_text
+from .json_store import load_json, save_json
 from .project_service import app_data_dir
 from .schemas import from_payload
 from .worker_host import JobContext, WorkerHost
@@ -194,22 +193,11 @@ def _settings_file() -> Path:
 
 
 def load_engine_settings() -> EngineSettings:
-    target = _settings_file()
-    if not target.is_file():
-        return EngineSettings()
-    try:
-        payload = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return EngineSettings()
-    return EngineSettings.from_dict(payload)
+    return load_json(_settings_file(), EngineSettings.from_dict, EngineSettings)
 
 
 def save_engine_settings(settings: EngineSettings) -> None:
-    try:
-        write_durable_text(_settings_file(), json.dumps(settings.to_dict(), ensure_ascii=False, indent=2))
-    except OSError:
-        # Preferencia de motor nao vale travar o programa, mas fica no log.
-        logger.warning("Configuracao do motor nao gravada", exc_info=True)
+    save_json(_settings_file(), settings.to_dict(), log=logger, failure="Configuracao do motor nao gravada")
 
 
 # ----------------------------------------------------------------------

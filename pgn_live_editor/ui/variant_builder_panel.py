@@ -1,6 +1,5 @@
 import chess
 import chess.svg
-from PyQt6.QtCore import Qt
 from PyQt6.QtCore import pyqtSignal as Signal
 from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import (
@@ -13,6 +12,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.variation_builder import build_variation_text
+from .board_input import BoardAction, Deselect, Illegal, Play, Select, legal_targets, press, release
 from .board_view import InteractiveBoardView
 
 
@@ -124,7 +124,7 @@ class VariantBuilderPanel(QWidget):
         fill = {}
         if self.selected_square is not None:
             fill[self.selected_square] = "#f1c75b88"
-            for target in self._legal_targets_for(self.selected_square):
+            for target in legal_targets(self.board, self.selected_square):
                 fill[target] = "#6ecf8b88"
 
         svg = chess.svg.board(
@@ -140,14 +140,6 @@ class VariantBuilderPanel(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.render_board()
-
-    def _legal_targets_for(self, square: chess.Square):
-        return [move.to_square for move in self.board.legal_moves if move.from_square == square]
-
-    def _matching_moves(self, from_square: chess.Square, to_square: chess.Square):
-        return [
-            move for move in self.board.legal_moves if move.from_square == from_square and move.to_square == to_square
-        ]
 
     def _resolve_candidate_move(self, moves):
         if len(moves) == 1:
@@ -174,52 +166,23 @@ class VariantBuilderPanel(QWidget):
         self.render_board()
         self.lbl_status.setText("Lance adicionado a variante.")
 
-    def _try_commit_to_square(self, square: chess.Square) -> bool:
-        if self.selected_square is None:
-            return False
-
-        matching_moves = self._matching_moves(self.selected_square, square)
-        if not matching_moves:
-            return False
-
-        self._commit_move(self._resolve_candidate_move(matching_moves))
-        return True
-
     def _on_square_pressed(self, square: chess.Square, button_value: int):
-        if Qt.MouseButton(button_value) != Qt.MouseButton.LeftButton:
-            return
+        self._apply_board_action(press(self.board, self.selected_square, square, button_value))
 
-        piece = self.board.piece_at(square)
+    def _on_square_released(self, square: chess.Square, button_value: int):
+        self._apply_board_action(release(self.board, self.selected_square, square, button_value))
 
-        if self.selected_square is None:
-            if piece and piece.color == self.board.turn:
+    def _apply_board_action(self, action: BoardAction):
+        match action:
+            case Select(square):
                 self.selected_square = square
                 self.render_board()
                 self.lbl_status.setText(f"Selecionado {chess.square_name(square)}.")
-            return
-
-        if square == self.selected_square:
-            self.selected_square = None
-            self.render_board()
-            self.lbl_status.setText("Seleção cancelada.")
-            return
-
-        if self._try_commit_to_square(square):
-            return
-
-        if piece and piece.color == self.board.turn:
-            self.selected_square = square
-            self.render_board()
-            self.lbl_status.setText(f"Selecionado {chess.square_name(square)}.")
-            return
-
-        self.lbl_status.setText("Destino ilegal para a peça selecionada.")
-
-    def _on_square_released(self, square: chess.Square, button_value: int):
-        if Qt.MouseButton(button_value) != Qt.MouseButton.LeftButton:
-            return
-
-        if self.selected_square is None or square == self.selected_square:
-            return
-
-        self._try_commit_to_square(square)
+            case Deselect():
+                self.selected_square = None
+                self.render_board()
+                self.lbl_status.setText("Seleção cancelada.")
+            case Play(moves):
+                self._commit_move(self._resolve_candidate_move(moves))
+            case Illegal():
+                self.lbl_status.setText("Destino ilegal para a peça selecionada.")

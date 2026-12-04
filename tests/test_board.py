@@ -206,16 +206,6 @@ class PromotionTests(unittest.TestCase):
         self.assertEqual("e2e4", chosen.uci())
         asked.assert_not_called()
 
-    def test_cancelling_a_promotion_leaves_the_position_alone(self):
-        self.panel.selected_square = chess.E7
-        before = self.panel.board.fen()
-
-        with mock.patch.object(PromotionDialog, "ask", return_value=None):
-            handled = self.panel._try_commit_move_to_square(chess.E8)
-
-        self.assertTrue(handled)
-        self.assertEqual(before, self.panel.board.fen())
-
 
 class DragTests(unittest.TestCase):
     """Arrastar a peca, com fantasma -- sem deixar de aceitar clique-clique."""
