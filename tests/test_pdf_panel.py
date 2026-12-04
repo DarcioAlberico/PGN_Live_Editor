@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _isolation  # noqa: F401
 
@@ -196,6 +197,38 @@ class PdfInTheWindowTests(unittest.TestCase):
 
         self.assertFalse(self.window.pdf_panel.has_document())
         self.assertEqual("1.e4", self.window.editor_panel.document_text())
+
+
+class ColumnsButtonTests(unittest.TestCase):
+    """O botao "Ordenar colunas" le os blocos com PyMuPDF, do extra `diagram-ocr` (U-16)."""
+
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp.cleanup)
+        self.pdf = write_pdf(Path(self._temp.name) / "livro.pdf", PAGES)
+
+    def panel_with_pdf(self, *, pymupdf: bool) -> PdfPanel:
+        """Painel com o livro aberto, numa maquina com ou sem o extra instalado."""
+        patch = mock.patch("pgn_live_editor.ui.pdf_panel.pymupdf_available", return_value=pymupdf)
+        patch.start()
+        self.addCleanup(patch.stop)
+        panel = PdfPanel()
+        self.addCleanup(panel.deleteLater)
+        self.addCleanup(panel.close_pdf)
+        panel.open_pdf(self.pdf)
+        return panel
+
+    def test_without_pymupdf_the_button_is_off_and_says_which_extra_to_install(self):
+        panel = self.panel_with_pdf(pymupdf=False)
+
+        self.assertFalse(panel.btn_columns.isEnabled())
+        self.assertIn("instale o extra 'diagram-ocr'", panel.btn_columns.toolTip())
+
+    def test_with_pymupdf_the_button_is_on_once_a_pdf_is_open(self):
+        panel = self.panel_with_pdf(pymupdf=True)
+
+        self.assertTrue(panel.btn_columns.isEnabled())
+        self.assertNotIn("diagram-ocr", panel.btn_columns.toolTip())
 
 
 class ColumnOrderDialogTests(unittest.TestCase):

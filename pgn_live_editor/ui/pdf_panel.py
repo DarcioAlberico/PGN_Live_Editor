@@ -22,6 +22,7 @@ um capítulo sem sair do teclado.
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 
 from PyQt6.QtCore import QBuffer, QByteArray, QEvent, QPointF, QSize, Qt
@@ -48,6 +49,19 @@ from ..services.worker_host import JobContext, WorkerFailed, WorkerHost
 PDF_FILTER = "Documentos PDF (*.pdf);;Todos os arquivos (*)"
 
 SCANNED_PAGE_HINT = "Página sem camada de texto (escaneada)."
+
+COLUMNS_HINT = "Detecta blocos posicionais e permite escolher a ordem de leitura."
+COLUMNS_MISSING_HINT = "Precisa do PyMuPDF para ler os blocos da página: instale o extra 'diagram-ocr'."
+
+
+def pymupdf_available() -> bool:
+    """Ha PyMuPDF (do extra `diagram-ocr`) para ler os blocos da pagina?
+
+    `find_spec` responde sem carregar a biblioteca, que e uma extensao em C e
+    custa caro. Mesmo assim a pergunta espera o PDF do usuario: abrir a janela
+    nao pode nem procurar um pesado no sistema de import (R-405).
+    """
+    return importlib.util.find_spec("pymupdf") is not None
 
 
 def read_page_text(payload: tuple[int, list], context: JobContext) -> tuple[int, str]:
@@ -207,7 +221,7 @@ class PdfPanel(QWidget):
         self.btn_review_queue.setToolTip("Abre a fila de diagramas OCR que precisam de conferência.")
         self.btn_review_queue.clicked.connect(self.diagram_review_queue_requested_signal.emit)
         self.btn_columns = QPushButton("Ordenar colunas")
-        self.btn_columns.setToolTip("Detecta blocos posicionais e permite escolher a ordem de leitura.")
+        # A dica e o estado deste botao saem de `_update_enabled`: dependem do PyMuPDF.
         self.btn_columns.clicked.connect(self.reorder_columns)
         self.btn_text_ocr = QPushButton("Ler texto (OCR)")
         self.btn_text_ocr.setToolTip(
@@ -290,8 +304,13 @@ class PdfPanel(QWidget):
             from .pdf_columns_dialog import PdfColumnsDialog
 
             with fitz.open(str(self.path)) as document:
+                page = document[self.current_page()]
+                # A largura da pagina sai daqui, e nao do bloco mais a direita:
+                # a calha de uma A4 de duas colunas e estreita demais para
+                # sobreviver a uma largura adivinhada (L-05).
+                page_width = float(page.rect.width)
                 blocks = []
-                for block in document[self.current_page()].get_text("blocks"):
+                for block in page.get_text("blocks"):
                     if len(block) >= 5 and str(block[4]).strip():
                         blocks.append(
                             PdfTextBlock(
@@ -302,7 +321,7 @@ class PdfPanel(QWidget):
                                 float(block[3] - block[1]),
                             )
                         )
-            columns = detect_columns(blocks)
+            columns = detect_columns(blocks, page_width=page_width)
             if len(columns) < 2:
                 self.txt_page.setPlainText("\n".join(block.text.strip() for block in blocks).strip())
                 return
@@ -650,11 +669,17 @@ class PdfPanel(QWidget):
             self.btn_ocr,
             self.btn_full_recognition,
             self.btn_review_queue,
-            self.btn_columns,
             self.btn_text_ocr,
             self.btn_range_ocr,
         ):
             widget.setEnabled(has_document)
+        # Ordenar colunas pede PyMuPDF: sem ele o botao fica desabilitado com a
+        # dica, em vez de nao fazer nada quando clicado (U-16). Pergunta-se so
+        # com documento aberto: no inicio do programa nem procurar o pesado no
+        # sistema de import e permitido (R-405).
+        missing_pymupdf = has_document and not pymupdf_available()
+        self.btn_columns.setEnabled(has_document and not missing_pymupdf)
+        self.btn_columns.setToolTip(COLUMNS_MISSING_HINT if missing_pymupdf else COLUMNS_HINT)
         self.btn_cancel_ocr.setEnabled(has_document)
         self.btn_cancel_full_recognition.setEnabled(has_document)
         if not has_document:
