@@ -62,6 +62,15 @@ class DictionaryDialog(QDialog):
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
+        # A camada embutida veio incompleta do disco: e aqui que o usuario ve
+        # as camadas, entao e aqui que ele descobre por que a de baixo encolheu
+        # e o OCR passou a corrigir menos (R-906).
+        self.lbl_base = QLabel(" ".join(service.base_warnings))
+        self.lbl_base.setWordWrap(True)
+        self.lbl_base.setStyleSheet("color: #f0c05a;")
+        self.lbl_base.setVisible(bool(service.base_warnings))
+        layout.addWidget(self.lbl_base)
+
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["Camada", "Escopo", "Encontra", "Vira", "Alcance"])
         self.table.verticalHeader().setVisible(False)

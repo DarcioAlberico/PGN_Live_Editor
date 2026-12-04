@@ -230,23 +230,43 @@ DEFAULT_OCR_PREFIXES: dict[str, str] = {
 }
 
 
-def load_base_dictionary() -> Dictionary:
-    """Camada embutida: os prefixos daqui mais os de `data/substitutions.json`."""
+def load_base_dictionary() -> tuple[Dictionary, list[str]]:
+    """Camada embutida, mais o que nao deu para ler dela (R-906).
+
+    `data/substitutions.json` e parte do programa, nao configuracao do usuario:
+    nao existe o caso "ausente e normal". Ausente, truncado ou com outra raiz,
+    a camada cai para os `DEFAULT_OCR_PREFIXES` e o OCR passa a corrigir menos
+    -- antes isso acontecia calado (padrao do S-15), e nada explicava a queda.
+
+    O aviso sai daqui como **dado**, em texto para o usuario: `core` nao fala
+    com a interface. Quem carrega e `services.dictionary_service`, que o
+    registra no log e o entrega ao dialogo do dicionario -- o mesmo caminho do
+    `load_warnings` de `services.project_service`.
+    """
     prefixes = dict(DEFAULT_OCR_PREFIXES)
+    warnings: list[str] = []
+    fallback = f"valem só as {len(prefixes)} correções embutidas no programa"
 
     path = DATA_DIR / "substitutions.json"
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        # `{}` e um dicionario vazio: cai no `update` abaixo sem acrescentar nada.
         payload = {}
+        warnings.append(f"{path.name}: não deu para ler ({exc}); {fallback}.")
 
     if isinstance(payload, dict):
         prefixes.update({str(key): str(value) for key, value in payload.items()})
+    else:
+        warnings.append(f"{path.name}: o conteúdo não é um objeto JSON; {fallback}.")
 
-    return Dictionary(
-        replace(
-            Substitution(pattern=pattern, replacement=replacement, scope=SCOPE_PREFIX),
-            layer=LAYER_BASE,
-        )
-        for pattern, replacement in prefixes.items()
+    return (
+        Dictionary(
+            replace(
+                Substitution(pattern=pattern, replacement=replacement, scope=SCOPE_PREFIX),
+                layer=LAYER_BASE,
+            )
+            for pattern, replacement in prefixes.items()
+        ),
+        warnings,
     )

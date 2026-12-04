@@ -114,7 +114,10 @@ class CandidateResolver:
 
     def __init__(self, locale: str = "pt", dictionary: Dictionary | Mapping[str, str] | None = None):
         self.locale = locale
-        self.base = load_base_dictionary()
+        # O aviso de camada embutida incompleta e relatado pelo
+        # `DictionaryService` do processo da interface, que le o mesmo arquivo:
+        # o resolvedor roda tambem no worker, e dois relatos seriam o dobro.
+        self.base, _ = load_base_dictionary()
         self.dictionary = as_dictionary(dictionary)
         self._active_layers: tuple[Dictionary, Dictionary] | None = None
         # O documento provou estar escrito na notacao do idioma? Ver

@@ -80,7 +80,11 @@ class DictionaryService:
 
     def __init__(self, locale: str = "pt"):
         self.locale = locale
-        self.base = load_base_dictionary()
+        # Camada embutida quebrada vai para o log e fica a mao do dialogo do
+        # dicionario, que e onde o usuario ve as camadas (R-906).
+        self.base, self.base_warnings = load_base_dictionary()
+        for warning in self.base_warnings:
+            logger.warning("%s", warning)
         self.user = load_global_dictionary()
         self.project = Dictionary()
 

@@ -370,6 +370,25 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         self.assertIn(("projeto", "Bh5", 2), rows)
         self.assertTrue(any(layer == "base" for layer, _pattern, _count in rows))
 
+    def test_an_intact_embedded_layer_shows_no_warning_in_the_dialog(self):
+        dialog = DictionaryDialog(self.window.dictionary_service)
+        self.addCleanup(dialog.deleteLater)
+
+        # `isVisibleTo` responde sem precisar abrir o dialogo de verdade.
+        self.assertFalse(dialog.lbl_base.isVisibleTo(dialog))
+        self.assertEqual("", dialog.lbl_base.text())
+
+    def test_a_broken_embedded_layer_is_said_in_the_dialog(self):
+        """A camada de baixo encolheu: o dialogo e onde o usuario ve as camadas (R-906)."""
+        service = self.window.dictionary_service
+        service.base_warnings = ["substitutions.json: não deu para ler; valem só as 7 embutidas."]
+
+        dialog = DictionaryDialog(service)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertIn("substitutions.json", dialog.lbl_base.text())
+        self.assertTrue(dialog.lbl_base.isVisibleTo(dialog))
+
 
 REVIEW_MODE = "Dupla visão: só o que foi mexido"
 

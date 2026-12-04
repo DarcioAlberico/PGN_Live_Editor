@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ import chess
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from pgn_live_editor.core import substitutions  # noqa: E402
 from pgn_live_editor.core.candidates import CandidateResolver  # noqa: E402
 from pgn_live_editor.core.normalizer import LiveTextNormalizer  # noqa: E402
 from pgn_live_editor.core.parser import TolerantParser  # noqa: E402
@@ -248,6 +250,87 @@ class ServiceTests(unittest.TestCase):
         uses = self.service.preview("   ")
 
         self.assertEqual(0, uses[(SCOPE_TOKEN, "Bh5")].count)
+
+
+class EmbeddedLayerLoadTests(unittest.TestCase):
+    """`data/substitutions.json` quebrado nao pode sumir calado (R-906).
+
+    O arquivo e parte do programa, nao configuracao do usuario: ausente ou
+    truncado, a camada embutida cai para os prefixos codificados e o OCR passa
+    a corrigir menos, sem nada que explique por que. O aviso sai de `core` como
+    dado -- quem fala com a interface e o servico e o dialogo.
+    """
+
+    def _base_from(self, directory: Path):
+        with mock.patch.object(substitutions, "DATA_DIR", directory):
+            return substitutions.load_base_dictionary()
+
+    def test_a_readable_file_adds_its_prefixes_and_warns_about_nothing(self):
+        folder = Path(tempfile.mkdtemp(prefix="subs-ok-"))
+        (folder / "substitutions.json").write_text(json.dumps({"4)": "Q"}), encoding="utf-8")
+
+        base, warnings = self._base_from(folder)
+
+        self.assertEqual("Q", base.prefix_map("pt")["4)"])
+        self.assertEqual("N", base.prefix_map("pt")["4J"])
+        self.assertEqual([], warnings)
+
+    def test_a_truncated_file_keeps_the_built_in_prefixes_and_says_what_was_lost(self):
+        folder = Path(tempfile.mkdtemp(prefix="subs-truncado-"))
+        (folder / "substitutions.json").write_text('{"4)": "Q"', encoding="utf-8")
+
+        base, warnings = self._base_from(folder)
+
+        self.assertNotIn("4)", base.prefix_map("pt"))
+        self.assertEqual("N", base.prefix_map("pt")["4J"])
+        self.assertEqual(1, len(warnings))
+        self.assertIn("substitutions.json", warnings[0])
+        self.assertIn(str(len(substitutions.DEFAULT_OCR_PREFIXES)), warnings[0])
+
+    def test_a_missing_file_is_also_a_loss_worth_saying(self):
+        base, warnings = self._base_from(Path(tempfile.mkdtemp(prefix="subs-vazio-")))
+
+        self.assertEqual(len(substitutions.DEFAULT_OCR_PREFIXES), len(base))
+        self.assertEqual(1, len(warnings))
+        self.assertIn("substitutions.json", warnings[0])
+
+    def test_a_file_whose_root_is_not_an_object_is_reported_too(self):
+        folder = Path(tempfile.mkdtemp(prefix="subs-lista-"))
+        (folder / "substitutions.json").write_text("[1, 2]", encoding="utf-8")
+
+        base, warnings = self._base_from(folder)
+
+        self.assertEqual(len(substitutions.DEFAULT_OCR_PREFIXES), len(base))
+        self.assertEqual(1, len(warnings))
+
+    def test_the_service_logs_the_broken_embedded_layer_and_keeps_it_in_reach(self):
+        folder = Path(tempfile.mkdtemp(prefix="subs-servico-"))
+        (folder / "substitutions.json").write_text("nao e json", encoding="utf-8")
+
+        with (
+            mock.patch.object(substitutions, "DATA_DIR", folder),
+            mock.patch(
+                "pgn_live_editor.services.dictionary_service.app_data_dir",
+                return_value=Path(tempfile.mkdtemp(prefix="dados-")),
+            ),
+            self.assertLogs("pgn_live_editor.services.dictionary_service", level="WARNING") as logs,
+        ):
+            service = DictionaryService(locale="pt")
+
+        self.assertEqual(1, len(service.base_warnings))
+        self.assertIn("substitutions.json", logs.output[0])
+
+    def test_a_whole_embedded_layer_leaves_the_service_quiet(self):
+        with (
+            mock.patch(
+                "pgn_live_editor.services.dictionary_service.app_data_dir",
+                return_value=Path(tempfile.mkdtemp(prefix="dados-")),
+            ),
+            self.assertNoLogs("pgn_live_editor.services.dictionary_service", level="WARNING"),
+        ):
+            service = DictionaryService(locale="pt")
+
+        self.assertEqual([], service.base_warnings)
 
 
 class ChessSanityTests(unittest.TestCase):
