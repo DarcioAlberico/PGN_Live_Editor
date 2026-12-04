@@ -71,7 +71,7 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
         btn_headers.setToolTip("Insere ou atualiza os cabeçalhos PGN padrão no topo do editor")
         btn_headers.clicked.connect(self.insert_default_headers)
 
-        self._locale_box = NotationLocaleBox(lambda: self.locale)
+        self._locale_box = NotationLocaleBox(lambda: self.notation_locale)
         self._locale_box.locale_chosen_signal.connect(self._on_locale_chosen)
         self._binder.scheduled_signal.connect(self._locale_box.check_paste)
         self.cmb_notation_locale = self._locale_box.combo
@@ -154,7 +154,8 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
         return self._binder.current_start_fen
 
     @property
-    def locale(self) -> str:
+    def notation_locale(self) -> str:
+        """O idioma da notacao do texto (`pt`, `en`, ...)."""
         return self.async_parser.config.locale
 
     @property
@@ -302,7 +303,7 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
             self.reparse_now()
 
     def set_locale(self, locale: str):
-        if locale == self.locale:
+        if locale == self.notation_locale:
             self._locale_box.show_locale()
             return
         self._binder.configure(locale=locale)

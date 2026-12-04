@@ -122,7 +122,7 @@ class SessionController(Controller):
         de um livro espanhol esta, quase sempre, no mesmo livro."""
         project = Project()
         project.meta.title = title
-        project.meta.notation_locale = self.editor.locale
+        project.meta.notation_locale = self.editor.notation_locale
         project.meta.dictionary_locale = self.dictionary_service.locale
         return project
 
@@ -256,7 +256,7 @@ class SessionController(Controller):
         self.project.raw_text = self.editor.document_text()
         # O idioma gravado e o que esta analisando o texto agora, e nao o padrao
         # com que o projeto nasceu -- senao reabrir o `.plez` trocava o idioma.
-        self.project.meta.notation_locale = self.editor.locale
+        self.project.meta.notation_locale = self.editor.notation_locale
         self.project.state.cursor_position = self.editor.cursor_position()
 
         try:

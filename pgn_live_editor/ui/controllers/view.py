@@ -60,7 +60,7 @@ class ViewSettings(Controller):
         editor.text_edit.auto_close_enabled = preferences.auto_close_delimiters
         if apply_notation_locale:
             editor.set_locale(preferences.effective_notation_locale)
-            self.session.project.meta.notation_locale = editor.locale
+            self.session.project.meta.notation_locale = editor.notation_locale
         self.dictionary_service.set_locale(preferences.effective_dictionary_locale)
         self.preferences_applied.emit(preferences)
 

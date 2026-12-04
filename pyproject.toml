@@ -101,7 +101,6 @@ paths = ["pgn_live_editor/ui"]
 "pgn_live_editor/ui/editor/cursor_context.py" = 17
 "pgn_live_editor/ui/editor/edit_operations.py" = 67
 "pgn_live_editor/ui/editor/highlighting.py" = 6
-"pgn_live_editor/ui/editor_panel.py" = 1
 "pgn_live_editor/ui/main_window.py" = 4
 "pgn_live_editor/ui/outline_panel.py" = 5
 "pgn_live_editor/ui/pdf_panel.py" = 4

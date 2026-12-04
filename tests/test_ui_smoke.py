@@ -692,7 +692,7 @@ class NotationLocaleBoxTests(unittest.TestCase):
         self.box.setCurrentIndex(self.box.findData(locale))
 
     def test_box_shows_the_language_in_use(self):
-        self.assertEqual(self.panel.locale, self.box.currentData())
+        self.assertEqual(self.panel.notation_locale, self.box.currentData())
         self.panel.set_locale("en")
         self.assertEqual("en", self.box.currentData())
 
@@ -706,7 +706,7 @@ class NotationLocaleBoxTests(unittest.TestCase):
         self.choose("de")
         self.panel.reparse_now()
 
-        self.assertEqual("de", self.panel.locale)
+        self.assertEqual("de", self.panel.notation_locale)
         self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5"], [m.display_san for m in self.panel.current_ast.moves])
 
     def test_the_choice_goes_to_the_project_and_marks_it_changed(self):
@@ -732,7 +732,7 @@ class NotationLocaleBoxTests(unittest.TestCase):
         with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Discard):
             trigger(self.window, "Novo")
 
-        self.assertEqual("es", self.panel.locale)
+        self.assertEqual("es", self.panel.notation_locale)
         self.assertEqual("es", self.window.project.meta.notation_locale)
 
     SPANISH_PAGE = (
@@ -749,7 +749,7 @@ class NotationLocaleBoxTests(unittest.TestCase):
 
         self.panel.btn_locale_hint.click()
 
-        self.assertEqual("es", self.panel.locale)
+        self.assertEqual("es", self.panel.notation_locale)
         self.assertEqual("es", self.window.project.meta.notation_locale)
         self.assertFalse(self.panel.btn_locale_hint.isVisibleTo(self.panel))
 
@@ -782,7 +782,7 @@ class NotationLocaleBoxTests(unittest.TestCase):
         other_theme = THEME_LIGHT if saved.theme == THEME_DARK else THEME_DARK
         choose_preferences(self.window, replace(saved, theme=other_theme))
 
-        self.assertEqual("es", self.panel.locale)
+        self.assertEqual("es", self.panel.notation_locale)
         self.assertEqual("es", self.box.currentData())
 
 

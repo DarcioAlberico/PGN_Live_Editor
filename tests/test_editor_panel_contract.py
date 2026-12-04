@@ -13,7 +13,7 @@ import unittest
 
 import _isolation  # noqa: F401
 import chess
-from PyQt6.QtCore import QMimeData, Qt
+from PyQt6.QtCore import QLocale, QMimeData, Qt
 from PyQt6.QtGui import QFont, QTextCharFormat
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QPushButton
@@ -180,8 +180,17 @@ class AnalysisBindingTests(PanelTestCase):
 
         self.panel.configure_recognition("de", {}, [])
 
-        self.assertEqual("de", self.panel.locale)
+        self.assertEqual("de", self.panel.notation_locale)
         self.assertEqual(["e4", "e5", "Nf3"], self.sans())
+
+    def test_the_notation_language_does_not_take_over_the_qt_locale(self):
+        # Com a notacao morando em `locale`, o mypy recusava o override do
+        # `QWidget` e `painel.locale()` levantava `TypeError: 'str' object is
+        # not callable` em vez de devolver o `QLocale`.
+        self.panel.configure_recognition("de", {}, [])
+
+        self.assertEqual("de", self.panel.notation_locale)
+        self.assertIsInstance(self.panel.locale(), QLocale)
 
 
 class CursorTests(PanelTestCase):
