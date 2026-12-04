@@ -96,10 +96,21 @@ class VariantBuilderPanel(QWidget):
         self.render_board()
         self.lbl_status.setText("Variante limpa. Monte a linha no tabuleiro auxiliar.")
 
-    def copy_text(self):
+    def _text_to(self, acao: str) -> str:
+        """A variante montada, ou `""` -- e ai a barra diz que nao ha o que fazer.
+
+        Quem pede para copiar ou inserir uma caixa vazia nao recebe silencio: o
+        botao esta ligado o tempo todo, e so a barra explica por que nada
+        aconteceu.
+        """
         text = self.text_box.toPlainText().strip()
         if not text:
-            self.lbl_status.setText("Não há variante para copiar.")
+            self.lbl_status.setText(f"Não há variante para {acao}.")
+        return text
+
+    def copy_text(self):
+        text = self._text_to("copiar")
+        if not text:
             return
 
         clipboard = QGuiApplication.clipboard()
@@ -107,9 +118,8 @@ class VariantBuilderPanel(QWidget):
         self.lbl_status.setText("Variante copiada para a área de transferencia.")
 
     def _emit_insert_requested(self):
-        text = self.text_box.toPlainText().strip()
+        text = self._text_to("inserir")
         if not text:
-            self.lbl_status.setText("Não há variante para inserir.")
             return
 
         self.insert_requested_signal.emit(text)
