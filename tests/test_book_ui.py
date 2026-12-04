@@ -15,6 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
+from window_driver import trigger  # noqa: E402
 
 from pgn_live_editor.core.book_import import BookImportOptions  # noqa: E402
 from pgn_live_editor.core.nag_table import NAG_TABLE  # noqa: E402
@@ -82,7 +83,7 @@ class WindowIntegrationTests(unittest.TestCase):
 
     def test_the_footer_can_be_hidden(self):
         self.assertTrue(self.window.editor_panel.nag_bar.isVisibleTo(self.window.editor_panel))
-        self.window._toggle_nag_bar()
+        trigger(self.window, "Mostrar/ocultar o rodapé de símbolos")
         self.assertFalse(self.window.editor_panel.nag_bar.isVisibleTo(self.window.editor_panel))
 
     def test_the_tree_lists_the_variations_and_navigates_to_them(self):

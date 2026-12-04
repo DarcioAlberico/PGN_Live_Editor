@@ -42,6 +42,7 @@ class SpanRefTests(unittest.TestCase):
 
 class IssueGestureTests(unittest.TestCase):
     def setUp(self):
+
         from pgn_live_editor.ui.main_window import MainWindow
 
         self.app = QApplication.instance() or QApplication([])
@@ -60,7 +61,7 @@ class IssueGestureTests(unittest.TestCase):
     def test_accepting_after_typing_before_the_alert_edits_the_right_place(self):
         self.type_before_the_alert()
 
-        self.window._accept_issue(self.issue)
+        self.window.issues_panel.accept_requested_signal.emit(self.issue)
 
         text = self.editor.document_text()
         self.assertIn(" 5.O-O Be7 ", text)
@@ -69,7 +70,7 @@ class IssueGestureTests(unittest.TestCase):
     def test_commenting_after_typing_before_the_alert_wraps_the_right_place(self):
         self.type_before_the_alert()
 
-        self.window._comment_issue(self.issue)
+        self.window.issues_panel.comment_requested_signal.emit(self.issue)
 
         self.assertTrue(self.editor.document_text().endswith("21. {Ra1}"))
 
@@ -79,7 +80,7 @@ class IssueGestureTests(unittest.TestCase):
         cursor.insertText("x")
         before = self.editor.document_text()
 
-        self.window._accept_issue(self.issue)
+        self.window.issues_panel.accept_requested_signal.emit(self.issue)
 
         self.assertEqual(before, self.editor.document_text())
         self.assertIn("mudou", self.window.statusBar().currentMessage())
@@ -89,6 +90,8 @@ class StructuralGestureTests(unittest.TestCase):
     TEXT = "1. e4 e5 2. Nf3 (2. Bc4 Nf6) 2... Nc6"
 
     def promoted(self, text: str, *, typed_before: str = "") -> str:
+        from window_driver import trigger
+
         from pgn_live_editor.ui.main_window import MainWindow
 
         self.app = QApplication.instance() or QApplication([])
@@ -105,7 +108,7 @@ class StructuralGestureTests(unittest.TestCase):
             start = editor.text_edit.textCursor()
             start.setPosition(0)
             start.insertText(typed_before)
-        window._promote_variation()
+        trigger(window, "Promover variante")
         return editor.document_text()
 
     def test_promoting_after_typing_uses_the_current_tree(self):

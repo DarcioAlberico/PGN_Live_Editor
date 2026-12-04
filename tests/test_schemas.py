@@ -194,6 +194,7 @@ class EngineSettingsFileTests(unittest.TestCase):
 class WindowLoadWarningTests(unittest.TestCase):
     def test_opening_a_damaged_project_shows_the_text_and_a_non_blocking_warning(self):
         from PyQt6.QtWidgets import QApplication
+        from window_driver import notices, open_project
 
         from pgn_live_editor.ui.main_window import MainWindow
 
@@ -206,10 +207,10 @@ class WindowLoadWarningTests(unittest.TestCase):
         window = MainWindow()
         self.addCleanup(window.deleteLater)
 
-        window._load_project_path(path)
+        open_project(window, path)
 
         self.assertEqual("1. e4 e5 2. Nf3", window.editor_panel.document_text())
-        box = window._load_warnings_box
+        (box,) = notices(window, "Projeto aberto com avisos")
         self.assertFalse(box.isModal())
         self.assertIn("completed_games", box.detailedText())
 

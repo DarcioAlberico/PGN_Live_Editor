@@ -16,7 +16,8 @@ from unittest import mock
 import _isolation  # noqa: F401
 from pdf_fixture import write_pdf
 from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
+from window_driver import trigger
 
 from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance
 from pgn_live_editor.core.diagram_review import record_review_reasons
@@ -26,7 +27,7 @@ from pgn_live_editor.services.parse_worker import build_games_for_export
 from pgn_live_editor.services.project_service import Project, ProjectState, load_project, save_project
 from pgn_live_editor.ui.diagram_queue_dialog import DiagramQueueDialog
 from pgn_live_editor.ui.diagram_review_dialog import DiagramReviewDialog
-from pgn_live_editor.ui.main_window import MainWindow, _full_pdf_document
+from pgn_live_editor.ui.main_window import MainWindow
 
 _app = QApplication.instance() or QApplication([])
 
@@ -80,24 +81,24 @@ class ReviewFlowTests(unittest.TestCase):
         return record
 
     def test_a_reading_with_a_guessed_side_reaches_the_project_pending(self):
-        self.window._read_diagrams_from_pdf()
+        trigger(self.window, "Ler todos os diagramas da página")
         with mock.patch.object(DiagramReviewDialog, "exec", return_value=QDialog.DialogCode.Rejected):
-            self.window._on_diagrams_read((0, [_reading()]))
+            self.window.diagram_ocr.finished_signal.emit((0, [_reading()]))
 
         self.assertEqual(("pending", "default"), (self.stored()["review"], self.stored()["side_source"]))
 
     def test_a_doubtful_reading_the_person_confirmed_in_the_batch_is_accepted(self):
-        self.window._read_diagrams_from_pdf()
+        trigger(self.window, "Ler todos os diagramas da página")
         with _person_confirms():
-            self.window._on_diagrams_read((0, [_reading(min_confidence=0.5)]))
+            self.window.diagram_ocr.finished_signal.emit((0, [_reading(min_confidence=0.5)]))
 
         self.assertEqual(("accepted", "manual"), (self.stored()["review"], self.stored()["side_source"]))
         self.assertNotIn("revisão necessária", self.window.editor_panel.document_text())
 
     def test_reviewing_a_clicked_reading_is_kept_in_the_project(self):
-        self.window._on_diagram_clicked(0, 50.0, 50.0)
+        self.window.pdf_panel.diagram_clicked_signal.emit(0, 50.0, 50.0)
         with _person_confirms(), mock.patch.object(self.window.chess_panel, "show_fen_position"):
-            self.window._on_diagrams_read((0, [_reading(min_confidence=0.5)]))
+            self.window.diagram_ocr.finished_signal.emit((0, [_reading(min_confidence=0.5)]))
 
         self.assertEqual(("accepted", "manual"), (self.stored()["review"], self.stored()["side_source"]))
 
@@ -107,9 +108,13 @@ class ReviewFlowTests(unittest.TestCase):
             _reading().to_record(pdf_path="livro.pdf", page=11),
             _reading(min_confidence=0.5).to_record(pdf_path="livro.pdf", page=12),
         ]
-        with mock.patch.object(QMessageBox, "warning", return_value=QMessageBox.StandardButton.Cancel) as warned:
-            self.assertFalse(self.window._confirm_diagram_export())
+        with (
+            mock.patch.object(QMessageBox, "warning", return_value=QMessageBox.StandardButton.Cancel) as warned,
+            mock.patch.object(QFileDialog, "getSaveFileName", return_value=("", "")) as save_dialog,
+        ):
+            trigger(self.window, "Exportar o livro num arquivo...")
 
+        save_dialog.assert_not_called()
         text = warned.call_args.args[2]
         self.assertIn("Há 3 posição(ões)", text)
         self.assertIn("Destas, 2 só pelo lado a jogar", text)
@@ -322,12 +327,14 @@ class ReviewedBlockTests(unittest.TestCase):
     def whole_pdf(self) -> str:
         """O PDF inteiro chega com um diagrama pendente so pelo lado, na pagina 10."""
         record = _reading().to_record(pdf_path=str(self.book), page=10)
-        self.window._on_full_pdf_recognized([{"page": 10, "text": "Texto da página.", "diagrams": [record]}])
+        self.window.full_pdf_recognition.finished_signal.emit(
+            [{"page": 10, "text": "Texto da página.", "diagrams": [record]}]
+        )
         return self.editor.document_text()
 
     def review_in_queue(self, action):
         _when_modal_opens(action)
-        self.window._review_diagram_queue()
+        trigger(self.window, "Fila de revisão de diagramas...")
 
     def test_black_decided_in_bulk_reaches_the_text_and_the_exported_pgn(self):
         loaded = self.whole_pdf()
@@ -367,9 +374,9 @@ class ReviewedBlockTests(unittest.TestCase):
 
     def test_a_diagram_reviewed_by_double_click_rewrites_its_block(self):
         self.editor.load_document_text("1. e4 e5 *", cursor_position=len("1. e4 e5 *"))
-        self.window._read_diagrams_from_pdf()
+        trigger(self.window, "Ler todos os diagramas da página")
         with mock.patch.object(DiagramReviewDialog, "exec", return_value=QDialog.DialogCode.Rejected):
-            self.window._on_diagrams_read((0, [_reading()]))
+            self.window.diagram_ocr.finished_signal.emit((0, [_reading()]))
         # O cursor volta a partida da pessoa: o FEN do duplo clique vai para ela, e o bloco
         # do diagrama so muda pela revisao.
         self.editor.load_document_text(self.editor.document_text(), cursor_position=2)
@@ -379,7 +386,7 @@ class ReviewedBlockTests(unittest.TestCase):
             mock.patch.object(DiagramReviewDialog, "reviewed_fen", return_value=BLACK_TO_MOVE),
             mock.patch.object(self.window.chess_panel, "show_fen_position"),
         ):
-            self.window._on_diagram_clicked(0, 50.0, 50.0)
+            self.window.pdf_panel.diagram_clicked_signal.emit(0, 50.0, 50.0)
 
         text = self.editor.document_text()
         self.assertIn(f'[FEN "{BLACK_TO_MOVE}"]', _diagram_block(text))
@@ -407,10 +414,9 @@ class ReviewedBlockTests(unittest.TestCase):
     def test_using_the_fen_in_the_game_still_sets_the_game_under_the_cursor(self):
         """'Usar FEN na partida' e para outra partida: o bloco do diagrama ja segue sozinho."""
         record = _reading().to_record(pdf_path=str(self.book), page=10)
-        text, records, _summary = _full_pdf_document([{"page": 10, "text": "", "diagrams": [record]}])
-        text += "\n*\n\n"
+        self.window.full_pdf_recognition.finished_signal.emit([{"page": 10, "text": "", "diagrams": [record]}])
+        text = self.editor.document_text() + "\n*\n\n"
         self.editor.load_document_text(text + '[Event "Exercício 1"]\n\n*\n', cursor_position=len(text) + 2)
-        self.window.project.state.diagram_records = copy.deepcopy(records)
 
         def review_then_use(dialog):
             dialog.cmb_state.setCurrentIndex(dialog.cmb_state.findData("all"))

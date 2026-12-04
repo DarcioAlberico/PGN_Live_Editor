@@ -136,10 +136,12 @@ class WindowEmergencyTests(unittest.TestCase):
         self.assertIn("texto nao salvo", payload["project"]["raw_text"])
 
     def test_the_error_notice_does_not_block_the_window(self):
+        from window_driver import notices
+
         self.window.show_unexpected_error("RuntimeError: teste")
         self.window.show_unexpected_error("RuntimeError: segundo")
 
-        box = self.window._unexpected_error_box
+        (box,) = notices(self.window, "Erro inesperado")
         self.assertFalse(box.isModal())
         self.assertIn("segundo", box.text())
 

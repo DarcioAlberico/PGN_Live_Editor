@@ -19,7 +19,8 @@ from pathlib import Path
 from unittest import mock
 
 import _isolation  # noqa: F401
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from window_driver import import_file, open_project, trigger
 
 from pgn_live_editor.core.recognition_record import ReviewAction, build_recognition_records
 from pgn_live_editor.core.substitutions import SCOPE_PREFIX, Dictionary, Substitution
@@ -61,23 +62,26 @@ class SessionSwitchTests(unittest.TestCase):
         self.window.editor_panel.load_document_text("1. d4 d5 2. c4 e6 {outro texto qualquer}")
         self.window.project.raw_text = self.window.editor_panel.document_text()
 
-        self.window._load_project_path(path)
+        open_project(self.window, path)
 
         self.assertEqual({"Xq9": "rejected", "Zz8": "rejected"}, actions(self.window))
 
-    def test_open_recent_asks_before_throwing_away_unsaved_work(self):
+    def test_opening_asks_before_throwing_away_unsaved_work(self):
         path = decided_project(self.tmp)
         self.window.editor_panel.load_document_text("1. e4 {trabalho que nao foi salvo}")
 
-        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel) as asked:
-            self.window.open_path(path)
+        with (
+            mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel) as asked,
+            mock.patch.object(QFileDialog, "getOpenFileName", return_value=(str(path), "")),
+        ):
+            trigger(self.window, "Abrir projeto...")
 
         asked.assert_called_once()
         self.assertIn("trabalho que nao foi salvo", self.window.editor_panel.document_text())
 
     def test_every_recent_file_entry_goes_through_the_same_gate(self):
         path = decided_project(self.tmp)
-        self.window._load_project_path(path)
+        open_project(self.window, path)
         self.window.editor_panel.load_document_text("1. e4 {nao salvo}")
         action = next(a for a in self.window.recent_menu.actions() if a.statusTip() == str(path))
 
@@ -91,11 +95,11 @@ class SessionSwitchTests(unittest.TestCase):
         previous = Project(raw_text="1. e4 e5")
         previous.dictionary = Dictionary([Substitution("tD", "N", scope=SCOPE_PREFIX)])
         previous.state.ignored_issue_tokens = ["Qz9"]
-        self.window._load_project_path(save_project(previous, self.tmp / "anterior.plez"))
+        open_project(self.window, save_project(previous, self.tmp / "anterior.plez"))
         source = self.tmp / "capitulo.txt"
         source.write_text("1. e4 tDc6 2. Qz9", encoding="utf-8")
 
-        self.window.import_path(source)
+        import_file(self.window, source)
 
         self.assertEqual([], self.window.dictionary_service.project.entries)
         config = self.window.editor_panel.async_parser.config
@@ -108,9 +112,9 @@ class SessionSwitchTests(unittest.TestCase):
         previous = Project(raw_text="1. e4 e5")
         previous.state.ignored_issue_tokens = ["Qz9"]
         previous.dictionary = Dictionary([Substitution("tD", "N", scope=SCOPE_PREFIX)])
-        self.window._load_project_path(save_project(previous, self.tmp / "anterior.plez"))
+        open_project(self.window, save_project(previous, self.tmp / "anterior.plez"))
 
-        self.window.new_project()
+        trigger(self.window, "Novo")
 
         self.assertEqual([], self.window.dictionary_service.project.entries)
         self.assertEqual((), tuple(self.window.editor_panel.async_parser.config.ignored_tokens))
@@ -118,10 +122,10 @@ class SessionSwitchTests(unittest.TestCase):
 
     def test_a_late_analysis_of_the_old_text_does_not_touch_the_new_project(self):
         path = decided_project(self.tmp)
-        self.window._load_project_path(path)
+        open_project(self.window, path)
         stale = mock.Mock(raw_text="1. d4 {texto que ja saiu do editor}")
 
-        self.window._on_document_analyzed(stale)
+        self.window.editor_panel.document_analyzed_signal.emit(stale)
 
         self.assertEqual({"Xq9": "rejected", "Zz8": "rejected"}, actions(self.window))
 

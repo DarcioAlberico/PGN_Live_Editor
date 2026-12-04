@@ -15,7 +15,9 @@ from unittest import mock
 import _isolation  # noqa: F401
 from pdf_fixture import write_pdf
 from PyQt6.QtWidgets import QApplication, QMessageBox
+from window_driver import answering, open_project, status_messages, trigger
 
+from pgn_live_editor.services.project_service import Project, save_project
 from pgn_live_editor.ui.main_window import MainWindow
 
 PAGES = [
@@ -36,6 +38,14 @@ PAGES = [
 ]
 
 
+DESTINATION = "Reconhecimento do PDF concluído"
+CHOICES = {
+    "replace": "Substituir o texto (Ctrl+Z desfaz)",
+    "new": "Abrir num projeto novo",
+    "cancel": "Descartar o resultado",
+}
+
+
 class FullPdfResultTests(unittest.TestCase):
     def setUp(self):
         self.app = QApplication.instance() or QApplication([])
@@ -44,15 +54,16 @@ class FullPdfResultTests(unittest.TestCase):
         self.addCleanup(self.window.deleteLater)
         self.window.editor_panel.load_document_text("1. d4 {o que eu estava editando}")
 
-    def deliver(self, choice: str):
-        with mock.patch.object(MainWindow, "_ask_full_pdf_destination", return_value=choice) as asked:
-            self.window._on_full_pdf_recognized(PAGES)
+    def deliver(self, *choices: str) -> list[str]:
+        """O resultado chega; cada pergunta de destino e respondida com a escolha da vez."""
+        with answering(DESTINATION, *(CHOICES[choice] for choice in choices)) as asked:
+            self.window.full_pdf_recognition.finished_signal.emit(PAGES)
         return asked
 
     def test_it_asks_when_there_is_text_in_the_editor(self):
         asked = self.deliver("cancel")
 
-        asked.assert_called_once()
+        self.assertEqual(1, len(asked))
 
     def test_cancelling_keeps_the_text_and_the_project(self):
         self.deliver("cancel")
@@ -75,16 +86,13 @@ class FullPdfResultTests(unittest.TestCase):
 
         self.assertIn("1. e4 e5 2. Nf3 Nc6", self.window.editor_panel.document_text())
         self.assertEqual(1, len(self.window.project.state.diagram_records))
-        self.assertTrue(self.window._is_dirty(), "o resultado ainda nao foi salvo")
+        self.assertTrue(self.window.is_dirty(), "o resultado ainda nao foi salvo")
 
     def test_giving_up_on_saving_asks_for_the_destination_again(self):
-        with (
-            mock.patch.object(MainWindow, "_ask_full_pdf_destination", side_effect=["new", "cancel"]) as asked,
-            mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel),
-        ):
-            self.window._on_full_pdf_recognized(PAGES)
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel):
+            asked = self.deliver("new", "cancel")
 
-        self.assertEqual(2, asked.call_count)
+        self.assertEqual(2, len(asked))
         self.assertEqual("1. d4 {o que eu estava editando}", self.window.editor_panel.document_text())
 
     def test_the_result_belongs_to_the_pdf_that_was_read(self):
@@ -93,7 +101,7 @@ class FullPdfResultTests(unittest.TestCase):
         book_b = write_pdf(tmp / "b.pdf", [["1.d4 d5"]])
         self.window.pdf_panel.open_pdf(book_a)
         with mock.patch.object(self.window.full_pdf_recognition, "request"):
-            self.window._recognize_full_pdf()
+            trigger(self.window, "Reconhecer PDF inteiro")
         self.window.pdf_panel.open_pdf(book_b)
 
         self.deliver("replace")
@@ -107,7 +115,7 @@ class FullPdfResultTests(unittest.TestCase):
 
         asked = self.deliver("cancel")
 
-        asked.assert_not_called()
+        self.assertEqual([], asked)
         self.assertIn("1. e4 e5 2. Nf3 Nc6", self.window.editor_panel.document_text())
 
 
@@ -116,17 +124,18 @@ class PdfChangedWarningTests(unittest.TestCase):
         self.app = QApplication.instance() or QApplication([])
         window = MainWindow()
         self.addCleanup(window.deleteLater)
-        book = write_pdf(Path(tempfile.mkdtemp()) / "livro.pdf", [["1.e4 e5"]])
-        # O projeto da propria janela, como ao abrir um `.plez`: e nele que
-        # `_on_pdf_opened` grava o hash novo.
-        project = window.project
+        self.addCleanup(window.pdf_panel.close_pdf)
+        folder = Path(tempfile.mkdtemp())
+        book = write_pdf(folder / "livro.pdf", [["1.e4 e5"]])
+        project = Project(raw_text="1.e4 e5")
         project.state.pdf_path = str(book)
         project.state.pdf_sha256 = "0" * 64  # o hash de outra versao do arquivo
+        path = save_project(project, folder / "livro.plez")
+        messages = status_messages(window)
 
-        with mock.patch.object(MainWindow, "_report") as report:
-            window._restore_pdf(project)
+        open_project(window, path)
 
-        self.assertIn("alterado", " ".join(str(call.args[0]) for call in report.call_args_list))
+        self.assertTrue(any("alterado" in message for message in messages), messages)
 
 
 if __name__ == "__main__":

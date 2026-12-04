@@ -68,6 +68,7 @@ class WindowTriggerTests(unittest.TestCase):
 
         from pdf_fixture import write_pdf
         from PyQt6.QtWidgets import QApplication, QMessageBox
+        from window_driver import OCR_WARM_UP_MS, tick
 
         from pgn_live_editor.ui.main_window import MainWindow
 
@@ -81,7 +82,7 @@ class WindowTriggerTests(unittest.TestCase):
 
         with mock.patch.object(ocr_warm_up, "warm_up_diagram_ocr") as warm:
             window.pdf_panel.open_pdf(pdf)
-            window._warm_up_timer.timeout.emit()
+            tick(window, OCR_WARM_UP_MS)
             app.processEvents()
 
         warm.assert_called_once()

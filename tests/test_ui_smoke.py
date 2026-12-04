@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -18,11 +19,23 @@ from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 # `tests/` nao e pacote: o discover (e o pytest) poem a pasta no sys.path.
 from test_engine import HANGING_KNIGHT_FEN, shallow_search  # noqa: E402
+from window_driver import (  # noqa: E402
+    choose_preferences,
+    requested_scan,
+    save_project_as,
+    trigger,
+)
 
 from pgn_live_editor.core.issues import ENGINE_PREFERENCE, SUSPECT_BLUNDER  # noqa: E402
 from pgn_live_editor.services.engine_service import (  # noqa: E402
     EngineSettings,
     scan_game,
+)
+from pgn_live_editor.services.preferences_service import (  # noqa: E402
+    THEME_DARK,
+    THEME_LIGHT,
+    load_preferences,
+    save_preferences,
 )
 from pgn_live_editor.services.project_service import load_project  # noqa: E402
 from pgn_live_editor.ui.dictionary_dialog import DictionaryDialog  # noqa: E402
@@ -244,7 +257,7 @@ class MainWindowSmokeTests(unittest.TestCase):
         panel = self.window.issues_panel
 
         issue = next(issue for issue in panel.issues if issue.code == "AMBIGUOUS_MOVE")
-        self.window._accept_issue(issue)
+        self.window.issues_panel.accept_requested_signal.emit(issue)
 
         self.assertEqual("1.e4 e5 2.Nf3 Nc6 3.Bb5", self.window.editor_panel.document_text())
         self.assertEqual([], panel.issues)
@@ -254,7 +267,7 @@ class MainWindowSmokeTests(unittest.TestCase):
         panel = self.window.issues_panel
 
         issue = next(issue for issue in panel.issues if issue.code == "UNRECOGNIZED_MOVE")
-        self.window._comment_issue(issue)
+        self.window.issues_panel.comment_requested_signal.emit(issue)
 
         self.assertEqual("1.e4 e5 2.Nf3 {Xf6z}", self.window.editor_panel.document_text())
         self.assertEqual([], panel.issues)
@@ -264,7 +277,7 @@ class MainWindowSmokeTests(unittest.TestCase):
         panel = self.window.issues_panel
 
         issue = next(issue for issue in panel.issues if issue.code == "AMBIGUOUS_MOVE")
-        self.window._learn_issue(issue)
+        self.window.issues_panel.learn_requested_signal.emit(issue)
 
         self.assertEqual({"Bh5": "Bb5"}, self.window.project.dictionary.token_map("pt"))
         # Agora a mesma leitura entra com confianca de dicionario, sem pedir revisao.
@@ -276,7 +289,7 @@ class MainWindowSmokeTests(unittest.TestCase):
         panel = self.window.issues_panel
 
         issue = next(issue for issue in panel.issues if issue.code == "UNRECOGNIZED_MOVE")
-        self.window._ignore_issue(issue)
+        self.window.issues_panel.ignore_requested_signal.emit(issue)
 
         self.assertIn("Xf6z", self.window.project.state.ignored_issue_tokens)
         self.assertEqual([], panel.issues)
@@ -288,13 +301,13 @@ class MainWindowSmokeTests(unittest.TestCase):
         self.assertIn("INVALID_DATE", codes)
 
     def test_dirty_flag_tracks_unsaved_work(self):
-        self.assertFalse(self.window._is_dirty())
+        self.assertFalse(self.window.is_dirty())
 
         self.window.editor_panel.load_document_text(BOOK_TEXT)
-        self.assertTrue(self.window._is_dirty())
+        self.assertTrue(self.window.is_dirty())
 
         self.window.project.raw_text = BOOK_TEXT
-        self.assertFalse(self.window._is_dirty())
+        self.assertFalse(self.window.is_dirty())
 
 
 BOOK_DOCUMENT = (
@@ -318,35 +331,34 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         self.window.editor_panel.load_document_text("1.e4 e5 2.Nf3 Nc6 3.Bh5")
         return next(issue for issue in self.window.issues_panel.issues if issue.code == "AMBIGUOUS_MOVE")
 
+    def _accept_the_ambiguous_move(self):
+        self.window.issues_panel.accept_requested_signal.emit(self._ambiguous_issue())
+
     def test_the_third_acceptance_offers_to_learn_the_correction(self):
         counters = self.window.project.state.accepted_corrections
-        issue = self._ambiguous_issue()
-        candidate = issue.best_candidate
 
         with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes) as asked:
             for _ in range(2):
-                self.window._count_acceptance(issue, candidate)
+                self._accept_the_ambiguous_move()
             self.assertEqual(0, asked.call_count, "duas vezes ainda e coincidencia")
 
-            self.window._count_acceptance(issue, candidate)
+            self._accept_the_ambiguous_move()
             self.assertEqual(1, asked.call_count, "na terceira, o programa pergunta")
 
         self.assertEqual(3, counters["Bh5→Bb5"])
         self.assertEqual({"Bh5": "Bb5"}, self.window.project.dictionary.token_map("pt"))
 
     def test_declining_the_offer_leaves_the_dictionary_alone(self):
-        issue = self._ambiguous_issue()
-        candidate = issue.best_candidate
-
         with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
             for _ in range(3):
-                self.window._count_acceptance(issue, candidate)
+                self._accept_the_ambiguous_move()
 
         self.assertEqual(0, len(self.window.project.dictionary))
 
     def test_the_dialog_lists_the_three_layers_with_their_reach(self):
         self.window.editor_panel.load_document_text("1.e4 e5 2.Nf3 Nc6 3.Bh5 Bh5")
-        self.window._learn_substitution("Bh5", "Bb5")
+        issue = next(issue for issue in self.window.issues_panel.issues if issue.raw_text == "Bh5")
+        self.window.issues_panel.learn_requested_signal.emit(issue)
 
         dialog = DictionaryDialog(
             self.window.dictionary_service,
@@ -357,6 +369,9 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         rows = [(entry.layer, entry.pattern, count) for entry, count, _ in dialog._rows]
         self.assertIn(("projeto", "Bh5", 2), rows)
         self.assertTrue(any(layer == "base" for layer, _pattern, _count in rows))
+
+
+REVIEW_MODE = "Dupla visão: só o que foi mexido"
 
 
 class ReviewModeTests(unittest.TestCase):
@@ -386,8 +401,7 @@ class ReviewModeTests(unittest.TestCase):
         self.window.editor_panel.load_document_text("1.e4 e5 2.Nf3 Nc6 3.Bh5")
         self.assertFalse(self.window.editor_panel.review_mode)
 
-        self.window.action_review_mode.setChecked(True)
-        self.window._toggle_review_mode()
+        trigger(self.window, REVIEW_MODE)
 
         self.assertTrue(self.window.editor_panel.review_mode)
         self.assertIn("confirmados 4", self.window.lbl_touched.text())
@@ -395,11 +409,9 @@ class ReviewModeTests(unittest.TestCase):
 
     def test_turning_it_off_clears_the_status(self):
         self.window.editor_panel.load_document_text("1.e4 e5")
-        self.window.action_review_mode.setChecked(True)
-        self.window._toggle_review_mode()
+        trigger(self.window, REVIEW_MODE)
 
-        self.window.action_review_mode.setChecked(False)
-        self.window._toggle_review_mode()
+        trigger(self.window, REVIEW_MODE)
 
         self.assertFalse(self.window.editor_panel.review_mode)
         self.assertEqual("", self.window.lbl_touched.text())
@@ -411,6 +423,9 @@ class ReviewModeTests(unittest.TestCase):
         counts = self.window.editor_panel.touch_counts()
 
         self.assertEqual(7, counts["confirmado"])
+
+
+SCANNED_GAME = f'[FEN "{HANGING_KNIGHT_FEN}"]\n[SetUp "1"]\n\n1. Nd5'
 
 
 class EngineIssuesInTheWindowTests(unittest.TestCase):
@@ -432,33 +447,25 @@ class EngineIssuesInTheWindowTests(unittest.TestCase):
     def test_the_chosen_engine_survives_a_restart(self):
         from PyQt6.QtWidgets import QFileDialog
 
-        chosen = str(Path(tempfile.mkdtemp()) / "meu_motor.exe")
-        with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(chosen, "")):
-            self.window._configure_engine()
+        chosen = Path(tempfile.mkdtemp()) / "meu_motor.exe"
+        chosen.write_bytes(b"")
+        with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(str(chosen), "")):
+            trigger(self.window, "Motor de xadrez...")
 
         reopened = MainWindow()
         self.addCleanup(reopened.deleteLater)
         self.addCleanup(reopened.editor_panel.shutdown)
+        reopened.editor_panel.load_document_text(self.GAME)
 
-        self.assertEqual(chosen, reopened.engine_settings.path)
+        _ast, _start_fen, settings = requested_scan(reopened)
+        self.assertEqual(str(chosen), settings.path)
 
     def _scan(self, text: str = "") -> None:
-        """Faz o que `_scan_with_engine` faria, sem o processo do motor."""
+        """Pede a conferencia pelo menu e entrega o resultado, sem o processo do motor."""
         self.window.editor_panel.load_document_text(text or self.GAME)
-        ast = self.window.editor_panel.reparse_now()
-        segment = self.window.editor_panel.active_segment()
-
-        self.window._pending_engine_segment = (
-            segment.body if segment else self.window.editor_panel.document_text(),
-            segment.raw_offset if segment else 0,
-        )
-        report = scan_game(
-            ast,
-            self.window.editor_panel.current_start_fen,
-            shallow_search,
-            EngineSettings(threshold_cp=250),
-        )
-        self.window._on_engine_scan_finished(report)
+        ast, start_fen, _settings = requested_scan(self.window)
+        report = scan_game(ast, start_fen, shallow_search, EngineSettings(threshold_cp=250))
+        self.window.engine_scanner.finished_signal.emit(report)
         return report
 
     def test_a_suspect_move_reaches_the_issues_panel(self):
@@ -474,7 +481,7 @@ class EngineIssuesInTheWindowTests(unittest.TestCase):
         issue = next(i for i in self.window.issues_panel.issues if i.code == SUSPECT_BLUNDER)
         self.assertEqual(issue.best_candidate.san, "Nd1")
 
-        self.window._accept_issue(issue)
+        self.window.issues_panel.accept_requested_signal.emit(issue)
         self.assertIn("1. Nd1", self.window.editor_panel.document_text())
 
     def test_dismissing_a_suspicion_does_not_touch_the_text(self):
@@ -483,7 +490,7 @@ class EngineIssuesInTheWindowTests(unittest.TestCase):
         before = self.window.editor_panel.document_text()
 
         issue = next(i for i in self.window.issues_panel.issues if i.code == SUSPECT_BLUNDER)
-        self.window._ignore_issue(issue)
+        self.window.issues_panel.ignore_requested_signal.emit(issue)
 
         self.assertEqual(before, self.window.editor_panel.document_text())
         self.assertEqual([], self.window.project.state.ignored_issue_tokens)
@@ -496,22 +503,24 @@ class EngineIssuesInTheWindowTests(unittest.TestCase):
         self._scan(f'[FEN "{fen}"]\n[SetUp "1"]\n\n1. N-B5')
 
         issue = next(i for i in self.window.issues_panel.issues if i.code == ENGINE_PREFERENCE)
-        self.window._ignore_issue(issue)
+        self.window.issues_panel.ignore_requested_signal.emit(issue)
 
         self.assertEqual([], self.window.project.state.ignored_issue_tokens)
         self.assertNotIn(ENGINE_PREFERENCE, [i.code for i in self.window.issues_panel.issues])
 
     def test_editing_the_scanned_game_drops_the_stale_suspicion(self):
-        self._scan(f'[FEN "{HANGING_KNIGHT_FEN}"]\n[SetUp "1"]\n\n{self.GAME}')
+        self._scan(SCANNED_GAME)
         self.assertIn(SUSPECT_BLUNDER, [i.code for i in self.window.issues_panel.issues])
 
         # O lance conferido mudou: o alerta falava de outro texto.
         self.window.editor_panel.load_document_text(f'[FEN "{HANGING_KNIGHT_FEN}"]\n[SetUp "1"]\n\n1. Nd1')
         self.window.editor_panel.reparse_now()
-        self.window._refresh_issues()
-
         self.assertNotIn(SUSPECT_BLUNDER, [i.code for i in self.window.issues_panel.issues])
-        self.assertIsNone(self.window._engine_findings)
+
+        # E nao volta com o texto antigo: a varredura foi esquecida, nao escondida.
+        self.window.editor_panel.load_document_text(SCANNED_GAME)
+        self.window.editor_panel.reparse_now()
+        self.assertNotIn(SUSPECT_BLUNDER, [i.code for i in self.window.issues_panel.issues])
 
 
 class BookWindowTests(unittest.TestCase):
@@ -547,12 +556,12 @@ class BookWindowTests(unittest.TestCase):
         )
 
     def test_stepping_to_the_next_game_moves_the_cursor_there(self):
-        self.window._step_game(1)
+        trigger(self.window, "Próxima partida")
 
         self.assertEqual(1, self.window.editor_panel.analysis.active_index)
         self.assertIn("partida 2/2", self.window.lbl_book.text())
 
-        self.window._step_game(1)
+        trigger(self.window, "Próxima partida")
         self.assertEqual(0, self.window.editor_panel.analysis.active_index, "deve dar a volta")
 
     def test_clicking_a_game_in_the_list_navigates_to_it(self):
@@ -562,22 +571,22 @@ class BookWindowTests(unittest.TestCase):
 
     def test_marking_a_game_as_done_is_unsaved_work(self):
         self.window.project.raw_text = self.window.editor_panel.document_text()
-        self.assertFalse(self.window._is_dirty())
+        self.assertFalse(self.window.is_dirty())
 
         self.window.games_panel.list_widget.setCurrentRow(1)
         self.window.games_panel.toggle_current_completion()
 
         self.assertEqual([1], self.window.project.state.completed_games)
-        self.assertTrue(self.window._is_dirty(), "marcar como concluida não pode sumir ao fechar")
+        self.assertTrue(self.window.is_dirty(), "marcar como concluida não pode sumir ao fechar")
         self.assertIn("1 concluída", self.window.lbl_book.text())
 
     def test_analyzing_the_book_fills_in_the_list(self):
-        self.window._analyze_book()
+        trigger(self.window, "Analisar o livro inteiro")
 
         self.assertIn("4 lances", self.window.games_panel.list_widget.item(1).text())
 
     def test_headers_are_written_into_the_game_under_the_cursor(self):
-        self.window._step_game(1)
+        trigger(self.window, "Próxima partida")
 
         self.window.editor_panel.action_apply_headers(
             {
@@ -598,7 +607,7 @@ class BookWindowTests(unittest.TestCase):
         self.window.chess_panel.go_next()
         expected = self.window.chess_panel.board.fen()
 
-        self.window._set_start_fen_from_board()
+        trigger(self.window, "Usar a posição do tabuleiro como inicial")
 
         segment = self.window.editor_panel.active_segment()
         self.assertEqual(expected, segment.headers["FEN"])
@@ -607,7 +616,7 @@ class BookWindowTests(unittest.TestCase):
     def test_diagram_markers_become_comments(self):
         self.window.editor_panel.load_document_text("1.e4 e5 [D] 2.Nf3")
 
-        self.window._normalize_diagrams()
+        trigger(self.window, "Converter marcadores de diagrama")
 
         self.assertEqual("1.e4 e5 {[#]} 2.Nf3", self.window.editor_panel.document_text())
 
@@ -702,24 +711,26 @@ class NotationLocaleBoxTests(unittest.TestCase):
 
     def test_the_choice_goes_to_the_project_and_marks_it_changed(self):
         self.choose("pt")
-        self.window._state_dirty = False
+        with tempfile.TemporaryDirectory() as folder:
+            save_project_as(self.window, Path(folder) / "livro.plez")
+        self.assertFalse(self.window.is_dirty())
         self.choose("es")
 
         self.assertEqual("es", self.window.project.meta.notation_locale)
-        self.assertTrue(self.window._is_dirty())
+        self.assertTrue(self.window.is_dirty())
 
     def test_saving_records_the_language_in_use(self):
         self.choose("en")
         self.window.project.meta.notation_locale = "pt"  # projeto antigo, gravado com o padrao
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / "livro.plez"
-            self.assertTrue(self.window._write_project(target))
+            save_project_as(self.window, target)
             self.assertEqual("en", load_project(target).meta.notation_locale)
 
     def test_new_project_keeps_the_language(self):
         self.choose("es")
-        with mock.patch.object(self.window, "_confirm_discard", return_value=True):
-            self.window.new_project()
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Discard):
+            trigger(self.window, "Novo")
 
         self.assertEqual("es", self.panel.locale)
         self.assertEqual("es", self.window.project.meta.notation_locale)
@@ -764,8 +775,12 @@ class NotationLocaleBoxTests(unittest.TestCase):
         self.assertFalse(self.panel.btn_locale_hint.isVisibleTo(self.panel))
 
     def test_changing_only_the_theme_keeps_the_document_language(self):
+        saved = load_preferences()
+        self.addCleanup(save_preferences, saved)
         self.choose("es")
-        self.window._apply_preferences(apply_notation_locale=False)
+
+        other_theme = THEME_LIGHT if saved.theme == THEME_DARK else THEME_DARK
+        choose_preferences(self.window, replace(saved, theme=other_theme))
 
         self.assertEqual("es", self.panel.locale)
         self.assertEqual("es", self.box.currentData())

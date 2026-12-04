@@ -15,6 +15,7 @@ import _isolation  # noqa: F401
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication  # noqa: E402
+from window_driver import choose_preferences, requested_scan, trigger  # noqa: E402
 
 from pgn_live_editor.services import preferences_service  # noqa: E402
 from pgn_live_editor.services.preferences_service import (  # noqa: E402
@@ -134,36 +135,32 @@ class PreferencesInTheWindowTests(unittest.TestCase):
         self.addCleanup(self.window.editor_panel.shutdown)
 
     def test_choosing_a_theme_reaches_the_editor_without_reopening(self):
-        self.window.preferences = Preferences(theme=THEME_LIGHT)
-
-        self.window._apply_preferences()
+        choose_preferences(self.window, Preferences(theme=THEME_LIGHT))
 
         self.assertEqual(THEME_LIGHT, self.window.editor_panel.theme)
 
     def test_the_font_choice_reaches_the_editor(self):
-        self.window.preferences = Preferences(editor_font_family="Courier New", editor_font_size=15)
-
-        self.window._apply_preferences()
+        choose_preferences(self.window, Preferences(editor_font_family="Courier New", editor_font_size=15))
 
         self.assertEqual(15, self.window.editor_panel.text_edit.font().pointSize())
 
     def test_turning_off_auto_close_reaches_the_editor(self):
-        self.window.preferences = Preferences(auto_close_delimiters=False)
-
-        self.window._apply_preferences()
+        choose_preferences(self.window, Preferences(auto_close_delimiters=False))
 
         self.assertFalse(self.window.editor_panel.text_edit.auto_close_enabled)
 
     def test_the_engine_settings_follow_the_preferences(self):
-        self.window.preferences = Preferences(
-            engine_threshold_cp=450, engine_movetime_ms=500, engine_include_variations=False
+        choose_preferences(
+            self.window,
+            Preferences(engine_threshold_cp=450, engine_movetime_ms=500, engine_include_variations=False),
         )
+        self.window.editor_panel.load_document_text("1. e4 e5")
 
-        self.window._apply_preferences()
+        _ast, _start_fen, settings = requested_scan(self.window)
 
-        self.assertEqual(450, self.window.engine_settings.threshold_cp)
-        self.assertEqual(500, self.window.engine_settings.movetime_ms)
-        self.assertFalse(self.window.engine_settings.include_variations)
+        self.assertEqual(450, settings.threshold_cp)
+        self.assertEqual(500, settings.movetime_ms)
+        self.assertFalse(settings.include_variations)
 
     def test_the_dialog_gives_back_what_was_chosen(self):
         dialog = PreferencesDialog(Preferences(), self.window)
@@ -180,17 +177,19 @@ class PreferencesInTheWindowTests(unittest.TestCase):
         self.assertFalse(values.auto_close_delimiters)
 
     def test_the_layout_is_captured_and_restored(self):
-        self.window.issues_panel.setVisible(False)
+        self.window.show()
+        trigger(self.window, "Mostrar/ocultar alertas")
+        self.assertFalse(self.window.review_tabs.isVisible())
 
-        captured = self.window._capture_layout()
-        self.assertFalse(captured.issues_panel_visible)
-        self.assertTrue(captured.geometry)
+        self.window.close()
+        self.assertTrue(load_preferences().layout.geometry)
 
-        self.window.issues_panel.setVisible(True)
-        self.window.preferences.layout = captured
-        self.window._restore_layout()
+        reopened = MainWindow()
+        self.addCleanup(reopened.deleteLater)
+        self.addCleanup(reopened.editor_panel.shutdown)
+        reopened.show()
 
-        self.assertFalse(self.window.issues_panel.isVisible())
+        self.assertFalse(reopened.review_tabs.isVisible(), "a faixa de alertas inteira volta escondida")
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from pdf_fixture import write_pdf  # noqa: E402
 from PyQt6.QtGui import QTextCursor  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
+from window_driver import open_project  # noqa: E402
 
 from pgn_live_editor.services.project_service import (  # noqa: E402
     Project,
@@ -179,7 +180,7 @@ class PdfInTheWindowTests(unittest.TestCase):
         path = save_project(self.window.project, self.tmp / "trabalho")
 
         self.window.pdf_panel.close_pdf()
-        self.window._load_project_path(path)
+        open_project(self.window, path)
 
         self.assertTrue(self.window.pdf_panel.has_document())
         self.assertEqual(1, self.window.pdf_panel.current_page())
@@ -189,7 +190,7 @@ class PdfInTheWindowTests(unittest.TestCase):
         project.state.pdf_path = str(self.tmp / "sumiu.pdf")
         path = save_project(project, self.tmp / "órfão")
 
-        self.window._load_project_path(path)
+        open_project(self.window, path)
 
         self.assertFalse(self.window.pdf_panel.has_document())
         self.assertEqual("1.e4", self.window.editor_panel.document_text())

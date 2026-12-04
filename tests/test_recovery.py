@@ -205,7 +205,9 @@ class WindowRecoveryTests(unittest.TestCase):
     def test_recover_then_save_keeps_headers_dictionary_and_progress(self):
         from unittest import mock
 
+        from PyQt6.QtTest import QTest
         from PyQt6.QtWidgets import QMessageBox
+        from window_driver import save_project_as
 
         from pgn_live_editor.ui.main_window import MainWindow
 
@@ -216,13 +218,14 @@ class WindowRecoveryTests(unittest.TestCase):
         with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
             window = MainWindow()
             self.addCleanup(window.deleteLater)
-            window._offer_session_recovery()
+            # A oferta vem logo depois de a janela abrir, na primeira volta do laco.
+            QTest.qWait(0)
 
-        self.assertTrue(window._is_dirty(), "o texto recuperado ainda nao esta no .plez")
+        self.assertTrue(window.is_dirty(), "o texto recuperado ainda nao esta no .plez")
         self.assertEqual([], orphan_snapshots(), "o orfao foi assumido por esta janela")
         self.assertTrue(window.recovery.snapshot_path.exists())
 
-        self.assertTrue(window._write_project(origin))
+        save_project_as(window, origin)
         reopened = load_project(origin)
         self.assertIn("depois do crash", reopened.raw_text)
         self.assertEqual({"Event": "Torneio", "White": "Smyslov"}, reopened.header_template)
@@ -232,6 +235,8 @@ class WindowRecoveryTests(unittest.TestCase):
         self.assertFalse(window.recovery.snapshot_path.exists(), "salvo: o snapshot nao e mais preciso")
 
     def test_work_outside_the_text_reaches_the_snapshot(self):
+        from window_driver import AUTOSAVE_INTERVAL_MS, tick
+
         from pgn_live_editor.ui.main_window import MainWindow
 
         window = MainWindow()
@@ -239,11 +244,12 @@ class WindowRecoveryTests(unittest.TestCase):
         # Um snapshot esquecido vira "sessao para recuperar" na proxima janela da suite.
         self.addCleanup(window.recovery.clear)
         window.editor_panel.load_document_text("1. e4 e5 2. Nf3 Nc6")
-        window._autosave()
+        tick(window, AUTOSAVE_INTERVAL_MS)
         self.assertTrue(window.recovery.snapshot_path.exists())
 
-        window._on_completion_toggled(0, True)
-        window._autosave()
+        # So a partida concluida muda: o texto e o mesmo do ultimo autosave.
+        window.games_panel.completion_toggled_signal.emit(0, True)
+        tick(window, AUTOSAVE_INTERVAL_MS)
 
         snapshot = json.loads(window.recovery.snapshot_path.read_text(encoding="utf-8"))
         self.assertEqual([0], snapshot["project"]["state"]["completed_games"])

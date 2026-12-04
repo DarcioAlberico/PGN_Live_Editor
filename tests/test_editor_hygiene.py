@@ -85,12 +85,14 @@ class AutosaveCounterTests(unittest.TestCase):
         self.addCleanup(window.deleteLater)
         self.addCleanup(window.editor_panel.shutdown)
         window.editor_panel.load_document_text(BOOK)
-        window._chars_since_autosave = 0
+        typed = []
+        # A janela conta digitacao pelo `edited_signal`: recolorir nao pode emiti-lo.
+        window.editor_panel.edited_signal.connect(lambda: typed.append(1))
 
         window.editor_panel.set_theme("claro")
         window.editor_panel.set_theme("escuro")
 
-        self.assertEqual(0, window._chars_since_autosave)
+        self.assertEqual([], typed)
 
 
 if __name__ == "__main__":

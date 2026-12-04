@@ -520,10 +520,10 @@ class MainWindow(QMainWindow):
 
     def _update_window_title(self):
         name = self.project.display_name
-        dirty = "*" if self._is_dirty() else ""
+        dirty = "*" if self.is_dirty() else ""
         self.setWindowTitle(f"{dirty}{name} - PGN Live Editor")
 
-    def _is_dirty(self) -> bool:
+    def is_dirty(self) -> bool:
         return self._state_dirty or self.editor_panel.document_text() != self.project.raw_text
 
     def _dialog_directory(self) -> Path:
@@ -535,7 +535,7 @@ class MainWindow(QMainWindow):
         return Path.cwd()
 
     def _confirm_discard(self) -> bool:
-        if not self._is_dirty():
+        if not self.is_dirty():
             return True
 
         choice = QMessageBox.question(
@@ -711,7 +711,7 @@ class MainWindow(QMainWindow):
         return self._write_project(path)
 
     def _write_project(self, path: Path) -> bool:
-        # `_is_dirty` compara o editor com `raw_text`: se a gravacao falhar, o
+        # `is_dirty` compara o editor com `raw_text`: se a gravacao falhar, o
         # texto antigo volta, senao o programa fecharia sem perguntar e apagaria
         # a recuperacao.
         saved_text = self.project.raw_text
@@ -2338,7 +2338,7 @@ class MainWindow(QMainWindow):
     def _write_snapshot(self, text: str) -> None:
         """O projeto inteiro com o texto do editor -- sem mexer em `self.project`.
 
-        `_is_dirty` compara o editor com `project.raw_text`; sincronizar o
+        `is_dirty` compara o editor com `project.raw_text`; sincronizar o
         projeto aqui faria o programa esquecer que ha trabalho nao salvo.
         """
         meta = replace(self.project.meta, notation_locale=self.editor_panel.locale)
@@ -2402,7 +2402,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Sessão recuperada. Salve o projeto para consolidar.", 8000)
 
     def closeEvent(self, event):
-        if self._is_dirty():
+        if self.is_dirty():
             choice = QMessageBox.question(
                 self,
                 "Sair",

@@ -111,26 +111,25 @@ class SaveDefenseTests(unittest.TestCase):
         from pathlib import Path
 
         from PyQt6.QtWidgets import QMessageBox
+        from window_driver import save_project_as
 
-        from pgn_live_editor.ui import main_window as module
         from pgn_live_editor.ui.main_window import MainWindow
 
         self.app = QApplication.instance() or QApplication([])
         window = MainWindow()
         self.addCleanup(window.deleteLater)
         window.editor_panel.load_document_text("1. e4 e5 {meu trabalho}")
+        # Um surrogate solto que chegou ao modelo do livro: o UTF-8 do `.plez` recusa.
+        window.project.header_template = {"Event": LONE_HIGH}
         target = Path(tempfile.mkdtemp()) / "x.plez"
 
-        with (
-            mock.patch.object(module, "save_project", side_effect=UnicodeEncodeError("utf-8", "x", 0, 1, "teste")),
-            mock.patch.object(QMessageBox, "critical") as critical,
-        ):
-            saved = window._write_project(target)
+        with mock.patch.object(QMessageBox, "critical") as critical:
+            save_project_as(window, target)
 
-        self.assertFalse(saved)
+        self.assertFalse(target.exists())
         critical.assert_called_once()
         self.assertEqual("1. e4 e5 {meu trabalho}", window.editor_panel.document_text())
-        self.assertTrue(window._is_dirty(), "nada foi gravado: fechar ainda tem de perguntar")
+        self.assertTrue(window.is_dirty(), "nada foi gravado: fechar ainda tem de perguntar")
 
 
 if __name__ == "__main__":

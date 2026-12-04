@@ -25,6 +25,7 @@ from unittest import mock
 import _isolation  # noqa: F401
 import pytest
 from PyQt6.QtWidgets import QApplication, QMessageBox
+from window_driver import open_project
 
 from pgn_live_editor.services.parse_worker import ParseConfig, ParsePipeline
 from pgn_live_editor.services.project_service import Project, save_project
@@ -169,7 +170,7 @@ class InterfaceTests(unittest.TestCase):
 
     def test_opening_a_one_megabyte_project(self):
         started = time.perf_counter()
-        self.window.open_path(self.path)
+        open_project(self.window, self.path)
         self.app.processEvents()
         elapsed = time.perf_counter() - started
 
@@ -182,7 +183,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertLessEqual(elapsed, BUDGET_OPEN_S * MARGIN)
 
     def test_typing_in_a_one_megabyte_book(self):
-        self.window.open_path(self.path)
+        open_project(self.window, self.path)
         editor = self.window.editor_panel
         cursor = editor.text_edit.textCursor()
         cursor.setPosition(len(editor.document_text()) // 2)

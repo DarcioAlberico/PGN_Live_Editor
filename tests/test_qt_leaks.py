@@ -8,13 +8,16 @@ proprio `currentRowChanged` (a navegacao reanalisa e reconstroi a lista).
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import _isolation  # noqa: F401
 from PyQt6.QtCore import QEvent, QPoint
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import QApplication, QMenu, QMessageBox
+from window_driver import save_project_as, trigger
 
 from pgn_live_editor.services.parse_worker import SegmentSummary
 
@@ -65,7 +68,9 @@ class LeakTests(unittest.TestCase):
                     self.assertEqual(before, after)
 
     def test_rebuilding_the_recent_menu_does_not_pile_up_actions(self):
-        before, after = self.count_after(self.window._rebuild_recent_menu, QAction)
+        # Cada "Salvar projeto" poe o arquivo no topo de "Abrir recente" e refaz o menu.
+        save_project_as(self.window, Path(tempfile.mkdtemp()) / "livro.plez")
+        before, after = self.count_after(lambda: trigger(self.window, "Salvar projeto"), QAction)
 
         self.assertEqual(before, after)
 

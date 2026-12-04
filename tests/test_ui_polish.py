@@ -23,6 +23,7 @@ from PyQt6.QtCore import QEvent, Qt, QTimer  # noqa: E402
 from PyQt6.QtGui import QAction, QShortcut  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox  # noqa: E402
+from window_driver import open_project, trigger  # noqa: E402
 
 import pgn_live_editor.ui.main_window as main_window_module  # noqa: E402
 from pgn_live_editor.services.project_service import Project, save_project  # noqa: E402
@@ -100,7 +101,7 @@ class BookAnalysisOffTheHotPathTests(_WindowTest):
             dialog.done(0)
 
         _when_modal_opens(drive)
-        self.window._search_document()
+        trigger(self.window, "Buscar no documento...")
         return found
 
     def test_searching_text_does_not_analyze_the_whole_book(self):
@@ -119,8 +120,8 @@ class BookAnalysisOffTheHotPathTests(_WindowTest):
         analyses = self.count_book_analyses()
 
         with mock.patch.object(QMessageBox, "exec", return_value=0):
-            self.window._show_quality_report()
-            self.window._show_quality_report()
+            trigger(self.window, "Relatório de qualidade")
+            trigger(self.window, "Relatório de qualidade")
         self.assertEqual(1, analyses.call_count)
 
         self.window.editor_panel.text_edit.textCursor().insertText(" ")
@@ -137,7 +138,7 @@ class BookAnalysisOffTheHotPathTests(_WindowTest):
             return original(raw_text)
 
         with mock.patch.object(pipeline, "analyze_all", side_effect=analyze_all):
-            self.window._analyze_book()
+            trigger(self.window, "Analisar o livro inteiro")
 
         self.assertEqual([Qt.CursorShape.WaitCursor], shapes)
         self.assertIsNone(QApplication.overrideCursor())
@@ -242,12 +243,12 @@ class UnignoreTests(_WindowTest):
         project.raw_text = "1.e4 e5 2.Nf3 Xf6z"
         project.state.ignored_issue_tokens = ["Xf6z"]
         path = save_project(project, Path(tempfile.mkdtemp()) / "ignorado.plez")
-        self.window._load_project_path(path)
+        open_project(self.window, path)
         self.assertNotIn("UNRECOGNIZED_MOVE", [issue.code for issue in self.window.issues_panel.issues])
         self.assertFalse(self.is_marked_changed())
 
         with mock.patch.object(QInputDialog, "getItem", return_value=("Xf6z", True)):
-            self.window._stop_ignoring_token()
+            trigger(self.window, "Textos ignorados...")
 
         self.assertEqual([], self.window.project.state.ignored_issue_tokens)
         self.assertIn("UNRECOGNIZED_MOVE", [issue.code for issue in self.window.issues_panel.issues])
@@ -257,7 +258,7 @@ class UnignoreTests(_WindowTest):
         self.window.project.state.ignored_issue_tokens = ["Xf6z"]
 
         with mock.patch.object(QInputDialog, "getItem", return_value=("Xf6z", False)):
-            self.window._stop_ignoring_token()
+            trigger(self.window, "Textos ignorados...")
 
         self.assertEqual(["Xf6z"], self.window.project.state.ignored_issue_tokens)
         self.assertFalse(self.is_marked_changed())
@@ -280,9 +281,9 @@ class UnsavedMarkTests(_WindowTest):
         self.window.project.state.diagram_records = [dict(PENDING_DIAGRAM)]
 
         _when_modal_opens(lambda dialog: dialog.done(0))
-        self.window._review_diagram_queue()
+        trigger(self.window, "Fila de revisão de diagramas...")
 
-        self.assertFalse(self.window._is_dirty())
+        self.assertFalse(self.window.is_dirty())
         self.assertFalse(self.is_marked_changed())
 
     def test_deciding_a_diagram_marks_the_project_changed(self):
@@ -294,16 +295,16 @@ class UnsavedMarkTests(_WindowTest):
             dialog.done(0)
 
         _when_modal_opens(accept_first)
-        self.window._review_diagram_queue()
+        trigger(self.window, "Fila de revisão de diagramas...")
 
         self.assertEqual("accepted", self.window.project.state.diagram_records[0]["review"])
         self.assertTrue(self.is_marked_changed())
 
     def test_closing_the_dictionary_untouched_leaves_the_project_clean(self):
         _when_modal_opens(lambda dialog: dialog.done(0))
-        self.window.edit_dictionary()
+        trigger(self.window, "Dicionário de OCR...")
 
-        self.assertFalse(self.window._is_dirty())
+        self.assertFalse(self.window.is_dirty())
         self.assertFalse(self.is_marked_changed())
 
     def test_a_new_project_rule_marks_the_project_changed(self):
@@ -314,7 +315,7 @@ class UnsavedMarkTests(_WindowTest):
             dialog.done(0)
 
         _when_modal_opens(add_rule)
-        self.window.edit_dictionary()
+        trigger(self.window, "Dicionário de OCR...")
 
         self.assertEqual({"Zf3": "Nf3"}, self.window.project.dictionary.token_map("pt"))
         self.assertTrue(self.is_marked_changed())
@@ -328,7 +329,7 @@ class PanelVisibilityTests(_WindowTest):
         self.window.show()
         self.assertTrue(self.window.games_panel.isVisible())
 
-        self.window._toggle_games_panel()
+        trigger(self.window, "Mostrar/ocultar lista de partidas")
         self.window.editor_panel.text_edit.textCursor().insertText(" ")
         self.window.editor_panel.reparse_now()
 
@@ -336,12 +337,12 @@ class PanelVisibilityTests(_WindowTest):
 
     def test_f9_hides_and_brings_back_the_whole_review_strip(self):
         self.window.show()
-        self.window._show_review_queue()
+        trigger(self.window, "Fila de reconhecimento")
 
-        self.window._toggle_issues_panel()
+        trigger(self.window, "Mostrar/ocultar alertas")
         self.assertFalse(self.window.review_tabs.isVisible())
 
-        self.window._toggle_issues_panel()
+        trigger(self.window, "Mostrar/ocultar alertas")
         self.assertTrue(self.window.review_tabs.isVisible())
         self.assertIs(self.window.issues_panel, self.window.review_tabs.currentWidget())
 
@@ -376,7 +377,7 @@ class UserFacingTextTests(_WindowTest):
 
     def test_user_strings_in_the_interface_keep_their_accents(self):
         found = []
-        for path in sorted(Path(main_window_module.__file__).parent.glob("*.py")):
+        for path in sorted(Path(main_window_module.__file__).parent.rglob("*.py")):
             for line, text in _user_strings(path.read_text(encoding="utf-8")):
                 words = {word.lower() for word in re.findall(r"[A-Za-zÀ-ÿ]+", text)} & UNACCENTED
                 if words:
@@ -409,7 +410,7 @@ class DialogFolderTests(_WindowTest):
 
     def save_dialog_folder(self) -> Path:
         with mock.patch.object(QFileDialog, "getSaveFileName", return_value=("", "")) as dialog:
-            self.window._save_diagnostic()
+            trigger(self.window, "Salvar diagnóstico...")
         return Path(dialog.call_args.args[2]).parent
 
     def test_they_open_in_the_project_folder(self):
@@ -436,15 +437,15 @@ class DialogLifetimeTests(_WindowTest):
         sem referencia, ele morre. Guardar o dialogo num atributo quebraria isso."""
         self.window.editor_panel.load_document_text(TWO_GAMES)
         openers = (
-            self.window._search_document,
-            self.window.edit_dictionary,
-            self.window._review_diagram_queue,
-            self.window._show_quality_report,
+            "Buscar no documento...",
+            "Dicionário de OCR...",
+            "Fila de revisão de diagramas...",
+            "Relatório de qualidade",
         )
         for _round in range(2):
-            for open_dialog in openers:
+            for opener in openers:
                 _when_modal_opens(lambda dialog: dialog.done(0))
-                open_dialog()
+                trigger(self.window, opener)
         gc.collect()
         _flush_deletions()
 

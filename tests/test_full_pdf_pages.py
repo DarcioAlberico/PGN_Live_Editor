@@ -69,15 +69,23 @@ class TextOcrFailureTests(unittest.TestCase):
 
 class DocumentRenderingTests(unittest.TestCase):
     def test_interruption_and_ocr_failure_are_spelled_out_in_the_text(self):
-        from pgn_live_editor.ui.main_window import _full_pdf_document
+        from PyQt6.QtWidgets import QApplication
 
+        from pgn_live_editor.ui.main_window import MainWindow
+
+        self.app = QApplication.instance() or QApplication([])
+        window = MainWindow()
+        self.addCleanup(window.deleteLater)
+        self.addCleanup(window.editor_panel.shutdown)
         pages = [
             page(1),
             {"page": 2, "text": "", "text_method": "ocr-failed", "text_error": "OCR recusou", "diagrams": []},
             {"page": 3, "text": "", "text_method": "interrupted", "ocr_error": "MemoryError", "diagrams": []},
         ]
 
-        text, _records, _summary = _full_pdf_document(pages)
+        # O editor vazio recebe o resultado sem perguntar.
+        window.full_pdf_recognition.finished_signal.emit(pages)
+        text = window.editor_panel.document_text()
 
         self.assertIn("OCR de texto falhou nesta página: OCR recusou", text)
         self.assertIn("Reconhecimento interrompido", text)

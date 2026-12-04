@@ -16,6 +16,7 @@ from unittest import mock
 import _isolation  # noqa: F401
 from pdf_fixture import write_pdf
 from PyQt6.QtWidgets import QApplication, QMessageBox
+from window_driver import status_messages, trigger
 
 from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance
 from pgn_live_editor.services.diagram_ocr import DiagramRecognition
@@ -61,11 +62,11 @@ class DiagramDestinationTests(unittest.TestCase):
 
     def arrive(self, *results: DiagramRecognition, page: int = 0, answer=QMessageBox.StandardButton.No):
         with mock.patch.object(QMessageBox, "question", return_value=answer) as asked:
-            self.window._on_diagrams_read((page, list(results)))
+            self.window.diagram_ocr.finished_signal.emit((page, list(results)))
         return asked
 
     def test_switching_pdf_while_reading_inserts_nothing_without_asking(self):
-        self.window._read_diagrams_from_pdf()
+        trigger(self.window, "Ler todos os diagramas da página")
         self.window.pdf_panel.open_pdf(self.book_b)
 
         asked = self.arrive(diagram())
@@ -75,7 +76,7 @@ class DiagramDestinationTests(unittest.TestCase):
         self.assertEqual([], self.window.project.state.diagram_records)
 
     def test_confirmed_results_are_recorded_as_from_the_pdf_that_was_read(self):
-        self.window._read_diagrams_from_pdf()
+        trigger(self.window, "Ler todos os diagramas da página")
         self.window.pdf_panel.open_pdf(self.book_b)
 
         self.arrive(diagram(), answer=QMessageBox.StandardButton.Yes)
@@ -89,7 +90,7 @@ class DiagramDestinationTests(unittest.TestCase):
         cursor = editor.text_edit.textCursor()
         cursor.setPosition(len("1. e4 e5"))
         editor.text_edit.setTextCursor(cursor)
-        self.window._read_diagrams_from_pdf()
+        trigger(self.window, "Ler todos os diagramas da página")
         # Enquanto o OCR roda, o usuario vai ao comeco e digita.
         cursor.setPosition(0)
         editor.text_edit.setTextCursor(cursor)
@@ -103,18 +104,20 @@ class DiagramDestinationTests(unittest.TestCase):
         self.assertIn("FEN", text)
 
     def test_a_click_during_the_button_reading_keeps_the_batch(self):
-        self.window._read_diagrams_from_pdf()
+        trigger(self.window, "Ler todos os diagramas da página")
         self.requests.reset_mock()
         with mock.patch.object(type(self.window.diagram_ocr), "busy", new_callable=mock.PropertyMock) as busy:
             busy.return_value = True
-            self.window._on_diagram_clicked(0, 50.0, 50.0)
+            self.window.pdf_panel.diagram_clicked_signal.emit(0, 50.0, 50.0)
 
         self.assertFalse(self.requests.called, "o clique nao pode substituir a leitura em andamento")
-        with mock.patch.object(self.window, "_open_diagram_record") as opened:
+        messages = status_messages(self.window)
+        with mock.patch.object(self.window.chess_panel, "show_fen_position") as opened:
             self.arrive(diagram(1), diagram(2, bbox=(300.0, 300.0, 400.0, 400.0)))
 
-        self.assertEqual(2, self.window.editor_panel.document_text().count("FEN"))
-        self.assertEqual(1, opened.call_count)
+        self.assertIn("2 diagrama(s) convertido(s) em FEN.", messages, "o lote inteiro entrou no texto")
+        self.assertEqual(2, len(self.window.project.state.diagram_records))
+        self.assertEqual(1, opened.call_count, "so o diagrama clicado abre no tabuleiro")
 
 
 if __name__ == "__main__":
