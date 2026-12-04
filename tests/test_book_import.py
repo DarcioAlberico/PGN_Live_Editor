@@ -261,6 +261,17 @@ class FurnitureTests(unittest.TestCase):
         self.assertEqual(1, report.stats["exercises"])
 
 
+class SeparatorTests(unittest.TestCase):
+    def test_a_labeled_line_right_after_a_separator_starts_the_next_game(self):
+        """O separador que o trecho rotulado traz ja abriu a partida: nao encerra o grupo dele."""
+        report = convert_book_text("1.e4 e5\n\n=== Outra ===\nA) 1.d4 d5 2.c4\nB) 1.c4")
+        self.assertEqual("1.e4 e5\n\n=== Outra ===\n\n1.d4 ( 1.c4 ) d5 2.c4", report.text)
+
+    def test_a_separator_inside_a_label_group_still_closes_the_game(self):
+        report = convert_book_text("=== Primeira ===\nA) 1.d4 d5\n=== Segunda ===\nA) 1.e4 e5\nB) 1.c4")
+        self.assertEqual("=== Primeira ===\n\n1.d4 d5\n\n=== Segunda ===\n\n1.e4 ( 1.c4 ) e5", report.text)
+
+
 class MoveNumberRegressionTests(unittest.TestCase):
     def test_a_repeated_move_number_opens_a_variation(self):
         """`8.0-0-0` e depois `8.f4!?` nao e o nono lance -- e outro oitavo."""

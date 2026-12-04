@@ -828,9 +828,10 @@ def _assemble(chunks: list[_Chunk], options: BookImportOptions, report: BookImpo
                 spine.regress(chunk.text, candidate)
             spine.add_paragraph(chunk.text)
             index += 1
+            continue
         # O grupo de rotulos que segue o paragrafo. Rotulo sem paragrafo dono
-        # antes: a pagina colada comecou no meio de um grupo. Vale como linha
-        # solta, no nivel corrente.
+        # antes: a pagina colada comecou no meio de um grupo, ou num separador.
+        # Vale como linha solta, no nivel corrente.
         index, rendered, tail = _consume_label_group(chunks, index, report)
         spine.add_group(rendered, tail)
     return spine.finish()
@@ -927,14 +928,18 @@ def _group_tail_number(children: list[_Node]) -> tuple[int, bool] | None:
 def _consume_label_group(
     chunks: list[_Chunk], start: int, report: BookImportReport
 ) -> tuple[int, str, tuple[int, bool] | None]:
-    """Le a sequencia de rotulos que segue um paragrafo e a rende de uma vez."""
+    """Le a sequencia de rotulos que comeca em `chunks[start]` e a rende de uma vez.
+
+    O separador do primeiro trecho ja foi aplicado por quem chama; um separador
+    adiante encerra o grupo.
+    """
     index = start
     root = _Node(label="")
     by_label: dict[str, _Node] = {}
 
     last_node: _Node | None = None
 
-    while index < len(chunks) and not chunks[index].separator:
+    while index < len(chunks) and (index == start or not chunks[index].separator):
         chunk = chunks[index]
 
         if not chunk.label:
