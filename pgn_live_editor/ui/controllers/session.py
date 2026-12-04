@@ -131,11 +131,6 @@ class SessionController(Controller):
         if self.confirm_discard():
             self._load_project_path(path)
 
-    def import_path(self, path: Path) -> None:
-        """Importar um PGN/texto por caminho: pergunta antes (R-105)."""
-        if self.confirm_discard():
-            self._import_path(path)
-
     def open_project(self):
         self._open_via_dialog("Abrir projeto", PROJECT_FILTER, self._load_project_path)
 
