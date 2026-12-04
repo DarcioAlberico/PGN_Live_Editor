@@ -8,8 +8,8 @@ que também fazia a inferência, o que significa que medir uma regra isolada cus
 código à mão.
 
 Aqui a cascata é uma tupla de objetos. Cada regra responde a uma pergunta e cala quando não
-sabe; a **ordem** é a decisão, e `explain()` diz o que cada uma disse sobre um diagrama
-específico. Medir uma regra sozinha contra o conjunto de campo passa a ser trocar a tupla.
+sabe; a **ordem** é a decisão. Medir uma regra sozinha contra o conjunto de campo passa a
+ser trocar a tupla.
 
 A tabela que justifica a ordem, medida no split de teste (320 tabuleiros):
 
@@ -175,17 +175,7 @@ class OrientationVerdict:
 
 
 class OrientationRule(Protocol):
-    """Uma pergunta sobre a orientação. Cala quando não sabe responder.
-
-    `name` é propriedade só de leitura de propósito: as regras são `dataclass(frozen=True)`,
-    e um membro de protocolo declarado como atributo mutável as recusaria -- uma regra com
-    estado seria uma regra cujo resultado depende de quantas vezes foi chamada.
-    """
-
-    @property
-    def name(self) -> str:
-        """Como a regra aparece em `explain()` e no painel de diagnóstico."""
-        ...
+    """Uma pergunta sobre a orientação. Cala quando não sabe responder."""
 
     def decide(self, ev: OrientationEvidence) -> OrientationVerdict | None:
         """O veredito da regra, ou `None` quando ela não tem o que dizer sobre este diagrama."""
@@ -200,8 +190,6 @@ class CoordinateRule:
     evidência direta do ponto de vista, e não um prior sobre a posição. Hoje ela cala em
     100% dos diagramas, porque nada produz `BoardCoordinates` -- ver a ressalva do tipo.
     """
-
-    name: str = "coordenadas"
 
     def decide(self, ev: OrientationEvidence) -> OrientationVerdict | None:
         if ev.coordinates is None:
@@ -225,8 +213,6 @@ class SingleLegalRule:
     peão branco da fila `r` para a `9-r`, e 2..7 vira 7..2, o que continua legal.
     """
 
-    name: str = "legalidade"
-
     def decide(self, ev: OrientationEvidence) -> OrientationVerdict | None:
         if ev.legal_upright == ev.legal_flipped:
             return None
@@ -249,7 +235,6 @@ class ConfidenceMarginRule:
     """
 
     decisive_margin: float = ORIENTATION_DECISIVE_MARGIN
-    name: str = "margem de confiança"
 
     def decide(self, ev: OrientationEvidence) -> OrientationVerdict | None:
         margin = ev.margin
@@ -268,7 +253,6 @@ class PawnPriorRule:
     """
 
     pawn_prior_margin: float = ORIENTATION_PAWN_PRIOR_MARGIN
-    name: str = "prior de peões"
 
     def decide(self, ev: OrientationEvidence) -> OrientationVerdict | None:
         gap = ev.pawn_gap
@@ -287,8 +271,6 @@ class TightMarginFallback:
     Escolher a de maior confiança aqui não é uma decisão sobre a orientação: é a menos ruim
     das duas, dita em voz alta. Quem lê `ambiguous=True` sabe que vale olho humano.
     """
-
-    name: str = "desempate"
 
     def decide(self, ev: OrientationEvidence) -> OrientationVerdict | None:
         margin = ev.margin
@@ -347,15 +329,3 @@ class OrientationPolicy:
             reason=verdict.reason,
             alternative=discarded,
         )
-
-    def explain(self, ev: OrientationEvidence) -> list[tuple[str, str | None]]:
-        """O que **cada** regra disse, na ordem, inclusive as que calaram.
-
-        Para o painel de diagnóstico e para medir uma regra isolada contra o conjunto de
-        campo da S-41: `None` é "calou", e o texto é o motivo que ela daria se decidisse.
-        Ao contrário de `resolve`, não para na primeira que responde.
-        """
-        return [(rule.name, verdict.reason if (verdict := rule.decide(ev)) else None) for rule in self.rules]
-
-
-"""A cascata em produção. Instanciada uma vez porque as regras não têm estado."""

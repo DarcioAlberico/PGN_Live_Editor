@@ -16,10 +16,7 @@ from .config import (
     CONSTRAINED_DECODING,
     DEFAULT_ORIENTATION_MODE,
     MAX_DECODE_CHANGES,
-    ORIENTATION_DECISIVE_MARGIN,
-    ORIENTATION_PAWN_PRIOR_MARGIN,
     PIECE_CLASSES,
-    TTA_ENABLED,
     UNCERTAIN_SQUARE_THRESHOLD,
     OrientationMode,
 )
@@ -30,17 +27,7 @@ from .fen_utils import (
     fen_from_class_indices,
     square_name,
 )
-from .orientation import (
-    ConfidenceMarginRule,
-    CoordinateRule,
-    OrientationEvidence,
-    OrientationPolicy,
-    OrientedPrediction,
-    PawnPriorRule,
-    SingleLegalRule,
-    TightMarginFallback,
-)
-from .preprocess import IDENTITY, BoardNormalizer, NormalizerConfig
+from .orientation import OrientationEvidence, OrientationPolicy, OrientedPrediction
 
 if TYPE_CHECKING:  # pragma: no cover - só para as anotações
     # `from __future__ import annotations` (linha 1) já transforma toda anotação em texto,
@@ -152,39 +139,6 @@ def load_model(
     return model, dev
 
 
-def _shifted(board: np.ndarray, dx: int, dy: int) -> np.ndarray:
-    matrix = np.array([[1.0, 0.0, dx], [0.0, 1.0, dy]], dtype=np.float32)
-    height, width = board.shape[:2]
-    return cv2.warpAffine(board, matrix, (width, height), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-
-
-def _scaled(board: np.ndarray, factor: float) -> np.ndarray:
-    height, width = board.shape[:2]
-    matrix = cv2.getRotationMatrix2D((width / 2, height / 2), 0.0, factor)
-    return cv2.warpAffine(board, matrix, (width, height), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-
-
-def tta_views(board: np.ndarray) -> list[np.ndarray]:
-    """As sete vistas do TTA da S-29: original, ±2 px nos dois eixos, escalas 0,98 e 1,02.
-
-    Os deslocamentos são no **tabuleiro**, não na casa, porque é ali que o erro real
-    acontece: a Fase 2 mediu que o recorte fora de registro é o que degrada a leitura em
-    PDF de verdade (o bbox embutido cru contra o warp por contorno, ROADMAP §2.4). Uma
-    casa de 100 px deslocada de 2 px vira ~1,3 px depois do resize para 64×64 -- pequeno
-    de propósito: o TTA existe para estabilizar a probabilidade, não para inventar vistas
-    que o modelo nunca veria.
-    """
-    return [
-        board,
-        _shifted(board, 2, 0),
-        _shifted(board, -2, 0),
-        _shifted(board, 0, 2),
-        _shifted(board, 0, -2),
-        _scaled(board, 0.98),
-        _scaled(board, 1.02),
-    ]
-
-
 @dataclass(frozen=True, eq=False)
 class BoardPrediction:
     """Predição de um tabuleiro com a distribuição por casa preservada.
@@ -233,12 +187,6 @@ class BoardPrediction:
     @property
     def uncertain_square_names(self) -> list[str]:
         return [square_name(index) for index in self.uncertain_squares]
-
-    def runner_up(self, square_index: int) -> tuple[int, float]:
-        """Segunda classe mais provável da casa e sua probabilidade."""
-        order = np.argsort(self.probs[square_index])[::-1]
-        second = int(order[1])
-        return second, float(self.probs[square_index, second])
 
 
 def prediction_from_probs(
@@ -295,32 +243,19 @@ def board_probabilities(
     board_rgb: np.ndarray,
     model: nn.Module,
     device: str,
-    *,
-    tta: bool = False,
-    normalizer: NormalizerConfig = IDENTITY,
 ) -> np.ndarray:
     """Matriz (64, 13) de probabilidades por casa.
 
-    `normalizer` roda no **tabuleiro inteiro**, antes do corte em casas (S-39): iluminação e
-    trama são propriedades da página, e estimá-las sobre 100×100 px de uma casa é estimá-las
-    sobre ruído. `IDENTITY` (o padrão) devolve a mesma imagem e não custa nada.
-
     A temperatura da S-28 é aplicada aqui, sobre os logits, e não dentro do `forward`:
-    dividir no treino mudaria o gradiente. Com `tta`, as vistas são somadas **depois** do
-    softmax de cada uma -- média de probabilidades, não de logits. As duas médias
-    discordam, e a de probabilidades é a que o voto da S-29 descreve: uma vista muito
-    confiante e errada não domina as outras seis como dominaria em espaço de logit.
+    dividir no treino mudaria o gradiente.
     """
-    return board_probabilities_batch([board_rgb], model, device, tta=tta, normalizer=normalizer)[0]
+    return board_probabilities_batch([board_rgb], model, device)[0]
 
 
 def board_probabilities_batch(
     boards_rgb: Sequence[np.ndarray],
     model: nn.Module,
     device: str,
-    *,
-    tta: bool = False,
-    normalizer: NormalizerConfig = IDENTITY,
 ) -> list[np.ndarray]:
     """Uma matriz (64, 13) por tabuleiro, **num único `forward`** (S-61).
 
@@ -329,7 +264,7 @@ def board_probabilities_batch(
     não é desprezível -- e a inferência é 76% do tempo de página, do qual metade é a segunda
     orientação.
 
-    A ordem do lote é `tabuleiro-maior, vista, casa`, e ela **é** o contrato com a cabeça por
+    A ordem do lote é `tabuleiro, casa`, e ela **é** o contrato com a cabeça por
     tabuleiro da S-62b: cada bloco de 64 casas consecutivas é um tabuleiro inteiro, em ordem
     de leitura. Embaralhar aqui não daria erro -- daria uma leitura errada.
     """
@@ -342,16 +277,11 @@ def board_probabilities_batch(
 
     arch = getattr(model, "arch", DEFAULT_ARCH)
     temperature = float(getattr(model, "temperature", 1.0))
-    normalizador = BoardNormalizer(normalizer)
 
-    por_tabuleiro = [
-        tta_views(normalizador.normalize(board)) if tta else [normalizador.normalize(board)] for board in boards_rgb
-    ]
     tensors = [
         with_coordinate_channels(preprocess_cell_to_tensor(cell, arch), square_index, arch)
-        for views in por_tabuleiro
-        for view in views
-        for square_index, cell in enumerate(split_board_into_cells(view))
+        for board in boards_rgb
+        for square_index, cell in enumerate(split_board_into_cells(board))
     ]
     batch = torch.stack(tensors, dim=0).to(device)
 
@@ -359,14 +289,7 @@ def board_probabilities_batch(
         probs = torch.softmax(model(batch) / temperature, dim=1)
 
     plano = probs.cpu().numpy().astype(np.float64)
-    resultado: list[np.ndarray] = []
-    inicio = 0
-    for views in por_tabuleiro:
-        fim = inicio + len(views) * 64
-        matrizes = plano[inicio:fim].reshape(len(views), 64, len(PIECE_CLASSES))
-        resultado.append(matrizes.mean(axis=0))
-        inicio = fim
-    return resultado
+    return list(plano.reshape(len(boards_rgb), 64, len(PIECE_CLASSES)))
 
 
 def predict_board(
@@ -377,13 +300,11 @@ def predict_board(
     rotate_180: bool = False,
     uncertain_threshold: float = UNCERTAIN_SQUARE_THRESHOLD,
     constrained: bool = CONSTRAINED_DECODING,
-    tta: bool = TTA_ENABLED,
-    normalizer: NormalizerConfig = IDENTITY,
 ) -> BoardPrediction:
     """Reconhece um tabuleiro já recortado, preservando as probabilidades."""
     board = cv2.rotate(board_rgb, cv2.ROTATE_180) if rotate_180 else board_rgb
     return prediction_from_probs(
-        board_probabilities(board, model, device, tta=tta, normalizer=normalizer),
+        board_probabilities(board, model, device),
         uncertain_threshold=uncertain_threshold,
         constrained=constrained,
     )
@@ -397,11 +318,6 @@ def predict_with_orientation(
     mode: OrientationMode = DEFAULT_ORIENTATION_MODE,
     uncertain_threshold: float = UNCERTAIN_SQUARE_THRESHOLD,
     constrained: bool = CONSTRAINED_DECODING,
-    decisive_margin: float = ORIENTATION_DECISIVE_MARGIN,
-    pawn_prior_margin: float = ORIENTATION_PAWN_PRIOR_MARGIN,
-    tta: bool = TTA_ENABLED,
-    normalizer: NormalizerConfig = IDENTITY,
-    policy: OrientationPolicy | None = None,
 ) -> OrientedPrediction:
     """Reconhece o diagrama decidindo a orientação por diagrama, não por checkbox global.
 
@@ -414,13 +330,9 @@ def predict_with_orientation(
 
     1. Coordenadas da borda, quando alguém as leu (hoje: nunca; ver `CoordinateRule`).
     2. Uma orientação ilegal e a outra não → a legal.
-    3. Margem de confiança ≥ `decisive_margin` → a mais confiante.
-    4. Senão, peões decidem por ≥ `pawn_prior_margin` filas → a que eles apontam.
+    3. Margem de confiança ≥ `ORIENTATION_DECISIVE_MARGIN` → a mais confiante.
+    4. Senão, peões decidem por ≥ `ORIENTATION_PAWN_PRIOR_MARGIN` filas → a que eles apontam.
     5. Senão → a mais confiante, marcada `ambiguous`.
-
-    `decisive_margin` e `pawn_prior_margin` continuam aqui porque trinta chamadores os
-    passam; eles montam a política quando `policy` não vem. Passar `policy` ignora os dois,
-    que é o que um experimento regra a regra quer.
 
     Atenção ao que isto **não** resolve: diagrama impresso do ponto de vista das pretas. Ali
     as peças estão desenhadas para cima, e o que muda é o mapeamento casa→índice, não os
@@ -437,8 +349,6 @@ def predict_with_orientation(
             rotate_180=rotate,
             uncertain_threshold=uncertain_threshold,
             constrained=constrained,
-            tta=tta,
-            normalizer=normalizer,
         )
 
     if mode != "auto":
@@ -459,22 +369,9 @@ def predict_with_orientation(
             [board_rgb, cv2.rotate(board_rgb, cv2.ROTATE_180)],
             model,
             device,
-            tta=tta,
-            normalizer=normalizer,
         )
     )
-
-    if policy is None:
-        policy = OrientationPolicy(
-            (
-                CoordinateRule(),
-                SingleLegalRule(),
-                ConfidenceMarginRule(decisive_margin),
-                PawnPriorRule(pawn_prior_margin),
-                TightMarginFallback(),
-            )
-        )
-    return policy.resolve(OrientationEvidence(upright=de_pe, flipped=de_cabeca))
+    return OrientationPolicy().resolve(OrientationEvidence(upright=de_pe, flipped=de_cabeca))
 
 
 # `predict_fen_from_board` foi removida junto com o último chamador. Devolvia (FEN, média

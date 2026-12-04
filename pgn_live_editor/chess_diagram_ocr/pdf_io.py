@@ -59,7 +59,7 @@ def _open_document(pdf_source: PdfSource) -> fitz.Document:
     responde o número certo -- 1, no teste -- e só o primeiro acesso a uma página levanta
     `ValueError: document closed or encrypted`, em inglês e longe daqui.
 
-    Isso furava a S-123, que pôs `get_pdf_page_count` como primeira linha de `load_pdf`
+    Isso furava a S-123, que pôs a contagem de páginas como primeira linha de `load_pdf`
     justamente para validar antes de mutar: a contagem **passava**, o painel trocava o livro do
     programa inteiro -- Galeria, resultados, aba de estudo -- e a falha só aparecia no render,
     com a tela ainda mostrando o livro anterior. O programa ficava por dentro num arquivo que
@@ -103,11 +103,6 @@ def open_document(pdf_source: PdfSource) -> Iterator[fitz.Document]:
         yield doc
     finally:
         doc.close()
-
-
-def get_pdf_page_count(pdf_source: PdfSource) -> int:
-    with open_document(pdf_source) as doc:
-        return doc.page_count
 
 
 def render_pdf_page(pdf_source: PdfSource, page_index: int, dpi: int = 220) -> np.ndarray:

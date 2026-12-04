@@ -33,7 +33,6 @@ diagram_ocr_modules = [
     "pgn_live_editor.chess_diagram_ocr.inference",
     "pgn_live_editor.chess_diagram_ocr.pdf_io",
     "pgn_live_editor.chess_diagram_ocr.pdf_text",
-    "pgn_live_editor.chess_diagram_ocr.preprocess",
     "pgn_live_editor.chess_diagram_ocr.semantics",
     "pgn_live_editor.chess_diagram_ocr.checkpoint",
     "pgn_live_editor.chess_diagram_ocr.decode",

@@ -51,9 +51,8 @@ from .inference import (
     load_model,
     predict_with_orientation,
 )
-from .pdf_io import get_pdf_page_count, render_pdf_page
+from .pdf_io import render_pdf_page
 from .pdf_text import DiagramContext, contexts_for_pdf_page
-from .preprocess import IDENTITY, NormalizerConfig
 from .semantics import SideToMove, compose_fen, infer_side_to_move
 
 logger = logging.getLogger(__name__)
@@ -69,16 +68,9 @@ os quatro cantos; com folga demais, ele reencontra o diagrama vizinho."""
 class RecognizedDiagram:
     """Um diagrama e tudo que a interface precisa saber sobre ele.
 
-    Nem todo diagrama no editor veio do OCR: a fila de revisão (S-22) e o navegador do
-    dataset (S-23) abrem um tabuleiro que já tem rótulo. Por isso `prediction` e `legality`
-    são opcionais, e `is_legal` distingue **três** respostas -- legal, ilegal e não
-    avaliada. Colapsar as duas últimas em `False` faria a barra de status gritar "ILEGAL"
-    para toda amostra vinda do dataset.
-
-    Mutável de propósito em três campos: o usuário troca o lado a jogar (e a procedência
-    vira `"manual"`) e corrige casas à mão. `edited_by_hand` é o que faz o cache de
-    navegação avisar antes de descartar a página -- perder uma leitura do modelo custa
-    rodar o OCR de novo, perder uma correção humana custa o trabalho da pessoa.
+    `is_legal` distingue **três** respostas -- legal, ilegal e não avaliada (`legality`
+    ausente). Colapsar as duas últimas em `False` faria a interface gritar "ILEGAL" para o
+    que ninguém conferiu.
     """
 
     index: int
@@ -127,7 +119,8 @@ class RecognizedDiagram:
 
     side_to_move_reason: str = ""
     side_conflicting: bool = False
-    edited_by_hand: bool = False
+    fullmove: int = 1
+    """Número do lance na FEN. Vem do lance numerado da legenda; 1 quando ela não diz."""
 
     prediction: BoardPrediction | None = None
     """A leitura completa, quando houve OCR. É de onde sai o tooltip das 3 classes."""
@@ -174,40 +167,8 @@ class RecognizedDiagram:
             side_to_move_source=str(side.source),
             side_to_move_reason=side.reason,
             side_conflicting=side.conflicting,
+            fullmove=side.fullmove,
             prediction=prediction,
-        )
-
-    @classmethod
-    def from_label(
-        cls,
-        board_rgb: np.ndarray,
-        placement: str,
-        *,
-        side_to_move: str = "w",
-        side_to_move_source: str = "default",
-        side_to_move_reason: str = "",
-        detection_source: str = "",
-        **signals: Any,
-    ) -> RecognizedDiagram:
-        """Um tabuleiro que já tem rótulo: item da fila de revisão ou linha do dataset.
-
-        Não inventa legalidade nem confiança. O que a origem souber vai em `signals`; o
-        que ela não souber fica no default, que é honestamente "não sei".
-
-        `side_to_move_source` cai em `"default"`, não em `"manual"`: os dois chamadores
-        reais informam a procedência (`"queue"` e `"manual"`), e supor que um humano
-        decidiu tem consequência -- é o que faz o cache de navegação avisar antes de
-        descartar a página, e o aviso perderia o sentido se valesse para todo diagrama.
-        """
-        return cls(
-            index=0,
-            board_rgb=board_rgb,
-            placement=placement,
-            side_to_move=side_to_move if side_to_move in ("w", "b") else "w",
-            side_to_move_source=side_to_move_source,
-            side_to_move_reason=side_to_move_reason,
-            detection_source=detection_source,
-            **signals,
         )
 
     # ------------------------------------------------------------------ leituras derivadas
@@ -232,37 +193,6 @@ class RecognizedDiagram:
     def caption(self) -> str:
         return self.context.caption if self.context else ""
 
-    @property
-    def side_is_white(self) -> bool:
-        return self.side_to_move != "b"
-
-    def runner_up(self, square_index: int) -> tuple[int, float] | None:
-        """Segunda classe mais provável de uma casa, ou `None` sem a matriz por casa."""
-        if self.prediction is None:
-            return None
-        return self.prediction.runner_up(square_index)
-
-    def set_side_to_move(self, side: str, *, source: str = "manual") -> None:
-        """Troca a vez e registra que a resposta passou a ser de outra procedência.
-
-        Zera `side_conflicting` porque a discordância entre texto e posição era sobre o
-        palpite automático; uma vez que um humano decidiu, não há mais duas fontes.
-        """
-        self.side_to_move = "b" if str(side) == "b" else "w"
-        self.side_to_move_source = source
-        self.side_conflicting = False
-
-    def resolve_legality(self, placement: str | None = None) -> PositionCheck:
-        """Reavalia a legalidade com a vez e o posicionamento atuais, e guarda o resultado.
-
-        Trocar de quem é a vez pode resolver o "xeque invertido" sem mexer em nenhuma peça
-        (S-17), então a legalidade não pode ficar congelada no que o OCR decidiu.
-        """
-        self.legality = check_position(
-            compose_fen(placement if placement is not None else self.placement, self.side_is_white)
-        )
-        return self.legality
-
 
 @dataclass(frozen=True)
 class RecognitionOptions:
@@ -272,13 +202,6 @@ class RecognitionOptions:
     orientation: str = DEFAULT_ORIENTATION_MODE
     max_boards: int = DEFAULT_MAX_BOARDS
     dpi: int = 220
-
-    normalizer: NormalizerConfig = IDENTITY
-    """Normalização do tabuleiro antes do corte em casas (S-39).
-
-    Padrão `IDENTITY`, que é o pipeline anterior. Ligar etapas aqui muda o domínio que o
-    modelo vê, e um checkpoint treinado sem elas não é o mesmo modelo -- ver
-    `NormalizerConfig.version`."""
 
     refine_detected_boards: bool = False
     """Rodar o detector de contorno dentro do quad para alinhar melhor o recorte.
@@ -302,18 +225,12 @@ class OcrService:
         *,
         model_path: Path | None = None,
         loader: Callable[[Path], tuple[Any, str]] = load_model,
-        caption_reader: Any = None,
     ) -> None:
         """`loader` troca de onde vem o modelo, mantendo o resto do pipeline igual.
 
         Serve aos testes, que não têm um `.pt` para carregar, e é o encaixe por onde a
         sessão ONNX da S-30 entra quando alguém quiser o modo rápido na interface -- ela
         já devolve o mesmo par `(modelo, dispositivo)`.
-
-        `caption_reader` é o OCR de legenda da S-43, e `None` -- o padrão -- é o pipeline
-        como sempre foi. Recebido pronto, e não construído aqui: o serviço não deve saber
-        que existe um extra opcional de OCR, e quem lê a configuração é a interface. Ver
-        `ocr_caption.caption_reader_from_settings`.
         """
         self._lock = threading.RLock()
         self._loader = loader
@@ -321,12 +238,6 @@ class OcrService:
         self._device: str | None = None
         self._loaded_path: Path | None = None
         self._requested_path = Path(model_path) if model_path is not None else DEFAULT_MODEL_PATH
-        self._caption_reader = caption_reader
-
-    @property
-    def caption_reader(self) -> Any:
-        """O leitor de legenda por OCR em uso, ou `None`. Repassado à varredura (S-43)."""
-        return self._caption_reader
 
     # ------------------------------------------------------------------------------ modelo
 
@@ -338,11 +249,6 @@ class OcrService:
     def device(self) -> str | None:
         """Dispositivo do modelo carregado, ou `None` se ainda não há um."""
         return self._device
-
-    @property
-    def device_label(self) -> str:
-        """Descrição em pt-BR do dispositivo, para a barra de status (S-30)."""
-        return describe_device(self._device) if self._device is not None else "nenhum modelo carregado"
 
     @contextmanager
     def model_session(self, model_path: Path | None = None) -> Iterator[tuple[Any, str]]:
@@ -367,29 +273,7 @@ class OcrService:
             logger.info("Modelo carregado em %s.", describe_device(device))
         return self._model, str(self._device)
 
-    def load(self, model_path: Path | None = None) -> tuple[Any, str]:
-        """Garante o modelo carregado e devolve `(modelo, dispositivo)`."""
-        with self._lock:
-            return self._ensure_model(model_path)
-
-    def invalidate_model(self, model_path: Path | None = None) -> None:
-        """Descarta o modelo em memória; a próxima leitura recarrega do disco.
-
-        Chamada ao fim do treino. Espera o reconhecimento em andamento porque pega o mesmo
-        lock -- era exatamente essa a corrida que a S-31 aponta.
-        """
-        with self._lock:
-            self._model = None
-            self._device = None
-            self._loaded_path = None
-            if model_path is not None:
-                self._requested_path = Path(model_path)
-            logger.info("Cache do modelo limpo; a proxima leitura recarrega de %s.", self._requested_path)
-
     # -------------------------------------------------------------------------------- PDF
-
-    def page_count(self, pdf_source: Any) -> int:
-        return get_pdf_page_count(pdf_source)
 
     def render_page(self, pdf_source: Any, page_index: int, *, dpi: int) -> np.ndarray:
         return render_pdf_page(pdf_source, page_index, dpi=dpi)
@@ -441,7 +325,6 @@ class OcrService:
             pdf_source,
             page_index,
             [c.bbox_pdf for c in candidates],
-            caption_reader=self._caption_reader,
         )
 
         return self._predict_boards(
@@ -514,7 +397,6 @@ class OcrService:
                     model,
                     device,
                     mode=options.orientation,  # type: ignore[arg-type]
-                    normalizer=options.normalizer,
                 )
                 prediction = oriented.prediction
                 context = contexts[idx] if idx < len(contexts) else None

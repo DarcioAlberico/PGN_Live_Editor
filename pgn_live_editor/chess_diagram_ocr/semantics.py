@@ -14,8 +14,9 @@ A cascata, com a fonte sempre registrada -- `[SideToMoveSource]` no PGN existe p
 "pretas jogam" possa ser conferido, e não só acreditado:
 
     1. texto (S-16)      declaração da legenda
-    2. legalidade (S-17) prova pela posição
-    3. padrão            brancas, e assumido como tal
+    2. lance da legenda  `64...Kd7?` legal nesta posição: as pretas jogam o lance 64
+    3. legalidade (S-17) prova pela posição
+    4. padrão            brancas, e assumido como tal
 
 A heurística de "quem tem ameaça costuma ser quem joga" fica de fora: precisa de motor, é
 da S-33, e um palpite de motor registrado como inferência valeria menos que o padrão
@@ -25,6 +26,7 @@ honesto.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -39,11 +41,8 @@ logger = logging.getLogger(__name__)
 
 SideSource = Literal[
     "text",
-    "ocr",
-    "glifo",
     "text-page-scope",
-    "ocr-page-scope",
-    "glifo-page-scope",
+    "caption-move",
     "legality",
     "database",
     "manual",
@@ -52,30 +51,17 @@ SideSource = Literal[
 
 _SOURCE_LABELS: dict[SideSource, str] = {
     "text": "declarado no texto do PDF",
-    "ocr": "lido por OCR da legenda",
-    "glifo": "lido pelo classificador de caractere deste projeto, na legenda",
     "text-page-scope": "declarado no cabeçalho da página",
-    "ocr-page-scope": "lido por OCR do cabeçalho da página",
-    "glifo-page-scope": "lido pelo classificador deste projeto, no cabeçalho da página",
+    "caption-move": "lance numerado da legenda, legal nesta posição",
     "legality": "deduzido da legalidade da posição",
     "database": "da partida que a base casou",
     "manual": "declarado à mão na galeria",
     "default": "assumido (nada no PDF diz de quem é a vez)",
 }
-"""As seis procedências textuais não são preciosismo de rótulo (S-43, S-207).
 
-A S-16 tinha uma fonte de texto e podia chamá-la de `"text"`. Com o OCR são quatro
-respostas de valores diferentes, e colapsá-las faria o header `[SideToMoveSource "text"]`
-significar tanto "está escrito na legenda deste diagrama, no arquivo" quanto "um motor leu
-0,62 de confiança num cabeçalho que vale para a página inteira". Distinguir é o mínimo que
-a Fase 3 pede: o header existe para que um palpite pareça um palpite.
-"""
-
-_TEXT_SOURCES: frozenset[str] = frozenset(
-    {"text", "ocr", "glifo", "text-page-scope", "ocr-page-scope", "glifo-page-scope"}
-)
-"""As procedências que vêm de texto lido, seja qual for a fonte. A cascata as trata igual --
-o que muda é só o que fica registrado."""
+_TEXT_SOURCES: frozenset[str] = frozenset({"text", "text-page-scope"})
+"""As procedências que vêm do texto do PDF. A cascata as trata igual -- o que muda é só o
+que fica registrado."""
 
 
 @dataclass(frozen=True)
@@ -94,6 +80,9 @@ class SideToMove:
     e nos dois casos o que sai é uma FEN legal -- só não necessariamente a certa.
     """
 
+    fullmove: int = 1
+    """Número do lance da legenda, quando ele é desta vez. A FEN não admite lance zero."""
+
     @property
     def is_assumed(self) -> bool:
         return self.source == "default"
@@ -107,30 +96,69 @@ class SideToMove:
         return _SOURCE_LABELS[self.source]
 
 
+@dataclass(frozen=True)
+class CaptionMove:
+    """O primeiro lance numerado de uma legenda: `64...Kd7?` é o lance 64 das pretas, `Kd7`."""
+
+    number: int
+    color: chess.Color
+    san: str
+
+    @property
+    def text(self) -> str:
+        return f"{self.number}{'.' if self.color == chess.WHITE else '...'}{self.san}"
+
+
+_NUMBERED_MOVE = re.compile(
+    r"(?<![\w.])(\d{1,3})\s*(\.\.\.|…|\.)\s*"
+    r"([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|O-O(?:-O)?|0-0(?:-0)?)(?![\w-])"
+)
+"""`N.` é lance das brancas, `N...` (ou `N…`) das pretas. Só SAN inglês: a letra `R` é rei em
+português, espanhol, francês e italiano e torre em inglês, e o OCR não sabe o idioma do livro."""
+
+
+def parse_caption_move(text: str) -> CaptionMove | None:
+    """O primeiro lance numerado de `text`, ou `None`. Não confere legalidade."""
+    match = _NUMBERED_MOVE.search(text)
+    if match is None:
+        return None
+    color = chess.WHITE if match.group(2) == "." else chess.BLACK
+    return CaptionMove(number=int(match.group(1)), color=color, san=match.group(3))
+
+
 def board_placement(fen: str) -> str:
     """Só o campo de peças da FEN, aceitando tanto `8/8/...` quanto a FEN completa."""
     return str(fen).strip().split(" ")[0]
 
 
 def infer_side_to_move(placement: str, context: DiagramContext | None = None) -> SideToMove:
-    """Cascata texto → legalidade → padrão. Nunca devolve `None`: devolve a fonte junto.
+    """Cascata texto → lance da legenda → legalidade → padrão. Nunca devolve `None`.
 
-    A ordem entre as duas primeiras não é hierarquia de confiança, é ordem de aplicação. O
-    texto responde primeiro por ser a única fonte capaz de dizer o lado numa posição em que
-    as duas vezes são legais -- que é a maioria. Mas se o texto levar a uma posição ilegal e
-    a outra vez for legal, quem manda é a legalidade: emitir FEN que se sabe ilegal seria
-    pior de todos os jeitos, e é justamente o que o gate da S-15 rejeitaria depois.
+    A ordem não é hierarquia de confiança, é ordem de aplicação. O texto e o lance da
+    legenda respondem primeiro por serem as únicas fontes capazes de dizer o lado numa
+    posição em que as duas vezes são legais -- que é a maioria. Mas se eles levarem a uma
+    posição ilegal e a outra vez for legal, quem manda é a legalidade: emitir FEN que se sabe
+    ilegal seria pior de todos os jeitos, e é justamente o que o gate da S-15 rejeitaria.
+
+    O lance da legenda só vale se for legal com a vez que a numeração dá: `64...Kd7?` sob um
+    diagrama em que o rei preto pode ir a d7 é a vez das pretas no lance 64. Medido no `Modern
+    Endgame Manual` vol. 6, a legenda abre assim em 2 de cada 3 diagramas.
     """
     placement = board_placement(placement)
-    declared = context.side_to_move if context is not None else None
     proven = _turn_proven_by_legality(placement)
+    move = _legal_caption_move(placement, context)
+
+    declared: chess.Color | None = None
+    if context is not None and context.side_to_move is not None:
+        declared, source, evidence = context.side_to_move, _declared_source(context), context.side_to_move_evidence
+    elif move is not None:
+        declared, source, evidence = move.color, "caption-move", move.text
 
     if declared is not None:
-        source = _declared_source(context)
         if proven is None or proven == declared:
-            evidence = context.side_to_move_evidence if context is not None else ""
             reason = f"{_SOURCE_LABELS[source]}: {evidence!r}" if evidence else _SOURCE_LABELS[source]
-            return SideToMove(color=declared, source=source, reason=reason)
+            fullmove = move.number if move is not None and move.color == declared else 1
+            return SideToMove(color=declared, source=source, reason=reason, fullmove=fullmove)
 
         logger.info(
             "texto diz %s mas a posição só é legal com %s; a legalidade decide",
@@ -142,6 +170,7 @@ def infer_side_to_move(placement: str, context: DiagramContext | None = None) ->
             source="legality",
             reason="o texto do PDF dizia o contrário, mas a posição só fecha assim",
             conflicting=True,
+            fullmove=move.number if move is not None and move.color == proven else 1,
         )
 
     if proven is not None:
@@ -154,14 +183,21 @@ def infer_side_to_move(placement: str, context: DiagramContext | None = None) ->
     return SideToMove(color=chess.WHITE, source="default", reason="nada no PDF diz de quem é a vez")
 
 
-def _declared_source(context: DiagramContext | None) -> SideSource:
-    """Qual das quatro fontes textuais declarou. `"text"` quando o contexto não diz.
+def _legal_caption_move(placement: str, context: DiagramContext | None) -> CaptionMove | None:
+    """O lance da legenda, se ele for legal com a vez que a numeração dá."""
+    move = context.caption_move if context is not None else None
+    if move is None:
+        return None
+    turn = "w" if move.color == chess.WHITE else "b"
+    try:
+        chess.Board(f"{placement} {turn} {infer_castling_rights(placement)} - 0 1").parse_san(move.san)
+    except ValueError:
+        return None
+    return move
 
-    O padrão é `"text"` e não um valor novo por compatibilidade honesta: um `DiagramContext`
-    de antes da S-43 -- vindo de um `.partial.jsonl` gravado por uma versão anterior, ou
-    construído à mão por um teste -- declarou pela camada de texto, que era a única que
-    existia. Inventar `"unknown"` para ele seria perder informação que se tem.
-    """
+
+def _declared_source(context: DiagramContext | None) -> SideSource:
+    """Qual das fontes textuais declarou: a legenda ou o cabeçalho da página."""
     origin = getattr(context, "side_to_move_origin", None)
     return origin if origin in _TEXT_SOURCES else "text"  # type: ignore[return-value]
 

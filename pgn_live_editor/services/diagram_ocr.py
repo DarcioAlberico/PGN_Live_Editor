@@ -202,7 +202,7 @@ class DiagramOcrAdapter:
     def _adapt(item: Any, *, source_root: Path) -> DiagramRecognition:
         placement = str(item.placement)
         side = str(item.side_to_move) if str(item.side_to_move) in {"w", "b"} else "w"
-        fen = f"{placement} {side} - - 0 1"
+        fen = f"{placement} {side} - - 0 {max(1, int(item.fullmove))}"
         bbox = item.bbox_pdf
         return DiagramRecognition(
             index=int(item.index),

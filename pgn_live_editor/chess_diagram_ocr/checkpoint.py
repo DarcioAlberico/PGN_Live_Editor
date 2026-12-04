@@ -135,7 +135,3 @@ def checkpoint_fingerprint(path: Path, *, digits: int = FINGERPRINT_DIGITS) -> s
     except OSError:
         return ""
     return digest.hexdigest()[:digits]
-
-
-"""Corte do texto de `unreadable`. Um traceback de `torch` inteiro num JSON versionado é
-diff sem informação, e o que decide já está nas primeiras palavras."""

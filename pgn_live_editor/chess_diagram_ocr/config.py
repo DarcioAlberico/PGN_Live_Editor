@@ -62,10 +62,6 @@ ORIENTATION_DECISIVE_MARGIN = 0.20
 # 1,0 fila e conservador: nos casos reais medidos a diferenca foi de 5 a 8 filas.
 ORIENTATION_PAWN_PRIOR_MARGIN = 1.0
 
-# TTA (S-29): sete vistas por tabuleiro em vez de uma. Medido no split de teste: 316
-# tabuleiros exatos contra 315, ou seja um em 320, por 6x o tempo de inferencia. Desligado.
-TTA_ENABLED = False
-
 # Aplicar ou nao a temperatura calibrada (S-28) que o checkpoint carrega.
 #
 # Desligado por medicao, nao por preguica. O temperature scaling minimiza a NLL de

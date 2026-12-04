@@ -56,33 +56,25 @@ from __future__ import annotations
 import logging
 import math
 import re
-import time
 import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
-from typing import Literal, Protocol, runtime_checkable
+from typing import Literal
 
 import chess
 import pymupdf as fitz
 
 from .pdf_io import PdfSource
-from .procedencias import DA_CAMADA, DE_TERCEIROS, LineOrigin, SideOrigin, escopo_de_pagina
+from .semantics import CaptionMove, parse_caption_move
 
 logger = logging.getLogger(__name__)
 
 Placement = Literal["above", "below", "left", "right", "overlapping"]
 
-# **`LineOrigin` e `SideOrigin` moram em `procedencias.py`, e não aqui** (S-207). Este módulo não
-# pode nomear motor nenhum -- é a regra que
-# `test_text_recognizer.py::test_a_s43_nao_precisou_saber_que_o_glifo_existe` cobra desde a S-181,
-# e um `Literal` com o nome de um motor escrito dentro dele a quebraria tanto quanto um `if`.
-#
-# O que eles significam continua o mesmo, e está documentado lá: um lado a jogar decidido por um
-# motor com 0,62 de confiança não é o mesmo dado que um lido da camada de texto, e o
-# `[SideToMoveSource]` do PGN -- que a Fase 3 criou justamente para que um palpite pareça um
-# palpite -- precisa distinguir os dois. `*-page-scope` é a declaração que vale para a página
-# inteira (`LAS BLANCAS JUEGAN PRIMERO` no topo do `Reinfeld`) e não para um diagrama: vale menos
-# que uma legenda e mais que o padrão "brancas".
+SideOrigin = Literal["text", "text-page-scope"]
+"""De onde veio a declaração: a legenda do diagrama, ou a faixa de margem que vale para a
+página inteira (`LAS BLANCAS JUEGAN PRIMERO` no topo do `Reinfeld`) -- esta vale menos que
+uma legenda e mais que o padrão "brancas"."""
 
 DEFAULT_RADIUS_PT = 60.0
 """Raio de busca em pontos do PDF. As legendas medidas ficam a 0-20 pt do diagrama."""
@@ -112,12 +104,6 @@ class TextLine:
 
     group_id: int = 0
     """Identidade do grupo de legenda: linhas do mesmo bloco e da mesma coluna."""
-
-    origin: LineOrigin = "text"
-    """Camada de texto por padrão -- é o que este módulo sempre produziu."""
-
-    confidence: float = 1.0
-    """Quanto o motor confia no que leu. A camada de texto não é um palpite: vale 1,0."""
 
     @property
     def is_caption_like(self) -> bool:
@@ -155,9 +141,9 @@ class DiagramContext:
     side_to_move_origin: SideOrigin | None = None
     """De onde veio a declaração, quando houve uma. `None` quando `side_to_move` é `None`."""
 
-    side_to_move_confidence: float = 1.0
-    """Confiança do trecho que decidiu. 1,0 para a camada de texto, o que o motor disser
-    para o OCR. Sobrevive até o `[SideToMoveConfidence]` do PGN quando não é 1,0."""
+    caption_move: CaptionMove | None = None
+    """O primeiro lance numerado da legenda deste diagrama (`64...Kd7?`), ainda não conferido
+    contra a posição -- quem confere é `semantics.infer_side_to_move`, que tem as peças."""
 
     exercise_number: int | None = None
     players: tuple[str, str] | None = None
@@ -371,7 +357,7 @@ def _is_diagram_font_row(text: str, fonts: Sequence[str] = ()) -> bool:
     (0 de 229.510) -- exigir todas não custa nada aqui, e é o que impede que uma prosa
     grudada num glifo de tabuleiro desapareça junto num livro que ainda não foi medido.
 
-    Sem `fonts` -- linha vinda do OCR da S-43, ou fonte sem nome útil -- vale o crivo de
+    Sem `fonts` -- fonte sem nome útil -- vale o crivo de
     texto de sempre, que continua pegando o `Polgar` sozinho.
     """
     if fonts and all(is_diagram_font(name) for name in fonts):
@@ -964,58 +950,27 @@ class _ParsedLine:
     primary: bool
     """Veio da legenda deste diagrama, e não de um vizinho que passou perto."""
 
-    origin: LineOrigin = "text"
-    confidence: float = 1.0
 
-
-@dataclass(frozen=True)
-class _SideDecision:
-    color: chess.Color
-    evidence: str
-    origin: LineOrigin
-    confidence: float
-
-
-def _side_from_tier(lines: Sequence[_ParsedLine]) -> _SideDecision | None:
+def _side_from_tier(lines: Sequence[_ParsedLine]) -> tuple[chess.Color, str] | None:
     """Lado a jogar deste conjunto de linhas, ou `None` se ele disser as duas coisas.
 
     A checagem de contradição vale **dentro** do conjunto, e é por isso que o chamador
     separa legenda de vizinhança. Uma página de soluções que lista `11: Brancas jogam` e
     `12: Pretas jogam` na mesma legenda não tem resposta; já uma legenda que diz "brancas"
     ao lado do comentário de *outro* diagrama que diz "pretas" tem, e é a da legenda.
-
-    Com o OCR da S-42 ligado, o conjunto pode misturar as duas fontes -- e aí a contradição
-    tem desempate: **a camada de texto vence**. Não é preferência estética. A camada de
-    texto é o que o editor gravou; o OCR é uma leitura de pixels que pode confundir `blancas`
-    com `blancos` e, pior, `negras` com `negros` num scan sujo. Quando as duas discordam, a
-    que não adivinhou está certa com frequência muito maior -- e o caso em que a camada erra
-    e o OCR acerta é o caso em que a camada não existe, onde não há conflito para desempatar.
-
-    **O desempate é raro por construção, e é bom que seja.** `_lines_with_ocr` só roda o
-    motor onde a camada calou, então as duas fontes quase nunca disputam o mesmo escalão do
-    mesmo diagrama: para isso, uma linha lida na vizinhança de um diagrama precisa cair
-    também na de outro que já tinha texto. A regra existe para esse caso e para o dia em que
-    o gate mudar -- não é o mecanismo principal do item.
     """
     found = [
-        _SideDecision(color=declaration[0], evidence=declaration[1], origin=line.origin, confidence=line.confidence)
+        declaration
         for line in lines
         if (declaration := _side_from_line(line.text, caption_like=line.caption_like)) is not None
     ]
     if not found:
         return None
 
-    if len({item.color for item in found}) > 1:
-        from_text = [item for item in found if item.origin == "text"]
-        if from_text and len({item.color for item in from_text}) == 1:
-            logger.debug("camada de texto e OCR discordam do lado a jogar; a camada de texto decide")
-            return from_text[0]
+    if len({color for color, _ in found}) > 1:
         logger.debug("declarações de lado a jogar conflitantes em %d linhas", len(found))
         return None
-
-    # Mesma cor por caminhos diferentes: fica a da camada de texto, cuja evidencia e o
-    # trecho real do PDF e nao uma transcricao.
-    return next((item for item in found if item.origin == "text"), found[0])
+    return found[0]
 
 
 def _parse_lines(lines: Sequence[_ParsedLine], *, page_number: int | None) -> DiagramContext:
@@ -1026,6 +981,13 @@ def _parse_lines(lines: Sequence[_ParsedLine], *, page_number: int | None) -> Di
     secondary = [item for item in lines if not item.primary]
 
     decision = _side_from_tier(primary) or _side_from_tier(secondary)
+    # So a legenda deste diagrama, e so linha de legenda: o lance do comentario vizinho e de
+    # outra posicao, e paragrafo quebra linha onde calha -- no `Minor Piece Endgames` p. 31 uma
+    # linha de prosa comeca com `66...Kc6`, lance de uma variante, e nao a vez do diagrama.
+    caption_move = next(
+        (move for item in primary if item.caption_like and (move := parse_caption_move(item.text)) is not None),
+        None,
+    )
 
     captions = [item.text for item in [*primary, *secondary] if item.caption_like]
 
@@ -1050,10 +1012,10 @@ def _parse_lines(lines: Sequence[_ParsedLine], *, page_number: int | None) -> Di
 
     return DiagramContext(
         caption="\n".join(item.text for item in lines),
-        side_to_move=None if decision is None else decision.color,
-        side_to_move_evidence="" if decision is None else decision.evidence,
-        side_to_move_origin=None if decision is None else decision.origin,
-        side_to_move_confidence=1.0 if decision is None else decision.confidence,
+        side_to_move=None if decision is None else decision[0],
+        side_to_move_evidence="" if decision is None else decision[1],
+        side_to_move_origin=None if decision is None else "text",
+        caption_move=caption_move,
         exercise_number=exercise_number,
         players=players,
         event=event,
@@ -1081,8 +1043,6 @@ def context_from_lines(nearby: Sequence[NearbyLine], *, page_number: int | None 
                 text=item.text,
                 caption_like=item.line.is_caption_like,
                 primary=item.primary or not has_primary,
-                origin=item.line.origin,
-                confidence=item.line.confidence,
             )
             for item in nearby
         ],
@@ -1091,37 +1051,8 @@ def context_from_lines(nearby: Sequence[NearbyLine], *, page_number: int | None 
 
 
 # --------------------------------------------------------------------------------------
-# Escopo de pagina e segunda fonte de linhas (S-43)
+# Escopo de pagina
 # --------------------------------------------------------------------------------------
-
-
-@runtime_checkable
-class CaptionSource(Protocol):
-    """Uma segunda fonte de `TextLine` para a página (S-43).
-
-    Protocolo, e não import do `ocr_caption`, por dois motivos. O primeiro é a direção da
-    dependência: quem sabe da camada de texto não pode passar a depender do motor de OCR,
-    senão o extra opcional deixa de ser opcional. O segundo é que **isto não é uma via
-    alternativa** -- é uma segunda fonte das mesmas `TextLine` que `page_text_lines`
-    produz, e por isso todo o aparato da S-16 (agrupamento por coluna,
-    `dominant_placement`, `assign_lines_to_diagrams`, os tiers, o filtro de prosa) continua
-    valendo sem uma linha de mudança.
-    """
-
-    def lines_around(
-        self,
-        page: fitz.Page,
-        bbox_pdf: tuple[float, float, float, float],
-        vizinhos: Sequence[tuple[float, float, float, float]] = (),
-    ) -> list[TextLine]:
-        """Linhas na vizinhança do diagrama, em coordenadas do PDF.
-
-        `vizinhos` são os outros diagramas da página, apagados do recorte junto com o alvo -- sem
-        eles as peças quebram a escala do texto (S-207). Opcional: um leitor que os ignore lê
-        como sempre leu."""
-
-    def margin_lines(self, page: fitz.Page) -> list[TextLine]:
-        """Linhas da faixa de margem, em coordenadas do PDF."""
 
 
 @dataclass(frozen=True)
@@ -1130,11 +1061,9 @@ class PageScope:
 
     color: chess.Color
     evidence: str
-    origin: SideOrigin
-    confidence: float = 1.0
 
 
-def page_scope_declaration(page: fitz.Page, *, caption_reader: CaptionSource | None = None) -> PageScope | None:
+def page_scope_declaration(page: fitz.Page) -> PageScope | None:
     """Declaração de escopo de página na faixa de margem, ou `None` (S-43).
 
     A página 40 do `Reinfeld_1001` tem `LAS BLANCAS JUEGAN PRIMERO` em caixa alta no topo,
@@ -1146,39 +1075,23 @@ def page_scope_declaration(page: fitz.Page, *, caption_reader: CaptionSource | N
     cujo cabeçalho declara o lado e cujas legendas também não muda de comportamento nenhum:
     a legenda decidiu antes.
 
-    Duas fontes, nesta ordem: a camada de texto (de graça, e é onde moram as 6 declarações
-    que o levantamento de 2026-08-09 mediu) e, se ela calar e houver motor, o OCR. Uma
-    contradição dentro da faixa -- `White to Move` no topo e `Black to Move` no rodapé --
+    Uma contradição dentro da faixa -- `White to Move` no topo e `Black to Move` no rodapé --
     devolve `None`, pela mesma regra dos tiers: a página está dizendo as duas coisas.
     """
-    for lines, origin in _scope_candidates(page, caption_reader):
-        declarations = [
-            (found, line) for line in lines if (found := _side_from_line(line.text, caption_like=True)) is not None
-        ]
-        if not declarations:
-            continue
-        if len({color for (color, _), _ in declarations}) > 1:
-            logger.debug("faixa de margem declara os dois lados; sem escopo de página")
-            return None
+    declarations = [
+        found
+        for line in page_margin_lines(page)
+        if (found := _side_from_line(line.text, caption_like=True)) is not None
+    ]
+    if not declarations:
+        return None
+    if len({color for color, _ in declarations}) > 1:
+        logger.debug("faixa de margem declara os dois lados; sem escopo de página")
+        return None
 
-        (color, evidence), line = declarations[0]
-        logger.info("declaração de escopo de página (%s): %r", origin, evidence)
-        return PageScope(color=color, evidence=evidence, origin=origin, confidence=line.confidence)
-    return None
-
-
-def _scope_candidates(
-    page: fitz.Page,
-    caption_reader: CaptionSource | None,
-) -> Iterable[tuple[list[TextLine], SideOrigin]]:
-    yield page_margin_lines(page), escopo_de_pagina(DA_CAMADA)
-    if caption_reader is not None:
-        # **A procedência sai do leitor, e não é fixa em `ocr-page-scope`** (S-207). Ele declara
-        # qual é (`CaptionReader.procedencia`), o escopo é sufixo, e este módulo segue sem saber
-        # que motores existem -- que é a regra da S-181. Um leitor que não declare procedência
-        # continua sendo o de terceiros, que é o que ele sempre foi.
-        motor = getattr(caption_reader, "procedencia", DE_TERCEIROS)
-        yield caption_reader.margin_lines(page), escopo_de_pagina(motor)
+    color, evidence = declarations[0]
+    logger.info("declaração de escopo de página: %r", evidence)
+    return PageScope(color=color, evidence=evidence)
 
 
 def _apply_page_scope(context: DiagramContext, scope: PageScope) -> DiagramContext:
@@ -1189,66 +1102,8 @@ def _apply_page_scope(context: DiagramContext, scope: PageScope) -> DiagramConte
         context,
         side_to_move=scope.color,
         side_to_move_evidence=scope.evidence,
-        side_to_move_origin=scope.origin,
-        side_to_move_confidence=scope.confidence,
+        side_to_move_origin="text-page-scope",
     )
-
-
-def _lines_with_ocr(
-    page: fitz.Page,
-    text_lines: list[TextLine],
-    bboxes: Sequence[tuple[float, float, float, float]],
-    *,
-    radius_pt: float,
-    caption_reader: CaptionSource,
-) -> list[TextLine]:
-    """As linhas da camada de texto, mais as do OCR onde ela não respondeu.
-
-    **A decisão é por diagrama, não por livro**, e é o que os 5 livros de OCR parcial
-    exigem: no `Gaprindashvili` a camada existe em 14 de 30 páginas, e decidir por livro
-    deixaria metade sem legenda ou pagaria OCR em metade sem precisar. O critério é direto:
-    se a camada de texto já pôs alguma linha na vizinhança deste diagrama, ela respondeu, e
-    o OCR não roda -- economia real, dado o custo de página medido na S-61.
-    """
-    extras: list[TextLine] = []
-    next_group = max((line.group_id for line in text_lines), default=-1) + 1
-    lidos = 0
-    inicio = time.perf_counter()
-
-    for bbox in bboxes:
-        if lines_near(text_lines, bbox, radius_pt=radius_pt):
-            continue
-        lidos += 1
-        # **Os outros diagramas da página vão junto, para serem apagados do recorte** (S-207).
-        # A faixa tem 60 pt de raio, e numa folha de quatro problemas ela contém pedaços dos
-        # outros três -- as peças deles quebram a escala do texto e a leitura sai vazia. Ver
-        # `CaptionReader.lines_around`, que traz a medição.
-        vizinhos = [outro for outro in bboxes if outro != bbox]
-        novas = caption_reader.lines_around(page, bbox, vizinhos)
-        if not novas:
-            continue
-
-        # Os group_id do OCR comecam do zero a cada diagrama; sem o deslocamento, dois
-        # diagramas teriam legendas no "mesmo bloco" e `assign_lines_to_diagrams` daria
-        # as duas a um so.
-        originais = dict.fromkeys(linha.group_id for linha in novas)
-        remapeados = {group: next_group + offset for offset, group in enumerate(originais)}
-        next_group += len(remapeados)
-        extras.extend(replace(line, group_id=remapeados[line.group_id]) for line in novas)
-
-    if lidos:
-        # O custo por pagina e criterio de aceite da S-43, nao curiosidade: a S-61 mediu
-        # ~2,95 s de pipeline por pagina, e um OCR que passe de ~2x o custo do
-        # reconhecimento precisa de recorte mais apertado antes de o item fechar. Sem esta
-        # linha, descobrir isso exigiria instrumentar de novo.
-        logger.info(
-            "OCR de legenda: %d de %d diagramas sem texto na camada, %d linhas lidas em %.3f s.",
-            lidos,
-            len(bboxes),
-            len(extras),
-            time.perf_counter() - inicio,
-        )
-    return [*text_lines, *extras]
 
 
 def contexts_for_page(
@@ -1257,28 +1112,18 @@ def contexts_for_page(
     *,
     radius_pt: float = DEFAULT_RADIUS_PT,
     page_number: int | None = None,
-    caption_reader: CaptionSource | None = None,
 ) -> list[DiagramContext]:
-    """Um contexto por diagrama da página, com as linhas repartidas sem sobreposição.
-
-    Com `caption_reader`, as linhas do OCR entram **junto** com as da camada de texto, e
-    não por um caminho paralelo (S-43). Uma página que tem as duas usa as duas, e a camada
-    de texto vence no empate -- ver `_side_from_tier`.
-    """
+    """Um contexto por diagrama da página, com as linhas repartidas sem sobreposição."""
     if not bboxes:
         return []
 
-    lines = page_text_lines(page)
-    if caption_reader is not None:
-        lines = _lines_with_ocr(page, lines, bboxes, radius_pt=radius_pt, caption_reader=caption_reader)
-
-    buckets = assign_lines_to_diagrams(lines, bboxes, radius_pt=radius_pt)
+    buckets = assign_lines_to_diagrams(page_text_lines(page), bboxes, radius_pt=radius_pt)
     contexts = [context_from_lines(bucket, page_number=page_number) for bucket in buckets]
 
     # A faixa de margem so e consultada quando sobra diagrama sem lado a jogar. Nao e
     # otimizacao: e o que garante que a precedencia da legenda nunca seja disputada.
     if any(context.side_to_move is None for context in contexts):
-        scope = page_scope_declaration(page, caption_reader=caption_reader)
+        scope = page_scope_declaration(page)
         if scope is not None:
             contexts = [_apply_page_scope(context, scope) for context in contexts]
     return contexts
@@ -1290,7 +1135,6 @@ def contexts_for_pdf_page(
     bboxes: Sequence[tuple[float, float, float, float]],
     *,
     radius_pt: float = DEFAULT_RADIUS_PT,
-    caption_reader: CaptionSource | None = None,
 ) -> list[DiagramContext]:
     """`contexts_for_page` para quem tem o caminho do PDF, e não um `fitz.Page` aberto.
 
@@ -1312,5 +1156,4 @@ def contexts_for_pdf_page(
             bboxes,
             radius_pt=radius_pt,
             page_number=running_page_number(doc, page_index),
-            caption_reader=caption_reader,
         )

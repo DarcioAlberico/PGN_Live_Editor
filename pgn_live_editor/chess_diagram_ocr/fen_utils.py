@@ -38,12 +38,6 @@ FATAL_STATUSES: tuple[chess.Status, ...] = (
     chess.STATUS_EMPTY,
 )
 
-TURN_DEPENDENT_STATUSES: tuple[chess.Status, ...] = (
-    chess.STATUS_OPPOSITE_CHECK,
-    chess.STATUS_IMPOSSIBLE_CHECK,
-    chess.STATUS_TOO_MANY_CHECKERS,
-)
-
 IGNORED_STATUSES: tuple[chess.Status, ...] = (
     chess.STATUS_BAD_CASTLING_RIGHTS,
     chess.STATUS_INVALID_EP_SQUARE,
@@ -108,11 +102,8 @@ def _status_for_turn(board: chess.Board, turn: chess.Color) -> chess.Status:
 
 
 def check_position(fen: str) -> PositionCheck:
-    """Avalia a legalidade de uma posição.
-
-    Diferente de `is_valid_fen`, que só verifica sintaxe, esta função aplica as regras
-    do xadrez: contagem de reis e de peças, peões em filas impossíveis e configurações
-    de xeque.
+    """Avalia a legalidade de uma posição pelas regras do xadrez: contagem de reis e de
+    peças, peões em filas impossíveis e configurações de xeque.
     """
     normalized = _normalize_fen(fen)
     try:
@@ -155,11 +146,6 @@ def _relevant_status(status: chess.Status) -> chess.Status:
     return status
 
 
-def is_legal_position(fen: str) -> bool:
-    """A posição é legal exatamente como informada. Ver `check_position` para o detalhe."""
-    return check_position(fen).is_legal
-
-
 def _normalize_fen(fen: str) -> str:
     fen = str(fen).strip()
     if " " not in fen:
@@ -167,63 +153,10 @@ def _normalize_fen(fen: str) -> str:
     return fen
 
 
-def is_syntactically_valid_fen(fen: str) -> bool:
-    """A FEN é parseável.
-
-    ATENÇÃO: não garante posição legal. Aceita, por exemplo, posições sem rei ou com
-    dois reis da mesma cor. Para legalidade use `check_position` / `is_legal_position`.
-    """
-    try:
-        chess.Board(_normalize_fen(fen))
-        return True
-    except (ValueError, AttributeError, TypeError):
-        # AttributeError/TypeError cobrem entrada nao textual vinda da UI ou do CSV.
-        return False
-
-
-# Nome historico, mantido para nao quebrar chamadores. Prefira o nome explicito acima.
-is_valid_fen = is_syntactically_valid_fen
-
-
-def labels_from_fen(fen: str) -> list[int]:
-    board_part = fen.split()[0] if " " in fen else fen
-    rows = board_part.split("/")
-    if len(rows) != 8:
-        raise ValueError("A FEN deve ter 8 filas.")
-
-    labels: list[int] = []
-    for row in rows:
-        expanded: list[str] = []
-        for ch in row:
-            if ch.isdigit():
-                expanded.extend(["empty"] * int(ch))
-            else:
-                expanded.append(ch)
-        if len(expanded) != 8:
-            raise ValueError("Cada fila da FEN deve resolver para 8 casas.")
-        for peca in expanded:
-            # **Caractere desconhecido levanta, e não vira casa vazia (S-361).** O `.get(peca,
-            # empty)` de antes transformava qualquer lixo -- um `x` da leitura, uma figurina
-            # Unicode, uma letra fora do alfabeto de peça -- numa casa vazia perfeitamente
-            # plausível. E o pior cliente disso é a segunda opinião: as duas leituras viravam
-            # `empty` na mesma casa e ela anunciava **acordo total** sobre um tabuleiro que
-            # nenhuma das duas leu.
-            #
-            # As FEN válidas não passam por aqui: `PIECE_TO_IDX` tem exatamente as doze peças, e
-            # o dígito já foi expandido acima.
-            if peca not in PIECE_TO_IDX:
-                raise ValueError(
-                    f"Caractere de peça desconhecido na FEN: {peca!r}. "
-                    f"Os válidos são {''.join(sorted(k for k in PIECE_TO_IDX if k != 'empty'))}."
-                )
-            labels.append(PIECE_TO_IDX[peca])
-    return labels
-
-
 def square_name(index: int) -> str:
     """Nome algébrico da casa a partir do índice em ordem de leitura (0 = a8, 63 = h1).
 
-    É a mesma ordem de `labels_from_fen` e da saída do modelo. Existe para que mensagens
+    É a ordem da saída do modelo. Existe para que mensagens
     e a fila de revisão falem "e4" em vez de "casa 36".
     """
     if not 0 <= index < 64:
