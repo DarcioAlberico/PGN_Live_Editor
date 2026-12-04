@@ -365,6 +365,18 @@ def test_a_board_the_caller_already_cropped_skips_detection(service):
     assert [(d.placement, d.quad) for d in diagrams] == [(ENDGAME, None)]
 
 
+def test_refining_a_crop_without_a_quad_reads_the_crop_and_not_the_page(service):
+    # Sem quad nao ha o que refinar: a pagina inteira nao pode tomar o lugar do recorte (O-06).
+    page = _photo_of_a_page(ITALIAN)
+    crop = board_rgb(ENDGAME)
+
+    diagrams = service.recognize_image(
+        page, options=RecognitionOptions(refine_detected_boards=True), boards=[(crop, None)]
+    )
+
+    assert [(d.placement, d.quad) for d in diagrams] == [(ENDGAME, None)]
+
+
 def test_an_area_without_a_board_is_refused_or_sent_to_review(service):
     blank = np.full((300, 300, 3), 255, np.uint8)
 

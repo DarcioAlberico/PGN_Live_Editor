@@ -454,7 +454,11 @@ class OcrService:
         with self.model_session(options.model_path) as (model, device):
             model_sha256, model_arch = _model_identity(model)
             for idx, (board_rgb, quad) in enumerate(boards):
-                board_for_pred, quad_for_item = refine_board_from_quad(image_rgb, quad) if refine else (board_rgb, quad)
+                # Sem quad nao ha o que refinar: o recorte e o tabuleiro (O-06).
+                if refine and quad is not None:
+                    board_for_pred, quad_for_item = refine_board_from_quad(image_rgb, quad)
+                else:
+                    board_for_pred, quad_for_item = board_rgb, quad
                 oriented = predict_with_orientation(
                     board_for_pred,
                     model,
@@ -499,18 +503,15 @@ def _model_identity(model: Any) -> tuple[str, str]:
 
 def refine_board_from_quad(
     image_rgb: np.ndarray,
-    quad: np.ndarray | None,
+    quad: np.ndarray,
     pad_ratio: float = REFINE_PAD_RATIO,
 ) -> tuple[np.ndarray, np.ndarray | None]:
     """Reprocura o contorno dentro da região do quad, para alinhar melhor o recorte.
 
     O detector de página acha *onde* está o diagrama; rodá-lo de novo numa vizinhança
     apertada acha *os cantos*, e é o alinhamento da grade 8×8 que decide se cada casa cai
-    inteira dentro da sua imagem. Sem quad não há o que refinar, e a imagem é só redimensionada.
+    inteira dentro da sua imagem.
     """
-    if quad is None:
-        return cv2.resize(image_rgb, (BOARD_SIZE, BOARD_SIZE)), None
-
     h, w = image_rgb.shape[:2]
     x0 = max(0, int(np.floor(np.min(quad[:, 0]))))
     y0 = max(0, int(np.floor(np.min(quad[:, 1]))))
