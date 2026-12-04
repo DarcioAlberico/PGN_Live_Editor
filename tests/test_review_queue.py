@@ -6,6 +6,7 @@ from pgn_live_editor.core.review_queue import (
     accept_identical,
     apply_batch_action,
     filter_records,
+    matches,
     reject_rule,
 )
 
@@ -54,3 +55,20 @@ def test_reject_rule_only_touches_pending_records():
     records, changed = reject_rule(records, "ocr")
     assert changed == 1
     assert [item.action.value for item in records] == ["rejected", "accepted", "pending"]
+
+
+def test_each_criterion_alone_rejects_a_record_that_differs_only_there():
+    record = _record("a", game=1, page=3)
+    assert matches(record, ReviewFilter(action="all"))
+    rejecting = [
+        ReviewFilter(game=2, action="all"),
+        ReviewFilter(page=4, action="all"),
+        ReviewFilter(confidence="high", action="all"),
+        ReviewFilter(interpretation="MOVE", action="all"),
+        ReviewFilter(altered="no", action="all"),
+        ReviewFilter(action="accepted"),
+    ]
+    assert [matches(record, criteria) for criteria in rejecting] == [False] * len(rejecting)
+    unaltered = _record("b", decision=None)
+    assert matches(unaltered, ReviewFilter(altered="no"))
+    assert not matches(unaltered, ReviewFilter(altered="yes"))

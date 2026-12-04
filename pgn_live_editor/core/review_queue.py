@@ -25,17 +25,15 @@ class ReviewFilter:
 
 
 def matches(record: RecognitionRecord, criteria: ReviewFilter) -> bool:
-    if criteria.game is not None and record.game != criteria.game:
-        return False
-    if criteria.page is not None and record.source.page != criteria.page:
-        return False
-    if criteria.confidence != "all" and record.confidence != criteria.confidence:
-        return False
-    if criteria.interpretation != "all" and record.interpretation != criteria.interpretation:
-        return False
-    if criteria.altered != "all" and record.altered != (criteria.altered == "yes"):
-        return False
-    return criteria.action == "all" or record.action.value == criteria.action
+    # Cada criterio tem um valor "sem filtro" (None ou "all") que aceita tudo.
+    return (
+        criteria.game in (None, record.game)
+        and criteria.page in (None, record.source.page)
+        and criteria.confidence in ("all", record.confidence)
+        and criteria.interpretation in ("all", record.interpretation)
+        and (criteria.altered == "all" or record.altered == (criteria.altered == "yes"))
+        and criteria.action in ("all", record.action.value)
+    )
 
 
 def filter_records(
