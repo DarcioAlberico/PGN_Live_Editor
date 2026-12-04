@@ -106,9 +106,7 @@ class PdfPanel(QWidget):
     diagram_ocr_cancel_requested_signal = Signal()
     diagram_review_queue_requested_signal = Signal()
     diagram_clicked_signal = Signal(int, float, float)
-    #: Mensagem do painel para a barra de status da janela: a leitura de
-    #: intervalo e a falha de "Ordenar colunas". O nome ficou do primeiro uso.
-    range_status_signal = Signal(str)
+    status_message_signal = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -342,10 +340,10 @@ class PdfPanel(QWidget):
         # acontecia, sem motivo na tela nem rastro no log (SPEC §3.2).
         except ImportError:
             logger.exception("PyMuPDF não carregou ao ordenar colunas")
-            self.range_status_signal.emit(COLUMNS_BROKEN_HINT)
+            self.status_message_signal.emit(COLUMNS_BROKEN_HINT)
         except (OSError, ValueError) as exc:
             logger.exception("Falha ao ler a página %d para ordenar colunas", self.current_page())
-            self.range_status_signal.emit(COLUMNS_UNREADABLE_HINT.format(page=self.current_page() + 1, reason=exc))
+            self.status_message_signal.emit(COLUMNS_UNREADABLE_HINT.format(page=self.current_page() + 1, reason=exc))
 
     def open_pdf(self, path: Path, page: int = 0) -> str:
         """Abre o PDF e vai para `page`. Devolve mensagem de erro, ou vazio.
@@ -573,7 +571,7 @@ class PdfPanel(QWidget):
     def toggle_range_reading(self) -> None:
         if self.is_reading_range:
             self._stop_range_reading()
-            self.range_status_signal.emit("Leitura do intervalo cancelada; nada foi mandado ao editor.")
+            self.status_message_signal.emit("Leitura do intervalo cancelada; nada foi mandado ao editor.")
             return
         self.read_range_with_ocr(*self.recognition_range())
 
@@ -632,7 +630,7 @@ class PdfPanel(QWidget):
         self._stop_range_reading()
         if blocks:
             self.text_requested_signal.emit("\n\n".join(blocks))
-        self.range_status_signal.emit(f"{total} página(s) lida(s) e mandada(s) ao editor.")
+        self.status_message_signal.emit(f"{total} página(s) lida(s) e mandada(s) ao editor.")
 
     def _stop_range_reading(self) -> None:
         self._range_queue = []

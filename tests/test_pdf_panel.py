@@ -236,7 +236,7 @@ class ColumnsButtonTests(unittest.TestCase):
         """Instalacao quebrada (DLL): o `find_spec` acha, o `import` levanta."""
         panel = self.panel_with_pdf(pymupdf=True)
         seen: list[str] = []
-        panel.range_status_signal.connect(seen.append)
+        panel.status_message_signal.connect(seen.append)
 
         with (
             mock.patch.dict(sys.modules, {"pymupdf": None}),
@@ -251,7 +251,7 @@ class ColumnsButtonTests(unittest.TestCase):
     def test_a_page_that_cannot_be_read_says_which_page_and_why(self):
         panel = self.panel_with_pdf(pymupdf=True)
         seen: list[str] = []
-        panel.range_status_signal.connect(seen.append)
+        panel.status_message_signal.connect(seen.append)
         broken = types.ModuleType("pymupdf")
         broken.open = mock.Mock(side_effect=OSError("arquivo truncado"))  # type: ignore[attr-defined]
 

@@ -166,7 +166,7 @@ class MainWindow(QMainWindow):
         self.review_panel.comment_requested_signal.connect(self.review.comment_records)
         self.chess_panel.outline_panel.line_selected_signal.connect(self.editor_panel.focus_span)
         self.pdf_panel.text_requested_signal.connect(self.diagrams.insert_from_pdf)
-        self.pdf_panel.range_status_signal.connect(self.report)
+        self.pdf_panel.status_message_signal.connect(self.report)
         self.pdf_panel.book_text_requested_signal.connect(self.diagrams.convert_from_pdf)
         self.pdf_panel.page_changed_signal.connect(self.diagrams.on_page_changed)
         self.pdf_panel.document_opened_signal.connect(self.diagrams.on_pdf_opened)
