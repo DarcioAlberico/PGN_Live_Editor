@@ -7,7 +7,9 @@ Nomes viram `N` e literais viram `L` (palavras-chave ficam), entao uma copia
 renomeada ainda casa. A nota e o `ratio()` do difflib sobre as duas sequencias.
 Funcoes com menos de `--min-tokens` tokens ficam de fora (getters e afins).
 
-Com `--fail`, sai com codigo 1 se algum par passar da nota (portao de CI).
+Com `--fail`, sai com codigo 1 se algum par passar da nota e nao estiver na
+allowlist de `--allowlist` (portao de CI, R-909). Allowlist malformada sai com 2:
+um portao que nao sabe ler suas excecoes nao e um portao verde.
 """
 
 from __future__ import annotations
@@ -15,10 +17,12 @@ from __future__ import annotations
 import argparse
 import ast
 import io
+import sys
 import textwrap
 import tokenize
 from difflib import SequenceMatcher
 from pathlib import Path
+from typing import NamedTuple
 
 KEYWORDS = {
     "def", "return", "if", "elif", "else", "for", "while", "in", "not", "and", "or", "is",
@@ -26,6 +30,14 @@ KEYWORDS = {
     "yield", "break", "continue", "pass", "raise", "self", "import", "from",
 }  # fmt: skip
 SKIPPED = (tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER)
+
+#: Separa os dois lados de um par, no relatorio e na allowlist.
+PAIR_SEPARATOR = "<->"
+
+#: Um lado de um par: `caminho:funcao`, sem numero de linha.
+Side = tuple[str, str]
+#: A chave de um par: os dois lados em ordem fixa, entao `A <-> B` e `B <-> A` sao o mesmo.
+PairKey = tuple[Side, Side]
 
 
 def normalized_tokens(source: str) -> list[str]:
@@ -42,7 +54,85 @@ def normalized_tokens(source: str) -> list[str]:
     return tokens
 
 
-def units(root: Path, min_tokens: int) -> list[tuple[str, str, list[str]]]:
+class Unit(NamedTuple):
+    """Uma funcao medida. `path` e `name` sao a chave da allowlist, nao `lineno`:
+    o numero de linha muda a cada edicao do modulo, e uma excecao nao expira por
+    isso."""
+
+    path: str
+    lineno: int
+    name: str
+    tokens: list[str]
+
+    @property
+    def location(self) -> str:
+        return f"{self.path}:{self.lineno}"
+
+    @property
+    def side(self) -> Side:
+        return self.path, self.name
+
+
+class Pair(NamedTuple):
+    rank: float
+    size: int
+    first: Unit
+    second: Unit
+
+    @property
+    def key(self) -> PairKey:
+        return pair_key(self.first.side, self.second.side)
+
+
+def pair_key(first: Side, second: Side) -> PairKey:
+    """A chave de um par, na ordem que nao depende de quem o dryer achou primeiro.
+
+    Duas funcoes de **mesmo nome no mesmo arquivo** (dois `decide` de uma familia
+    de estrategias, por exemplo) dao os dois lados iguais: a chave vale para
+    qualquer par entre elas, e nao sabe distinguir um terceiro irmao que apareca
+    depois. E o preco de nao usar numero de linha, e e o preco certo.
+    """
+    low, high = sorted((first, second))
+    return low, high
+
+
+class AllowlistError(ValueError):
+    """Allowlist que o portao nao consegue ler."""
+
+
+def _side(text: str, path: Path, number: int) -> Side:
+    module, separator, function = text.strip().rpartition(":")
+    if not separator or not module or not function:
+        raise AllowlistError(f"{path}:{number}: esperado `caminho:funcao`, veio {text.strip()!r}")
+    return Path(module).as_posix(), function
+
+
+def read_allowlist(path: Path) -> set[PairKey]:
+    """Le `caminho:funcao <-> caminho:funcao  # justificativa`, um par por linha.
+
+    A justificativa e obrigatoria: sem ela, uma entrada nao diz por que aquele
+    par fica de fora do portao, e a allowlist deixa de ser divida registrada para
+    ser so uma lista de nomes. Linha em branco e linha que comeca por `#` (o
+    cabecalho do arquivo) passam batidas.
+    """
+    allowed: set[PairKey] = set()
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        entry, _, justification = raw.partition("#")
+        if not entry.strip():
+            continue
+        if not justification.strip():
+            raise AllowlistError(f"{path}:{number}: falta a justificativa depois de `#`: {raw.strip()!r}")
+        first, separator, second = entry.partition(PAIR_SEPARATOR)
+        if not separator:
+            raise AllowlistError(
+                f"{path}:{number}: esperado "
+                f"`caminho:funcao {PAIR_SEPARATOR} caminho:funcao  # justificativa`, veio {entry.strip()!r}"
+            )
+        allowed.add(pair_key(_side(first, path, number), _side(second, path, number)))
+    return allowed
+
+
+def units(root: Path, min_tokens: int) -> list[Unit]:
     found = []
     for path in sorted(root.rglob("*.py")):
         source = path.read_text(encoding="utf-8")
@@ -56,24 +146,24 @@ def units(root: Path, min_tokens: int) -> list[tuple[str, str, list[str]]]:
             except (tokenize.TokenError, IndentationError):
                 continue
             if len(tokens) >= min_tokens:
-                found.append((f"{path.as_posix()}:{function.lineno}", function.name, tokens))
+                found.append(Unit(path.as_posix(), function.lineno, function.name, tokens))
     return found
 
 
-def similar_pairs(found, min_rank: float):
+def similar_pairs(found: list[Unit], min_rank: float) -> list[Pair]:
     pairs = []
     for i, first in enumerate(found):
         for second in found[i + 1 :]:
-            shorter, longer = sorted((len(first[2]), len(second[2])))
+            shorter, longer = sorted((len(first.tokens), len(second.tokens)))
             if shorter / longer < min_rank:
                 continue
-            matcher = SequenceMatcher(None, first[2], second[2], autojunk=False)
+            matcher = SequenceMatcher(None, first.tokens, second.tokens, autojunk=False)
             if matcher.real_quick_ratio() < min_rank or matcher.quick_ratio() < min_rank:
                 continue
             rank = matcher.ratio()
             if rank >= min_rank:
-                pairs.append((rank, shorter, first, second))
-    pairs.sort(key=lambda pair: (-pair[0], -pair[1]))
+                pairs.append(Pair(rank, shorter, first, second))
+    pairs.sort(key=lambda pair: (-pair.rank, -pair.size))
     return pairs
 
 
@@ -82,15 +172,34 @@ def main() -> int:
     parser.add_argument("root", type=Path)
     parser.add_argument("--min-rank", type=float, default=0.8)
     parser.add_argument("--min-tokens", type=int, default=40)
-    parser.add_argument("--fail", action="store_true", help="codigo 1 se houver par acima da nota")
+    parser.add_argument("--fail", action="store_true", help="codigo 1 se houver par fora da allowlist")
+    parser.add_argument(
+        "--allowlist",
+        type=Path,
+        help=f"arquivo com os pares que podem passar da nota (`caminho:funcao {PAIR_SEPARATOR} caminho:funcao"
+        "  # justificativa`)",
+    )
     args = parser.parse_args()
+
+    try:
+        allowed = read_allowlist(args.allowlist) if args.allowlist else set()
+    except AllowlistError as error:
+        print(error, file=sys.stderr)
+        return 2
 
     found = units(args.root, args.min_tokens)
     pairs = similar_pairs(found, args.min_rank)
-    print(f"{len(found)} funcoes, {len(pairs)} pares com nota >= {args.min_rank:g}")
-    for rank, size, first, second in pairs:
-        print(f"{rank:.2f} tok={size:4d}  {first[1]} @ {first[0]}  <->  {second[1]} @ {second[0]}")
-    return 1 if args.fail and pairs else 0
+    violations = [pair for pair in pairs if pair.key not in allowed]
+    print(
+        f"{len(found)} funcoes, {len(pairs)} pares com nota >= {args.min_rank:g}, {len(violations)} fora da allowlist"
+    )
+    for pair in pairs:
+        excused = "  (allowlist)" if pair.key in allowed else ""
+        print(
+            f"{pair.rank:.2f} tok={pair.size:4d}  {pair.first.name} @ {pair.first.location}"
+            f"  {PAIR_SEPARATOR}  {pair.second.name} @ {pair.second.location}{excused}"
+        )
+    return 1 if args.fail and violations else 0
 
 
 if __name__ == "__main__":

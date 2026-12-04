@@ -1,0 +1,233 @@
+"""O portao de duplicacao do CI (R-909): a allowlist e o veredito de `--fail`.
+
+`tools/quality/dryer.py` roda no CI e barra par de funcoes com semelhanca >= 0,8.
+Um erro de leitura da allowlist ou de comparacao de chave ali nao derruba teste
+nenhum -- so deixa de barrar duplicacao, calado. Entao o veredito e testado aqui.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+import _isolation  # noqa: F401
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+_SPEC = importlib.util.spec_from_file_location("dryer", REPO_ROOT / "tools" / "quality" / "dryer.py")
+assert _SPEC is not None and _SPEC.loader is not None
+dryer = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(dryer)
+
+
+def _funcao(nome: str, mensagem: str) -> str:
+    """Funcao de 47 tokens normalizados -- acima do piso de `--min-tokens`, que e 40."""
+    return (
+        f"def {nome}(valores, limite):\n"
+        "    total = 0\n"
+        "    vistos = []\n"
+        "    for valor in valores:\n"
+        "        if valor < 0:\n"
+        "            continue\n"
+        f"        if valor > limite:\n"
+        f"            raise ValueError('{mensagem}')\n"
+        "        vistos.append(valor)\n"
+        "        total += valor\n"
+        "    return total, vistos\n"
+    )
+
+
+#: Duas copias com nomes diferentes: o dryer apaga nomes e literais, entao casam em 1,00.
+COPIA_A = _funcao("soma_a", "alto")
+COPIA_B = _funcao("soma_b", "demais")
+
+
+class AllowlistTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(prefix="dryer-allowlist-"))
+
+    def _write(self, text: str) -> Path:
+        path = self.directory / "allowlist.txt"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_a_pair_with_a_justification_is_allowed(self):
+        path = self._write("core/um.py:f <-> core/dois.py:g  # simetria legitima, R-999\n")
+
+        self.assertEqual({(("core/dois.py", "g"), ("core/um.py", "f"))}, dryer.read_allowlist(path))
+
+    def test_the_two_sides_can_come_in_either_order(self):
+        # Quem copia a linha do relatorio nao sabe em que ordem o dryer achou o par.
+        primeira = self._write("core/um.py:f <-> core/dois.py:g  # motivo\n")
+        chave = dryer.read_allowlist(primeira)
+        segunda = self._write("core/dois.py:g <-> core/um.py:f  # motivo\n")
+
+        self.assertEqual(chave, dryer.read_allowlist(segunda))
+
+    def test_two_functions_of_the_same_name_in_one_file_are_one_key(self):
+        # O caso real: as duas estrategias `decide` de `orientation.py`.
+        path = self._write("core/um.py:decide <-> core/um.py:decide  # duas regras do mesmo protocolo\n")
+
+        self.assertEqual({(("core/um.py", "decide"), ("core/um.py", "decide"))}, dryer.read_allowlist(path))
+
+    def test_an_entry_without_a_justification_is_an_error(self):
+        path = self._write("core/um.py:f <-> core/dois.py:g\n")
+
+        with self.assertRaises(dryer.AllowlistError) as caught:
+            dryer.read_allowlist(path)
+
+        self.assertIn("justificativa", str(caught.exception))
+        self.assertIn(":1:", str(caught.exception), "o erro aponta a linha")
+
+    def test_an_empty_justification_after_the_hash_is_an_error(self):
+        # `g  #` passaria por "tem justificativa" numa leitura por presenca do `#`.
+        path = self._write("core/um.py:f <-> core/dois.py:g  #   \n")
+
+        with self.assertRaises(dryer.AllowlistError):
+            dryer.read_allowlist(path)
+
+    def test_an_entry_without_the_pair_separator_is_an_error(self):
+        path = self._write("core/um.py:f  # falta o outro lado\n")
+
+        with self.assertRaises(dryer.AllowlistError) as caught:
+            dryer.read_allowlist(path)
+
+        self.assertIn("<->", str(caught.exception))
+
+    def test_a_side_without_a_function_name_is_an_error(self):
+        path = self._write("core/um.py <-> core/dois.py:g  # falta o nome da funcao\n")
+
+        with self.assertRaises(dryer.AllowlistError) as caught:
+            dryer.read_allowlist(path)
+
+        self.assertIn("caminho:funcao", str(caught.exception))
+
+    def test_the_header_comment_and_blank_lines_are_ignored(self):
+        path = self._write("# cabecalho que explica o formato\n\n   \n#\n")
+
+        self.assertEqual(set(), dryer.read_allowlist(path))
+
+    def test_a_backslash_path_is_read_as_the_repository_path(self):
+        path = self._write("core\\um.py:f <-> core\\dois.py:g  # motivo\n")
+
+        self.assertEqual({(("core/dois.py", "g"), ("core/um.py", "f"))}, dryer.read_allowlist(path))
+
+    def test_the_repository_allowlist_is_readable(self):
+        # O arquivo de verdade: uma linha torta nele quebraria o CI, nao a suite.
+        allowlist = REPO_ROOT / "tools" / "quality" / "dry_allowlist.txt"
+
+        self.assertTrue(allowlist.is_file(), "o portao do CI aponta para este arquivo")
+        for pair in dryer.read_allowlist(allowlist):
+            for module, function in pair:
+                with self.subTest(entry=f"{module}:{function}"):
+                    self.assertTrue((REPO_ROOT / module).is_file(), "entrada de modulo que nao existe mais")
+
+
+class GateTests(unittest.TestCase):
+    """`--fail` sobre uma arvore de mentira com um par duplicado dentro."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(prefix="dryer-gate-"))
+        self.root = self.directory / "pacote"
+        self.root.mkdir()
+        (self.root / "um.py").write_text(COPIA_A, encoding="utf-8")
+        (self.root / "dois.py").write_text(COPIA_B, encoding="utf-8")
+
+    def _run(self, *extra: str) -> tuple[int, str, str]:
+        argv = ["dryer.py", str(self.root), "--min-rank", "0.8", *extra]
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("sys.argv", argv), redirect_stdout(out), redirect_stderr(err):
+            code = dryer.main()
+        return code, out.getvalue(), err.getvalue()
+
+    def _allowlist(self, text: str) -> str:
+        path = self.directory / "allowlist.txt"
+        path.write_text(text, encoding="utf-8")
+        return str(path)
+
+    def _entrada(self, primeira: str, segunda: str, motivo: str) -> str:
+        um = f"{(self.root / 'um.py').as_posix()}:{primeira}"
+        dois = f"{(self.root / 'dois.py').as_posix()}:{segunda}"
+        return f"{um} <-> {dois}  # {motivo}\n"
+
+    def test_a_duplicated_pair_fails_the_gate(self):
+        code, out, _ = self._run("--fail")
+
+        self.assertEqual(1, code)
+        self.assertIn("soma_a", out)
+        self.assertIn("1 fora da allowlist", out)
+
+    def test_without_fail_the_same_pair_only_reports(self):
+        code, out, _ = self._run()
+
+        self.assertEqual(0, code, "sem --fail o dryer e relatorio, nao portao")
+        self.assertIn("soma_a", out)
+
+    def test_a_tree_with_nothing_over_the_rank_passes(self):
+        (self.root / "dois.py").unlink()
+
+        code, out, _ = self._run("--fail")
+
+        self.assertEqual(0, code)
+        self.assertIn("0 pares com nota >= 0.8", out)
+
+    def test_an_allowlisted_pair_passes_the_gate(self):
+        entry = self._entrada("soma_a", "soma_b", "simetria de dominio, sai na fase seguinte")
+
+        code, out, _ = self._run("--fail", "--allowlist", self._allowlist(entry))
+
+        self.assertEqual(0, code)
+        self.assertIn("0 fora da allowlist", out)
+        self.assertIn("(allowlist)", out, "o par desculpado continua no relatorio")
+
+    def test_the_allowlisted_pair_passes_with_the_sides_swapped(self):
+        um = f"{(self.root / 'um.py').as_posix()}:soma_a"
+        dois = f"{(self.root / 'dois.py').as_posix()}:soma_b"
+
+        code, _, _ = self._run("--fail", "--allowlist", self._allowlist(f"{dois} <-> {um}  # motivo\n"))
+
+        self.assertEqual(0, code)
+
+    def test_an_entry_with_the_line_numbers_from_the_report_does_not_excuse_the_pair(self):
+        """`modulo.py:1` e o que se copia do relatorio sem pensar -- a chave nao e isso."""
+        um = f"{(self.root / 'um.py').as_posix()}:1"
+        dois = f"{(self.root / 'dois.py').as_posix()}:1"
+        entry = f"{um} <-> {dois}  # copiado do relatorio com a linha no lugar do nome\n"
+
+        code, _, _ = self._run("--fail", "--allowlist", self._allowlist(entry))
+
+        self.assertEqual(1, code)
+
+    def test_an_allowlist_entry_for_another_pair_does_not_excuse_this_one(self):
+        entry = self._entrada("soma_a", "outra", "motivo")
+
+        code, _, _ = self._run("--fail", "--allowlist", self._allowlist(entry))
+
+        self.assertEqual(1, code)
+
+    def test_an_allowlist_without_a_justification_stops_the_gate(self):
+        entry = self._entrada("soma_a", "soma_b", "").rstrip(" #\n") + "\n"
+
+        code, _, err = self._run("--fail", "--allowlist", self._allowlist(entry))
+
+        self.assertEqual(2, code, "allowlist ilegivel nao e portao verde")
+        self.assertIn("justificativa", err)
+
+    def test_the_key_survives_a_line_added_above_the_pair(self):
+        """A chave e caminho mais nome: mexer no arquivo nao expira a excecao."""
+        entry = self._entrada("soma_a", "soma_b", "motivo")
+        allowlist = self._allowlist(entry)
+        (self.root / "um.py").write_text("CONSTANTE = 1\n\n\n" + COPIA_A, encoding="utf-8")
+
+        code, out, _ = self._run("--fail", "--allowlist", allowlist)
+
+        self.assertEqual(0, code)
+        self.assertIn("um.py:4", out, "o par mudou de linha")
+
+
+if __name__ == "__main__":
+    unittest.main()

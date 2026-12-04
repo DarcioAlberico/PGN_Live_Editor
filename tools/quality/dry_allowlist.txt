@@ -1,0 +1,56 @@
+# Allowlist do portao de duplicacao (R-909, SPEC_V3 §9). O CI falha quando duas
+# funcoes de `pgn_live_editor/` passam de 0,8 de semelhanca e o par nao esta aqui.
+#
+# Uma linha por par, no formato:
+#
+#     caminho/modulo.py:funcao <-> caminho/outro.py:funcao  # por que o par fica de fora
+#
+# Os caminhos sao os do repositorio, com `/`. A chave e so caminho mais nome, nunca o
+# numero de linha: uma excecao nao expira porque alguem editou o arquivo acima do par.
+# A ordem dos dois lados nao importa. Duas funcoes de mesmo nome no mesmo arquivo dao
+# os dois lados iguais, e a entrada vale para qualquer par entre elas.
+# A justificativa depois do `#` e obrigatoria -- linha sem ela e erro, e o portao sai
+# com codigo 2 em vez de passar. Linha em branco e linha que comeca por `#` sao
+# ignoradas.
+#
+# Entrada aqui e divida registrada, nao licenca: escreva o que falta para tira-la.
+# Duplicacao de verdade se une, nao se lista -- as familias 1 a 6 da auditoria de
+# 2026-11 sairam assim, de 51 para 22 pares. O que sobrou e de duas especies.
+
+# ---------------------------------------------------------------------------
+# Simetria legitima: dois gestos irmaos ou opostos, cada um com o seu nome. A
+# uniao existe e foi medida -- em todos estes ela precisa de um parametro de
+# bandeira ou de uma funcao passada como argumento, e ler as duas e mais facil
+# do que ler a uniao com a bandeira resolvida duas vezes de cabeca.
+# ---------------------------------------------------------------------------
+
+pgn_live_editor/services/recovery.py:_lock <-> pgn_live_editor/services/recovery.py:_unlock  # unir pede uma bandeira que escolha LK_NBLCK/LK_UNLCK e LOCK_EX|LOCK_NB/LOCK_UN dentro dos dois ramos de plataforma; `_lock(handle)` na chamada diz o que acontece, `_trava(handle, pegar=True)` nao
+pgn_live_editor/core/annotations.py:toggled_arrow <-> pgn_live_editor/core/annotations.py:toggled_square  # a identidade do item difere (cauda+cabeca contra casa) e o campo escrito tambem; um alternador generico recebe funcao de chave e campo de destino, e fica mais dificil de ler que os dois metodos de cinco linhas
+pgn_live_editor/core/layout.py:indent_variations <-> pgn_live_editor/core/layout.py:flatten_variations  # o corpo comum ja e o `_apply`; o que sobra em cada uma e a lista de argumentos (tree=True/False e as duas mensagens). Unir mais seria uma funcao publica com `tree=`, e a escolha passaria a cada chamador
+pgn_live_editor/core/book_import.py:_first_move_number <-> pgn_live_editor/core/book_import.py:_last_move_number  # a assimetria e o ponto: `search` para no primeiro casamento, `finditer` varre tudo. Unir obriga a varrer o trecho inteiro para responder "qual o primeiro", no caminho da importacao de livro (orcamento de 14 s na SPEC_V3 §8)
+pgn_live_editor/core/revision.py:_common_prefix <-> pgn_live_editor/core/revision.py:_common_suffix  # a busca binaria e igual e o fatiamento nao (`a[:m]` contra `a[len(a)-m:]`), e o sufixo ainda recebe `limit` para nao atravessar o prefixo; unir poe uma funcao de fatiar dentro do laco que existe para comparar em C
+pgn_live_editor/ui/chess_panel.py:_anchor_variant_builder_to_current <-> pgn_live_editor/ui/chess_panel.py:_anchor_variant_builder_to_previous  # a caminhada do tabuleiro, que era a duplicacao de verdade, virou `_fen_after`; o que sobra e a guarda de "nada selecionado" mais uma chamada cujos dois argumentos diferem. Unir o resto pede `before_current=` e dois lambdas na ligacao dos sinais
+pgn_live_editor/chess_diagram_ocr/orientation.py:decide <-> pgn_live_editor/chess_diagram_ocr/orientation.py:decide  # duas regras do mesmo protocolo de estrategia (margem de confianca contra vantagem de peoes); a forma e do protocolo, o conteudo e a regra. Juntar as duas e desfazer a tabela de regras
+pgn_live_editor/ui/editor/edit_operations.py:replace_ref <-> pgn_live_editor/ui/editor/edit_operations.py:wrap_ref_as_comment  # o comum sao as duas linhas de "localiza o trecho ou devolve False"; unir pede a operacao como argumento chamavel, e um `self._no_ref(ref, lambda i, f: ...)` le pior que as duas de seis linhas
+pgn_live_editor/services/diagram_ocr_worker.py:__init__ <-> pgn_live_editor/services/engine_service.py:__init__  # as tres linhas comuns sao o contrato do `WorkerHost` (construir, repassar concluido, repassar falha). Uma base comum guardaria so elas, e cada fachada continuaria escrevendo a sua API (`busy` contra `is_running`, `request` contra `scan`); dos seis usuarios do WorkerHost, dois nem tem fachada
+pgn_live_editor/chess_diagram_ocr/board_detection.py:_anota <-> pgn_live_editor/chess_diagram_ocr/detection/hybrid.py:_recusado  # os dois sao fechamentos que existem para encurtar as proprias chamadas; o comum e a guarda de "o censo e opcional" (duas linhas) e cada um grava um campo diferente do RejectedQuad (score contra contraste de casa). Um ajudante compartilhado alongaria as seis chamadas
+pgn_live_editor/chess_diagram_ocr/detection/hybrid.py:detect_diagrams_in_pdf_page <-> pgn_live_editor/chess_diagram_ocr/pdf_text.py:contexts_for_pdf_page  # adaptadores gemeos de fronteira, e as duas docstrings dizem isso: mesma assinatura sem objeto do PyMuPDF. A abertura e a conferencia de intervalo, que eram copia de verdade, viraram `pdf_io.open_page`; sobrou `with open_page(...)` mais a chamada que cada um delega
+
+# ---------------------------------------------------------------------------
+# Coincidencia de forma do medidor: o dryer compara tokens com nomes e literais
+# apagados, e algumas formas de Python sao iguais em qualquer assunto -- um
+# `return {chave: self.campo, ...}`, uma fila de `re.sub`, um `match` seguido de
+# `if match is None: return None`. Nao ha codigo comum para tirar.
+# ---------------------------------------------------------------------------
+
+pgn_live_editor/core/substitutions.py:to_dict <-> pgn_live_editor/services/engine_service.py:to_dict  # dois contratos de serializacao sem relacao, cada um com o seu subconjunto de campos (Substitution deixa `layer` de fora, EngineSettings deixa sete); `dataclasses.asdict` gravaria justamente os campos omitidos de proposito
+pgn_live_editor/core/substitutions.py:from_config <-> pgn_live_editor/core/substitutions.py:from_token_map  # dois construtores alternativos de entradas diferentes (quadruplas contra mapa) e padroes diferentes; o que casa e a forma `cls(Substitution(...) for ...)`
+pgn_live_editor/core/descriptive.py:_b_read_as_eight <-> pgn_live_editor/core/descriptive.py:_rank_fits  # duas predicadas de duas linhas sobre `text[index - 1]`, e as regras nao tem nada a ver: `B` de coluna lido como `8` contra onde cabe uma fileira
+pgn_live_editor/core/book_import.py:_tidy_prose <-> pgn_live_editor/core/paste_cleanup.py:_collapse_whitespace  # quatro `re.sub` em fila, contratos opostos: prosa de uma linha so contra texto que **preserva** paragrafo (`\n{3,}` vira `\n\n`) e so junta espaco horizontal
+pgn_live_editor/core/book_import.py:_tidy_prose <-> pgn_live_editor/core/text_ops.py:_sanitize_comment_body  # mesma forma, outro trabalho: `_sanitize_comment_body` decodifica entidades de espaco e troca chave por parentese para o comentario nao aninhar; `_tidy_prose` tira pontuacao orfa do comeco e preserva a reticencia de lance
+pgn_live_editor/core/move_validator.py:push_san <-> pgn_live_editor/ui/editor/edit_operations.py:_clean  # nada em comum: empurrar um lance ja sabido legal contra trocar surrogate solto e avisar a interface. Casam por terem uma guarda e dois retornos
+pgn_live_editor/core/annotations.py:apply_annotations <-> pgn_live_editor/core/tree_walk.py:move_label  # as duas terminam em `" ".join(part for part in (a, b) if part)`, e essa linha e toda a semelhanca; o que entra na juncao vem de dominios diferentes (prosa mais comandos contra numero mais lance)
+pgn_live_editor/core/parser.py:_read_text <-> pgn_live_editor/core/parser.py:_read_comment  # as duas terminam em `state.add_comment(token.value.strip("{}").strip(), ...)` com guardas diferentes (separador de lance contra chave sem fechamento). `core/parser.py` esta fora do alcance desta tarefa por decisao do dono, entao o par entra listado mesmo que a uniao tentasse
+pgn_live_editor/core/diagram_review.py:record_key <-> pgn_live_editor/core/diagram_review.py:record_review_reasons  # duas leituras de uma expressao so sobre o registro do projeto; uma monta a identidade (documento, pagina, indice), a outra pergunta a politica de revisao. O `record.get(...)` em fila e a semelhanca
+pgn_live_editor/chess_diagram_ocr/semantics.py:parse_caption_move <-> pgn_live_editor/core/side_to_move.py:exercise_prompt  # a forma `match`, `if match is None: return None`, `WHITE if ... else BLACK`, monta o valor. A expressao regular e o valor montado sao de assuntos diferentes (lance da legenda contra lado a jogar do exercicio)
+pgn_live_editor/ui/editor/edit_operations.py:action_wrap_variation <-> pgn_live_editor/ui/editor/edit_operations.py:action_set_start_fen  # a forma `apply_operation(op(document_text(), ...))`, que e como toda acao de edicao deste modulo termina; uma trabalha sobre a selecao com a AST corrente, a outra sobre a regiao ativa
