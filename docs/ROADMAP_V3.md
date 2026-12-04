@@ -34,8 +34,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 18 | Escala de livro — desempenho | 5 | ✅ 2026-11-11 (branch `fase-18`; orçamento de throughput revisto) |
 | 19 | Proveniência de diagramas e relatórios (com a R-701 da Fase 21) | 7 | ✅ 2026-12-04 (branch `fase-19`) |
 | — | Correções da auditoria de 2026-12-03 (fora das fases) | 7 commits | ✅ 2026-12-04 (branches `correcoes-auditoria-2026-12` e `melhorias-p2-p3-2026-12`, já na `master`) |
-| 19 | Proveniência de diagramas e relatórios | 6 | ⬜ |
-| 20 | Make it Right — estrutura | 8 | ⬜ |
+| 20 | Make it Right — estrutura (com 4 correções achadas no caminho) | 8 | ✅ 2026-12-04 (branch `fase-20`) |
 | 21 | Dívida de testes e CI | 6 | ⬜ |
 | 22 | Ferramentas do usuário | 7 | ⬜ |
 
@@ -384,6 +383,67 @@ não refatorar um subsistema com 0 % de cobertura.
 **Objetivo:** que o próximo bug custe uma função, não uma caçada. Cada fatia é um
 *refactoring* clássico: fixar o comportamento → mudar a estrutura → provar que nada
 mudou (suíte + corpus + mutação no módulo tocado).
+
+> **Concluída em 2026-12-04**, no branch `fase-20` (37 commits, cada um com a suíte verde
+> numa worktree limpa). R-603 → `e6ea1cf`; R-606 → `791361a`; R-604 → `9912149`;
+> R-607 → `cae93ef`..`6fbb012` (17 commits, um por módulo); R-608 → `db1d6ef`;
+> R-602 → `f537c50`; R-601 → `753233e`, `25b3c78`..`28ee640` (10 commits);
+> R-605 → `ad72bd7` + `d27cd9e` (`Controller.save_via_dialog`, `EditCommands.apply(op)`).
+> Correções achadas no caminho, cada uma em commit próprio: fila de diagramas com filtro
+> por motivo e lado decidido em lote (`d07e2f6`); diagrama revisado reescreve o próprio
+> bloco no texto (`0c6ccdb`); exportação relata a partida que o python-chess não relê
+> (`705101a`); importação de livro travava com rótulo logo depois de separador
+> (`3352a79`); o gerador de PGN escrevia lances e variantes onde o python-chess não lê
+> (`3407af6`).
+>
+> Medido:
+> - **Tamanho:** `main_window.py` 2 437 → 251 linhas, 13 controladores em `ui/controllers/`
+>   (maior: 365); `editor_panel.py` 1 365 → 354, 7 módulos em `ui/editor/` (maior: 374).
+>   `rg "window\._" tests` dá 0: os testes dirigem a janela por `tests/window_driver.py`.
+> - **CRAP em `core/`:** 51 → 5 funções ≥ 10, todas em `move_tree.py` e todas com 100 % de
+>   cobertura: o que sobra é complexidade pura (`render_game_movetext` cc 23,
+>   `render_game_html` 20, `render_move` 14, `pgn_line` 13, `render_game_pgn` 10). Ficam
+>   como exceção até a divisão do escritor (ver abaixo).
+> - **Duplicação (dryer ≥ 0,8 no pacote):** 51 → 29 pares; as famílias 2–6 da auditoria
+>   saíram (árvore, salvar, comando de texto, json, tabuleiro).
+> - **Mutação exaustiva nos 14 módulos da R-607:** sobreviventes 550 → 439; nenhum módulo
+>   ganhou sobrevivente. Maiores ganhos: `search` 34 → 79 %, `paste_cleanup` 57 → 79 %,
+>   `review_queue` 74 → 97 %, `tokenizer` 67 → 77 %, `descriptive` 57 → 66 %. `parser`
+>   (R-603) 63,1 → 66,1 % sem teste novo.
+> - **Nada mudou onde não devia:** parser idêntico byte a byte em corpus, livros de 1 MB,
+>   24 047 entradas de PDF e 6 000 trechos mutados (o fuzz pegou duas quebras que o corpus
+>   não pegava); as três vistas da árvore idênticas em 12,7 mil partidas; o editor novo
+>   igual ao antigo em 1 777 passos de um harness de equivalência; 80 ações de menu iguais
+>   no fim da R-601.
+> - **Tempo:** dentro do ruído. Pipeline descritiva 9,92 × 10,07 s (faixas se sobrepõem),
+>   SAN 7,21 × 7,21 s; conversão de 5 PDFs reais 1,00 → 0,88 s; benchmarks lentos da
+>   Fase 18 passam.
+> - **Gerador de PGN:** em 12 665 partidas, exceções do leitor 5 → 0 e lances relidos no
+>   lugar 204 067 → 246 207 de 247 667; os 1 460 restantes vêm de FENs que o python-chess
+>   recusa. Suíte: 1 250 testes (cobertura de `core/` medida no HEAD).
+> - **Fila de diagramas:** pendentes 2 101 → 25 nos 2 588 registros reais, com um clique.
+>
+> Decisões:
+> - **Preferências ficam no SQLite** (R-103): o `json_store` cobre dicionário e motor. A
+>   SPEC §2.2 ainda fala em `preferences.json` e precisa ser alinhada.
+> - **Lance não reconhecido vira comentário no lugar** (`{1. a5}`) e não avança a posição;
+>   variantes que sobram no fim da linha viram a continuação. A regra está num lugar só,
+>   `move_tree.pgn_line`, usada pelo escritor e pela conferência da exportação.
+> - **A agente da R-607 mexeu em `core/diagram_text.py`** (fora do escopo pedido) porque
+>   tinha CRAP 13; aceito em commit próprio (`6fbb012`).
+>
+> O que ficou aberto:
+> - **532 partidas de um projeto real** têm FEN que o python-chess recusa (vez `em`, peças
+>   `x`, linhas de 7 colunas), e a exportação de livro não roda `validate_pgn_headers`.
+> - "Rejeitar"/"Ignorar" na fila gravam `DiagramOCRReview "0"`; projetos revisados antes de
+>   `0c6ccdb` guardam blocos velhos; Ctrl+Z desfaz a sincronia do texto mas não o registro.
+> - Duplo clique num diagrama escreve o FEN na partida sob o cursor, não na do diagrama.
+> - `text_ops.move_number_for` pode usar `MoveNode.parent_move_identity()` (mesmo PGN, mais
+>   rápido).
+> - **`move_tree.py` acima de CRAP 10:** os cinco renderizadores repetem a mesma decisão
+>   por nó (comentário, NAG, variante, número de lance); dividir pede um visitante comum,
+>   com o harness da R-604 como prova.
+> - O teclado tem p95 de ~18–20 ms contra o orçamento de 16 ms (dentro de 2×).
 
 | Item | Tam. | O quê | Fonte | Aceite verificável |
 |---|---|---|---|---|
