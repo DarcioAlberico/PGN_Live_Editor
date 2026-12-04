@@ -64,7 +64,7 @@ def search_san_sequence(analyses: list[Any], query: str) -> list[SearchHit]:
 
 
 def search_fen(analyses: list[Any], query: str) -> list[SearchHit]:
-    needle = query.strip().casefold()
+    needle = query.strip()
     if not needle:
         return []
     return [
@@ -96,20 +96,31 @@ def _fen_hits(game_index: int, analysis: Any, query: str, needle: str) -> list[S
             # A linha parou aqui: as posicoes seguintes nao existem, e a atual
             # ja saiu acima como "antes de" este lance.
             return hits
-    # So a linha inteira tem posicao final: a de depois do ultimo lance.
-    if moves and _same_position(board, needle):
-        last = moves[-1]
-        hits.append(
-            SearchHit(
-                "fen", query, game_index, last.start_index, last.end_index, f"Partida {game_index + 1}: posição final"
-            )
-        )
+    # So a linha inteira tem posicao final: a de depois do ultimo lance. Sem
+    # nenhum lance a posicao inicial e a unica da partida, e sai aqui: com
+    # lances ela ja saiu como "antes de" o primeiro, e sem eles nao ha "antes de".
+    if _same_position(board, needle):
+        if moves:
+            start, end = moves[-1].start_index, moves[-1].end_index
+        else:
+            start = end = _body_offset(analysis)
+        hits.append(SearchHit("fen", query, game_index, start, end, f"Partida {game_index + 1}: posição final"))
     return hits
 
 
+def _body_offset(analysis: Any) -> int:
+    """Inicio do corpo da partida, ancora de quem nao tem span de lance."""
+    # Os offsets dos lances sao do documento inteiro: este leva o cursor a esta
+    # partida, e nao ao inicio do documento, que seria outra.
+    return int(getattr(getattr(analysis, "segment", None), "raw_offset", 0))
+
+
 def _same_position(board: chess.Board, needle: str) -> bool:
-    """A busca aceita a FEN inteira ou so a parte das pecas."""
-    return needle in (board.fen().casefold(), board.board_fen().casefold())
+    """A busca aceita a FEN inteira ou so a parte das pecas, e respeita a caixa."""
+    # Em FEN a caixa e a cor: `n` e cavalo preto e `N` branco, e em `KQkq` o
+    # roque maiusculo e das brancas. O lado a mover e o en passant que `fen()`
+    # escreve sao minusculos, como na norma, logo a FEN padrao casa inteira.
+    return needle in (board.fen(), board.board_fen())
 
 
 def _played(board: chess.Board, move: Any) -> bool:
