@@ -122,55 +122,26 @@ def validate_headers(
     return issues
 
 
-def _next_line_is_a_header(lines: list[str], index: int) -> bool:
-    for line in lines[index:]:
-        stripped = line.strip()
-        if not stripped:
-            continue
-        return HEADER_LINE_RE.match(stripped) is not None
-    return False
-
-
 def extract_pgn_headers(raw_text: str) -> tuple[dict[str, str], str, int]:
-    lines = raw_text.splitlines(keepends=True)
-    consumed = 0
-    index = 0
-    found_headers = False
+    """Cabecalhos do inicio do texto, o corpo depois deles e onde o corpo comeca.
+
+    O bloco vai ate a primeira linha que nao e cabecalho nem esta em branco, e
+    leva as linhas em branco que o seguem. Linha em branco no meio do bloco e
+    PGN malformado, mas aparece o tempo todo em texto de OCR: se ela encerrasse
+    o bloco, `[White "..."]` iria parar no corpo da partida, virando prosa.
+    """
     headers: dict[str, str] = {}
-
-    while index < len(lines):
-        stripped = lines[index].strip()
-        if not stripped:
-            # Linha em branco no meio do bloco de cabecalhos e PGN malformado,
-            # mas aparece o tempo todo em texto de OCR. Antes, tudo o que vinha
-            # depois dela era lido como movetext -- e `[White "..."]` ia parar
-            # no corpo da partida, virando prosa.
-            if found_headers and not _next_line_is_a_header(lines, index + 1):
-                consumed += len(lines[index])
-                index += 1
-                break
-            consumed += len(lines[index])
-            index += 1
-            continue
-
+    consumed = 0
+    for line in raw_text.splitlines(keepends=True):
+        stripped = line.strip()
         match = HEADER_LINE_RE.match(stripped)
-        if not match:
-            if found_headers:
-                break
-            return ({}, raw_text, 0)
-
-        found_headers = True
-        headers[match.group("tag")] = _unescape_tag_value(match.group("value"))
-        consumed += len(lines[index])
-        index += 1
-
-    if not found_headers:
+        if stripped and not match:
+            break
+        if match:
+            headers[match.group("tag")] = _unescape_tag_value(match.group("value"))
+        consumed += len(line)
+    if not headers:
         return ({}, raw_text, 0)
-
-    while index < len(lines) and not lines[index].strip():
-        consumed += len(lines[index])
-        index += 1
-
     return (headers, raw_text[consumed:], consumed)
 
 
@@ -210,29 +181,14 @@ def merge_headers(existing: dict[str, str], updates: dict[str, str | None]) -> d
     Valor `None` remove o cabecalho -- e assim que `SetUp` sai quando o `FEN`
     sai, sem que ninguem precise lembrar de apaga-lo a mao.
     """
-    pending = dict(updates)
-    merged: dict[str, str] = {}
-
     source = existing or {tag: default for tag, default in STANDARD_PGN_HEADERS} | {"Result": "*"}
-
-    for tag, value in source.items():
-        if tag in pending:
-            new_value = pending.pop(tag)
-            if new_value is None:
-                continue
-            merged[tag] = new_value
-        else:
-            merged[tag] = value
-
-    for tag, added_value in pending.items():
-        if added_value is not None:
-            merged[tag] = added_value
-
+    # `|` deixa cada cabecalho existente onde estava e poe os novos no fim, na
+    # ordem de `updates`.
+    merged = {tag: value for tag, value in (source | updates).items() if value is not None}
     # O padrao PGN exige os sete cabecalhos obrigatorios primeiro e nesta ordem;
     # o que vier depois (FEN, SetUp, ECO, Annotator) mantem a ordem que tinha.
-    ordered = {tag: merged[tag] for tag in SEVEN_TAG_ROSTER if tag in merged}
-    ordered.update({tag: value for tag, value in merged.items() if tag not in ordered})
-    return ordered
+    roster = {tag: merged[tag] for tag in SEVEN_TAG_ROSTER if tag in merged}
+    return roster | merged
 
 
 def upsert_headers(
