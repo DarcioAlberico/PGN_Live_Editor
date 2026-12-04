@@ -8,7 +8,9 @@ visivel com o grau de confianca que a motivou.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
+from typing import ClassVar
 
 import chess
 
@@ -48,6 +50,8 @@ from .text_hygiene import REPLACEMENT_CHARACTER
 from .tokenizer import Token, comment_is_unclosed
 
 MOVE_TOKEN_TYPES = {"SAN_MOVE", "MOVE_CANDIDATE"}
+# O que diz algo sobre de onde uma variante parte: numeros e lances.
+INFORMATIVE_TYPES = MOVE_TOKEN_TYPES | {"MOVE_NUMBER"}
 
 # Palavras que anunciam um lance **citado**, nao jogado: "con la amenaza T1T",
 # "threatening N-B6", "com a ideia de Cf3". Sem numero de lance na frente, o
@@ -208,6 +212,125 @@ def iter_moves(moves: list[MoveNode]) -> Iterable[MoveNode]:
             yield from iter_moves(variation)
 
 
+def _append_comment(comments: list[str], value: str, token_type: str, floor: int = 0) -> None:
+    """Acrescenta um comentario; prosa solta se junta ao anterior **depois de `floor`**.
+
+    `floor` e a fronteira do que veio depois do ultimo lance ou da ultima
+    variante: a prosa nunca se cola num comentario de antes dela. Antes
+    havia uma segunda lista (`comments_since_last_move`) que divergia desta
+    quando a prosa se colava, e o `del [-n:]` da transferencia para a
+    variante apagava o comentario errado (N-03).
+
+    A juncao acumula partes (`_TextRun`) e so vira texto em
+    `_finish_comments`: juntar string a string era quadratico numa prosa
+    longa (N-16).
+    """
+    if not value:
+        return
+
+    if token_type == "TEXT" and len(comments) > floor:
+        last = comments[-1]
+        if isinstance(last, _TextRun):
+            last.append(value)
+        else:
+            comments[-1] = _TextRun([last, value])  # type: ignore[call-overload]
+        return
+
+    comments.append(value)
+
+
+def _citation_part(token: Token) -> str:
+    """O pedaco de uma citacao que vai para o comentario: chaves dentro dele o quebrariam."""
+    part = token.value.strip("{}").strip() if token.type == "COMMENT" else token.value
+    return part.replace("{", "(").replace("}", ")")
+
+
+def _is_notation_move(token: Token) -> bool:
+    """Lance escrito como lance: SAN, ou candidato cercado de notacao."""
+    return token.type == "SAN_MOVE" or (token.type == "MOVE_CANDIDATE" and token.in_notation_context)
+
+
+def _same_line(tokens: list[Token], start: int) -> Iterator[Token]:
+    """Os tokens da linha que comeca em `start`, sem as variantes aninhadas; para no `)` que a fecha."""
+    depth = 0
+    for token in itertools.islice(tokens, start, None):
+        if token.type == "VARIANT_OPEN":
+            depth += 1
+        elif token.type == "VARIANT_CLOSE":
+            if depth == 0:
+                return
+            depth -= 1
+        elif depth == 0:
+            yield token
+
+
+@dataclass
+class Frame:
+    """A linha de fora, guardada enquanto uma variante dela esta aberta.
+
+    Era uma tupla desempacotada a mao na abertura e no fechamento (R-603).
+    O tabuleiro leva o historico junto (R-207): sair da variante devolve a
+    linha principal com o `move_stack` intacto.
+    """
+
+    moves: list[MoveNode]
+    board: chess.Board
+    pending: list[str]
+    number: Token | None
+    owner: MoveNode
+    variation: Variation
+
+
+@dataclass
+class _ParseState:
+    """Onde a leitura esta: a linha ativa e o que ainda espera um lance.
+
+    `pending`: comentarios antes do primeiro lance da linha. `floor`: onde
+    comecam, em `moves[-1].comments_after`, os comentarios vindos depois do
+    ultimo lance ou da ultima variante fechada. `number`: o numero de lance
+    lido e ainda sem lance.
+    """
+
+    tokens: list[Token]
+    moves: list[MoveNode]
+    index: int = 0
+    pending: list[str] = field(default_factory=list)
+    floor: int = 0
+    number: Token | None = None
+    stack: list[Frame] = field(default_factory=list)
+
+    def add_comment(self, value: str, token_type: str) -> None:
+        if self.moves:
+            _append_comment(self.moves[-1].comments_after, value, token_type, self.floor)
+        else:
+            _append_comment(self.pending, value, token_type)
+
+    def add_move(self, node: MoveNode) -> None:
+        if self.pending:
+            node.comments_before.extend(self.pending)
+            self.pending = []
+        self.moves.append(node)
+        self.number = None
+        self.floor = 0
+
+    def enter(self, frame: Frame, pending: list[str]) -> None:
+        self.stack.append(frame)
+        self.moves = frame.variation
+        self.pending = pending
+        self.floor = 0
+        self.number = None
+
+    def leave(self) -> Frame:
+        frame = self.stack.pop()
+        self.moves = frame.moves
+        self.pending = frame.pending
+        self.number = frame.number
+        # Depois do `)`, prosa nova nao se cola no que veio antes dele. A linha
+        # de fora sempre tem lance: sem lance, a variante nem abre.
+        self.floor = len(self.moves[-1].comments_after)
+        return frame
+
+
 class TolerantParser:
     """Consome tokens, valida contra o tabuleiro e monta a arvore da partida."""
 
@@ -269,32 +392,6 @@ class TolerantParser:
     # Heuristicas de variante
     # ------------------------------------------------------------------
 
-    def _append_comment(self, comments: list[str], value: str, token_type: str, floor: int = 0):
-        """Acrescenta um comentario; prosa solta se junta ao anterior **depois de `floor`**.
-
-        `floor` e a fronteira do que veio depois do ultimo lance ou da ultima
-        variante: a prosa nunca se cola num comentario de antes dela. Antes
-        havia uma segunda lista (`comments_since_last_move`) que divergia desta
-        quando a prosa se colava, e o `del [-n:]` da transferencia para a
-        variante apagava o comentario errado (N-03).
-
-        A juncao acumula partes (`_TextRun`) e so vira texto em
-        `_finish_comments`: juntar string a string era quadratico numa prosa
-        longa (N-16).
-        """
-        if not value:
-            return
-
-        if token_type == "TEXT" and len(comments) > floor:
-            last = comments[-1]
-            if isinstance(last, _TextRun):
-                last.append(value)
-            else:
-                comments[-1] = _TextRun([last, value])  # type: ignore[call-overload]
-            return
-
-        comments.append(value)
-
     def _fen_after_move(self, move: MoveNode) -> str | None:
         # Cada variante perguntava isto para **todos** os lances da linha
         # (tabuleiro novo + push + fen): ~7 ms por variante num jogo de 40
@@ -324,23 +421,9 @@ class TolerantParser:
         self, tokens: list[Token], start_index: int, max_san_tokens: int = 8
     ) -> list[Token]:
         preview_tokens: list[Token] = []
-        nested_depth = 0
         san_count = 0
 
-        for token in tokens[start_index:]:
-            if token.type == "VARIANT_OPEN":
-                nested_depth += 1
-                continue
-
-            if token.type == "VARIANT_CLOSE":
-                if nested_depth == 0:
-                    break
-                nested_depth -= 1
-                continue
-
-            if nested_depth > 0:
-                continue
-
+        for token in _same_line(tokens, start_index):
             preview_tokens.append(token)
             if token.type in MOVE_TOKEN_TYPES:
                 san_count += 1
@@ -377,77 +460,55 @@ class TolerantParser:
         if not fen:
             return (-10_000, 0)
 
-        informative_tokens = [
-            token for token in preview_tokens if token.type == "MOVE_NUMBER" or token.type in MOVE_TOKEN_TYPES
-        ]
-        if not informative_tokens:
-            return (-10_000, 0)
-
         board = chess.Board(fen)
         score = 0
         legal_san_count = 0
 
         for token in preview_tokens:
-            if token.type in {"COMMENT", "TEXT", "NAG", "NULL_MOVE"}:
-                continue
-
             if token.type == "MOVE_NUMBER":
-                parsed = self._parse_move_number_value(token.value)
-                if not parsed:
-                    continue
-
-                number, is_black = parsed
-                expected_is_black = board.turn == chess.BLACK
-
-                if number == board.fullmove_number and is_black == expected_is_black:
-                    score += 30
-                elif number == board.fullmove_number:
-                    score -= 50
-                else:
-                    score -= 50 + min(20, abs(number - board.fullmove_number) * 5)
-                continue
-
-            if token.type in MOVE_TOKEN_TYPES:
-                san = self._preview_move_san(token, board)
-                if san is None:
-                    # Candidato que nao resolve nao diz nada sobre a ancora --
-                    # pode ser prosa. Nao pontua nem para bem nem para mal.
-                    if token.type == "SAN_MOVE":
-                        score -= 10
-                        break
-                    continue
-
-                try:
-                    board.push_san(san)
-                    legal_san_count += 1
-                    score += 10
-                except ValueError:
-                    score -= 10
+                score += self._number_score(token, board.fullmove_number, board.turn == chess.BLACK)
+            elif token.type in MOVE_TOKEN_TYPES:
+                step = self._preview_move_score(token, board)
+                score += step
+                if step < 0:
                     break
+                if step > 0:
+                    legal_san_count += 1
 
         return (score, legal_san_count)
 
+    def _number_score(self, token: Token, fullmove_number: int, black_to_move: bool) -> int:
+        """Quanto um numero de lance da previa combina com a posicao (0 se nao for numero)."""
+        parsed = self._parse_move_number_value(token.value)
+        if not parsed:
+            return 0
+        number, is_black = parsed
+        if number != fullmove_number:
+            return -50 - min(20, abs(number - fullmove_number) * 5)
+        return 30 if is_black == black_to_move else -50
+
+    def _preview_move_score(self, token: Token, board: chess.Board) -> int:
+        """+10 se o lance foi jogado no `board`; -10 se ele quebra a linha (a pontuacao para)."""
+        san = self._preview_move_san(token, board)
+        if san is None:
+            # Candidato que nao resolve nao diz nada sobre a ancora -- pode ser
+            # prosa. Nao pontua nem para bem nem para mal.
+            return -10 if token.type == "SAN_MOVE" else 0
+        try:
+            board.push_san(san)
+        except ValueError:
+            return -10
+        return 10
+
     def _choose_variation_anchor(
-        self, active_list: list[MoveNode], tokens: list[Token], start_index: int
+        self, active_list: list[MoveNode], preview_tokens: list[Token]
     ) -> tuple[MoveNode, bool, str | None]:
-        preview_tokens = self._collect_variant_preview_tokens(tokens, start_index)
-        if not preview_tokens:
+        # Sem numero nem lance na previa, nenhum candidato pontua: fica o ultimo.
+        if not any(token.type in INFORMATIVE_TYPES for token in preview_tokens):
             last_move = active_list[-1]
             return (last_move, True, self._fen_after_move(last_move))
 
-        # (lance, ancora depois dele?, posicao na linha). O FEN de cada um so e
-        # calculado se ele chegar a ser pontuado (R-401).
-        candidates: list[tuple[MoveNode, bool, int]] = []
-        first_move = active_list[0]
-        if first_move.parent_move_identity() is not None:
-            candidates.append((first_move, False, 0))
-        for position_index, move in enumerate(active_list, start=1):
-            candidates.append((move, True, position_index))
-
-        def fen_of(candidate: tuple[MoveNode, bool, int]) -> str | None:
-            move, anchor_after, _position = candidate
-            return self._fen_after_move(move) if anchor_after else move.parent_fen
-
+        candidates = self._anchor_candidates(active_list)
         best_candidate = candidates[-1]
         best_key = (-10_000, -1, -1)
 
@@ -465,13 +526,26 @@ class TolerantParser:
         for ceiling, candidate in reversed(ceilings):
             if ceiling <= best_key:
                 break
-            score, legal_san_count = self._score_variant_candidate(fen_of(candidate), preview_tokens)
+            score, legal_san_count = self._score_variant_candidate(self._anchor_fen(*candidate[:2]), preview_tokens)
             key = (score, legal_san_count, candidate[2])
             if key > best_key:
                 best_key = key
                 best_candidate = candidate
 
-        return (best_candidate[0], best_candidate[1], fen_of(best_candidate))
+        return (best_candidate[0], best_candidate[1], self._anchor_fen(*best_candidate[:2]))
+
+    @staticmethod
+    def _anchor_candidates(active_list: list[MoveNode]) -> list[tuple[MoveNode, bool, int]]:
+        """(lance, ancora depois dele?, posicao na linha): antes do primeiro lance e depois de cada um.
+
+        O FEN de cada um so e calculado se ele chegar a ser pontuado (R-401).
+        """
+        first_move = active_list[0]
+        before_first = [(first_move, False, 0)] if first_move.parent_move_identity() is not None else []
+        return before_first + [(move, True, position) for position, move in enumerate(active_list, start=1)]
+
+    def _anchor_fen(self, move: MoveNode, anchor_after: bool) -> str | None:
+        return self._fen_after_move(move) if anchor_after else move.parent_fen
 
     @staticmethod
     def _candidate_identity(move: MoveNode, anchor_after: bool) -> tuple[int, bool] | None:
@@ -493,29 +567,17 @@ class TolerantParser:
         """
         if identity is None:
             return (-10_000, 0)
-        if not any(token.type == "MOVE_NUMBER" or token.type in MOVE_TOKEN_TYPES for token in preview_tokens):
-            return (-10_000, 0)
         fullmove_number, is_black_to_move = identity
         score = 0
         moves = 0
         for token in preview_tokens:
-            if token.type == "MOVE_NUMBER":
-                parsed = self._parse_move_number_value(token.value)
-                if not parsed:
-                    continue
-                if moves:
-                    score += 30
-                    continue
-                number, is_black = parsed
-                if number == fullmove_number and is_black == is_black_to_move:
-                    score += 30
-                elif number == fullmove_number:
-                    score -= 50
-                else:
-                    score -= 50 + min(20, abs(number - fullmove_number) * 5)
-            elif token.type in MOVE_TOKEN_TYPES:
+            if token.type in MOVE_TOKEN_TYPES:
                 score += 10
                 moves += 1
+            elif token.type == "MOVE_NUMBER" and moves:
+                score += 30 if self._parse_move_number_value(token.value) else 0
+            elif token.type == "MOVE_NUMBER":
+                score += self._number_score(token, fullmove_number, is_black_to_move)
         return (score, moves)
 
     def _parse_move_number_value(self, value: str | None) -> tuple[int, bool] | None:
@@ -567,24 +629,10 @@ class TolerantParser:
         (N-02). Chaves no trecho viram parenteses: dentro do comentario elas o
         quebrariam. O trecho sai num alerta `info` para o usuario conferir.
         """
-        parts: list[str] = []
-        index = start_index
-
-        while index < len(tokens):
-            token = tokens[index]
-            if token.type in {"VARIANT_CLOSE", "RESULT"}:
-                break
-            if index > start_index and token.type == "MOVE_NUMBER" and self._resumes_game(active_list, tokens, index):
-                break
-
-            part = token.value.strip("{}").strip() if token.type == "COMMENT" else token.value
-            if part:
-                parts.append(part.replace("{", "(").replace("}", ")"))
-            index += 1
-
-        comment = " ".join(parts).strip()
-        if comment and index > start_index:
-            first, last = tokens[start_index], tokens[index - 1]
+        end = self._citation_end(tokens, start_index, active_list)
+        comment = " ".join(part for part in map(_citation_part, tokens[start_index:end]) if part).strip()
+        if comment:
+            first, last = tokens[start_index], tokens[end - 1]
             self._add_issue(
                 "info",
                 CITATION_COLLECTED,
@@ -598,7 +646,17 @@ class TolerantParser:
                     normalized_end_index=last.normalized_end_index,
                 ),
             )
-        return (comment, index)
+        return (comment, end)
+
+    def _citation_end(self, tokens: list[Token], start_index: int, active_list: list[MoveNode]) -> int:
+        """Onde a citacao que comeca em `start_index` termina (exclusivo)."""
+        for index in range(start_index, len(tokens)):
+            token = tokens[index]
+            if token.type in {"VARIANT_CLOSE", "RESULT"}:
+                return index
+            if index > start_index and token.type == "MOVE_NUMBER" and self._resumes_game(active_list, tokens, index):
+                return index
+        return len(tokens)
 
     def _resumes_game(self, active_list: list[MoveNode], tokens: list[Token], index: int) -> bool:
         """O numero em `tokens[index]` e a partida voltando depois de uma citacao?
@@ -641,50 +699,58 @@ class TolerantParser:
         self,
         token: Token,
         number_token: Token | None,
-        contextual_san: str | None = None,
-        lookahead: tuple[list[Token], int] | None = None,
+        contextual_san: str | None,
+        lookahead: tuple[list[Token], int],
     ) -> MoveNode:
         node = MoveNode(san=token, number=number_token)
         node.remember_parent(self.validator.board)
 
         if contextual_san is not None:
-            node.corrected_san = contextual_san
-            node.confidence = 0.93
-            self.validator.push_san(contextual_san)
-            candidate = Candidate(
-                contextual_san,
-                node.confidence,
-                "contexto",
-                "único lance da mesma peça que permite os dois lances seguintes",
-            )
-            node.candidates = [candidate]
-            self._add_issue(
-                "info",
-                AUTO_CORRECTED,
-                f"'{token.value}' foi lido como '{contextual_san}' para manter a continuação legal da partida.",
-                token,
-                [candidate],
-                [ACTION_ACCEPT, ACTION_IGNORE, ACTION_LEARN],
-            )
-            self._desynchronized = False
-            return node
-
-        if self.validator.is_legal(token.value) and not self._reading_is_disputed(token):
+            self._apply_contextual_reading(node, token, contextual_san)
+        elif self.validator.is_legal(token.value) and not self._reading_is_disputed(token):
             self.validator.push_san(token.value)
             node.confidence = 1.0
-            self._desynchronized = False
-            return node
+        else:
+            self._resolve_reading(node, token, lookahead)
+        # So a leitura rejeitada deixa o tabuleiro para tras: o que vem depois e cascata.
+        self._desynchronized = not node.is_valid
+        return node
 
+    def _apply_contextual_reading(self, node: MoveNode, token: Token, contextual_san: str) -> None:
+        node.corrected_san = contextual_san
+        node.confidence = 0.93
+        self.validator.push_san(contextual_san)
+        candidate = Candidate(
+            contextual_san,
+            node.confidence,
+            "contexto",
+            "único lance da mesma peça que permite os dois lances seguintes",
+        )
+        node.candidates = [candidate]
+        self._add_issue(
+            "info",
+            AUTO_CORRECTED,
+            f"'{token.value}' foi lido como '{contextual_san}' para manter a continuação legal da partida.",
+            token,
+            [candidate],
+            [ACTION_ACCEPT, ACTION_IGNORE, ACTION_LEARN],
+        )
+
+    def _resolve_reading(self, node: MoveNode, token: Token, lookahead: tuple[list[Token], int]) -> None:
+        """O token nao e legal como esta: o resolvedor propoe leituras, e a melhor decide."""
         candidates = self.resolver.resolve(token.value, self.validator.board)
-        if len(candidates) > 1 and lookahead is not None and candidates[0].confidence < CONFIDENCE_AUTO_APPLY:
+        if len(candidates) > 1 and candidates[0].confidence < CONFIDENCE_AUTO_APPLY:
             candidates = self._break_tie_by_continuation(candidates, self._following_move_tokens(*lookahead))
         node.candidates = candidates
         best = candidates[0] if candidates else None
+        if best is None or best.confidence < CONFIDENCE_PROVISIONAL:
+            self._reject_reading(node, token, best)
+            return
 
-        if best is not None and best.confidence >= CONFIDENCE_AUTO_APPLY:
-            node.corrected_san = best.san
-            node.confidence = best.confidence
-            self.validator.push_san(best.san)
+        node.corrected_san = best.san
+        node.confidence = best.confidence
+        self.validator.push_san(best.san)
+        if best.confidence >= CONFIDENCE_AUTO_APPLY:
             self._add_issue(
                 "info",
                 AUTO_CORRECTED,
@@ -693,27 +759,21 @@ class TolerantParser:
                 candidates,
                 [ACTION_ACCEPT, ACTION_IGNORE, ACTION_LEARN],
             )
-            self._desynchronized = False
-            return node
+            return
 
-        if best is not None and best.confidence >= CONFIDENCE_PROVISIONAL:
-            # Aplicado em carater provisorio: sem isso, toda a linha depois daqui
-            # viraria erro em cascata. Fica amarelo e pendente de revisao.
-            node.corrected_san = best.san
-            node.confidence = best.confidence
-            node.needs_review = True
-            self.validator.push_san(best.san)
-            self._add_issue(
-                "warning",
-                AMBIGUOUS_MOVE,
-                f"'{token.value}' provavelmente e '{best.san}', mas não ha certeza ({best.rationale}). Confira.",
-                token,
-                candidates,
-                [ACTION_ACCEPT, ACTION_IGNORE, ACTION_LEARN, ACTION_TO_COMMENT],
-            )
-            self._desynchronized = False
-            return node
+        # Aplicado em carater provisorio: sem isso, toda a linha depois daqui
+        # viraria erro em cascata. Fica amarelo e pendente de revisao.
+        node.needs_review = True
+        self._add_issue(
+            "warning",
+            AMBIGUOUS_MOVE,
+            f"'{token.value}' provavelmente e '{best.san}', mas não ha certeza ({best.rationale}). Confira.",
+            token,
+            candidates,
+            [ACTION_ACCEPT, ACTION_IGNORE, ACTION_LEARN, ACTION_TO_COMMENT],
+        )
 
+    def _reject_reading(self, node: MoveNode, token: Token, best: Candidate | None) -> None:
         node.is_valid = False
         node.confidence = best.confidence if best else 0.0
         if best is not None:
@@ -725,17 +785,15 @@ class TolerantParser:
             UNRECOGNIZED_MOVE,
             message,
             token,
-            candidates,
+            node.candidates,
             [ACTION_ACCEPT, ACTION_IGNORE, ACTION_TO_COMMENT] if best else [ACTION_IGNORE, ACTION_TO_COMMENT],
         )
-        self._desynchronized = True
-        return node
 
     # ------------------------------------------------------------------
     # Desempate pela continuacao
     # ------------------------------------------------------------------
 
-    def _check_move_number(self, number_token: Token, tokens: list[Token] | None = None, index: int = 0) -> None:
+    def _check_move_number(self, number_token: Token, tokens: list[Token], index: int) -> None:
         """O numero impresso bate com a vez de jogar?
 
         E o unico sinal de um lance que sumiu **antes** de virar token: o OCR
@@ -762,10 +820,15 @@ class TolerantParser:
         expected = board.fullmove_number + self._number_offset
         if number == expected and is_black == board_is_black:
             self._number_warned = False
-            return
-        if self._number_warned:
-            return
-        self._number_warned = True
+        elif not self._number_warned:
+            self._number_warned = True
+            self._warn_move_number(number_token, identity, expected, tokens, index)
+
+    def _warn_move_number(
+        self, number_token: Token, identity: tuple[int, bool], expected: int, tokens: list[Token], index: int
+    ) -> None:
+        number, is_black = identity
+        board_is_black = self.validator.board.turn == chess.BLACK
         side = "pretas" if board_is_black else "brancas"
         printed = f"{number}..." if is_black else f"{number}."
         message = (
@@ -775,7 +838,7 @@ class TolerantParser:
         candidates: list[Candidate] = []
         printed_ply = 2 * number + int(is_black)
         board_ply = 2 * expected + int(board_is_black)
-        if tokens is not None and printed_ply - board_ply == 1:
+        if printed_ply - board_ply == 1:
             candidates = self._missing_move_candidates(tokens, index, number_token.value.strip())
             if candidates:
                 message += f" O lance que falta parece ser '{candidates[0].san}'."
@@ -798,22 +861,13 @@ class TolerantParser:
         # lance que sumiu: quase tudo cabe no buraco. Oito lances ja exigem que o
         # lance perdido seja o que o livro usa depois (`P-K4` antes de `P-K5`).
         following = [tokens[index], *self._following_move_tokens(tokens, index, limit=MISSING_MOVE_LOOKAHEAD)]
-        board = self.validator.board.copy()
-        scores: dict[str, int] = {}
-        for move in list(board.legal_moves):
-            san = board.san(move)
-            board.push(move)
-            try:
-                scores[san] = self._continuation_depth(board, following)
-            finally:
-                board.pop()
+        board = self.validator.board
+        scores = self._continuation_scores([board.san(move) for move in board.legal_moves], following)
         if not scores:
             return []
-        best = max(scores.values())
-        winners = [san for san, score in scores.items() if score == best]
-        if best < min(4, len(following)) or len(winners) != 1:
+        san, best = self._unique_winner(scores)
+        if san is None or best < min(4, len(following)):
             return []
-        san = winners[0]
         return [
             Candidate(
                 san,
@@ -855,26 +909,16 @@ class TolerantParser:
     def _following_move_tokens(tokens: list[Token], index: int, limit: int = LOOKAHEAD_PLIES) -> list[Token]:
         """Os proximos lances da **mesma linha**, pulando variantes e comentarios."""
         found: list[Token] = []
-        depth = 0
-        for following in tokens[index + 1 :]:
-            if following.type == "VARIANT_OPEN":
-                depth += 1
+        for following in _same_line(tokens, index + 1):
+            if following.type in {"MOVE_NUMBER", "NAG", "COMMENT"} or (
+                following.type == "TEXT" and following.value in {",", ";"}
+            ):
                 continue
-            if following.type == "VARIANT_CLOSE":
-                if depth == 0:
-                    break
-                depth -= 1
-                continue
-            if depth or following.type in {"MOVE_NUMBER", "NAG", "COMMENT"}:
-                continue
-            if following.type == "TEXT" and following.value in {",", ";"}:
-                continue
-            if following.type == "SAN_MOVE" or (following.type == "MOVE_CANDIDATE" and following.in_notation_context):
-                found.append(following)
-                if len(found) == limit:
-                    break
-                continue
-            break
+            if not _is_notation_move(following):
+                break
+            found.append(following)
+            if len(found) == limit:
+                break
         return found
 
     def _legal_readings(self, value: str, board: chess.Board) -> list[str]:
@@ -911,31 +955,16 @@ class TolerantParser:
         para desempatar pelo que vem depois. O programa faz o mesmo -- e so
         decide quando **uma unica** leitura deixa os lances seguintes legais.
         """
-        if not following:
-            return candidates
-        contenders = [
-            candidate
-            for candidate in candidates
-            if candidate.confidence >= CONFIDENCE_PROVISIONAL and candidate.source != "levenshtein"
-        ]
-        if len(contenders) < 2:
+        contenders = self._tie_contenders(candidates)
+        if not following or len(contenders) < 2:
             return candidates
 
-        board = self.validator.board.copy()
-        scores: dict[str, int] = {}
-        for candidate in contenders:
-            board.push_san(candidate.san)
-            try:
-                scores[candidate.san] = self._continuation_depth(board, following)
-            finally:
-                board.pop()
-
-        best = max(scores.values())
-        winners = [san for san, score in scores.items() if score == best]
-        if best == 0 or len(winners) != 1:
+        sans = [candidate.san for candidate in contenders]
+        winner_san, best = self._unique_winner(self._continuation_scores(sans, following))
+        if winner_san is None or best == 0:
             return candidates
 
-        winner = next(candidate for candidate in contenders if candidate.san == winners[0])
+        winner = contenders[sans.index(winner_san)]
         chosen = Candidate(
             winner.san,
             CONTINUATION_CONFIDENCE,
@@ -943,6 +972,34 @@ class TolerantParser:
             f"{winner.rationale}; única leitura que mantém legal(is) o(s) {best} lance(s) seguinte(s)",
         )
         return [chosen] + [candidate for candidate in candidates if candidate.san != winner.san]
+
+    @staticmethod
+    def _tie_contenders(candidates: list[Candidate]) -> list[Candidate]:
+        """As leituras que podem disputar o desempate: plausiveis e nao inventadas por distancia."""
+        return [
+            candidate
+            for candidate in candidates
+            if candidate.confidence >= CONFIDENCE_PROVISIONAL and candidate.source != "levenshtein"
+        ]
+
+    def _continuation_scores(self, sans: Iterable[str], following: list[Token]) -> dict[str, int]:
+        """Para cada lance jogado agora, quantos dos lances seguintes continuam legais."""
+        board = self.validator.board.copy()
+        scores: dict[str, int] = {}
+        for san in sans:
+            board.push_san(san)
+            try:
+                scores[san] = self._continuation_depth(board, following)
+            finally:
+                board.pop()
+        return scores
+
+    @staticmethod
+    def _unique_winner(scores: dict[str, int]) -> tuple[str | None, int]:
+        """O lance de maior pontuacao e a pontuacao; `None` no lugar do lance se houver empate."""
+        best = max(scores.values())
+        winners = [san for san, score in scores.items() if score == best]
+        return (winners[0] if len(winners) == 1 else None, best)
 
     def _contextual_san_alternative(self, token: Token, tokens: list[Token], index: int) -> str | None:
         """Repair one legal-but-inconsistent SAN typo using two-ply evidence.
@@ -952,68 +1009,78 @@ class TolerantParser:
         unique alternative by the same piece and with the same capture status
         is accepted, and only when it makes the next two SAN moves legal.
         """
-        if token.type != "SAN_MOVE" or not self.validator.is_legal(token.value):
+        if token.type != "SAN_MOVE" or not self.validator.is_legal(token.value) or self._reading_is_disputed(token):
             return None
-        if self._reading_is_disputed(token):
+        continuation = self._english_continuation(tokens, index)
+        if not continuation:
             return None
+        original_move = self.validator.legal_move(token.value)
+        return None if original_move is None else self._repair_by_continuation(original_move, continuation)
 
+    def _english_continuation(self, tokens: list[Token], index: int) -> list[str]:
+        """Os dois lances seguintes da linha, a prova do conserto; vazio se nao houver prova."""
         continuation: list[str] = []
         for following in itertools.islice(tokens, index + 1, None):
             if following.type in {"VARIANT_OPEN", "VARIANT_CLOSE", "RESULT", "COMMENT", "TEXT"}:
                 break
-            if following.type in {"MOVE_NUMBER", "NAG"}:
+            if not _is_notation_move(following):
                 continue
-            if following.type == "SAN_MOVE" or (following.type == "MOVE_CANDIDATE" and following.in_notation_context):
-                # A continuacao so serve de prova lida como SAN ingles. `Cf3`, ou
-                # `Re6` num livro em portugues (rei, nao torre), nao provam nada:
-                # "consertar" o lance por eles trocava um lance certo.
-                if following.type == "MOVE_CANDIDATE" or self._reading_is_disputed(following):
-                    return None
-                continuation.append(following.value)
-                if len(continuation) == 2:
-                    break
-        if len(continuation) < 2:
-            return None
+            # A continuacao so serve de prova lida como SAN ingles. `Cf3`, ou
+            # `Re6` num livro em portugues (rei, nao torre), nao provam nada:
+            # "consertar" o lance por eles trocava um lance certo.
+            if following.type == "MOVE_CANDIDATE" or self._reading_is_disputed(following):
+                return []
+            continuation.append(following.value)
+            if len(continuation) == 2:
+                return continuation
+        return []
 
+    def _repair_by_continuation(self, original_move: chess.Move, continuation: list[str]) -> str | None:
+        """O unico lance da mesma peca, com a mesma captura, que deixa a continuacao legal."""
         board = self.validator.board  # so leitura: a continuacao anda pelo cache de posicoes
-        original_move = self.validator.legal_move(token.value)
-        if original_move is None:
-            return None
         moving_piece = board.piece_at(original_move.from_square)
         if moving_piece is None:
             return None
         start = position_snapshot(board)
-
-        def legal_continuation(first_move: chess.Move) -> int:
-            # Pelo cache de posicoes do validador: a checagem do lance seguinte
-            # anda pelas mesmas posicoes, entao cada lance e interpretado e
-            # jogado uma vez so -- antes eram tres copias e seis push/pop por
-            # lance da partida (R-401).
-            position = self.validator.position_after(start, first_move)
-            matched = 0
-            for san in continuation:
-                move = self.validator.legal_move_from(position, san)
-                if move is None:
-                    break
-                position = self.validator.position_after(position, move)
-                matched += 1
-            return matched
-
-        original_score = legal_continuation(original_move)
-        if original_score == len(continuation):
+        if self._continuation_length(start, original_move, continuation) == len(continuation):
             return None
+        alternatives = [
+            board.san(move)
+            for move in self._sibling_moves(board, original_move, moving_piece.piece_type)
+            if self._continuation_length(start, move, continuation) == len(continuation)
+        ]
+        return alternatives[0] if len(alternatives) == 1 else None
 
-        alternatives: list[str] = []
+    def _continuation_length(self, start: tuple, first_move: chess.Move, continuation: list[str]) -> int:
+        """Quantos lances de `continuation` seguem legais depois de `first_move` jogado em `start`.
+
+        Pelo cache de posicoes do validador: a checagem do lance seguinte anda
+        pelas mesmas posicoes, entao cada lance e interpretado e jogado uma vez
+        so -- antes eram tres copias e seis push/pop por lance da partida (R-401).
+        """
+        position = self.validator.position_after(start, first_move)
+        matched = 0
+        for san in continuation:
+            move = self.validator.legal_move_from(position, san)
+            if move is None:
+                break
+            position = self.validator.position_after(position, move)
+            matched += 1
+        return matched
+
+    @staticmethod
+    def _sibling_moves(
+        board: chess.Board, original_move: chess.Move, piece_type: chess.PieceType
+    ) -> Iterator[chess.Move]:
+        """Os outros lances legais da mesma peca, capturando se o original captura."""
         was_capture = board.is_capture(original_move)
         for move in board.legal_moves:
-            if move == original_move or board.is_capture(move) != was_capture:
-                continue
-            piece = board.piece_at(move.from_square)
-            if piece is None or piece.piece_type != moving_piece.piece_type:
-                continue
-            if legal_continuation(move) == len(continuation):
-                alternatives.append(board.san(move))
-        return alternatives[0] if len(alternatives) == 1 else None
+            if (
+                move != original_move
+                and board.is_capture(move) == was_capture
+                and board.piece_type_at(move.from_square) == piece_type
+            ):
+                yield move
 
     def _build_null_move_node(self, token: Token, number_token: Token | None) -> MoveNode:
         node = MoveNode(san=token, number=number_token)
@@ -1022,20 +1089,6 @@ class TolerantParser:
         node.corrected_san = "--"
         self.validator.push_null()
         return node
-
-    def _absorb_as_text(
-        self,
-        value: str,
-        active_list: list[MoveNode],
-        pending_comments: list[str],
-        comment_floor: int,
-    ) -> None:
-        if not value:
-            return
-        if not active_list:
-            self._append_comment(pending_comments, value, "TEXT")
-        else:
-            self._append_comment(active_list[-1].comments_after, value, "TEXT", comment_floor)
 
     # ------------------------------------------------------------------
     # Parse
@@ -1071,212 +1124,179 @@ class TolerantParser:
         self._number_warned = False
         self.resolver.set_notation_confirmed(self._detect_notation_language(tokens))
 
-        current_move_number_token: Token | None = None
-        pending_comments: list[str] = []
-        # Onde comecam, em `active_list[-1].comments_after`, os comentarios
-        # vindos depois do ultimo lance ou da ultima variante fechada.
-        comment_floor = 0
+        state = _ParseState(tokens, self.ast.moves)
+        while state.index < len(tokens):
+            token = tokens[state.index]
+            handler = self._HANDLERS.get(token.type)
+            resume_at = handler(self, state, token) if handler else None
+            state.index = state.index + 1 if resume_at is None else resume_at
 
-        active_list = self.ast.moves
-        # O tabuleiro guardado leva o historico junto (R-207): sair da variante
-        # devolve a linha principal com o `move_stack` intacto.
-        stack: list[tuple[list[MoveNode], chess.Board, list[str], Token | None, tuple[MoveNode, int]]] = []
-
-        index = 0
-        while index < len(tokens):
-            token = tokens[index]
-
-            if token.type == "VARIANT_OPEN":
-                if active_list:
-                    preview_tokens = self._collect_variant_preview_tokens(tokens, index + 1)
-                    anchor_move, anchor_after_current, anchor_fen = self._choose_variation_anchor(
-                        active_list, tokens, index + 1
-                    )
-
-                    var_line = Variation(anchor_after=anchor_after_current, span=(token.start_index, token.end_index))
-                    anchor_move.variations.append(var_line)
-                    open_variation = (anchor_move, len(anchor_move.variations) - 1)
-
-                    # Depois que a primeira variante irma abre, estes comentarios
-                    # seguem colados ao lance pai, salvo transferencia explicita.
-                    transferred_comments: list[str] = []
-
-                    if not (anchor_move is active_list[-1] and anchor_after_current):
-                        if not self._variation_has_leading_annotation(preview_tokens):
-                            transferred_comments = list(active_list[-1].comments_after[comment_floor:])
-                        if transferred_comments:
-                            del active_list[-1].comments_after[comment_floor:]
-
-                    stack.append(
-                        (
-                            active_list,
-                            self.validator.board.copy(stack=True),
-                            pending_comments,
-                            current_move_number_token,
-                            open_variation,
-                        )
-                    )
-
-                    pending_comments = transferred_comments
-                    comment_floor = 0
-                    current_move_number_token = None
-
-                    if anchor_fen:
-                        self.validator.set_board(self.validator.board_at(anchor_fen))
-                        self._desynchronized = False
-
-                    active_list = var_line
-                else:
-                    self._add_issue(
-                        "warning",
-                        ORPHAN_VARIATION,
-                        "Variante ignorada: não ha lance anterior para ancora-la.",
-                        token,
-                    )
-
-            elif token.type == "VARIANT_CLOSE":
-                if stack:
-                    closing_pending = pending_comments
-                    (
-                        active_list,
-                        saved_board,
-                        pending_comments,
-                        current_move_number_token,
-                        open_variation,
-                    ) = stack.pop()
-                    # Depois do `)`, prosa nova nao se cola no que veio antes dele.
-                    comment_floor = len(active_list[-1].comments_after) if active_list else 0
-                    owner, variation_index = open_variation
-                    variation = owner.variations[variation_index]
-                    variation.span = (variation.span[0], token.end_index)
-                    if not variation:
-                        self._absorb_empty_variation(owner, variation, closing_pending, active_list, pending_comments)
-                    self.validator.set_board(saved_board)
-                    self._desynchronized = False
-                else:
-                    self._add_issue(
-                        "warning",
-                        UNBALANCED_PAREN,
-                        "Encontrado ')' sem variante aberta.",
-                        token,
-                    )
-
-            elif token.type == "MOVE_NUMBER":
-                if self._is_backward_reference(active_list, token):
-                    comment_value, index = self._collect_backward_reference_comment(tokens, index, active_list)
-                    if active_list:
-                        self._append_comment(active_list[-1].comments_after, comment_value, "TEXT", comment_floor)
-                    else:
-                        self._append_comment(pending_comments, comment_value, "TEXT")
-                    continue
-
-                current_move_number_token = token
-
-            elif token.type == "TEXT" and self._is_move_separator(tokens, index):
-                # `3. P5R, C4D; 4. C3A`: a pontuacao do livro entre lances nao e
-                # comentario. Antes ela ia para o PGN como `{,}` e `{;}`.
-                pass
-
-            elif token.type in {"COMMENT", "TEXT"}:
-                if token.type == "COMMENT" and comment_is_unclosed(token.value):
-                    self._add_issue(
-                        "warning",
-                        UNCLOSED_BRACE,
-                        "Comentário sem '}' de fechamento; vale até o fim da linha.",
-                        token,
-                    )
-
-                value = token.value.strip("{}").strip()
-                if value:
-                    if not active_list:
-                        self._append_comment(pending_comments, value, token.type)
-                    else:
-                        self._append_comment(active_list[-1].comments_after, value, token.type, comment_floor)
-
-            elif token.type == "NAG":
-                if active_list:
-                    active_list[-1].nags.append(token.value)
-                    active_list[-1].nag_end = max(active_list[-1].nag_end, token.end_index)
-                else:
-                    # Sem lance antes dele nao ha a quem o simbolo pertencer; antes
-                    # ele era descartado (N-12). Fica como comentario, e o painel avisa.
-                    self._append_comment(pending_comments, token.value, "COMMENT")
-                    self._add_issue(
-                        "warning",
-                        DANGLING_NAG,
-                        f"'{token.value}' não tem lance antes dele; ficou como comentário.",
-                        token,
-                    )
-
-            elif token.type == "RESULT":
-                self.ast.result = token.value
-
-            elif token.type in MOVE_TOKEN_TYPES:
-                # Candidato solto no meio da prosa, ou silenciado pelo usuario:
-                # segue como texto, sem virar alerta.
-                if token.type == "MOVE_CANDIDATE" and (
-                    not token.in_notation_context or token.value in self._ignored_tokens
-                ):
-                    self._absorb_as_text(token.value.strip(), active_list, pending_comments, comment_floor)
-                    index += 1
-                    continue
-
-                if current_move_number_token is None and self._is_cited_move(tokens, index):
-                    self._absorb_as_text(token.value.strip(), active_list, pending_comments, comment_floor)
-                    self._add_issue(
-                        "info",
-                        CITED_MOVE,
-                        f"'{token.value}' foi mantido no comentário: a frase o cita (ameaça, ideia), "
-                        "não é um lance jogado. Se for, ponha o número do lance na frente.",
-                        token,
-                    )
-                    index += 1
-                    continue
-
-                if current_move_number_token is not None:
-                    self._check_move_number(current_move_number_token, tokens, index)
-
-                contextual_san = self._contextual_san_alternative(token, tokens, index)
-                node = self._build_move_node(
-                    token,
-                    current_move_number_token,
-                    contextual_san,
-                    lookahead=(tokens, index),
-                )
-
-                if pending_comments:
-                    node.comments_before.extend(pending_comments)
-                    pending_comments = []
-
-                active_list.append(node)
-                current_move_number_token = None
-                comment_floor = 0
-
-            elif token.type == "NULL_MOVE":
-                node = self._build_null_move_node(token, current_move_number_token)
-                if pending_comments:
-                    node.comments_before.extend(pending_comments)
-                    pending_comments = []
-                active_list.append(node)
-                current_move_number_token = None
-                comment_floor = 0
-
-            index += 1
-
-        self._flag_unclosed_variations(stack)
+        self._flag_unclosed_variations(state.stack)
         self._flag_prose_without_moves(tokens)
         self._finish_comments(self.ast.moves)
         self._flag_invalid_characters(tokens)
         self.ast.issues = list(self.issues)
         return self.ast
 
+    # Um manipulador por tipo de token. Devolve onde a leitura continua quando
+    # consome mais que o proprio token; `None` e o token seguinte.
+
+    def _open_variation(self, state: _ParseState, token: Token) -> None:
+        if not state.moves:
+            self._add_issue(
+                "warning",
+                ORPHAN_VARIATION,
+                "Variante ignorada: não ha lance anterior para ancora-la.",
+                token,
+            )
+            return
+
+        preview_tokens = self._collect_variant_preview_tokens(state.tokens, state.index + 1)
+        anchor_move, anchor_after, anchor_fen = self._choose_variation_anchor(state.moves, preview_tokens)
+        variation = Variation(anchor_after=anchor_after, span=(token.start_index, token.end_index))
+        anchor_move.variations.append(variation)
+        continues_last = anchor_move is state.moves[-1] and anchor_after
+        transferred = self._comments_into_variation(state, continues_last, preview_tokens)
+        frame = Frame(
+            state.moves,
+            self.validator.board.copy(stack=True),
+            state.pending,
+            state.number,
+            anchor_move,
+            variation,
+        )
+        state.enter(frame, transferred)
+
+        if anchor_fen:
+            self.validator.set_board(self.validator.board_at(anchor_fen))
+            self._desynchronized = False
+
+    def _comments_into_variation(
+        self, state: _ParseState, continues_last: bool, preview_tokens: list[Token]
+    ) -> list[str]:
+        """Os comentarios depois do ultimo lance que passam a abrir a variante.
+
+        So quando a variante nao parte da posicao depois do ultimo lance e nao
+        abre com anotacao propria. Depois que a primeira variante irma abre,
+        estes comentarios seguem colados ao lance pai, salvo transferencia
+        explicita.
+        """
+        if continues_last or self._variation_has_leading_annotation(preview_tokens):
+            return []
+        comments = state.moves[-1].comments_after
+        transferred = comments[state.floor :]
+        del comments[state.floor :]
+        return transferred
+
+    def _close_variation(self, state: _ParseState, token: Token) -> None:
+        if not state.stack:
+            self._add_issue(
+                "warning",
+                UNBALANCED_PAREN,
+                "Encontrado ')' sem variante aberta.",
+                token,
+            )
+            return
+
+        inner_comments = state.pending
+        frame = state.leave()
+        variation = frame.variation
+        variation.span = (variation.span[0], token.end_index)
+        if not variation:
+            self._absorb_empty_variation(frame.owner, variation, inner_comments, state.moves[-1].comments_after)
+        self.validator.set_board(frame.board)
+        self._desynchronized = False
+
+    def _read_move_number(self, state: _ParseState, token: Token) -> int | None:
+        if not self._is_backward_reference(state.moves, token):
+            state.number = token
+            return None
+        comment, end = self._collect_backward_reference_comment(state.tokens, state.index, state.moves)
+        state.add_comment(comment, "TEXT")
+        return end
+
+    def _read_text(self, state: _ParseState, token: Token) -> None:
+        # `3. P5R, C4D; 4. C3A`: a pontuacao do livro entre lances nao e
+        # comentario. Antes ela ia para o PGN como `{,}` e `{;}`.
+        if not self._is_move_separator(state.tokens, state.index):
+            state.add_comment(token.value.strip("{}").strip(), "TEXT")
+
+    def _read_comment(self, state: _ParseState, token: Token) -> None:
+        if comment_is_unclosed(token.value):
+            self._add_issue(
+                "warning",
+                UNCLOSED_BRACE,
+                "Comentário sem '}' de fechamento; vale até o fim da linha.",
+                token,
+            )
+        state.add_comment(token.value.strip("{}").strip(), "COMMENT")
+
+    def _read_nag(self, state: _ParseState, token: Token) -> None:
+        if state.moves:
+            last = state.moves[-1]
+            last.nags.append(token.value)
+            last.nag_end = max(last.nag_end, token.end_index)
+            return
+        # Sem lance antes dele nao ha a quem o simbolo pertencer; antes ele era
+        # descartado (N-12). Fica como comentario, e o painel avisa.
+        _append_comment(state.pending, token.value, "COMMENT")
+        self._add_issue(
+            "warning",
+            DANGLING_NAG,
+            f"'{token.value}' não tem lance antes dele; ficou como comentário.",
+            token,
+        )
+
+    def _read_result(self, state: _ParseState, token: Token) -> None:
+        self.ast.result = token.value
+
+    def _read_candidate(self, state: _ParseState, token: Token) -> None:
+        # Candidato solto no meio da prosa, ou silenciado pelo usuario: segue
+        # como texto, sem virar alerta.
+        if not token.in_notation_context or token.value in self._ignored_tokens:
+            state.add_comment(token.value.strip(), "TEXT")
+        else:
+            self._read_move(state, token)
+
+    def _read_move(self, state: _ParseState, token: Token) -> None:
+        if state.number is None and self._is_cited_move(state.tokens, state.index):
+            state.add_comment(token.value.strip(), "TEXT")
+            self._add_issue(
+                "info",
+                CITED_MOVE,
+                f"'{token.value}' foi mantido no comentário: a frase o cita (ameaça, ideia), "
+                "não é um lance jogado. Se for, ponha o número do lance na frente.",
+                token,
+            )
+            return
+
+        if state.number is not None:
+            self._check_move_number(state.number, state.tokens, state.index)
+        contextual_san = self._contextual_san_alternative(token, state.tokens, state.index)
+        state.add_move(self._build_move_node(token, state.number, contextual_san, (state.tokens, state.index)))
+
+    def _read_null_move(self, state: _ParseState, token: Token) -> None:
+        state.add_move(self._build_null_move_node(token, state.number))
+
+    _HANDLERS: ClassVar[dict[str, Callable[[TolerantParser, _ParseState, Token], int | None]]] = {
+        "VARIANT_OPEN": _open_variation,
+        "VARIANT_CLOSE": _close_variation,
+        "MOVE_NUMBER": _read_move_number,
+        "TEXT": _read_text,
+        "COMMENT": _read_comment,
+        "NAG": _read_nag,
+        "RESULT": _read_result,
+        "SAN_MOVE": _read_move,
+        "MOVE_CANDIDATE": _read_candidate,
+        "NULL_MOVE": _read_null_move,
+    }
+
     def _absorb_empty_variation(
         self,
         owner: MoveNode,
         variation: Variation,
         inner_comments: list[str],
-        active_list: list[MoveNode],
-        pending_comments: list[str],
+        target: list[str],
     ) -> None:
         """Parenteses sem lance: o texto de dentro vira comentario do lance de antes (R-209).
 
@@ -1287,7 +1307,6 @@ class TolerantParser:
         start, end = variation.span
         body = " ".join(str(part) if not isinstance(part, _TextRun) else part.text() for part in inner_comments).strip()
         if body:
-            target = active_list[-1].comments_after if active_list else pending_comments
             target.append(f"({body})")
         self._add_issue(
             "info",
@@ -1296,10 +1315,10 @@ class TolerantParser:
             Token(type="TEXT", value=f"({body})", start_index=start, end_index=end),
         )
 
-    def _flag_unclosed_variations(self, stack) -> None:
+    def _flag_unclosed_variations(self, stack: list[Frame]) -> None:
         """`(` sem `)` ate o fim do texto: a variante foi fechada aqui, e o painel diz onde abriu."""
-        for *_rest, (owner, variation_index) in stack:
-            start = owner.variations[variation_index].span[0]
+        for frame in stack:
+            start = frame.variation.span[0]
             self._add_issue(
                 "error",
                 UNCLOSED_VARIATION,
