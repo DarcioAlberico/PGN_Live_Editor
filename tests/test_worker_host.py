@@ -16,6 +16,8 @@ import unittest
 from pathlib import Path
 
 import _isolation  # noqa: F401
+from PyQt6 import sip
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 
 from pgn_live_editor.services.worker_host import WorkerFailed, WorkerHost, run_process
@@ -141,6 +143,45 @@ class HostTests(unittest.TestCase):
             self.app.processEvents()  # um deleteLater pendente seria entregue aqui
         release.set()
         self.assertTrue(WorkerHost.drain_abandoned(timeout_ms=3000))
+
+    def test_shutdown_destroys_the_runner_on_its_own_thread(self):
+        """O trabalhador morre na thread dele, nunca na da interface (S-08).
+
+        O `self._runner = None` do `shutdown()` parece soltar a ultima
+        referencia na thread da interface, e nao solta: as duas conexoes do
+        trabalhador seguram outras duas. Medido: `sip.delete(host._runner)` na
+        thread da interface com trabalho rodando aborta o processo inteiro, sem
+        traceback, entao nenhum teste pode afirmar isto por excecao.
+        """
+        worker_thread: list[int] = []
+        destroyed_in: list[int] = []
+
+        def job(payload, context):
+            worker_thread.append(threading.get_ident())
+            while not context.cancelled:
+                time.sleep(0.005)
+            return payload
+
+        host = WorkerHost(job)
+        self.addCleanup(host.shutdown)
+        host.submit("preso")
+        self.assertTrue(wait_until(self.app, lambda: bool(worker_thread)))
+
+        runner = host._runner
+        # DirectConnection roda o slot na thread que **emite**, e o `destroyed`
+        # sai de dentro do destrutor: o id que chega e o da thread que destruiu.
+        # Numa conexao comum o slot nao roda nenhuma vez (medido), e ai o teste
+        # falha com a lista vazia, nao com a thread errada.
+        runner.destroyed.connect(
+            lambda: destroyed_in.append(threading.get_ident()),
+            Qt.ConnectionType.DirectConnection,
+        )
+
+        self.assertTrue(host.shutdown(timeout_ms=5000))
+
+        self.assertTrue(sip.isdeleted(runner), "o trabalhador continuou vivo depois do shutdown")
+        self.assertEqual(worker_thread, destroyed_in, "o trabalhador foi destruido na thread errada")
+        self.assertNotEqual(threading.get_ident(), destroyed_in[0])
 
 
 class OwnerDestroyedTests(unittest.TestCase):
