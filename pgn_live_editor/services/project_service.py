@@ -19,6 +19,7 @@ import logging
 import os
 import time
 import zipfile
+import zlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -117,16 +118,55 @@ class Project:
         return self.meta.title or "Sem título"
 
 
-def _read_json_payload(archive: zipfile.ZipFile, name: str) -> object:
-    """O JSON como veio (qualquer tipo), ou `{}` se ausente/ilegivel -- quem valida e o `from_payload`."""
+#: As quatro partes de configuracao do `.plez` e o que o usuario perde quando
+#: uma delas esta la e nao da para ler. A frase vai dentro do aviso, entao fala
+#: do trabalho que voltou ao padrao, nao do nome do campo (R-906).
+LOST_WITHOUT_PART = {
+    "meta.json": "título, autor, fonte e idiomas voltaram ao padrão",
+    "state.json": "cursor, partidas concluídas e PDF voltaram ao padrão",
+    "headers.json": "os cabeçalhos do livro ficaram vazios",
+    "dictionary.json": "o dicionário deste projeto ficou vazio",
+}
+
+#: Parte presente que nao da para ler. Em `ValueError` entram os dois estragos
+#: mais comuns, o JSON cortado (`JSONDecodeError`) e os bytes que nao sao UTF-8
+#: (`UnicodeDecodeError`); o resto e o ZIP estragado, de CRC que nao fecha a
+#: fluxo comprimido que acaba no meio.
+UNREADABLE_PART_ERRORS = (ValueError, OSError, EOFError, zlib.error, zipfile.BadZipFile)
+
+
+def _read_json_payload(archive: zipfile.ZipFile, name: str) -> tuple[object, list[LoadWarning]]:
+    """O JSON como veio (qualquer tipo), mais o que impediu de ler a parte (R-906).
+
+    Quem valida o **conteudo** continua sendo o `from_payload`. Aqui se separam
+    dois casos que antes davam o mesmo `{}` calado -- e `{}` e dicionario
+    valido, entao o `from_payload` entregava os padroes sem um aviso:
+
+    - parte **ausente**: padrao, sem aviso. E o arquivo antigo abrindo, a mesma
+      regra do campo ausente em `schemas`;
+    - parte **presente e ilegivel**: padrao + aviso dizendo qual parte e o que
+      voltou ao padrao. Era por aqui que o trabalho sumia sem uma palavra.
+    """
     try:
-        return json.loads(archive.read(name).decode("utf-8"))
-    except (KeyError, ValueError, UnicodeDecodeError):
-        return {}
+        data = archive.read(name)
+    except KeyError:
+        return {}, []
+    except UNREADABLE_PART_ERRORS as exc:
+        return {}, [_unreadable_part(name, exc)]
+    try:
+        return json.loads(data.decode("utf-8")), []
+    except UNREADABLE_PART_ERRORS as exc:
+        return {}, [_unreadable_part(name, exc)]
+
+
+def _unreadable_part(name: str, exc: Exception) -> LoadWarning:
+    return LoadWarning(name, "*", str(exc)[:60], f"não deu para ler; {LOST_WITHOUT_PART[name]}")
 
 
 def _read_json(archive: zipfile.ZipFile, name: str, fallback: dict) -> dict:
-    payload = _read_json_payload(archive, name)
+    # O aviso de parte ilegivel morre aqui de proposito: quem chama so quer a
+    # versao do formato, e o `load_project` relata a mesma parte ao abrir.
+    payload, _unreadable = _read_json_payload(archive, name)
     return payload if isinstance(payload, dict) else dict(fallback)
 
 
@@ -185,19 +225,31 @@ def load_project(path: Path) -> Project:
         if "raw.txt" not in names:
             raise ProjectFormatError("Projeto inválido: não contem o texto bruto (raw.txt).")
 
-        raw_bytes = archive.read("raw.txt")
+        try:
+            raw_bytes = archive.read("raw.txt")
+        except UNREADABLE_PART_ERRORS as exc:
+            # A fonte da verdade nao tem padrao a que voltar, entao isto e
+            # recusa, nao aviso. Sai como `ProjectFormatError` porque e o
+            # `ValueError` que a janela pega: um `zipfile.BadZipFile` escapava
+            # dela e chegava ao usuario como traceback.
+            raise ProjectFormatError(f"Projeto inválido: não deu para ler o texto bruto (raw.txt): {exc}") from exc
         raw_text = raw_bytes.decode("utf-8", errors="replace")
         text_warnings = []
         if "�" in raw_text and "�".encode() not in raw_bytes:
             text_warnings.append(LoadWarning("raw.txt", "texto", "UTF-8", "tinha bytes inválidos, trocados por �"))
+        payloads: dict[str, object] = {}
+        unreadable: list[LoadWarning] = []
+        for name in LOST_WITHOUT_PART:
+            payloads[name], part_warnings = _read_json_payload(archive, name)
+            unreadable.extend(part_warnings)
         return project_from_parts(
             raw_text=raw_text,
-            meta_payload=_read_json_payload(archive, "meta.json"),
-            state_payload=_read_json_payload(archive, "state.json"),
-            headers_payload=_read_json_payload(archive, "headers.json"),
-            dictionary_payload=_read_json_payload(archive, "dictionary.json"),
+            meta_payload=payloads["meta.json"],
+            state_payload=payloads["state.json"],
+            headers_payload=payloads["headers.json"],
+            dictionary_payload=payloads["dictionary.json"],
             path=path,
-            warnings=text_warnings,
+            warnings=[*text_warnings, *unreadable],
         )
 
 

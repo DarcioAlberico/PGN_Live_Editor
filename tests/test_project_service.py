@@ -27,6 +27,7 @@ from pgn_live_editor.services.project_service import (
     save_project,
     validate_project_archive,
 )
+from pgn_live_editor.services.schemas import ProjectFormatError
 
 BOOK_TEXT = (
     '[Event "XIV Campeonato Soviético"]\n'
@@ -209,6 +210,148 @@ class ProjectRoundTripTests(unittest.TestCase):
         with zipfile.ZipFile(broken, "w") as archive:
             archive.writestr("meta.json", "{}")
         self.assertTrue(any("raw.txt" in item for item in validate_project_archive(broken)))
+
+
+def _members(path: Path) -> dict[str, bytes]:
+    with zipfile.ZipFile(path) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+def _rewrite(path: Path, members: dict[str, bytes], *, stored: bool = False) -> None:
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED) as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+
+
+def truncate_member(path: Path, member: str) -> None:
+    """Corta a parte no meio: o ZIP fica intacto e o JSON acaba sem fechar."""
+    members = _members(path)
+    members[member] = members[member][: len(members[member]) // 2]
+    _rewrite(path, members)
+
+
+def drop_member(path: Path, member: str) -> None:
+    members = _members(path)
+    del members[member]
+    _rewrite(path, members)
+
+
+def break_member_checksum(path: Path, member: str) -> None:
+    """Zera os bytes gravados da parte sem mudar o tamanho: o CRC do ZIP deixa de fechar.
+
+    E o estrago de disco de verdade -- setor ruim, copia interrompida --,
+    diferente do JSON cortado, que e um ZIP valido com texto incompleto.
+    """
+    members = _members(path)
+    _rewrite(path, members, stored=True)
+    data = bytearray(path.read_bytes())
+    start = data.index(members[member])
+    data[start : start + len(members[member])] = bytes(len(members[member]))
+    path.write_bytes(bytes(data))
+
+
+def project_with_every_part() -> Project:
+    """Projeto com as cinco partes preenchidas, para medir o que uma parte ilegivel custa."""
+    return Project(
+        raw_text=BOOK_TEXT,
+        meta=ProjectMeta(title="Smyslov", author="V. Smyslov", interface_locale="en", notation_locale="en"),
+        header_template={"Event": "Torneio", "Site": "Moscou"},
+        dictionary=Dictionary([Substitution(pattern="tD", replacement="N", scope=SCOPE_PREFIX)]),
+        state=ProjectState(cursor_position=42, completed_games=[0, 2, 5]),
+    )
+
+
+class UnreadableProjectPartTests(unittest.TestCase):
+    """Parte do `.plez` presente e ilegivel avisa, em vez de voltar ao padrao calada (R-906).
+
+    Antes, `_read_json_payload` devolvia `{}` para qualquer falha. `{}` e
+    dicionario valido, entao `from_payload` entregava os padroes sem um aviso e
+    `load_warnings` ficava vazio: titulo, idiomas, partidas concluidas,
+    cabecalhos do livro e o dicionario do projeto voltavam ao padrao em
+    silencio, e a janela abria dizendo so "Projeto aberto".
+    """
+
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._temp.name)
+        self.addCleanup(self._temp.cleanup)
+        self.path = save_project(project_with_every_part(), self.tmp / "livro")
+
+    def test_a_truncated_state_warns_and_names_what_went_back_to_default(self):
+        truncate_member(self.path, "state.json")
+
+        project = load_project(self.path)
+
+        self.assertEqual(BOOK_TEXT, project.raw_text)
+        self.assertEqual([], project.state.completed_games)
+        self.assertEqual(0, project.state.cursor_position)
+        (warning,) = project.load_warnings
+        self.assertEqual("state.json", warning.source)
+        self.assertIn("partidas concluídas", str(warning))
+
+    def test_a_truncated_meta_warns_and_names_the_languages(self):
+        truncate_member(self.path, "meta.json")
+
+        project = load_project(self.path)
+
+        self.assertEqual("", project.meta.title)
+        self.assertEqual("pt", project.meta.interface_locale)
+        (warning,) = project.load_warnings
+        self.assertEqual("meta.json", warning.source)
+        self.assertIn("idiomas", str(warning))
+
+    def test_truncated_headers_warn_and_name_the_book_headers(self):
+        truncate_member(self.path, "headers.json")
+
+        project = load_project(self.path)
+
+        self.assertEqual({}, project.header_template)
+        (warning,) = project.load_warnings
+        self.assertEqual("headers.json", warning.source)
+        self.assertIn("cabeçalho", str(warning))
+
+    def test_a_truncated_dictionary_warns_and_names_the_project_layer(self):
+        truncate_member(self.path, "dictionary.json")
+
+        project = load_project(self.path)
+
+        self.assertEqual([], project.dictionary.to_list())
+        (warning,) = project.load_warnings
+        self.assertEqual("dictionary.json", warning.source)
+        self.assertIn("dicionário", str(warning))
+
+    def test_a_part_with_a_bad_checksum_warns_instead_of_escaping_as_a_zip_error(self):
+        break_member_checksum(self.path, "state.json")
+
+        project = load_project(self.path)
+
+        self.assertEqual([], project.state.completed_games)
+        self.assertEqual(["state.json"], [warning.source for warning in project.load_warnings])
+
+    def test_a_part_that_is_simply_missing_opens_without_a_warning(self):
+        """Ausente e o caso normal do arquivo antigo, como campo ausente em `schemas`: nada a dizer."""
+        for member in ("meta.json", "state.json", "headers.json", "dictionary.json"):
+            with self.subTest(member=member):
+                path = save_project(project_with_every_part(), self.tmp / f"sem-{member}")
+                drop_member(path, member)
+
+                self.assertEqual([], load_project(path).load_warnings)
+
+    def test_an_unreadable_raw_text_fails_with_the_error_the_window_catches(self):
+        """A fonte da verdade ilegivel nao abre, e o erro e um `ValueError` -- o que a janela pega."""
+        break_member_checksum(self.path, "raw.txt")
+
+        with self.assertRaises(ProjectFormatError):
+            load_project(self.path)
+
+    def test_the_unreadable_file_survives_the_next_save_in_the_backup_chain(self):
+        """A gravacao seguinte nao apaga a unica copia recuperavel: ela vai para o `.bak`."""
+        truncate_member(self.path, "state.json")
+        unreadable = self.path.read_bytes()
+
+        save_project(load_project(self.path), self.path)
+
+        self.assertEqual(unreadable, self.path.with_name(self.path.name + ".bak").read_bytes())
 
 
 class ImportTests(unittest.TestCase):
