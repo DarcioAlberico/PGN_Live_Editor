@@ -199,6 +199,17 @@ class CorePipelineTests(unittest.TestCase):
         self.assertIn(f"name='{variation_entry.node_id}'", html)
         self.assertIn("move current", html)
 
+    def test_the_selection_of_an_edited_move_falls_back_to_the_last_move_still_the_same(self):
+        def entries_of(text: str):
+            tokens = PGNTokenizer().tokenize(LiveTextNormalizer(locale="en").normalize_with_mapping(text))
+            return build_move_entries(TolerantParser().parse(tokens))
+
+        selected = entries_of("1.e4 e5 2.Nf3 Nc6")[-1].selection_key
+        restored = resolve_selection_key(entries_of("1.e4 e5 2.Nf3 Nf6"), selected)
+
+        self.assertIsNotNone(restored)
+        self.assertEqual("Nf3", restored.node.san)
+
     def test_adjacent_text_tokens_merge_into_single_comment(self):
         text = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 loose text here"
 

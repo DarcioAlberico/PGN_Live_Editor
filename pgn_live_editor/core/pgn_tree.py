@@ -12,23 +12,18 @@ enfeite:
   variantes penduradas no lance de que sao alternativa. E a vista que mostra
   variante dentro de variante sem precisar ler nada.
 
-O rotulo das variantes vem de `outline.child_label`, o mesmo das outras
-vistas: duas arvores da mesma partida chamando a mesma variante por nomes
-diferentes seriam piores do que uma arvore so.
-
-O `node_id` segue a convencao de `move_tree.build_move_entries` -- indices de
-lance e de variante alternados --, e e o que faz clicar aqui, clicar no
-preview e mover o cursor no editor caírem todos no mesmo lance.
+O rotulo das variantes e o `node_id` de cada lance vem de `tree_walk`, os
+mesmos das outras vistas: e o que faz clicar aqui, clicar no preview e mover o
+cursor no editor caírem todos no mesmo lance, com o mesmo nome.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 
-from .outline import child_label
 from .parser import GameAST, MoveNode
-from .text_ops import move_number_for
+from .tree_walk import Line, move_label
 
 #: Quantos lances aparecem na previa de uma variante recolhida.
 PREVIEW_MOVES = 6
@@ -107,90 +102,58 @@ def _kind_of(move: MoveNode) -> str:
     return "valid"
 
 
-def _label_of(move: MoveNode, force_number: bool) -> str:
-    number = move.number or (move_number_for(move) if force_number else None)
-    return " ".join(part for part in (number, move.display_san) if part)
-
-
-def _preview_of(moves: Sequence[MoveNode]) -> str:
-    shown = [_label_of(move, force_number=index == 0) for index, move in enumerate(moves[:PREVIEW_MOVES])]
-    text = " ".join(shown)
-    return f"{text} …" if len(moves) > PREVIEW_MOVES else text
-
-
-def _owner_of(move: MoveNode, variation_index: int, move_index: int, line_length: int) -> int:
-    """Sob qual lance a variante deve aparecer.
-
-    A AST guarda a variante no lance **de onde a posicao parte**; o leitor a
-    procura no lance de que ela e **alternativa**. Quando `Variation.anchor_after`
-    e verdadeiro, os dois nao sao o mesmo: `7.Qd2 ( 7.Be2 ... )` fica guardada
-    em `6...e6` -- a posicao de onde ela sai -- mas quem abre a arvore atras da
-    alternativa a `7.Qd2` olha debaixo de `7.Qd2`. Aqui ela e mostrada la.
-    """
-    if not move.variations[variation_index].anchor_after:
-        return move_index
-    # No fim da linha nao ha lance seguinte: a variante continua a partir
-    # dela mesma, e o dono e o proprio lance.
-    return min(move_index + 1, line_length - 1)
-
-
 def build_pgn_tree(ast: GameAST) -> list[MoveItem]:
     """Os lances da linha principal, cada um com as suas variantes."""
+    return _items_of(Line(ast.moves))
 
-    def walk(moves: Sequence[MoveNode], label: str, depth: int, path: tuple[int, ...]) -> list[MoveItem]:
-        items = [
-            MoveItem(
-                # Numero em **todo** lance, e nao so no primeiro da linha: aqui
-                # cada lance e uma linha da arvore, e `Nc6` sozinho numa linha
-                # nao diz onde esta. Na previa de uma variante recolhida, que e
-                # uma corrida horizontal, ele so atrapalharia -- ali vale a
-                # regra oposta.
-                label=_label_of(move, force_number=True),
-                san=move.display_san,
-                depth=depth,
-                node_id=".".join(str(part) for part in (*path, move_index)),
-                start_index=move.start_index,
-                end_index=move.end_index,
-                kind=_kind_of(move),
-                nags="".join(move.nags),
-                comments_before=tuple(comment for comment in move.comments_before if comment),
-                comments_after=tuple(comment for comment in move.comments_after if comment),
+
+def _items_of(line: Line) -> list[MoveItem]:
+    items = [
+        MoveItem(
+            # Numero em **todo** lance, e nao so no primeiro da linha: aqui
+            # cada lance e uma linha da arvore, e `Nc6` sozinho numa linha
+            # nao diz onde esta. Na previa de uma variante recolhida, que e
+            # uma corrida horizontal, ele so atrapalharia -- ali vale a
+            # regra oposta.
+            label=move_label(move, force_number=True),
+            san=move.display_san,
+            depth=line.depth,
+            node_id=line.node_id(move_index),
+            start_index=move.start_index,
+            end_index=move.end_index,
+            kind=_kind_of(move),
+            nags="".join(move.nags),
+            comments_before=tuple(comment for comment in move.comments_before if comment),
+            comments_after=tuple(comment for comment in move.comments_after if comment),
+        )
+        for move_index, move in enumerate(line.moves)
+    ]
+    for branch in line.branches():
+        # A variante aparece sob o lance de que e alternativa, e nao sob o
+        # lance em que a AST a guarda: quem procura a alternativa a `7.Qd2`
+        # olha debaixo de `7.Qd2`. Depois do ultimo lance nao ha seguinte, e
+        # o dono e o proprio ultimo.
+        owner = items[min(branch.replaces, len(items) - 1)]
+        owner.variations.append(
+            VariationItem(
+                label=branch.label,
+                depth=branch.depth,
+                preview=branch.preview(PREVIEW_MOVES),
+                move_count=len(branch.moves),
+                start_index=branch.moves[0].start_index,
+                end_index=branch.moves[-1].end_index,
+                moves=_items_of(branch),
             )
-            for move_index, move in enumerate(moves)
-        ]
+        )
+    return items
 
-        # O contador corre pela linha inteira, e nao por lance: duas
-        # ramificacoes na mesma linha nao podem gerar dois `B)`. E ele corre na
-        # ordem em que as variantes estao **guardadas**, que e a mesma que o
-        # `outline` percorre -- e o que faz as duas arvores chamarem a mesma
-        # variante pelo mesmo nome.
-        ordinal = 1
-        for move_index, move in enumerate(moves):
-            for variation_index, variation in enumerate(move.variations):
-                if not variation:
-                    continue
 
-                variation_label = child_label(label, ordinal)
-                ordinal += 1
-                item = VariationItem(
-                    label=variation_label,
-                    depth=depth + 1,
-                    preview=_preview_of(variation),
-                    move_count=len(variation),
-                    start_index=variation[0].start_index,
-                    end_index=variation[-1].end_index,
-                    moves=walk(
-                        variation,
-                        variation_label,
-                        depth + 1,
-                        (*path, move_index, variation_index),
-                    ),
-                )
-                items[_owner_of(move, variation_index, move_index, len(items))].variations.append(item)
-
-        return items
-
-    return walk(ast.moves, "", 0, ())
+def _every_move(items: Sequence[MoveItem]) -> Iterator[MoveItem]:
+    """Cada lance da arvore, seguido das variantes que saem dele."""
+    for item in items:
+        yield item
+        for variation in item.variations:
+            yield from _every_move(variation.moves)
 
 
 def find_move_at(items: Sequence[MoveItem], position: int) -> MoveItem | None:
@@ -201,33 +164,16 @@ def find_move_at(items: Sequence[MoveItem], position: int) -> MoveItem | None:
     editado pode faze-lo -- e nesse caso a resposta util e a variante.
     """
     best: MoveItem | None = None
-
-    def visit(nodes: Sequence[MoveItem]) -> None:
-        nonlocal best
-        for item in nodes:
-            if item.start_index <= position <= item.end_index:
-                if best is None or item.depth > best.depth:
-                    best = item
-            for variation in item.variations:
-                visit(variation.moves)
-
-    visit(items)
+    for item in _every_move(items):
+        if item.start_index <= position <= item.end_index and (best is None or item.depth > best.depth):
+            best = item
     return best
 
 
 def count_moves(items: Sequence[MoveItem]) -> int:
     """Lances da arvore inteira, variantes incluidas."""
-    total = 0
-    for item in items:
-        total += 1
-        for variation in item.variations:
-            total += count_moves(variation.moves)
-    return total
+    return sum(1 for _item in _every_move(items))
 
 
 def count_variations(items: Sequence[MoveItem]) -> int:
-    total = 0
-    for item in items:
-        for variation in item.variations:
-            total += 1 + count_variations(variation.moves)
-    return total
+    return sum(len(item.variations) for item in _every_move(items))

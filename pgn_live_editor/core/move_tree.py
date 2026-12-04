@@ -8,6 +8,7 @@ from .nag_table import NAG_BY_GLYPH, Nag
 from .parser import GameAST, MoveNode
 from .pgn_headers import STANDARD_PGN_HEADERS, normalize_pgn_date, normalize_pgn_result
 from .text_ops import move_number_for
+from .tree_walk import Line
 
 #: Glifo -> `$n`, para os simbolos que nao dependem do lado. Vem da tabela
 #: unica de `nag_table`; os que dependem do lado (zugzwang, compensacao,
@@ -40,33 +41,35 @@ def _selection_key_for(path: Sequence[MoveNode]) -> str:
 
 def build_move_entries(ast: GameAST) -> list[MoveEntry]:
     entries: list[MoveEntry] = []
-
-    def walk(moves: list[MoveNode], base_path: tuple[MoveNode, ...], depth: int, structural_path: tuple[int, ...]):
-        running_path = list(base_path)
-        for move_index, move in enumerate(moves):
-            running_path.append(move)
-            path = tuple(running_path)
-            node_path = structural_path + (move_index,)
-            node_id = ".".join(str(index) for index in node_path)
-
-            entries.append(
-                MoveEntry(
-                    node=move,
-                    path=path,
-                    depth=depth,
-                    node_id=node_id,
-                    selection_key=_selection_key_for(path),
-                    start_index=move.start_index,
-                    end_index=move.end_index,
-                )
-            )
-
-            for variation_index, variation in enumerate(move.variations):
-                variation_base = path if variation.anchor_after else path[:-1]
-                walk(variation, variation_base, depth + 1, node_path + (variation_index,))
-
-    walk(ast.moves, tuple(), 0, tuple())
+    _add_entries(Line(ast.moves), (), entries)
     return entries
+
+
+def _add_entries(line: Line, before: tuple[MoveNode, ...], entries: list[MoveEntry]) -> None:
+    """Os lances da linha em ordem de leitura, cada um seguido das variantes guardadas nele.
+
+    `before` sao os lances jogados ate o primeiro desta linha: o `path` de cada
+    entrada e a partida inteira ate o lance, que e o que a chave de selecao usa.
+    """
+    branches_of: dict[MoveNode | None, list[Line]] = {}
+    for branch in line.branches():
+        branches_of.setdefault(branch.anchor, []).append(branch)
+
+    for move_index, move in enumerate(line.moves):
+        path = (*before, *line.moves[: move_index + 1])
+        entries.append(
+            MoveEntry(
+                node=move,
+                path=path,
+                depth=line.depth,
+                node_id=line.node_id(move_index),
+                selection_key=_selection_key_for(path),
+                start_index=move.start_index,
+                end_index=move.end_index,
+            )
+        )
+        for branch in branches_of.get(move, []):
+            _add_entries(branch, (*before, *line.moves[: branch.replaces]), entries)
 
 
 def build_entry_maps(entries: Sequence[MoveEntry]) -> tuple[dict[str, MoveEntry], dict[int, MoveEntry]]:

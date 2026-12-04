@@ -121,6 +121,29 @@ class CursorSyncTests(unittest.TestCase):
     def test_a_position_outside_any_move_finds_nothing(self):
         self.assertIsNone(find_move_at(build_pgn_tree(parse(BOOK)), 10_000))
 
+    def test_the_first_and_the_last_character_of_a_move_belong_to_it(self):
+        items = build_pgn_tree(parse(BOOK))
+        move = next(item for item in items if item.label == "2. Nf3")
+
+        self.assertIs(move, find_move_at(items, move.start_index))
+        self.assertIs(move, find_move_at(items, move.end_index))
+
+
+class KindTests(unittest.TestCase):
+    """A mesma classificacao do realce do editor, lance a lance."""
+
+    def kinds(self, text: str, locale: str) -> list[str]:
+        normalized = LiveTextNormalizer(locale=locale).normalize_with_mapping(text)
+        ast = TolerantParser(locale=locale).parse(PGNTokenizer().tokenize(normalized))
+        return [item.kind for item in build_pgn_tree(ast)]
+
+    def test_a_translated_move_is_fixed_and_a_doubtful_correction_asks_for_review(self):
+        """`Cf3` e so o cavalo em portugues; `Bh5` vira `Bb5`, mas mudar a casa e duvidoso."""
+        self.assertEqual(["valid", "valid", "fixed", "fixed", "review"], self.kinds("1.e4 e5 2.Cf3 Cc6 3.Bh5", "pt"))
+
+    def test_an_impossible_move_is_an_error(self):
+        self.assertEqual(["valid", "valid", "error"], self.kinds("1.e4 e5 2.Qxh8", "en"))
+
 
 class PanelTests(unittest.TestCase):
     def setUp(self):

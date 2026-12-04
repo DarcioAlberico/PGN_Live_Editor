@@ -14,10 +14,10 @@ import chess
 
 from pgn_live_editor.core.layout import flatten_variations
 from pgn_live_editor.core.normalizer import LiveTextNormalizer
-from pgn_live_editor.core.outline import _letter
 from pgn_live_editor.core.parser import TolerantParser
 from pgn_live_editor.core.text_insertion import build_board_move_insertion
 from pgn_live_editor.core.tokenizer import PGNTokenizer
+from pgn_live_editor.core.tree_walk import child_label
 from pgn_live_editor.services import observability
 
 
@@ -89,10 +89,12 @@ class N15InsertionContextTests(unittest.TestCase):
 
 
 class L09OutlineLetterTests(unittest.TestCase):
-    """L-09: `_letter(702)` levantava IndexError."""
+    """L-09: a variante de indice 702 levantava IndexError."""
 
     def test_letters_follow_spreadsheet_columns(self):
-        self.assertEqual(["A", "Z", "AA", "AZ", "BA", "ZZ", "AAA"], [_letter(i) for i in (0, 25, 26, 51, 52, 701, 702)])
+        self.assertEqual(
+            ["A", "Z", "AA", "AZ", "BA", "ZZ", "AAA"], [child_label("", i) for i in (0, 25, 26, 51, 52, 701, 702)]
+        )
 
 
 class S04MetricsTests(unittest.TestCase):
