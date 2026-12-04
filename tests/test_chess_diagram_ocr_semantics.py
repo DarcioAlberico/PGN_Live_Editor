@@ -1,6 +1,6 @@
 """Lado a jogar e roque a partir da posicao e do texto (R-701, portado do ChessVisionOFF).
 
-A cascata e texto -> lance da legenda -> legalidade -> padrao brancas, sempre com a fonte
+A cascata e texto -> lance da legenda -> legalidade -> impossivel -> padrao brancas, sempre com a fonte
 registrada. O lance da legenda tem testes proprios em `test_side_to_move_caption.py`.
 Roda sem o extra `diagram-ocr`: `semantics` so precisa do python-chess.
 """
@@ -50,6 +50,14 @@ def test_a_page_header_declaration_is_recorded_as_such():
     assert (side.color, side.source) == (chess.WHITE, "text-page-scope")
 
 
+def test_an_exercise_prompt_symbol_is_recorded_as_such():
+    """R-506: `■ 1...?` na legenda declara a vez, e a fonte diz que foi o simbolo e nao uma frase."""
+    side = infer_side_to_move(QUIET, _declared(chess.BLACK, "■ 1...?", origin="symbol"))
+
+    assert (side.color, side.source, side.is_assumed) == (chess.BLACK, "symbol", False)
+    assert "■ 1...?" in side.reason
+
+
 def test_legality_decides_when_the_text_is_silent():
     side = infer_side_to_move(BLACK_IN_CHECK)
 
@@ -75,9 +83,17 @@ def test_a_caption_that_agrees_with_legality_is_not_a_conflict():
     assert (side.source, side.conflicting) == ("text", False)
 
 
-def test_a_position_illegal_both_ways_falls_back_to_the_default():
-    # O problema ai e a leitura, nao a vez: inventar uma vez nao ajudaria ninguem.
-    assert infer_side_to_move(BOTH_IN_CHECK).source == "default"
+def test_both_kings_in_check_is_an_impossible_reading_and_not_a_guess():
+    """O-08: nenhuma vez e legal -- o problema e a leitura, e a fonte diz isso."""
+    side = infer_side_to_move(BOTH_IN_CHECK)
+
+    assert (side.source, side.is_assumed) == ("impossible", False)
+    assert "impossível" in side.source_label
+
+
+def test_a_missing_king_says_nothing_about_the_turn_and_stays_the_default():
+    # Sem rei preto nenhuma vez e legal, mas por uma regra que nao depende de quem joga.
+    assert infer_side_to_move("8/8/8/8/8/8/8/4K3").source == "default"
 
 
 def test_full_fen_and_placement_give_the_same_answer():

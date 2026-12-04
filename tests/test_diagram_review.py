@@ -1,6 +1,13 @@
 import _isolation  # noqa: F401
 
-from pgn_live_editor.core.diagram_review import apply_manual_fen, pending_records, set_review_state, upsert_record
+from pgn_live_editor.chess_diagram_ocr.provenance import ReviewReason
+from pgn_live_editor.core.diagram_review import (
+    apply_manual_fen,
+    pending_records,
+    record_review_reasons,
+    set_review_state,
+    upsert_record,
+)
 
 
 def _record(page=1, diagram=1, review="pending"):
@@ -44,7 +51,7 @@ def test_a_manual_review_replaces_the_fen_and_makes_the_side_a_human_decision():
         "uncertain_squares": [4],
     }
 
-    apply_manual_fen(record, "4k3/8/8/8/8/8/8/4K3 b - - 0 12", legal=True, problems=())
+    apply_manual_fen(record, "4k3/8/8/8/8/8/8/4K3 b - - 0 12")
 
     assert (record["fen"], record["placement"], record["side_to_move"]) == (
         "4k3/8/8/8/8/8/8/4K3 b - - 0 12",
@@ -54,3 +61,60 @@ def test_a_manual_review_replaces_the_fen_and_makes_the_side_a_human_decision():
     assert (record["side_source"], record["side_conflicting"]) == ("manual", False)
     assert (record["uncertain_squares"], record["review"]) == ([], "accepted")
     assert (record["castling"], record["castling_source"]) == ("-", "none")
+
+
+def _read(**fields):
+    """Um registro como o adaptador grava: leitura de maquina, com a proveniencia da R-504."""
+    return {
+        **_record(),
+        "fen": "8/8/5N2/8/7p/8/8/5K1k w - - 0 1",
+        "side_source": "legality",
+        "side_conflicting": False,
+        "castling": "-",
+        "castling_source": "none",
+        "repaired_squares": [],
+        "orientation_margin": 0.9,
+        "orientation_ambiguous": False,
+        "min_confidence": 0.99,
+        **fields,
+    }
+
+
+def test_a_person_who_reviewed_a_doubtful_reading_settles_it():
+    """Uma regra so depois da revisao manual, venha ela do lote, do duplo clique ou da fila:
+    a leitura duvidosa que a pessoa conferiu e legal sai aceita."""
+    record = _read(
+        min_confidence=0.41,
+        side_source="default",
+        orientation_margin=-0.2,
+        castling="K",
+        castling_source="inferred",
+        repaired_squares=["e1"],
+    )
+    assert len(record_review_reasons(record)) == 5
+
+    apply_manual_fen(record, "8/8/5N2/8/7p/8/8/5K1k b - - 0 1")
+
+    assert (record_review_reasons(record), record["review"]) == ([], "accepted")
+
+
+def test_a_reviewed_position_that_is_still_illegal_stays_pending():
+    record = _read()
+
+    # Preto em xeque pela torre de e1 e a vez dada as brancas.
+    apply_manual_fen(record, "4k3/8/8/8/8/8/8/4R1K1 w - - 0 1")
+
+    assert record_review_reasons(record) == [ReviewReason.ILLEGAL]
+    assert (record["review"], record["is_legal"]) == ("pending", False)
+    assert record["problems"]
+
+
+def test_a_record_saved_before_the_provenance_keeps_only_the_rules_it_can_answer():
+    """Sem origem do lado nem margem, essas regras calam; confianca e orientacao ambigua valem."""
+    legacy = {**_record(review="accepted"), "fen": "8/8/5N2/8/7p/8/8/5K1k w - - 0 1", "min_confidence": 0.95}
+
+    assert record_review_reasons(legacy) == []
+    assert record_review_reasons({**legacy, "min_confidence": 0.5, "orientation_ambiguous": True}) == [
+        ReviewReason.LOW_CONFIDENCE,
+        ReviewReason.AMBIGUOUS_ORIENTATION,
+    ]

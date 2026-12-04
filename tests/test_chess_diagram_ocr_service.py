@@ -33,6 +33,7 @@ from pgn_live_editor.chess_diagram_ocr.checkpoint import BUNDLED_MODEL_SHA256, l
 from pgn_live_editor.chess_diagram_ocr.config import ACCEPT_MIN_CONFIDENCE, DEFAULT_MODEL_PATH  # noqa: E402
 from pgn_live_editor.chess_diagram_ocr.detection import detect_diagrams_in_pdf_page  # noqa: E402
 from pgn_live_editor.chess_diagram_ocr.pdf_io import render_pdf_page  # noqa: E402
+from pgn_live_editor.chess_diagram_ocr.provenance import ReviewReason, review_reasons  # noqa: E402
 from pgn_live_editor.chess_diagram_ocr.service import OcrService, RecognitionOptions  # noqa: E402
 from pgn_live_editor.services.diagram_ocr import DiagramOcrAdapter  # noqa: E402
 
@@ -264,6 +265,30 @@ def test_castling_the_position_only_allows_stays_out_of_the_fen(service):
 
     assert diagram.fen.split()[2] == "-"
     assert (diagram.provenance.castling, diagram.provenance.castling_source) == ("KQkq", "inferred")
+
+
+def test_a_well_read_diagram_whose_side_nothing_declares_reaches_the_editor_pending(service, tmp_path):
+    """O-02 de ponta a ponta: leitura boa, as duas vezes legais e nada no PDF diz de quem e a vez."""
+    book = tmp_path / "livro.pdf"
+    book.write_bytes(_pdf(lambda page: page.insert_image(DIAGRAM, stream=board_png(ENDGAME))))
+
+    (adapted,) = DiagramOcrAdapter().recognize_pdf_page(book, 0)
+
+    assert adapted.provenance.side_source == "default"
+    assert adapted.review_reasons == [ReviewReason.SIDE_UNKNOWN]
+    assert adapted.to_record(pdf_path=str(book), page=1)["review"] == "pending"
+
+
+def test_an_imposed_orientation_has_no_margin_to_judge(service):
+    """Imposta, a orientacao nao foi escolhida: margem `None`, e a politica nao a acusa."""
+    (diagram,) = _read(
+        service, _pdf(lambda page: page.insert_image(DIAGRAM, stream=board_png(ENDGAME))), orientation="0"
+    )
+
+    reasons = review_reasons(diagram.provenance, confidence=diagram.min_confidence, orientation_ambiguous=False)
+
+    assert diagram.provenance.orientation_margin is None
+    assert reasons == [ReviewReason.SIDE_UNKNOWN]
 
 
 def test_a_page_whose_images_cannot_be_listed_says_why_it_fell_back_to_the_contour(service, monkeypatch):

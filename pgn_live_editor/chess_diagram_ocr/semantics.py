@@ -16,7 +16,8 @@ A cascata, com a fonte sempre registrada -- `[SideToMoveSource]` no PGN existe p
     1. texto (S-16)      declaração da legenda
     2. lance da legenda  `64...Kd7?` legal nesta posição: as pretas jogam o lance 64
     3. legalidade (S-17) prova pela posição
-    4. padrão            brancas, e assumido como tal
+    4. impossível        nenhuma vez é legal (os dois reis em xeque): a leitura errou (O-08)
+    5. padrão            brancas, e assumido como tal
 
 A heurística de "quem tem ameaça costuma ser quem joga" fica de fora: precisa de motor, é
 da S-33, e um palpite de motor registrado como inferência valeria menos que o padrão
@@ -41,25 +42,29 @@ logger = logging.getLogger(__name__)
 
 SideSource = Literal[
     "text",
+    "symbol",
     "text-page-scope",
     "caption-move",
     "legality",
     "database",
     "manual",
+    "impossible",
     "default",
 ]
 
 _SOURCE_LABELS: dict[SideSource, str] = {
     "text": "declarado no texto do PDF",
+    "symbol": "pergunta de exercício na legenda (□ 1.? / ■ 1...?)",
     "text-page-scope": "declarado no cabeçalho da página",
     "caption-move": "lance numerado da legenda, legal nesta posição",
     "legality": "deduzido da legalidade da posição",
     "database": "da partida que a base casou",
     "manual": "declarado à mão na galeria",
+    "impossible": "nenhuma das vezes é legal: a posição lida é impossível",
     "default": "assumido (nada no PDF diz de quem é a vez)",
 }
 
-_TEXT_SOURCES: frozenset[str] = frozenset({"text", "text-page-scope"})
+_TEXT_SOURCES: frozenset[str] = frozenset({"text", "symbol", "text-page-scope"})
 """As procedências que vêm do texto do PDF. A cascata as trata igual -- o que muda é só o
 que fica registrado."""
 
@@ -132,7 +137,7 @@ def board_placement(fen: str) -> str:
 
 
 def infer_side_to_move(placement: str, context: DiagramContext | None = None) -> SideToMove:
-    """Cascata texto → lance da legenda → legalidade → padrão. Nunca devolve `None`.
+    """Cascata texto → lance da legenda → legalidade → impossível → padrão. Nunca devolve `None`.
 
     A ordem não é hierarquia de confiança, é ordem de aplicação. O texto e o lance da
     legenda respondem primeiro por serem as únicas fontes capazes de dizer o lado numa
@@ -180,6 +185,11 @@ def infer_side_to_move(placement: str, context: DiagramContext | None = None) ->
             reason="o lado que não joga não pode estar em xeque",
         )
 
+    # Os dois reis em xeque nao e falta de evidencia sobre a vez: e a prova de que a leitura
+    # errou (O-08). O FEN precisa de uma vez, mas a fonte diz que nenhuma serve.
+    if check_position(_with_turn(placement, chess.WHITE)).impossible:
+        return SideToMove(color=chess.WHITE, source="impossible", reason=_SOURCE_LABELS["impossible"])
+
     return SideToMove(color=chess.WHITE, source="default", reason="nada no PDF diz de quem é a vez")
 
 
@@ -197,7 +207,7 @@ def _legal_caption_move(placement: str, context: DiagramContext | None) -> Capti
 
 
 def _declared_source(context: DiagramContext | None) -> SideSource:
-    """Qual das fontes textuais declarou: a legenda ou o cabeçalho da página."""
+    """Qual das fontes textuais declarou: a legenda, o símbolo do exercício ou o cabeçalho."""
     origin = getattr(context, "side_to_move_origin", None)
     return origin if origin in _TEXT_SOURCES else "text"  # type: ignore[return-value]
 

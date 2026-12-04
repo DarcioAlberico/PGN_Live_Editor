@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ..core.diagram_review import apply_manual_fen, upsert_record
+from ..core.diagram_review import apply_manual_fen, record_key, upsert_record
 from ..core.issues import ENGINE_ISSUE_CODES
 from ..core.parser import iter_moves
 from ..core.project_diff import compare_projects, format_project_diff
@@ -1173,16 +1173,11 @@ class MainWindow(QMainWindow):
         if not fen:
             return
         if str(record.get("review", "pending")) == "pending" or not bool(record.get("is_legal", True)):
-            dialog = DiagramReviewDialog(
-                fen,
-                uncertain_squares=tuple(record.get("uncertain_squares", [])),
-                title=f"Revisar diagrama {record.get('diagram', '')}",
-                parent=self,
-            )
+            dialog = DiagramReviewDialog.for_record(record, self)
             if dialog.exec() != DiagramReviewDialog.DialogCode.Accepted:
                 return
-            fen, legal, problems = dialog.result_data()
-            apply_manual_fen(record, fen, legal=legal, problems=problems)
+            fen = dialog.reviewed_fen()
+            apply_manual_fen(record, fen)
             self._state_dirty = True
         # Grava a posição no cabeçalho PGN da partida sob o foco. Assim o
         # parser não perde a posição na próxima análise ou edição do texto.
@@ -1209,9 +1204,13 @@ class MainWindow(QMainWindow):
                 if clicked is None:
                     self._report("Nenhum diagrama foi detectado exatamente no ponto clicado.")
                     continue
+                records = self.project.state.diagram_records
                 record = clicked.to_record(pdf_path=pdf_path, page=page_number)
-                upsert_record(self.project.state.diagram_records, record)
-                self._open_diagram_record(record)
+                if not destination.batch:
+                    upsert_record(records, record)
+                # O projeto guarda uma copia: a revisao tem de cair nela, e nao na leitura solta.
+                # No lote ela ja esta la, talvez revisada, e a leitura nova a desfaria.
+                self._open_diagram_record(next(item for item in records if record_key(item) == record_key(record)))
         finally:
             self.pdf_panel.btn_ocr.setEnabled(self.pdf_panel.has_document())
             self.pdf_panel.btn_cancel_ocr.setVisible(False)
@@ -1236,31 +1235,21 @@ class MainWindow(QMainWindow):
     def _insert_diagram_batch(self, destination: _DiagramDestination, results) -> None:
         pdf_path, page_number = str(destination.pdf_path), destination.page + 1
         blocks = []
+        records = []
         for result in results:
-            if result.needs_review:
-                dialog = DiagramReviewDialog(
-                    result.fen,
-                    uncertain_squares=result.uncertain_squares,
-                    title=f"Revisar diagrama {result.index}",
-                    parent=self,
-                )
-                if dialog.exec() == DiagramReviewDialog.DialogCode.Accepted:
-                    fen, is_legal, problems = dialog.result_data()
-                    result = replace(
-                        result,
-                        provenance=result.provenance.reviewed(fen),
-                        is_legal=is_legal,
-                        problems=problems,
-                        uncertain_squares=(),
-                        orientation_ambiguous=False,
-                    )
+            # A revisao manual e a mesma do duplo clique e da fila: sobre o registro (R-505).
             record = result.to_record(pdf_path=pdf_path, page=page_number)
+            if record["review"] == "pending":
+                dialog = DiagramReviewDialog.for_record(record, self)
+                if dialog.exec() == DiagramReviewDialog.DialogCode.Accepted:
+                    apply_manual_fen(record, dialog.reviewed_fen())
             upsert_record(self.project.state.diagram_records, record)
-            review = " revisão necessária" if result.needs_review else ""
+            records.append(record)
+            review = " revisão necessária" if record["review"] == "pending" else ""
             blocks.append(
                 "{ Diagrama OCR "
                 f"{result.index}: confiança {result.min_confidence:.1%}{review} "
-                f"| problemas: {', '.join(result.problems) or 'nenhum'} "
+                f"| problemas: {', '.join(record['problems']) or 'nenhum'} "
                 f"| origem: página {page_number} }}\n" + _diagram_header_block(record) + "\n"
             )
         # Onde estava o cursor ao pedir -- o usuario pode ter seguido digitando.
@@ -1270,7 +1259,7 @@ class MainWindow(QMainWindow):
         else:
             self.editor_panel.insert_text_at_cursor("\n".join(blocks))
         self._state_dirty = True
-        pendentes = sum(result.needs_review for result in results)
+        pendentes = sum(record["review"] == "pending" for record in records)
         suffix = f", {pendentes} pendente(s) de revisão" if pendentes else ""
         self._report(f"{len(results)} diagrama(s) convertido(s) em FEN{suffix}.")
 

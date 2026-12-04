@@ -1,4 +1,5 @@
-"""De onde saiu cada parte do FEN de um diagrama lido (R-504, SPEC v3 6.3).
+"""De onde saiu cada parte do FEN de um diagrama lido (R-504, SPEC v3 6.3), e a politica
+que decide se ele precisa de olho humano (R-505, SPEC v3 6.4).
 
 O servico monta um registro destes por diagrama e ele viaja sem reconstrucao ate o
 projeto: o adaptador nao recompoe o FEN (O-03) e o `.plez` grava estes mesmos campos.
@@ -8,8 +9,12 @@ Sem numpy nem torch, para o editor ler e gravar o registro sem o extra do OCR.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from enum import StrEnum
 from typing import Literal, cast
+
+from .config import ACCEPT_MIN_CONFIDENCE, ORIENTATION_MIN_MARGIN
+from .fen_utils import check_position
 
 CastlingSource = Literal["text", "inferred", "none"]
 """`text`: o livro declarou o roque. `inferred`: so a posicao o permite, e por isso ele fica
@@ -31,8 +36,9 @@ class DiagramProvenance:
     """O FEN canonico do servico, o unico. Quem precisa de lado ou pecas le daqui."""
 
     side_source: str
-    """Procedencia da vez no vocabulario de `semantics.SideSource` ("text", "caption-move",
-    "legality", "default"...), ou "manual" depois da revisao. Vazia em registro antigo."""
+    """Procedencia da vez no vocabulario de `semantics.SideSource` ("text", "symbol" -- a pergunta
+    de exercicio "□ 1.?" --, "caption-move", "legality", "impossible", "default"...), ou
+    "manual" depois da revisao. Vazia em registro antigo. So "default" e chute."""
 
     side_conflicting: bool
     """O texto disse um lado e a legalidade impos o outro."""
@@ -53,9 +59,10 @@ class DiagramProvenance:
 
     model_arch: str
 
-    orientation_margin: float
+    orientation_margin: float | None
     """Confianca minima da orientacao escolhida menos a da descartada. Negativa quando uma
-    regra (legalidade, peoes) escolheu a menos confiante (O-09); 0 quando foi imposta."""
+    regra (legalidade, peoes) escolheu a menos confiante (O-09). `None` quando nao houve
+    escolha a medir: orientacao imposta, ou registro gravado antes da R-504."""
 
     detection_warnings: tuple[str, ...]
     """O que degradou a deteccao desta pagina, como a queda para o contorno (O-12)."""
@@ -67,10 +74,6 @@ class DiagramProvenance:
     @property
     def side_to_move(self) -> str:
         return self.fen.split()[1]
-
-    def reviewed(self, fen: str) -> DiagramProvenance:
-        """A posicao que a pessoa conferiu na revisao: a vez passa a ser decisao dela."""
-        return replace(self, fen=fen, side_source="manual", side_conflicting=False)
 
     def to_record(self) -> dict[str, object]:
         """Os campos no formato plano do registro de diagrama do projeto."""
@@ -94,7 +97,10 @@ class DiagramProvenance:
         castling_source = str(record.get("castling_source", "none"))
         if castling_source not in _CASTLING_SOURCES:
             raise ValueError(f"Origem de roque desconhecida: {castling_source!r}")
-        confidences = record.get("square_confidence") or {}
+        confidences = record.get("square_confidence")
+        if not isinstance(confidences, Mapping):
+            confidences = {}
+        margin = record.get("orientation_margin")
         return cls(
             fen=str(record["fen"]),
             side_source=str(record.get("side_source", "")),
@@ -102,13 +108,79 @@ class DiagramProvenance:
             castling=str(record.get("castling", "-")),
             castling_source=cast(CastlingSource, castling_source),
             repaired_squares=tuple(str(square) for square in _items(record.get("repaired_squares"))),
-            square_confidence={str(square): float(value) for square, value in dict(confidences).items()},
+            square_confidence={str(square): float(value) for square, value in confidences.items()},
             model_sha256=str(record.get("model_sha256", "")),
             model_arch=str(record.get("model_arch", "")),
-            orientation_margin=float(record.get("orientation_margin", 0.0)),
+            orientation_margin=float(margin) if isinstance(margin, int | float) else None,
             detection_warnings=tuple(str(warning) for warning in _items(record.get("detection_warnings"))),
         )
 
 
 def _items(value: object) -> list[object]:
     return list(value) if isinstance(value, list | tuple) else []
+
+
+class ReviewReason(StrEnum):
+    """Por que um diagrama lido vai para a fila de revisao (SPEC v3 6.4)."""
+
+    LOW_CONFIDENCE = "LOW_CONFIDENCE"
+    ILLEGAL = "ILLEGAL"
+    MISSING_KING = "MISSING_KING"
+    IMPOSSIBLE = "IMPOSSIBLE"
+    AMBIGUOUS_ORIENTATION = "AMBIGUOUS_ORIENTATION"
+    SIDE_UNKNOWN = "SIDE_UNKNOWN"
+    CASTLING_INFERRED = "CASTLING_INFERRED"
+    REPAIRED = "REPAIRED"
+
+    @property
+    def label(self) -> str:
+        """O motivo como a fila o mostra."""
+        return _REASON_LABELS[self]
+
+
+_REASON_LABELS: dict[ReviewReason, str] = {
+    ReviewReason.LOW_CONFIDENCE: "confiança baixa",
+    ReviewReason.ILLEGAL: "posição ilegal",
+    ReviewReason.MISSING_KING: "falta um rei",
+    ReviewReason.IMPOSSIBLE: "posição impossível",
+    ReviewReason.AMBIGUOUS_ORIENTATION: "orientação duvidosa",
+    ReviewReason.SIDE_UNKNOWN: "lado a jogar incerto",
+    ReviewReason.CASTLING_INFERRED: "roque inferido",
+    ReviewReason.REPAIRED: "casas reparadas",
+}
+
+
+def review_reasons(
+    provenance: DiagramProvenance, *, confidence: float, orientation_ambiguous: bool
+) -> list[ReviewReason]:
+    """Os motivos para revisar o diagrama; vazia, ele sai aceito. Uma linha por regra.
+
+    `confidence` e a confianca minima por casa. A legalidade e a do proprio `provenance.fen`, e
+    nao uma passada ao lado.
+
+    A orientacao se julga pela margem com sinal. `orientation_ambiguous`, o veredito da cascata,
+    so vale quando nao ha margem gravada (registro antigo). Com margem, o que ele marcaria a mais
+    e o desempate entre `ORIENTATION_MIN_MARGIN` e a margem decisiva, e no acervo real essas
+    leituras eram todas confiantes e certas (ver `config.ORIENTATION_MIN_MARGIN`).
+
+    Revisado a mao (`side_source == "manual"`), o FEN e decisao da pessoa: o que se mediu da
+    leitura (confianca, orientacao, roque inferido, reparo) nao descreve mais aquela posicao, e
+    so a legalidade continua valendo.
+    """
+    position = check_position(provenance.fen)
+    machine = provenance.side_source != "manual"
+    margin = provenance.orientation_margin
+    rules = (
+        (ReviewReason.LOW_CONFIDENCE, machine and confidence < ACCEPT_MIN_CONFIDENCE),
+        (ReviewReason.ILLEGAL, not position.is_legal and not position.missing_king and not position.impossible),
+        (ReviewReason.MISSING_KING, position.missing_king),
+        (ReviewReason.IMPOSSIBLE, position.impossible),
+        (
+            ReviewReason.AMBIGUOUS_ORIENTATION,
+            machine and (orientation_ambiguous if margin is None else margin < ORIENTATION_MIN_MARGIN),
+        ),
+        (ReviewReason.SIDE_UNKNOWN, provenance.side_source == "default" or provenance.side_conflicting),
+        (ReviewReason.CASTLING_INFERRED, machine and provenance.castling_source == "inferred"),
+        (ReviewReason.REPAIRED, machine and bool(provenance.repaired_squares)),
+    )
+    return [reason for reason, applies in rules if applies]

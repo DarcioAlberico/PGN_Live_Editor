@@ -128,8 +128,9 @@ class RecognizedDiagram:
     """Direitos de roque que a posicao permite. Inferidos nao entram no `fen` (O-04)."""
 
     castling_source: CastlingSource = "none"
-    orientation_margin: float = 0.0
-    """Margem com sinal da orientacao escolhida (O-09); ver `OrientedPrediction.margin`."""
+    orientation_margin: float | None = None
+    """Margem com sinal da orientacao escolhida (O-09); ver `OrientedPrediction.margin`.
+    `None` quando a orientacao foi imposta: nao houve escolha a medir."""
 
     model_sha256: str = ""
     model_arch: str = ""
@@ -152,7 +153,7 @@ class RecognizedDiagram:
         rotation: int = 0,
         orientation_ambiguous: bool = False,
         orientation_reason: str = "",
-        orientation_margin: float = 0.0,
+        orientation_margin: float | None = None,
         quad: list[list[float]] | None = None,
         bbox_pdf: tuple[float, float, float, float] | None = None,
         context: DiagramContext | None = None,
@@ -472,7 +473,8 @@ class OcrService:
                         rotation=oriented.rotation,
                         orientation_ambiguous=oriented.ambiguous,
                         orientation_reason=oriented.reason,
-                        orientation_margin=oriented.margin,
+                        # Imposta, a orientacao nao tem descartada e a margem 0 nao mede nada.
+                        orientation_margin=oriented.margin if oriented.alternative is not None else None,
                         quad=quad_for_item.tolist() if quad_for_item is not None else None,
                         bbox_pdf=bboxes_pdf[idx] if idx < len(bboxes_pdf) else None,
                         context=context,

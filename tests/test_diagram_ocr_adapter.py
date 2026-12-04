@@ -3,7 +3,7 @@ from pathlib import Path
 
 import _isolation  # noqa: F401
 
-from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance
+from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance, ReviewReason
 from pgn_live_editor.services.diagram_ocr import (
     NATIVE_SOURCE_ROOT,
     DiagramOcrAdapter,
@@ -76,6 +76,18 @@ def test_recognition_creates_pgn_headers_and_flags_review():
     }
 
 
+def test_a_side_nothing_declared_never_comes_out_accepted():
+    """O-02: o caso real do minor_piece_endgames_PART_2, pagina indice 9 -- lido com 0,99 e
+    as duas vezes legais, so o lado e chute, e ele ia para o projeto como aceito."""
+    result = _recognition(_provenance("8/8/5N2/8/7p/8/8/5K1k w - - 0 1", side_source="default"))
+
+    record = result.to_record(pdf_path="livro.pdf", page=10)
+
+    assert result.review_reasons == [ReviewReason.SIDE_UNKNOWN]
+    assert record["review"] == "pending"
+    assert result.pgn_headers()["DiagramOCRReview"] == "1"
+
+
 def test_recognition_record_contains_source_and_review_state():
     result = _recognition(_provenance("8/8/8/8/8/8/4K3/7k w - - 0 1"))
     record = result.to_record(pdf_path="livro.pdf", page=8)
@@ -143,14 +155,9 @@ def test_a_record_saved_before_the_provenance_still_loads():
     assert (result.fen, result.side_to_move) == ("8/8/8/8/8/8/4K3/7k b - - 0 1", "b")
     assert (result.provenance.side_source, result.provenance.castling_source) == ("", "none")
     assert result.provenance.model_sha256 == ""
-
-
-def test_a_manual_review_makes_the_side_a_human_decision():
-    provenance = _provenance("4k3/8/8/8/8/8/8/4K3 w - - 0 12", side_source="default", side_conflicting=True)
-
-    reviewed = provenance.reviewed("4k3/8/8/8/8/8/8/4K3 b - - 0 12")
-
-    assert (reviewed.side_to_move, reviewed.side_source, reviewed.side_conflicting) == ("b", "manual", False)
+    # Sem margem gravada nao ha orientacao a julgar: o registro antigo nao vira pendencia por isso.
+    assert result.provenance.orientation_margin is None
+    assert result.review_reasons == []
 
 
 def test_adapter_uses_native_package_without_external_root():

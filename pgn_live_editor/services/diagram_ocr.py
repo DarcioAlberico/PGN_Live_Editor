@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..chess_diagram_ocr.provenance import DiagramProvenance
+from ..chess_diagram_ocr.provenance import DiagramProvenance, ReviewReason, review_reasons
 
 NATIVE_SOURCE_ROOT = Path(__file__).resolve().parents[1]
 MODEL_PATH_ENV = "PGN_DIAGRAM_OCR_MODEL"
@@ -60,13 +60,15 @@ class DiagramRecognition:
         return self.provenance.side_to_move
 
     @property
-    def needs_review(self) -> bool:
-        return (
-            self.orientation_ambiguous
-            or self.is_legal is False
-            or bool(self.uncertain_squares)
-            or self.min_confidence < 0.90
+    def review_reasons(self) -> list[ReviewReason]:
+        """Por que esta leitura precisa de olho humano, pela política única da R-505."""
+        return review_reasons(
+            self.provenance, confidence=self.min_confidence, orientation_ambiguous=self.orientation_ambiguous
         )
+
+    @property
+    def needs_review(self) -> bool:
+        return bool(self.review_reasons)
 
     def pgn_headers(self) -> dict[str, str]:
         """Tags mínimas para transformar o diagrama em posição inicial PGN."""

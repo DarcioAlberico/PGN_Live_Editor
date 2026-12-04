@@ -18,8 +18,10 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ..core.diagram_review import apply_manual_fen, record_key, set_review_state
+from ..core.diagram_review import apply_manual_fen, record_key, record_review_reasons, set_review_state
 from .diagram_review_dialog import DiagramReviewDialog
+
+_SEARCHED_FIELDS = ("pdf_path", "page", "diagram", "side_to_move", "side_source", "problems", "review")
 
 
 def _side_label(record: dict) -> str:
@@ -27,6 +29,16 @@ def _side_label(record: dict) -> str:
     side = str(record.get("side_to_move", "?"))
     source = str(record.get("side_source", ""))
     return f"{side} ({source})" if source else side
+
+
+def _reason_labels(record: dict) -> list[str]:
+    """Por que o diagrama pede revisão, pela política da R-505."""
+    return [reason.label for reason in record_review_reasons(record)]
+
+
+def _haystack(record: dict) -> str:
+    """O texto em que a busca da fila procura, motivos inclusive."""
+    return " ".join([str(record.get(field, "")) for field in _SEARCHED_FIELDS] + _reason_labels(record)).casefold()
 
 
 class DiagramQueueDialog(QDialog):
@@ -54,12 +66,14 @@ class DiagramQueueDialog(QDialog):
         self.spn_confidence.valueChanged.connect(self.refresh)
         filters.addWidget(self.spn_confidence)
         self.txt_filter = QLineEdit()
-        self.txt_filter.setPlaceholderText("Buscar PDF, página, diagrama ou problema…")
+        self.txt_filter.setPlaceholderText("Buscar PDF, página, diagrama, motivo ou problema…")
         self.txt_filter.textChanged.connect(self.refresh)
         filters.addWidget(self.txt_filter, 1)
         layout.addLayout(filters)
-        self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(("PDF", "Página", "Diagrama", "Confiança", "Lado", "Legal", "Problemas"))
+        self.table = QTableWidget(0, 8)
+        self.table.setHorizontalHeaderLabels(
+            ("PDF", "Página", "Diagrama", "Confiança", "Lado", "Motivos", "Legal", "Problemas")
+        )
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.doubleClicked.connect(lambda _index: self.review_selected())
         layout.addWidget(self.table)
@@ -105,8 +119,9 @@ class DiagramQueueDialog(QDialog):
                 str(record.get("diagram", "")),
                 f"{float(record.get('min_confidence', 0)):.1%}",
                 _side_label(record),
+                ", ".join(_reason_labels(record)) or "nenhum",
                 "sim" if record.get("is_legal") is True else "não" if record.get("is_legal") is False else "?",
-                ", ".join(str(item) for item in record.get("problems", [])) or "revisão manual",
+                ", ".join(str(item) for item in record.get("problems", [])) or "nenhum",
             )
             for column, value in enumerate(values):
                 self.table.setItem(row, column, QTableWidgetItem(value))
@@ -135,11 +150,7 @@ class DiagramQueueDialog(QDialog):
                 continue
             if float(record.get("min_confidence", 0.0)) < minimum:
                 continue
-            haystack = " ".join(
-                str(record.get(field, ""))
-                for field in ("pdf_path", "page", "diagram", "side_to_move", "side_source", "problems", "review")
-            ).casefold()
-            if query and query not in haystack:
+            if query and query not in _haystack(record):
                 continue
             result.append(record)
         return result
@@ -154,16 +165,10 @@ class DiagramQueueDialog(QDialog):
         if record is None:
             return
         self.page_requested_signal.emit(max(0, int(record.get("page", 1)) - 1))
-        dialog = DiagramReviewDialog(
-            str(record.get("fen", "8/8/8/8/8/8/4K3/4k3 w - - 0 1")),
-            uncertain_squares=tuple(record.get("uncertain_squares", [])),
-            title=f"Revisar diagrama {record.get('diagram', '')}",
-            parent=self,
-        )
+        dialog = DiagramReviewDialog.for_record(record, self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        fen, legal, problems = dialog.result_data()
-        apply_manual_fen(record, fen, legal=legal, problems=problems)
+        apply_manual_fen(record, dialog.reviewed_fen())
         self.refresh()
 
     def accept_selected(self):

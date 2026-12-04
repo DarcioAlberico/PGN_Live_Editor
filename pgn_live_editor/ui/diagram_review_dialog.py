@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-import chess
-from PyQt6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QLabel, QVBoxLayout
+from collections.abc import Sequence
 
+import chess
+import chess.svg
+from PyQt6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QLabel, QVBoxLayout
+
+from ..chess_diagram_ocr.provenance import ReviewReason
+from ..core.diagram_review import record_review_reasons
 from .board_view import InteractiveBoardView
 
 
@@ -16,6 +21,8 @@ class DiagramReviewDialog(QDialog):
         fen: str,
         *,
         uncertain_squares: tuple[int, ...] = (),
+        reasons: Sequence[ReviewReason] = (),
+        inferred_castling: str = "-",
         title: str = "Revisar diagrama",
         parent=None,
     ):
@@ -26,6 +33,10 @@ class DiagramReviewDialog(QDialog):
         self.uncertain_squares = set(int(square) for square in uncertain_squares)
 
         layout = QVBoxLayout(self)
+        # O que a politica de revisao apontou (R-505): onde olhar antes de confirmar.
+        self.lbl_reasons = QLabel(f"Conferir: {', '.join(reason.label for reason in reasons)}" if reasons else "")
+        self.lbl_reasons.setVisible(bool(reasons))
+        layout.addWidget(self.lbl_reasons)
         self.lbl_status = QLabel()
         layout.addWidget(self.lbl_status)
 
@@ -64,6 +75,12 @@ class DiagramReviewDialog(QDialog):
         self.side_picker.currentIndexChanged.connect(self._refresh_status)
         layout.addWidget(self.side_picker)
 
+        # O roque que so a posicao sugere fica fora do FEN ate a pessoa confirma-lo (O-04).
+        self.inferred_castling = inferred_castling
+        self.chk_castling = QCheckBox(f"Incluir o roque que a posição sugere ({inferred_castling})")
+        self.chk_castling.setVisible(inferred_castling != "-")
+        layout.addWidget(self.chk_castling)
+
         self.board_view = InteractiveBoardView()
         self.board_view.setMinimumSize(440, 440)
         self.board_view.square_released_signal.connect(self._set_square)
@@ -98,16 +115,33 @@ class DiagramReviewDialog(QDialog):
         fill = {
             chess.square(index % 8, 7 - index // 8): "#d59b3f" for index in self.uncertain_squares if 0 <= index < 64
         }
-        self.board_view.set_svg(chess.svg.board(self.board, size=size, coordinates=True, fill=fill).decode("utf-8"))
+        self.board_view.set_svg(chess.svg.board(self.board, size=size, coordinates=True, fill=fill))
         self._refresh_status()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._render()
 
-    def result_data(self) -> tuple[str, bool, tuple[str, ...]]:
+    def reviewed_fen(self) -> str:
+        """A posicao que a pessoa confirmou. Legalidade e estado de revisao saem dela (R-505)."""
         # O FEN de `board.fen()`, e nao montado a parte: o numero do lance e o roque que
         # vieram com a leitura continuam nele (R-504).
         self.board.turn = self.side_picker.currentData() == "w"
-        problems = () if self.board.is_valid() else ("posição ilegal",)
-        return self.board.fen(), self.board.is_valid(), problems
+        if self.chk_castling.isChecked():
+            self.board.set_castling_fen(self.inferred_castling)
+            # Rei ou torre que a pessoa tirou da casa de origem leva o direito junto.
+            self.board.castling_rights = self.board.clean_castling_rights()
+        return self.board.fen()
+
+    @classmethod
+    def for_record(cls, record: dict, parent=None) -> DiagramReviewDialog:
+        """O dialogo de um registro do projeto: posicao, casas incertas, motivos e roque inferido."""
+        inferred = record.get("castling_source") == "inferred"
+        return cls(
+            str(record["fen"]),
+            uncertain_squares=tuple(int(square) for square in record.get("uncertain_squares") or ()),
+            reasons=record_review_reasons(record),
+            inferred_castling=str(record.get("castling", "-")) if inferred else "-",
+            title=f"Revisar diagrama {record.get('diagram', '')}",
+            parent=parent,
+        )

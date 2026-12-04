@@ -27,7 +27,8 @@ MODEL_IMAGE_SIZE = 64
 
 # Abaixo disso a casa entra em `BoardPrediction.uncertain_squares` (S-10). O valor e alto
 # de proposito: o modelo e confiante ate quando erra (media ~0,80 nas casas erradas contra
-# ~0,999 nas certas), entao um limiar baixo nao separaria nada.
+# ~0,999 nas certas), entao um limiar baixo nao separaria nada. So destaca casas no dialogo
+# de revisao: quem decide se o diagrama vai para a fila e `ACCEPT_MIN_CONFIDENCE` (R-505).
 UNCERTAIN_SQUARE_THRESHOLD = 0.90
 
 # Decodificacao sujeita as regras do xadrez (S-11) em vez de argmax por casa.
@@ -44,6 +45,12 @@ MAX_DECODE_CHANGES = 6
 # fica >= 0,90 em quase todo tabuleiro exato, e a media nas casas erradas e ~0,75 -- entao
 # 0,80 pega a maior parte do erro sem mandar tabuleiro bom para revisao. Provisorio ate a
 # calibracao da S-28 dar um numero derivado da curva.
+#
+# E tambem o limiar da politica de revisao do editor (R-505), que usava 0,90 por conta
+# propria. Nos 2588 diagramas dos 5 livros de `pdf/` (2026-12-04) so 5 ficam entre 0,80 e
+# 0,90, e os 5 estao certos conferidos a olho; abaixo de 0,80 ha 24, um deles com a dama de
+# h8 trocada de cor a 0,535 e 22 reparados abaixo de 0,50. Com 0,90 iriam 5 leituras certas a
+# mais para a fila.
 ACCEPT_MIN_CONFIDENCE = 0.80
 
 OrientationMode = Literal["auto", "0", "180"]
@@ -61,6 +68,14 @@ ORIENTATION_DECISIVE_MARGIN = 0.20
 # minima, em filas, entre o prior de peoes de uma orientacao e o da outra para ele decidir.
 # 1,0 fila e conservador: nos casos reais medidos a diferenca foi de 5 a 8 filas.
 ORIENTATION_PAWN_PRIOR_MARGIN = 1.0
+
+# Politica de revisao (R-505): abaixo desta margem com sinal a orientacao escolhida vai para
+# revisao, inclusive quando a margem e negativa (uma regra escolheu a menos confiante).
+# Calibrado nos 2588 diagramas dos 5 livros de `pdf/` (2026-12-04): das 2564 leituras com
+# confianca >= 0,80 nenhuma tem margem abaixo de 0,111 (p1 0,296; mediana 0,986) nem saiu
+# girada; das 24 abaixo de 0,80, 18 tem margem < 0,10, entre elas as 12 giradas. 0,10 fica no
+# vao; 0,20 (a margem decisiva) mandaria 7 leituras confiantes e de pe a mais para a fila.
+ORIENTATION_MIN_MARGIN = 0.10
 
 # Aplicar ou nao a temperatura calibrada (S-28) que o checkpoint carrega.
 #

@@ -88,6 +88,16 @@ class PositionCheck:
         """A posição só é ilegal por causa do lado a jogar assumido."""
         return not self.is_legal and not self.is_fatal and self.legal_turn is not None
 
+    @property
+    def missing_king(self) -> bool:
+        """Falta o rei de alguma cor: a leitura perdeu a peca que todo diagrama tem."""
+        return bool(self.status & (chess.STATUS_NO_WHITE_KING | chess.STATUS_NO_BLACK_KING))
+
+    @property
+    def impossible(self) -> bool:
+        """Nenhuma das duas vezes e legal sem que uma regra fixa caia, como os dois reis em xeque (O-08)."""
+        return not self.is_legal and not self.is_fatal and self.legal_turn is None
+
 
 def describe_status(status: chess.Status) -> tuple[str, ...]:
     """Traduz um `chess.Status` em descrições legíveis, ignorando ruído do preenchimento."""
