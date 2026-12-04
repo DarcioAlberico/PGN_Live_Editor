@@ -2,7 +2,7 @@
 
 U-07: `rehighlightBlock` emite `textChanged` sem edicao nenhuma: uma analise a
 mais e o contador do autosave andando sozinho.
-U-10: `_delimiter_cache` sem limite (301 entradas depois de 300 teclas); e
+U-10: o cache de delimitadores sem limite (301 entradas depois de 300 teclas); e
 `load_document_text` deixava o timer de analise armado -- abrir um projeto
 fazia uma segunda analise completa, redundante.
 """
@@ -16,7 +16,8 @@ from unittest import mock
 import _isolation  # noqa: F401
 from PyQt6.QtWidgets import QApplication
 
-from pgn_live_editor.ui.editor_panel import DELIMITER_CACHE_LIMIT, EditorPanel
+from pgn_live_editor.ui.editor.highlighting import DELIMITER_CACHE_LIMIT, segment_delimiters
+from pgn_live_editor.ui.editor_panel import EditorPanel
 
 _app = QApplication.instance() or QApplication([])
 
@@ -70,7 +71,7 @@ class EditorHygieneTests(unittest.TestCase):
             cursor.insertText("a")
             self.panel.reparse_now()
 
-        self.assertLessEqual(len(self.panel._delimiter_cache), DELIMITER_CACHE_LIMIT)
+        self.assertLessEqual(segment_delimiters.cache_info().currsize, DELIMITER_CACHE_LIMIT)
 
 
 class AutosaveCounterTests(unittest.TestCase):

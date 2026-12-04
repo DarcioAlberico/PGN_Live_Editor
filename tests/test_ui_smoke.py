@@ -752,8 +752,15 @@ class NotationLocaleBoxTests(unittest.TestCase):
         self.choose("pt")
         self.panel.load_document_text(self.SPANISH_PAGE)
         self.choose("en")
-        self.panel._update_locale_hint(self.SPANISH_PAGE)
 
+        # Colar mais duas paginas faz o editor olhar o idioma de novo.
+        self.panel.text_edit.textCursor().insertText(f"\n{self.SPANISH_PAGE}\n{self.SPANISH_PAGE}")
+        for _ in range(300):
+            if self.panel.analysis.raw_text == self.panel.document_text():
+                break
+            QTest.qWait(10)
+
+        self.assertEqual(self.panel.document_text(), self.panel.analysis.raw_text)
         self.assertFalse(self.panel.btn_locale_hint.isVisibleTo(self.panel))
 
     def test_changing_only_the_theme_keeps_the_document_language(self):

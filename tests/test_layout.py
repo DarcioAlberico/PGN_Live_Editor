@@ -123,16 +123,17 @@ class DepthColorTests(unittest.TestCase):
                 self.assertEqual(palette[0], color_for_depth(theme, -1))
 
     def _painted_colors(self, panel: EditorPanel) -> dict[int, str]:
-        """Cor com que o realce **de fato** pintou cada profundidade."""
-        formats = {
-            (start, end): text_format
-            for ranges in panel.highlighter._ranges_by_block.values()
-            for start, end, text_format in ranges
-        }
+        """Cor com que o realce **de fato** pintou cada profundidade, lida do texto na tela."""
+        document = panel.text_edit.document()
         painted: dict[int, str] = {}
-        for start, end, kind, depth in panel.analysis.highlight_spans:
-            if kind == "valid" and (start, end) in formats:
-                painted[depth] = formats[(start, end)].foreground().color().name()
+        for start, _end, kind, depth in panel.analysis.highlight_spans:
+            if kind != "valid":
+                continue
+            block = document.findBlock(start)
+            offset = start - block.position()
+            for text_format in block.layout().formats():
+                if text_format.start <= offset < text_format.start + text_format.length:
+                    painted[depth] = text_format.format.foreground().color().name()
         return painted
 
     def _panel(self) -> EditorPanel:
