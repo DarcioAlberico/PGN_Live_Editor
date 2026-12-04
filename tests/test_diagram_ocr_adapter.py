@@ -218,3 +218,37 @@ def test_a_refused_model_says_how_to_confirm_it(tmp_path: Path, monkeypatch):
 
     digest = hashlib.sha256(b"pesos").hexdigest()
     assert f"{diagram_ocr.MODEL_SHA256_ENV}={digest}" in str(raised.value)
+
+
+def test_a_refused_model_that_cannot_be_read_says_so_instead_of_going_quiet(tmp_path: Path, monkeypatch, caplog):
+    """Recusa sem saida: a dica do sha256 era descartada calada quando o arquivo nao abria.
+
+    A recusa diz "este modelo nao esta confirmado" e a dica diz como confirma-lo.
+    Sem a dica a pessoa recebe so a recusa, e o arquivo ilegivel -- apagado,
+    renomeado, em disco que caiu, sem permissao -- e justamente a causa que ela
+    nao tem como adivinhar. Dizer qual arquivo e por que ele nao abriu e a saida.
+    """
+    import logging
+
+    import pytest
+
+    from pgn_live_editor.services import diagram_ocr
+
+    missing = tmp_path / "modelo_que_nao_existe.pt"
+    monkeypatch.setenv(diagram_ocr.MODEL_PATH_ENV, str(missing))
+    monkeypatch.delenv(diagram_ocr.MODEL_SHA256_ENV, raising=False)
+    monkeypatch.setattr(diagram_ocr, "_load_native_api", lambda: _fake_native_api([]))
+
+    with caplog.at_level(logging.WARNING, logger="pgn_live_editor.services.diagram_ocr"):
+        with pytest.raises(diagram_ocr.DiagramOcrUnavailable) as raised:
+            diagram_ocr.DiagramOcrAdapter().recognize_pdf_page(tmp_path / "livro.pdf", 0)
+
+    # O "por que" e o do sistema, nao um inventado aqui: locale nenhum muda o teste.
+    with pytest.raises(OSError) as refused_read:
+        missing.read_bytes()
+    message = str(raised.value)
+    assert "não pôde ser lido" in message
+    assert str(missing) in message
+    assert str(refused_read.value) in message
+    logged = [entry for entry in caplog.records if entry.levelno >= logging.WARNING]
+    assert [entry for entry in logged if str(missing) in entry.getMessage()]

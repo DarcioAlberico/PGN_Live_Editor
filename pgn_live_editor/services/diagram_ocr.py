@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import logging
 import os
 import sys
 import sysconfig
@@ -26,6 +27,8 @@ MODEL_PATH_ENV = "PGN_DIAGRAM_OCR_MODEL"
 # subprocesso do OCR herda o ambiente, entao a confirmacao viaja com o caminho.
 MODEL_SHA256_ENV = "PGN_DIAGRAM_OCR_MODEL_SHA256"
 _DLL_DIRECTORIES: list[Any] = []
+
+logger = logging.getLogger(__name__)
 
 
 class DiagramOcrUnavailable(RuntimeError):
@@ -202,13 +205,24 @@ class DiagramOcrAdapter:
         return self._service, self._options_type
 
     def _refusal_hint(self, exc: Exception) -> str:
-        """Como confirmar o modelo de fora que a carga recusou."""
+        """Como confirmar o modelo de fora que a carga recusou, ou por que nem isso da.
+
+        A recusa sozinha diz que o modelo nao esta confirmado, nunca o que fazer. Sem
+        o sha256 o arquivo ilegivel -- apagado, renomeado, em disco que caiu, sem
+        permissao -- era justo a causa que a pessoa recebia calada: a dica virava
+        texto vazio e a recusa saia sem saida nenhuma.
+        """
         if exc.__class__.__name__ != "CheckpointRefused":
             return ""
         try:
             digest = hashlib.sha256(self.model_path.read_bytes()).hexdigest()
-        except OSError:
-            return ""
+        except OSError as unreadable:
+            logger.warning("Modelo %s nao pode ser lido para o sha256", self.model_path, exc_info=True)
+            return (
+                f"\n\nO conteúdo de {self.model_path} não pôde ser lido, então não há "
+                f"sha256 para confirmar: {unreadable}. Verifique o arquivo e a variável "
+                f"{MODEL_PATH_ENV}."
+            )
         return (
             f"\n\nSe você confia neste modelo, confirme o conteúdo dele definindo "
             f"{MODEL_SHA256_ENV}={digest} antes de abrir o programa."
