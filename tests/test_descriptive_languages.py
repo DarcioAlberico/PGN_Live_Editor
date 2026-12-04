@@ -257,6 +257,42 @@ class NotationDetectionTests(unittest.TestCase):
         for expected, text in cases.items():
             self.assertEqual(expected, detect_notation_locale(text), text)
 
+    def test_a_spanish_book_page_is_spanish_and_not_italian(self):
+        # Brühl-Philidor 1783 (o mesmo gabarito de `test_brühl_philidor_1783`)
+        # em SAN espanhol, 24 lances, com a prosa da pagina em volta.
+        #
+        # As letras do SAN espanhol e do italiano sao **as mesmas**, entao os
+        # lances sozinhos nunca chegam a 1,5x do vice: 24 lances davam 8,4 ao
+        # espanhol e 6,0 ao italiano, e a deteccao se calava. Quem desempata e
+        # a prosa (L-14, R-805).
+        pagina = (
+            "Las blancas abren con el peon de rey; el alfil sale a c4.\n"
+            "1. e4 e5 2. Ac4 c6 3. De2 d6 4. c3 f5 5. d3 Cf6 6. exf5 Axf5 7. d4 e4 "
+            "8. Ag5 d5 9. Ab3 Ad6 10. Cd2 Cbd7 11. h3 h6 12. Ae3 De7 13. f4 h5 "
+            "14. c4 a6 15. cxd5 cxd5 16. Df2 O-O 17. Ce2 b5 18. O-O Cb6 19. Cg3 g6 "
+            "20. Tac1 Cc4 21. Cxf5 gxf5 22. Dg3+ Dg7 23. Dxg7+ Rxg7 24. Axc4 bxc4\n"
+            "El enroque llego tarde: jaque, cambio de damas y las negras pierden el peon.\n"
+        )
+
+        self.assertEqual("es", detect_notation_locale(pagina))
+
+    def test_spanish_prose_never_overrides_the_letters_of_the_moves(self):
+        # Um livro espanhol pode trazer a notacao inglesa, e e a notacao que a
+        # caixa do editor troca. A prosa desempata entre idiomas que as letras
+        # ja apontam; ela nunca aponta um idioma sozinha.
+        self.assertEqual(
+            "en",
+            detect_notation_locale("Las blancas dan jaque; el alfil y el enroque. 1. Nf3 Nc6 2. Qd2 Qd7"),
+        )
+        self.assertIsNone(detect_notation_locale("Las blancas dan jaque y el enroque del alfil"))
+        # Seis palavras espanholas e **um** lance: a prosa vale no maximo o que
+        # as letras valiam, entao um lance solto nao sugere idioma nenhum.
+        self.assertIsNone(
+            detect_notation_locale(
+                "El alfil da jaque, el enroque tarda, las blancas mueven el peon y la jugada de ajedrez sigue. 1. Cf3"
+            )
+        )
+
     def test_english_san_is_english(self):
         self.assertEqual("en", detect_notation_locale("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7"))
 

@@ -41,6 +41,29 @@ def test_exactly_one_and_a_half_times_the_runner_up_already_decides():
     assert detect_notation_locale("1. Cf3 Cc6 2. Cd5 Cd4 3. Ce3 Ce6 4. Cg5 Cg4 5. Bb5") == "pt"
 
 
+def test_just_under_one_and_a_half_times_the_runner_up_still_suggests_nothing():
+    # A fronteira de baixo do mesmo limiar, no eixo que importa: espanhol contra
+    # italiano, as duas notacoes com as mesmas letras. Seis lances de `A` dao 4,0
+    # ao espanhol e 2,0 ao italiano; os lances de `C`/`D` sobem os dois por igual
+    # e so aproximam a razao de 1.
+    seis_alfis = "1. Ac4 Ac5 2. Ag5 Ag4 3. Ae3 Ae6"
+
+    # 6,0 contra 4,0 -- exatamente 1,5x, e a deteccao se compromete.
+    assert detect_notation_locale(f"{seis_alfis} 4. Cf3 Cc6 5. Cd2 Cd7 6. Dd2 Dd7 7. De2 De7") == "es"
+    # 7,0 contra 5,0 -- 1,4x, e sinal de sobra (bem acima dos tres minimos) sem
+    # vencedor claro. Ha de continuar calada.
+    assert (
+        detect_notation_locale(f"{seis_alfis} 4. Cf3 Cc6 5. Cd2 Cd7 6. Dd2 Dd7 7. De2 De7 8. Cb3 Cb6 9. Dh5 Dh4")
+        is None
+    )
+
+
+def test_the_word_for_black_does_not_decide_between_portuguese_and_spanish():
+    # `negras` serve ao portugues e ao espanhol, entao conta para os dois: uma
+    # pagina portuguesa com a palavra continua portuguesa.
+    assert detect_notation_locale("1. Cf3 Cc6 2. Bb5 Bc5 3. Cd5 Cd4, e as negras igualam") == "pt"
+
+
 def test_signals_past_the_sample_window_do_not_count():
     # Um capitulo basta para decidir; o livro inteiro custaria a cada pausa na
     # digitacao. Notacao que mora depois da janela nao muda o veredito.
