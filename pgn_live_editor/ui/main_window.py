@@ -231,6 +231,7 @@ class MainWindow(QMainWindow):
         self._engine_findings: ScanFindings | None = None
         self._pending_engine_segment: tuple[str, int] = ("", 0)
         self._diagram_destination: _DiagramDestination | None = None
+        self._full_pdf_source: Path | None = None
         self._warm_up_timer = QTimer(self)
         self._warm_up_timer.setSingleShot(True)
         self._warm_up_timer.setInterval(3000)
@@ -687,16 +688,19 @@ class MainWindow(QMainWindow):
             self.pdf_panel.setVisible(False)
             return
 
+        # Abrir o PDF dispara `_on_pdf_opened`, que grava o hash atual no projeto:
+        # o do ultimo salvamento tem de ser guardado antes.
+        saved_hash = project.state.pdf_sha256
         problem = self.pdf_panel.open_pdf(Path(target), project.state.pdf_page)
         if problem:
             self._report(problem)
             return
-        if project.state.pdf_sha256:
+        if saved_hash:
             try:
                 current_hash = hashlib.sha256(Path(target).read_bytes()).hexdigest()
             except OSError:
                 current_hash = ""
-            if current_hash and current_hash != project.state.pdf_sha256:
+            if current_hash and current_hash != saved_hash:
                 self._report("Aviso: o PDF associado foi alterado desde o último salvamento.")
         self.pdf_panel.setVisible(True)
 
@@ -1027,6 +1031,8 @@ class MainWindow(QMainWindow):
         self.pdf_panel.set_full_progress(0, 1, 0)
         self._report("Reconhecendo texto e diagramas do PDF inteiro em segundo plano…")
         start_page, end_page = self.pdf_panel.recognition_range()
+        # O resultado pertence a este PDF, mesmo que outro esteja aberto quando chegar.
+        self._full_pdf_source = pdf_path
         self.full_pdf_recognition.request(pdf_path, start_page=start_page, end_page=end_page)
 
     def _cancel_full_pdf_recognition(self):
@@ -1046,22 +1052,25 @@ class MainWindow(QMainWindow):
         """
         try:
             text, records, summary = _full_pdf_document(pages)
-            pdf_path = self.pdf_panel.path
-            choice = "replace"
-            if self.editor_panel.document_text().strip():
-                choice = self._ask_full_pdf_destination(len(pages), len(records))
-            if choice == "cancel":
-                self._report("Resultado do PDF inteiro descartado; o texto não foi alterado.")
-                return
-            if choice == "new":
-                if not self._confirm_discard():
+            pdf_path = self._full_pdf_source
+            while True:
+                choice = "replace"
+                if self.editor_panel.document_text().strip():
+                    choice = self._ask_full_pdf_destination(len(pages), len(records))
+                if choice == "cancel":
+                    self._report("Resultado do PDF inteiro descartado; o texto não foi alterado.")
                     return
+                # Desistir do "salvar?" volta a pergunta: minutos de OCR nao
+                # somem por um Cancelar.
+                if choice != "new" or self._confirm_discard():
+                    break
+            if choice == "new":
                 project = self._blank_project(title=pdf_path.stem if pdf_path else "")
                 self._switch_to(project, text=text)
-                if pdf_path is not None:
-                    self.pdf_panel.open_pdf(pdf_path)
             else:
                 self.editor_panel.replace_all_text(text)
+            if pdf_path is not None and self.pdf_panel.path != pdf_path:
+                self.pdf_panel.open_pdf(pdf_path)
             for record in records:
                 upsert_record(self.project.state.diagram_records, record)
             if pdf_path is not None:
