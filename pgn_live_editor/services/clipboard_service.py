@@ -13,6 +13,7 @@ import chess
 
 from ..core.move_tree import MoveEntry
 from ..core.parser import GameAST, MoveNode
+from ..core.pgn_headers import render_header_block
 
 
 @dataclass
@@ -50,6 +51,20 @@ def _line_containing(ast: GameAST, node: MoveNode) -> list[MoveNode] | None:
     return search(ast.moves)
 
 
+def _as_comment(comment: str) -> str:
+    """Um comentario pronto para morar entre chaves, sem fechar-se no meio.
+
+    O PGN nao tem escape para `}`: a chave fecha o comentario ali mesmo, e o
+    `python-chess` engole o resto sem acusar erro nenhum -- `{ataque } duplo}`
+    volta como `ataque`. Trocar a chave por parentese e o menos destrutivo: o
+    texto continua legivel e inteiro, enquanto apagar o caractere (o que o
+    proprio `python-chess` faz ao exportar) perde a pontuacao da frase. E a
+    mesma troca que o parser, o importador de livro e `text_ops` ja aplicam na
+    entrada, entao chave em comentario tem uma regra so em todo o programa.
+    """
+    return comment.replace("{", "(").replace("}", ")")
+
+
 def _format_line(start_fen: str, moves: list[MoveNode], include_comments: bool = True) -> str:
     board = chess.Board(start_fen)
     parts: list[str] = []
@@ -57,7 +72,7 @@ def _format_line(start_fen: str, moves: list[MoveNode], include_comments: bool =
 
     for index, move in enumerate(moves):
         if include_comments:
-            parts.extend(f"{{{comment}}}" for comment in move.comments_before if comment)
+            parts.extend(f"{{{_as_comment(comment)}}}" for comment in move.comments_before if comment)
 
         if board.turn == chess.WHITE:
             parts.append(f"{board.fullmove_number}. {move.display_san}")
@@ -78,7 +93,7 @@ def _format_line(start_fen: str, moves: list[MoveNode], include_comments: bool =
             break
 
         if include_comments:
-            parts.extend(f"{{{comment}}}" for comment in move.comments_after if comment)
+            parts.extend(f"{{{_as_comment(comment)}}}" for comment in move.comments_after if comment)
 
     return " ".join(parts)
 
@@ -133,19 +148,25 @@ def copy_text(
     if key == "game_from_here":
         board = board_at(entry, start_fen, before_move=True)
         tags = dict(headers or {})
-        lines = [
-            f'[Event "{tags.get("Event", "Trecho do PGN Live Editor")}"]',
-            f'[Site "{tags.get("Site", "?")}"]',
-            f'[Date "{tags.get("Date", "????.??.??")}"]',
-            f'[Round "{tags.get("Round", "?")}"]',
-            f'[White "{tags.get("White", "?")}"]',
-            f'[Black "{tags.get("Black", "?")}"]',
-            '[Result "*"]',
-            '[SetUp "1"]',
-            f'[FEN "{board.fen()}"]',
-            "",
-            f"{_format_line(board.fen(), line[position:])} *",
-        ]
-        return "\n".join(lines)
+        # Os valores chegam sem escape (`extract_pgn_headers` desfaz o escape ao
+        # ler o documento), e um apelido entre aspas e nome de livro comum. Quem
+        # escreve a linha e quem sabe escapa-la: `render_header_block` poe os
+        # `\"` e `\\` que o padrao exige e que o leitor daqui espera de volta --
+        # sem eles o bloco de cabecalhos morria na primeira aspa, e os
+        # cabecalhos seguintes voltavam como prosa da partida (R-806).
+        block = render_header_block(
+            {
+                "Event": tags.get("Event", "Trecho do PGN Live Editor"),
+                "Site": tags.get("Site", "?"),
+                "Date": tags.get("Date", "????.??.??"),
+                "Round": tags.get("Round", "?"),
+                "White": tags.get("White", "?"),
+                "Black": tags.get("Black", "?"),
+                "Result": "*",
+                "SetUp": "1",
+                "FEN": board.fen(),
+            }
+        )
+        return f"{block}{_format_line(board.fen(), line[position:])} *"
 
     return ""
