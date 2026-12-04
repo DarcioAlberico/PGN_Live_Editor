@@ -83,6 +83,26 @@ class _Boundary(NamedTuple):
     title: str
 
 
+def _cut_at_separator(boundaries: list[_Boundary], offset: int, line: str, *, saw_content: bool) -> None:
+    """O que uma linha separadora faz com a lista de limites.
+
+    Separador antes de qualquer conteudo nao abre partida nenhuma: ele so empurra
+    o comeco do conteudo e nomeia a partida que ja estava aberta. Sem isso, a
+    linha em branco que vem colada de um PDF, ou um segundo separador seguido,
+    abriam uma partida sem lance nenhum na lista (R-804).
+    """
+    title = _SEPARATOR_DECORATION_RE.sub("", line.strip())
+    if saw_content:
+        boundaries.append(_Boundary(offset, offset + len(line), title))
+        return
+    open_segment = boundaries[-1]
+    boundaries[-1] = _Boundary(
+        open_segment.start,
+        offset + len(line),
+        title or open_segment.title,
+    )
+
+
 def _boundaries(raw_text: str, separator_pattern: str | None) -> list[_Boundary]:
     separator_re = re.compile(separator_pattern) if separator_pattern else None
 
@@ -95,21 +115,7 @@ def _boundaries(raw_text: str, separator_pattern: str | None) -> list[_Boundary]
         if not stripped:
             continue
         if separator_re is not None and separator_re.match(stripped):
-            title = _SEPARATOR_DECORATION_RE.sub("", stripped)
-            if saw_content:
-                boundaries.append(_Boundary(offset, offset + len(line), title))
-            else:
-                # Separador antes de qualquer conteudo nao abre partida nenhuma:
-                # ele so empurra o comeco do conteudo e nomeia a partida que ja
-                # estava aberta. Sem isso, a linha em branco que vem colada de um
-                # PDF, ou um segundo separador seguido, abriam uma partida sem
-                # lance nenhum na lista (R-804).
-                open_segment = boundaries[-1]
-                boundaries[-1] = _Boundary(
-                    open_segment.start,
-                    offset + len(line),
-                    title or open_segment.title,
-                )
+            _cut_at_separator(boundaries, offset, line, saw_content=saw_content)
             saw_body = False
             saw_content = False
             continue
