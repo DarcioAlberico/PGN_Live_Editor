@@ -109,6 +109,7 @@ logger = logging.getLogger(__name__)
 
 AUTOSAVE_INTERVAL_MS = 30_000
 AUTOSAVE_CHAR_THRESHOLD = 200
+TEXT_REPORT_FILTER = "Relatório de texto (*.txt);;Todos os arquivos (*)"
 
 
 @dataclass(frozen=True)
@@ -279,7 +280,9 @@ class MainWindow(QMainWindow):
         self.games_panel.completion_toggled_signal.connect(self._on_completion_toggled)
         self.games_panel.analyze_book_requested_signal.connect(self._analyze_book)
         self.chess_panel.start_fen_requested_signal.connect(self._set_start_fen_from_board)
-        self.chess_panel.annotations_changed_signal.connect(self._on_annotations_changed)
+        self.chess_panel.annotations_changed_signal.connect(
+            lambda node_id, annotations: self._apply_text_edit(lambda: self._annotations_edit(node_id, annotations))
+        )
         self.issues_panel.issue_selected_signal.connect(self.editor_panel.focus_span)
         self.issues_panel.accept_requested_signal.connect(self._accept_issue)
         self.issues_panel.ignore_requested_signal.connect(self._ignore_issue)
@@ -386,7 +389,12 @@ class MainWindow(QMainWindow):
         self._add_action(structure_menu, "Envolver em variante", "Ctrl+9", self._wrap_variation)
         self._add_action(structure_menu, "Desenvolver (tirar delimitador)", "Ctrl+Shift+K", self._unwrap)
         self._add_action(structure_menu, "Parágrafo vira comentário", "Ctrl+Shift+C", self._paragraph_to_comment)
-        self._add_action(structure_menu, "Editar comentário do lance atual", "Ctrl+Alt+E", self._edit_current_comment)
+        self._add_action(
+            structure_menu,
+            "Editar comentário do lance atual",
+            "Ctrl+Alt+E",
+            lambda: self._apply_text_edit(self._comment_edit),
+        )
         structure_menu.addSeparator()
         self._add_action(
             structure_menu,
@@ -405,11 +413,14 @@ class MainWindow(QMainWindow):
         self._add_action(structure_menu, "Voltar a texto corrido", "Ctrl+Shift+T", self._flatten_variations)
         structure_menu.addSeparator()
         self._add_action(structure_menu, "Renumerar documento", "Ctrl+R", self._renumber)
-        self._add_action(structure_menu, "Promover variante", "Ctrl+Shift+Up", self._promote_variation)
-        self._add_action(structure_menu, "Rebaixar a linha principal", "Ctrl+Shift+Down", self._demote_mainline)
-        self._add_action(structure_menu, "Subir a variante", "Alt+Up", lambda: self._move_variation(-1))
-        self._add_action(structure_menu, "Descer a variante", "Alt+Down", lambda: self._move_variation(1))
-        self._add_action(structure_menu, "Reancorar a variante aqui", "Ctrl+Shift+A", self._reanchor_variation)
+        for label, shortcut, op in (
+            ("Promover variante", "Ctrl+Shift+Up", self._promotion),
+            ("Rebaixar a linha principal", "Ctrl+Shift+Down", self._demotion),
+            ("Subir a variante", "Alt+Up", lambda: self._variation_move(-1)),
+            ("Descer a variante", "Alt+Down", lambda: self._variation_move(1)),
+            ("Reancorar a variante aqui", "Ctrl+Shift+A", self._reanchoring),
+        ):
+            self._add_action(structure_menu, label, shortcut, lambda _checked=False, op=op: self._apply_text_edit(op))
         structure_menu.addSeparator()
         self._add_action(structure_menu, "Converter texto de livro...", "Ctrl+Shift+L", self._convert_book_text)
         self._add_action(structure_menu, "Limpar texto colado...", "Ctrl+Shift+V", self._clean_paste)
@@ -1315,9 +1326,67 @@ class MainWindow(QMainWindow):
     # Gestos de edicao estrutural
     # ------------------------------------------------------------------
 
-    def _report(self, message: str):
+    def _report(self, message: str | None):
         if message:
             self.statusBar().showMessage(message, 5000)
+
+    def _save_text_report(self, title: str, slug: str, report: str, failure_title: str) -> Path | None:
+        """Grava um relatorio de texto ao lado do projeto: `<projeto>_<slug>.txt`."""
+        return self._save_via_dialog(
+            title,
+            f"{self.project.display_name}_{slug}.txt",
+            TEXT_REPORT_FILTER,
+            lambda path: write_durable_text(path, report + "\n"),
+            suffix=".txt",
+            failure_title=failure_title,
+        )
+
+    def _apply_text_edit(self, op) -> None:
+        """O caminho comum dos gestos que reescrevem o texto bruto (R-605).
+
+        A analise fica em dia antes de `op()` olhar a arvore. `op` devolve a
+        edicao (`OperationResult`), um aviso para a barra de status, ou None
+        quando nao ha nada a fazer nem a dizer. A edicao entra como qualquer
+        outra: um Ctrl+Z desfaz, e a reanalise vem em seguida.
+        """
+        self.editor_panel.ensure_current_analysis()
+        outcome = op()
+        if isinstance(outcome, OperationResult):
+            outcome = self.editor_panel.apply_operation(outcome) or outcome.message
+        self._report(outcome)
+
+    def _save_via_dialog(
+        self,
+        title: str,
+        file_name: str,
+        file_filter: str,
+        writer,
+        *,
+        suffix=None,
+        failure_title: str = "",
+        failure: str = "Não foi possível gravar o arquivo.",
+        errors: tuple[type[Exception], ...] = (OSError,),
+    ) -> Path | None:
+        """Pergunta onde salvar e grava com `writer(caminho)` (R-605); devolve o caminho gravado.
+
+        `suffix` e a extensao posta quando a pessoa nao digita uma -- ou uma funcao do
+        filtro escolhido. Falha de gravacao vira aviso com `failure_title` (o titulo do
+        dialogo, se vazio) e nada e devolvido.
+        """
+        file_path, chosen_filter = QFileDialog.getSaveFileName(
+            self, title, str(self._dialog_directory() / file_name), file_filter
+        )
+        if not file_path:
+            return None
+        path = Path(file_path)
+        if not path.suffix and suffix is not None:
+            path = path.with_suffix(suffix(chosen_filter) if callable(suffix) else suffix)
+        try:
+            writer(path)
+        except errors as exc:
+            QMessageBox.critical(self, failure_title or title, f"{failure}\n\n{exc}")
+            return None
+        return path
 
     def _show_quality_report(self):
         analyses = self._book_analyses()
@@ -1330,24 +1399,10 @@ class MainWindow(QMainWindow):
 
     def _save_quality_report(self):
         analyses = self._book_analyses()
-        findings = validate_book((index, analysis.ast) for index, analysis in enumerate(analyses))
-        file_path, _filter = QFileDialog.getSaveFileName(
-            self,
-            "Salvar relatório de qualidade",
-            str(self._dialog_directory() / f"{self.project.display_name}_qualidade.txt"),
-            "Relatório de texto (*.txt);;Todos os arquivos (*)",
-        )
-        if not file_path:
-            return
-        output_path = Path(file_path)
-        if not output_path.suffix:
-            output_path = output_path.with_suffix(".txt")
-        try:
-            write_durable_text(output_path, format_quality_report(findings) + "\n")
-        except OSError as exc:
-            QMessageBox.critical(self, "Relatório de qualidade", f"Não foi possível gravar o arquivo.\n\n{exc}")
-            return
-        self.statusBar().showMessage(f"Relatório de qualidade gravado em {output_path}", 8000)
+        report = format_quality_report(validate_book((index, analysis.ast) for index, analysis in enumerate(analyses)))
+        saved = self._save_text_report("Salvar relatório de qualidade", "qualidade", report, "Relatório de qualidade")
+        if saved is not None:
+            self.statusBar().showMessage(f"Relatório de qualidade gravado em {saved}", 8000)
 
     def _build_project_comparison(self):
         file_path, _filter = QFileDialog.getOpenFileName(
@@ -1381,23 +1436,11 @@ class MainWindow(QMainWindow):
         diff = self._build_project_comparison()
         if diff is None:
             return
-        file_path, _filter = QFileDialog.getSaveFileName(
-            self,
-            "Salvar comparação de projetos",
-            str(self._dialog_directory() / f"{self.project.display_name}_comparacao.txt"),
-            "Relatório de texto (*.txt);;Todos os arquivos (*)",
+        saved = self._save_text_report(
+            "Salvar comparação de projetos", "comparacao", format_project_diff(diff), "Comparar projetos"
         )
-        if not file_path:
-            return
-        output_path = Path(file_path)
-        if not output_path.suffix:
-            output_path = output_path.with_suffix(".txt")
-        try:
-            write_durable_text(output_path, format_project_diff(diff) + "\n")
-        except OSError as exc:
-            QMessageBox.critical(self, "Comparar projetos", f"Não foi possível gravar o arquivo.\n\n{exc}")
-            return
-        self.statusBar().showMessage(f"Comparação gravada em {output_path}", 8000)
+        if saved is not None:
+            self.statusBar().showMessage(f"Comparação gravada em {saved}", 8000)
 
     def _diagnostic_text(self) -> str:
         return build_diagnostic_report(project_path=self.project.path, pdf_path=self.pdf_panel.path)
@@ -1407,20 +1450,16 @@ class MainWindow(QMainWindow):
         self._report("Diagnóstico copiado sem incluir o texto do documento.")
 
     def _save_diagnostic(self):
-        file_path, _filter = QFileDialog.getSaveFileName(
-            self,
+        saved = self._save_via_dialog(
             "Salvar diagnóstico",
-            str(self._dialog_directory() / "pgn-live-editor-diagnostic.txt"),
+            "pgn-live-editor-diagnostic.txt",
             "Arquivo de texto (*.txt);;Todos os arquivos (*)",
+            lambda path: write_durable_text(path, self._diagnostic_text()),
+            failure_title="Diagnóstico",
+            failure="Não foi possível salvar o diagnóstico.",
         )
-        if not file_path:
-            return
-        try:
-            write_durable_text(Path(file_path), self._diagnostic_text())
-        except OSError as exc:
-            QMessageBox.critical(self, "Diagnóstico", f"Não foi possível salvar o diagnóstico.\n\n{exc}")
-            return
-        self._report(f"Diagnóstico salvo em {Path(file_path).name}.")
+        if saved is not None:
+            self._report(f"Diagnóstico salvo em {saved.name}.")
 
     def _wrap_comment(self):
         self._report(self.editor_panel.action_wrap_comment())
@@ -1443,121 +1482,96 @@ class MainWindow(QMainWindow):
         """
         self._report(self.editor_panel.action_paste_comment(before, self.editor_panel.pgn_tree.selected_node_id()))
 
-    def _edit_current_comment(self):
+    def _comment_edit(self):
         """Edita o comentário do lance selecionado, preservando NAGs e setas."""
-        self.editor_panel.ensure_current_analysis()
         entry = self.chess_panel.current_entry()
         if entry is None:
-            self._report("Selecione um lance no tabuleiro ou na árvore primeiro.")
-            return
+            return "Selecione um lance no tabuleiro ou na árvore primeiro."
         from ..core.annotations import strip_annotations
 
         current = " ".join(entry.node.comments_after)
         dialog = CommentEditorDialog(strip_annotations(current), self.chess_panel.current_annotations(), self)
         if dialog.exec() != CommentEditorDialog.DialogCode.Accepted:
-            return
-        result = insert_comment(self.editor_panel.document_text(), entry.node, dialog.comment_text(), before=False)
-        self._report(self.editor_panel.apply_operation(result) or result.message)
+            return None
+        return insert_comment(self.editor_panel.document_text(), entry.node, dialog.comment_text(), before=False)
 
     def _export_current_diagram(self):
         board = self.chess_panel.board.copy(stack=False)
-        file_path, selected_filter = QFileDialog.getSaveFileName(
-            self,
+
+        def write(target: Path) -> None:
+            svg = render_diagram_svg(
+                board,
+                arrows=self.chess_panel.current_annotations().arrows,
+                squares=self.chess_panel.current_annotations().squares,
+                orientation=chess.BLACK if self.chess_panel.board_flipped else chess.WHITE,
+                lastmove=self.chess_panel.current_last_move,
+            )
+            (write_png if target.suffix.lower() == ".png" else write_svg)(target, svg)
+
+        saved = self._save_via_dialog(
             "Exportar diagrama",
-            str(self._dialog_directory() / "diagrama.svg"),
+            "diagrama.svg",
             "SVG (*.svg);;PNG (*.png)",
+            write,
+            suffix=lambda chosen_filter: ".png" if "PNG" in chosen_filter else ".svg",
+            failure="Não foi possível exportar o diagrama.",
+            errors=(OSError, RuntimeError),
         )
-        if not file_path:
-            return
-        target = Path(file_path)
-        if not target.suffix:
-            target = target.with_suffix(".png" if "PNG" in selected_filter else ".svg")
-        svg = render_diagram_svg(
-            board,
-            arrows=self.chess_panel.current_annotations().arrows,
-            squares=self.chess_panel.current_annotations().squares,
-            orientation=chess.BLACK if self.chess_panel.board_flipped else chess.WHITE,
-            lastmove=self.chess_panel.current_last_move,
-        )
-        try:
-            if target.suffix.lower() == ".png":
-                write_png(target, svg)
-            else:
-                write_svg(target, svg)
-        except (OSError, RuntimeError) as exc:
-            QMessageBox.critical(self, "Exportar diagrama", f"Não foi possível exportar o diagrama.\n\n{exc}")
-            return
-        self._report(f"Diagrama exportado para {target.name}.")
+        if saved is not None:
+            self._report(f"Diagrama exportado para {saved.name}.")
 
     def _renumber(self):
         self._report(self.editor_panel.action_renumber())
 
-    def _on_annotations_changed(self, node_id: str, annotations):
+    def _annotations_edit(self, node_id: str, annotations):
         """A seta desenhada no tabuleiro vira `[%cal]` no texto bruto.
 
         Passa pelo mesmo caminho de qualquer outro gesto: uma edicao no texto,
         um Ctrl+Z para desfazer, reanalise em seguida. Nao existe anotacao que
         viva fora do texto.
         """
-        self.editor_panel.ensure_current_analysis()
         entry = self.chess_panel.entry_by_node_id.get(node_id)
         if entry is None:
-            return
-
+            return None
         result = set_move_annotations(self.editor_panel.document_text(), entry.node, annotations)
-        if result.ok:
-            self._report(self.editor_panel.apply_operation(result) or result.message)
+        return result if result.ok else None
 
-    def _promote_variation(self):
-        self.editor_panel.ensure_current_analysis()
+    def _promotion(self):
         entry = self.chess_panel.current_entry()
         if entry is None or len(entry.path) < 2:
-            self._report("Selecione um lance de variante para promovê-la.")
-            return
-
+            return "Selecione um lance de variante para promovê-la."
         owner, variation_index = self.chess_panel.variation_owner_of(entry)
         if owner is None:
-            self._report("Este lance já está na linha principal.")
-            return
-
-        result = promote_variation(
+            return "Este lance já está na linha principal."
+        return promote_variation(
             self.editor_panel.document_text(), self.editor_panel.current_ast, owner, variation_index
         )
-        self._report(self.editor_panel.apply_operation(result) or result.message)
 
     def _variation_target(self):
         """`(dono, indice)` da variante sob o cursor, ou `(None, None)`."""
-        self.editor_panel.ensure_current_analysis()
         entry = self.chess_panel.current_entry()
         if entry is None or len(entry.path) < 2:
             return (None, None)
         return self.chess_panel.variation_owner_of(entry)
 
-    def _demote_mainline(self):
+    def _demotion(self):
         """O inverso de promover: a linha principal daqui vira variante.
 
         E a mesma troca, vista do outro lado -- por isso o lance sob o cursor
         precisa ter uma variante para trocar de lugar com ele.
         """
-        self.editor_panel.ensure_current_analysis()
         entry = self.chess_panel.current_entry()
         if entry is None or not entry.node.variations:
-            self._report("Ponha o cursor num lance que tenha variante para rebaixar a linha principal.")
-            return
+            return "Ponha o cursor num lance que tenha variante para rebaixar a linha principal."
+        return promote_variation(self.editor_panel.document_text(), self.editor_panel.current_ast, entry.node, 0)
 
-        result = promote_variation(self.editor_panel.document_text(), self.editor_panel.current_ast, entry.node, 0)
-        self._report(self.editor_panel.apply_operation(result) or result.message)
-
-    def _move_variation(self, delta: int):
+    def _variation_move(self, delta: int):
         owner, variation_index = self._variation_target()
         if owner is None:
-            self._report("Selecione um lance de variante para movê-la entre as irmãs.")
-            return
+            return "Selecione um lance de variante para movê-la entre as irmãs."
+        return move_variation(self.editor_panel.document_text(), owner, variation_index, delta)
 
-        result = move_variation(self.editor_panel.document_text(), owner, variation_index, delta)
-        self._report(self.editor_panel.apply_operation(result) or result.message)
-
-    def _reanchor_variation(self):
+    def _reanchoring(self):
         """Pendura a variante selecionada no lance onde o cursor esta.
 
         A ancoragem por legalidade acerta quase sempre; quando erra, este e o
@@ -1565,16 +1579,11 @@ class MainWindow(QMainWindow):
         """
         owner, variation_index = self._variation_target()
         if owner is None:
-            self._report("Selecione um lance da variante que precisa mudar de lugar.")
-            return
-
+            return "Selecione um lance da variante que precisa mudar de lugar."
         destination = self.editor_panel.move_at_cursor()
         if destination is None:
-            self._report("Ponha o cursor no lance que deve passar a segurar a variante.")
-            return
-
-        result = reanchor_variation(self.editor_panel.document_text(), owner, variation_index, destination)
-        self._report(self.editor_panel.apply_operation(result) or result.message)
+            return "Ponha o cursor no lance que deve passar a segurar a variante."
+        return reanchor_variation(self.editor_panel.document_text(), owner, variation_index, destination)
 
     def _suggest_legal_move(self):
         """Ctrl+Espaço: sugere e pode inserir um lance legal no cursor."""
@@ -2099,21 +2108,7 @@ class MainWindow(QMainWindow):
             if choice != QMessageBox.StandardButton.Save:
                 return
 
-        suggested_name = f"{self.project.display_name}.pgn"
-        file_path, _filter = QFileDialog.getSaveFileName(
-            self,
-            "Exportar PGN",
-            str(self._dialog_directory() / suggested_name),
-            "Arquivos PGN (*.pgn);;Arquivos de texto (*.txt);;Todos os arquivos (*)",
-        )
-        if not file_path:
-            return
-
-        output_path = Path(file_path)
-        if not output_path.suffix:
-            output_path = output_path.with_suffix(".pgn")
-
-        try:
+        def write(output_path: Path) -> None:
             write_pgn(output_path, pgn_text)
             pending_diagrams = sum(
                 str(record.get("review", "pending")) == "pending" for record in self.project.state.diagram_records
@@ -2126,11 +2121,16 @@ class MainWindow(QMainWindow):
                     policy="exportado após confirmação" if pending_diagrams else "sem pendências",
                 ),
             )
-        except OSError as exc:
-            QMessageBox.critical(self, "Exportar PGN", f"Não foi possível gravar o arquivo.\n\n{exc}")
-            return
 
-        self.statusBar().showMessage(f"{report.actual_nodes} lances exportados para {output_path}", 6000)
+        saved = self._save_via_dialog(
+            "Exportar PGN",
+            f"{self.project.display_name}.pgn",
+            "Arquivos PGN (*.pgn);;Arquivos de texto (*.txt);;Todos os arquivos (*)",
+            write,
+            suffix=".pgn",
+        )
+        if saved is not None:
+            self.statusBar().showMessage(f"{report.actual_nodes} lances exportados para {saved}", 6000)
 
     # ------------------------------------------------------------------
     # Exportacao em lote (fase 4)
@@ -2167,26 +2167,15 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, title, "Não há partida analisada para exportar.")
             return
 
-        file_path, _filter = QFileDialog.getSaveFileName(
-            self,
+        saved = self._save_via_dialog(
             title,
-            str(self._dialog_directory() / f"{self.project.display_name}{suffix}"),
+            f"{self.project.display_name}{suffix}",
             file_filter,
+            lambda path: write_durable_text(path, builder(games)),
+            suffix=suffix,
         )
-        if not file_path:
-            return
-
-        output_path = Path(file_path)
-        if not output_path.suffix:
-            output_path = output_path.with_suffix(suffix)
-
-        try:
-            write_durable_text(output_path, builder(games))
-        except OSError as exc:
-            QMessageBox.critical(self, title, f"Não foi possível gravar o arquivo.\n\n{exc}")
-            return
-
-        self._report(f"{len(games)} partida(s) em {output_path.name}.")
+        if saved is not None:
+            self._report(f"{len(games)} partida(s) em {saved.name}.")
 
     def export_structural_json(self):
         self._export_other_format(
@@ -2204,28 +2193,27 @@ class MainWindow(QMainWindow):
             "Arquivos de texto (*.txt);;Todos os arquivos (*)",
         )
 
-    def export_html(self):
+    def _analyses_to_export(self, title: str):
+        """As partidas analisadas do livro; sem nenhuma, avisa e devolve lista vazia."""
         analyses = self._book_analyses()
         if not analyses:
-            QMessageBox.information(self, "Exportar HTML", "Não há partida analisada para exportar.")
+            QMessageBox.information(self, title, "Não há partida analisada para exportar.")
+        return analyses
+
+    def export_html(self):
+        analyses = self._analyses_to_export("Exportar HTML")
+        if not analyses:
             return
-        file_path, _filter = QFileDialog.getSaveFileName(
-            self,
+        saved = self._save_via_dialog(
             "Exportar HTML navegável",
-            str(self._dialog_directory() / f"{self.project.display_name}.html"),
+            f"{self.project.display_name}.html",
             "Página HTML (*.html);;Todos os arquivos (*)",
+            lambda path: write_durable_text(path, build_html(build_games_for_export(analyses))),
+            suffix=".html",
+            failure_title="Exportar HTML",
         )
-        if not file_path:
-            return
-        output_path = Path(file_path)
-        if not output_path.suffix:
-            output_path = output_path.with_suffix(".html")
-        try:
-            write_durable_text(output_path, build_html(build_games_for_export(analyses)))
-        except OSError as exc:
-            QMessageBox.critical(self, "Exportar HTML", f"Não foi possível gravar o arquivo.\n\n{exc}")
-            return
-        self.statusBar().showMessage(f"HTML navegável gravado em {output_path}", 8000)
+        if saved is not None:
+            self.statusBar().showMessage(f"HTML navegável gravado em {saved}", 8000)
 
     def _search_document(self):
         dialog = SearchDialog(self.editor_panel.document_text(), self.editor_panel.analyze_whole_book, self)
@@ -2233,40 +2221,27 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def export_book(self):
-        analyses = self._book_analyses()
+        analyses = self._analyses_to_export("Exportar livro")
         if not analyses:
-            QMessageBox.information(self, "Exportar livro", "Não há partida analisada para exportar.")
             return
 
         pgn_text, report = build_book_pgn(build_games_for_export(analyses))
         if not self._confirm_book_report(report):
             return
 
-        file_path, _filter = QFileDialog.getSaveFileName(
-            self,
+        saved = self._save_via_dialog(
             "Exportar livro",
-            str(self._dialog_directory() / f"{self.project.display_name}.pgn"),
+            f"{self.project.display_name}.pgn",
             "Arquivos PGN (*.pgn);;Todos os arquivos (*)",
+            lambda path: write_pgn(path, pgn_text),
+            suffix=".pgn",
         )
-        if not file_path:
-            return
-
-        output_path = Path(file_path)
-        if not output_path.suffix:
-            output_path = output_path.with_suffix(".pgn")
-
-        try:
-            write_pgn(output_path, pgn_text)
-        except OSError as exc:
-            QMessageBox.critical(self, "Exportar livro", f"Não foi possível gravar o arquivo.\n\n{exc}")
-            return
-
-        self.statusBar().showMessage(f"{report.summary()} Arquivo: {output_path}", 8000)
+        if saved is not None:
+            self.statusBar().showMessage(f"{report.summary()} Arquivo: {saved}", 8000)
 
     def export_games_separately(self):
-        analyses = self._book_analyses()
+        analyses = self._analyses_to_export("Exportar partidas")
         if not analyses:
-            QMessageBox.information(self, "Exportar partidas", "Não há partida analisada para exportar.")
             return
 
         _book_text, report = build_book_pgn(build_games_for_export(analyses))
