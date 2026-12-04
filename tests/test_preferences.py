@@ -33,6 +33,8 @@ from pgn_live_editor.ui.theme import PALETTES, palette_of  # noqa: E402
 
 _app = QApplication.instance() or QApplication([])
 
+PREFERENCES_LOGGER = "pgn_live_editor.services.preferences_service"
+
 
 class PreferencesStorageTests(unittest.TestCase):
     def setUp(self):
@@ -101,6 +103,35 @@ class PreferencesStorageTests(unittest.TestCase):
         database_path().write_bytes(b"isto nao e um banco")
 
         self.assertEqual(Preferences(), load_preferences())
+
+    def test_a_corrupt_database_says_that_every_preference_went_back_to_default(self):
+        """Perder o `app.db` inteiro em silencio e o pior caso do R-906."""
+        database_path().write_bytes(b"isto nao e um banco")
+
+        with self.assertLogs(PREFERENCES_LOGGER, level="WARNING") as logs:
+            load_preferences()
+
+        self.assertIn("app.db", logs.output[0])
+
+    def test_a_row_with_broken_json_is_reported_and_only_that_one_goes_back_to_default(self):
+        """A preferencia volta ao padrao dela, e o usuario fica sabendo qual (R-906)."""
+        save_preferences(Preferences(theme=THEME_LIGHT, editor_font_family="Cascadia Mono"))
+        with closing(sqlite3.connect(database_path())) as connection, connection:
+            connection.execute("UPDATE preferences SET value = '\"escu' WHERE key = 'theme'")
+
+        with self.assertLogs(PREFERENCES_LOGGER, level="WARNING") as logs:
+            restored = load_preferences()
+
+        self.assertEqual(THEME_DARK, restored.theme, "a preferencia estragada volta ao padrao")
+        self.assertEqual("Cascadia Mono", restored.editor_font_family, "as outras sobrevivem")
+        self.assertEqual(1, len(logs.records))
+        self.assertIn("theme", logs.output[0])
+
+    def test_an_intact_database_is_loaded_without_a_single_warning(self):
+        save_preferences(Preferences(theme=THEME_LIGHT))
+
+        with self.assertNoLogs(PREFERENCES_LOGGER, level="WARNING"):
+            self.assertEqual(THEME_LIGHT, load_preferences().theme)
 
     def test_a_row_written_by_a_future_version_is_ignored(self):
         save_preferences(Preferences())

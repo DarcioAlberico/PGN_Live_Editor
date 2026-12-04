@@ -24,7 +24,10 @@ from pathlib import Path
 from typing import Any
 
 from .project_service import app_data_dir
-from .schemas import from_payload
+
+# `_short` vem de `schemas` de proposito: o corte do valor no aviso e uma
+# decisao so, e dois cortes diferentes no mesmo relatorio seria ruido.
+from .schemas import LoadWarning, _short, from_payload
 
 logger = logging.getLogger(__name__)
 
@@ -133,20 +136,28 @@ def _connect() -> sqlite3.Connection:
     return connection
 
 
-def read_all() -> dict[str, Any]:
+def read_all() -> tuple[dict[str, Any], list[LoadWarning]]:
+    """As preferencias gravadas, mais o que nao deu para ler (R-906).
+
+    Antes uma linha com JSON estragado voltava ao padrao em silencio, e um
+    `app.db` corrompido devolvia **todas** no padrao do mesmo jeito calado. O
+    descarte volta como `LoadWarning`, igual ao de `schemas.from_payload`: quem
+    carrega e quem relata.
+    """
     try:
         with closing(_connect()) as connection:
             rows = connection.execute("SELECT key, value FROM preferences").fetchall()
-    except (sqlite3.Error, OSError):
-        return {}
+    except (sqlite3.Error, OSError) as exc:
+        return {}, [LoadWarning(DATABASE_FILE, "*", _short(exc), "não pôde ser lido; usados todos os padrões")]
 
     values: dict[str, Any] = {}
+    dropped: list[LoadWarning] = []
     for key, payload in rows:
         try:
             values[key] = json.loads(payload)
         except ValueError:
-            continue
-    return values
+            dropped.append(LoadWarning(DATABASE_FILE, str(key), _short(payload), "ilegível; usado o padrão"))
+    return values, dropped
 
 
 def write_all(values: dict[str, Any]) -> None:
@@ -164,7 +175,7 @@ def write_all(values: dict[str, Any]) -> None:
 
 def load_preferences() -> Preferences:
     """Preferencias gravadas, campo a campo: uma ruim volta ao padrao sozinha (S-06)."""
-    stored = read_all()
+    stored, store_warnings = read_all()
     # Versao 1 guardava um `locale` so para tres coisas independentes.
     if "locale" in stored:
         for name in ("interface_locale", "notation_locale", "dictionary_locale"):
@@ -172,7 +183,7 @@ def load_preferences() -> Preferences:
     values = {key: value for key, value in stored.items() if key != "layout"}
     preferences, warnings = from_payload(Preferences, values, source="preferências")
     layout, layout_warnings = from_payload(Layout, stored.get("layout", {}), source="preferências/layout")
-    for warning in warnings + layout_warnings:
+    for warning in store_warnings + warnings + layout_warnings:
         logger.warning("%s", warning)
     return replace(preferences, layout=layout).sanitized()
 
