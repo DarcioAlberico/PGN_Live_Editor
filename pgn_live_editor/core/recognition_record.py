@@ -153,22 +153,8 @@ class RecognitionRecord:
         source_id = payload.get("source_id") or payload.get("id")
         if not isinstance(raw_text, str) or not isinstance(source_id, str):
             return None
-        source = payload.get("source")
-        source = source if isinstance(source, Mapping) else {}
-        context = payload.get("context")
-        context = context if isinstance(context, Mapping) else {}
-        try:
-            action = ReviewAction(payload.get("action", "pending"))
-        except ValueError:
-            action = ReviewAction.PENDING
-        decision = _text_or_none(payload.get("decision"))
-        if action is ReviewAction.ACCEPTED and decision == "":
-            decision = None
-        comment_text = _text_or_none(payload.get("comment_text")) if action is ReviewAction.COMMENTED else None
-        if action is ReviewAction.COMMENTED and comment_text is None:
-            comment_text = raw_text
-        start = _int_or_none(source.get("start"))
-        end = _int_or_none(source.get("end"))
+        action, decision, comment_text = _review_from_json(payload, raw_text)
+        context = _mapping(payload.get("context"))
         candidates = payload.get("candidates")
         return cls(
             source_id=source_id,
@@ -176,13 +162,7 @@ class RecognitionRecord:
             normalized_text=_text_or_none(payload.get("normalized_text")) or raw_text,
             interpretation=str(payload.get("interpretation", "")),
             confidence=str(payload.get("confidence", "")),
-            source=RecordSource(
-                start=start if start is not None else -1,
-                end=end if end is not None else -1,
-                document_sha256=str(source.get("document_sha256") or payload.get("document_sha256") or ""),
-                page=_int_or_none(source.get("page")),
-                pdf_path=_text_or_none(source.get("pdf_path")),
-            ),
+            source=_source_from_json(payload),
             action=action,
             decision=decision,
             comment_text=comment_text,
@@ -194,6 +174,39 @@ class RecognitionRecord:
             game=_int_or_none(payload.get("game")),
             decided_at=_float_or_none(payload.get("decided_at")),
         )
+
+
+def _review_from_json(payload: Mapping[str, Any], raw_text: str) -> tuple[ReviewAction, str | None, str | None]:
+    """Acao, decisao e comentario gravados, consertados para uma combinacao que se constroi."""
+    try:
+        action = ReviewAction(payload.get("action", "pending"))
+    except ValueError:
+        action = ReviewAction.PENDING
+    decision = _text_or_none(payload.get("decision"))
+    if action is ReviewAction.ACCEPTED and decision == "":
+        decision = None
+    if action is not ReviewAction.COMMENTED:
+        return action, decision, None
+    comment_text = _text_or_none(payload.get("comment_text"))
+    return action, decision, raw_text if comment_text is None else comment_text
+
+
+def _source_from_json(payload: Mapping[str, Any]) -> RecordSource:
+    source = _mapping(payload.get("source"))
+    start = _int_or_none(source.get("start"))
+    end = _int_or_none(source.get("end"))
+    return RecordSource(
+        start=start if start is not None else -1,
+        end=end if end is not None else -1,
+        # Projetos antigos gravavam o hash do documento fora de `source`.
+        document_sha256=str(source.get("document_sha256") or payload.get("document_sha256") or ""),
+        page=_int_or_none(source.get("page")),
+        pdf_path=_text_or_none(source.get("pdf_path")),
+    )
+
+
+def _mapping(value: object) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
 
 
 def _text_or_none(value: object) -> str | None:
@@ -313,6 +326,9 @@ def _alignment_key(record: RecognitionRecord) -> tuple[str, str]:
 # `SequenceMatcher` -- quadratico -- trava a interface num livro inteiro.
 _SMALL_GAP = 40_000
 
+# Lacuna a alinhar: (inicio antigo, fim antigo, inicio novo, fim novo), fim exclusivo.
+_Gap = tuple[int, int, int, int]
+
 
 def _aligned_pairs(old: list[tuple[str, str]], new: list[tuple[str, str]]) -> list[tuple[int, int]]:
     """Pares (indice antigo, indice novo) dos tokens que casam, em ordem nos dois lados.
@@ -324,29 +340,47 @@ def _aligned_pairs(old: list[tuple[str, str]], new: list[tuple[str, str]]) -> li
     casa nada: melhor uma decisao orfa, visivel, que uma decisao no token errado.
     """
     pairs: list[tuple[int, int]] = []
-    ranges = [(0, len(old), 0, len(new))]
-    while ranges:
-        alo, ahi, blo, bhi = ranges.pop()
-        while alo < ahi and blo < bhi and old[alo] == new[blo]:
-            pairs.append((alo, blo))
-            alo, blo = alo + 1, blo + 1
-        while alo < ahi and blo < bhi and old[ahi - 1] == new[bhi - 1]:
-            ahi, bhi = ahi - 1, bhi - 1
-            pairs.append((ahi, bhi))
+    gaps: list[_Gap] = [(0, len(old), 0, len(new))]
+    while gaps:
+        (alo, ahi, blo, bhi), matched = _trim_equal_ends(old, new, gaps.pop())
+        pairs.extend(matched)
         if alo == ahi or blo == bhi:
             continue
         anchors = _unique_anchors(old, alo, ahi, new, blo, bhi)
         if anchors:
-            for a, b in anchors:
-                pairs.append((a, b))
-                ranges.append((alo, a, blo, b))
-                alo, blo = a + 1, b + 1
-            ranges.append((alo, ahi, blo, bhi))
+            pairs.extend(anchors)
+            gaps.extend(_gaps_around(anchors, (alo, ahi, blo, bhi)))
         elif (ahi - alo) * (bhi - blo) <= _SMALL_GAP:
             matcher = SequenceMatcher(None, old[alo:ahi], new[blo:bhi], autojunk=False)
             for block in matcher.get_matching_blocks():
                 pairs.extend((alo + block.a + step, blo + block.b + step) for step in range(block.size))
     return pairs
+
+
+def _trim_equal_ends(
+    old: list[tuple[str, str]], new: list[tuple[str, str]], gap: _Gap
+) -> tuple[_Gap, list[tuple[int, int]]]:
+    """A lacuna sem o prefixo e o sufixo iguais nos dois lados, e os pares desses tokens."""
+    alo, ahi, blo, bhi = gap
+    matched: list[tuple[int, int]] = []
+    while alo < ahi and blo < bhi and old[alo] == new[blo]:
+        matched.append((alo, blo))
+        alo, blo = alo + 1, blo + 1
+    while alo < ahi and blo < bhi and old[ahi - 1] == new[bhi - 1]:
+        ahi, bhi = ahi - 1, bhi - 1
+        matched.append((ahi, bhi))
+    return (alo, ahi, blo, bhi), matched
+
+
+def _gaps_around(anchors: list[tuple[int, int]], gap: _Gap) -> list[_Gap]:
+    """As lacunas entre ancoras consecutivas (e antes da primeira e depois da ultima)."""
+    alo, ahi, blo, bhi = gap
+    gaps: list[_Gap] = []
+    for a, b in anchors:
+        gaps.append((alo, a, blo, b))
+        alo, blo = a + 1, b + 1
+    gaps.append((alo, ahi, blo, bhi))
+    return gaps
 
 
 def _unique_anchors(
@@ -357,8 +391,14 @@ def _unique_anchors(
     new_count = Counter(new[blo:bhi])
     where_old = {old[i]: i for i in range(alo, ahi) if old_count[old[i]] == 1}
     candidates = [(where_old[new[j]], j) for j in range(blo, bhi) if new_count[new[j]] == 1 and new[j] in where_old]
-    # Maior subsequencia crescente no indice antigo (os candidatos ja vem em
-    # ordem no novo): O(k log k), com os predecessores para reconstruir.
+    return _longest_increasing_chain(candidates)
+
+
+def _longest_increasing_chain(candidates: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Maior subsequencia crescente no indice antigo (os candidatos ja vem em ordem no novo).
+
+    O(k log k), com os predecessores para reconstruir a cadeia.
+    """
     tails: list[int] = []
     tail_index: list[int] = []
     parent = [-1] * len(candidates)
