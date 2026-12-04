@@ -20,14 +20,6 @@ from ..core.diagram_review import pending_only_for_side
 from ..core.parser import iter_moves
 from ..core.project_diff import compare_projects, format_project_diff
 from ..core.quality_report import format_quality_report, validate_book
-from ..core.text_ops import (
-    OperationResult,
-    insert_comment,
-    move_variation,
-    promote_variation,
-    reanchor_variation,
-    set_move_annotations,
-)
 from ..services.clipboard_service import COPY_FORMATS
 from ..services.diagnostics import build_diagnostic_report
 from ..services.diagram_generator import render_diagram_svg, write_png, write_svg
@@ -50,11 +42,9 @@ from ..services.full_pdf_recognition_worker import AsyncFullPdfRecognition
 from ..services.parse_worker import SegmentAnalysis, build_games_for_export
 from ..services.preferences_service import load_preferences
 from ..services.project_service import PROJECT_SUFFIX, Project, load_project, load_recent_files
-from .book_import_dialog import BookImportDialog
 from .chess_panel import ChessPanel
-from .cleanup_dialog import CleanupDialog
-from .comment_editor_dialog import CommentEditorDialog
 from .controllers.book import BookController
+from .controllers.edit_commands import EditCommands
 from .controllers.engine import EngineController
 from .controllers.full_pdf import FullPdfController
 from .controllers.pdf_diagram import PdfDiagramController
@@ -65,11 +55,9 @@ from .controllers.view import ViewSettings
 from .editor_panel import EditorPanel
 from .games_panel import GamesPanel
 from .issues_panel import IssuesPanel
-from .legal_move_dialog import LegalMoveDialog
 from .pdf_panel import PdfPanel
 from .qt_helpers import single_shot
 from .review_panel import ReviewPanel
-from .search_dialog import SearchDialog
 
 TEXT_REPORT_FILTER = "Relatório de texto (*.txt);;Todos os arquivos (*)"
 
@@ -142,6 +130,7 @@ class MainWindow(QMainWindow):
         self.book = BookController(self, self.session, self.review)
         self.diagrams = PdfDiagramController(self, self.session)
         self.full_pdf = FullPdfController(self, self.session)
+        self.edits = EditCommands(self)
         self.pdf_panel.dialog_directory = self.session.dialog_directory
 
         self._build_menu()
@@ -164,9 +153,7 @@ class MainWindow(QMainWindow):
         self.games_panel.completion_toggled_signal.connect(self.book.on_completion_toggled)
         self.games_panel.analyze_book_requested_signal.connect(self.book.analyze_book)
         self.chess_panel.start_fen_requested_signal.connect(self.book.set_start_fen_from_board)
-        self.chess_panel.annotations_changed_signal.connect(
-            lambda node_id, annotations: self._apply_text_edit(lambda: self._annotations_edit(node_id, annotations))
-        )
+        self.chess_panel.annotations_changed_signal.connect(self.edits.on_annotations_changed)
         self.issues_panel.issue_selected_signal.connect(self.editor_panel.focus_span)
         self.issues_panel.accept_requested_signal.connect(self.review.accept_issue)
         self.issues_panel.ignore_requested_signal.connect(self.review.ignore_issue)
@@ -275,55 +262,62 @@ class MainWindow(QMainWindow):
         self._add_action(book_menu, "Mostrar/ocultar o PDF", "F11", self.diagrams.toggle_panel)
 
         structure_menu = self.menuBar().addMenu("&Estrutura")
-        self._add_action(structure_menu, "Envolver em comentário", "Ctrl+K", self._wrap_comment)
-        self._add_action(structure_menu, "Envolver em variante", "Ctrl+9", self._wrap_variation)
-        self._add_action(structure_menu, "Desenvolver (tirar delimitador)", "Ctrl+Shift+K", self._unwrap)
-        self._add_action(structure_menu, "Parágrafo vira comentário", "Ctrl+Shift+C", self._paragraph_to_comment)
-        self._add_action(
-            structure_menu,
-            "Editar comentário do lance atual",
-            "Ctrl+Alt+E",
-            lambda: self._apply_text_edit(self._comment_edit),
-        )
-        structure_menu.addSeparator()
-        self._add_action(
-            structure_menu,
-            "Colar comentário antes do lance",
-            "Ctrl+Alt+A",
-            lambda: self._paste_comment(before=True),
-        )
-        self._add_action(
-            structure_menu,
-            "Colar comentário depois do lance",
-            "Ctrl+Alt+D",
-            lambda: self._paste_comment(before=False),
-        )
-        structure_menu.addSeparator()
-        self._add_action(structure_menu, "Dispor em árvore de variantes", "Ctrl+T", self._indent_variations)
-        self._add_action(structure_menu, "Voltar a texto corrido", "Ctrl+Shift+T", self._flatten_variations)
-        structure_menu.addSeparator()
-        self._add_action(structure_menu, "Renumerar documento", "Ctrl+R", self._renumber)
-        for label, shortcut, op in (
-            ("Promover variante", "Ctrl+Shift+Up", self._promotion),
-            ("Rebaixar a linha principal", "Ctrl+Shift+Down", self._demotion),
-            ("Subir a variante", "Alt+Up", lambda: self._variation_move(-1)),
-            ("Descer a variante", "Alt+Down", lambda: self._variation_move(1)),
-            ("Reancorar a variante aqui", "Ctrl+Shift+A", self._reanchoring),
+        edits, editor = self.edits, self.editor_panel
+        for label, shortcut, action in (
+            ("Envolver em comentário", "Ctrl+K", editor.action_wrap_comment),
+            ("Envolver em variante", "Ctrl+9", editor.action_wrap_variation),
+            ("Desenvolver (tirar delimitador)", "Ctrl+Shift+K", editor.action_unwrap),
+            ("Parágrafo vira comentário", "Ctrl+Shift+C", editor.action_paragraph_to_comment),
         ):
-            self._add_action(structure_menu, label, shortcut, lambda _checked=False, op=op: self._apply_text_edit(op))
+            self._add_action(structure_menu, label, shortcut, lambda _checked=False, a=action: edits.run(a))
+        self._add_action(
+            structure_menu, "Editar comentário do lance atual", "Ctrl+Alt+E", lambda: edits.apply(edits.comment_edit)
+        )
         structure_menu.addSeparator()
-        self._add_action(structure_menu, "Converter texto de livro...", "Ctrl+Shift+L", self._convert_book_text)
-        self._add_action(structure_menu, "Limpar texto colado...", "Ctrl+Shift+V", self._clean_paste)
-        self._add_action(structure_menu, "Conferir delimitadores", "Ctrl+Shift+B", self._check_balance)
+        self._add_action(
+            structure_menu, "Colar comentário antes do lance", "Ctrl+Alt+A", lambda: edits.paste_comment(before=True)
+        )
+        self._add_action(
+            structure_menu, "Colar comentário depois do lance", "Ctrl+Alt+D", lambda: edits.paste_comment(before=False)
+        )
+        structure_menu.addSeparator()
+        self._add_action(
+            structure_menu,
+            "Dispor em árvore de variantes",
+            "Ctrl+T",
+            lambda: edits.run(editor.action_indent_variations),
+        )
+        self._add_action(
+            structure_menu,
+            "Voltar a texto corrido",
+            "Ctrl+Shift+T",
+            lambda: edits.run(editor.action_flatten_variations),
+        )
+        structure_menu.addSeparator()
+        self._add_action(structure_menu, "Renumerar documento", "Ctrl+R", lambda: edits.run(editor.action_renumber))
+        for label, shortcut, op in (
+            ("Promover variante", "Ctrl+Shift+Up", edits.promotion),
+            ("Rebaixar a linha principal", "Ctrl+Shift+Down", edits.demotion),
+            ("Subir a variante", "Alt+Up", lambda: edits.variation_move(-1)),
+            ("Descer a variante", "Alt+Down", lambda: edits.variation_move(1)),
+            ("Reancorar a variante aqui", "Ctrl+Shift+A", edits.reanchoring),
+        ):
+            self._add_action(structure_menu, label, shortcut, lambda _checked=False, op=op: edits.apply(op))
+        structure_menu.addSeparator()
+        self._add_action(structure_menu, "Converter texto de livro...", "Ctrl+Shift+L", edits.convert_book_text)
+        self._add_action(structure_menu, "Limpar texto colado...", "Ctrl+Shift+V", edits.clean_paste)
+        self._add_action(structure_menu, "Conferir delimitadores", "Ctrl+Shift+B", edits.check_balance)
         # Ctrl+F e o atalho de busca que todo mundo tenta primeiro; Ctrl+Shift+F continua.
-        self._add_action(structure_menu, "Buscar no documento...", None, self._search_document).setShortcuts(
+        self._add_action(structure_menu, "Buscar no documento...", None, edits.search_document).setShortcuts(
             [QKeySequence("Ctrl+F"), QKeySequence("Ctrl+Shift+F")]
         )
         structure_menu.addSeparator()
-        self._add_action(structure_menu, "Árvore do PGN no editor", "F5", self._toggle_pgn_tree)
-        self._add_action(structure_menu, "Árvore de variantes (ao lado do tabuleiro)", "F7", self._show_outline)
-        self._add_action(structure_menu, "Copiar a árvore indentada", None, self._copy_outline)
-        self._add_action(structure_menu, "Mostrar/ocultar o rodapé de símbolos", "F6", self._toggle_nag_bar)
+        self._add_action(structure_menu, "Árvore do PGN no editor", "F5", edits.toggle_pgn_tree)
+        self._add_action(
+            structure_menu, "Árvore de variantes (ao lado do tabuleiro)", "F7", self.chess_panel.show_outline
+        )
+        self._add_action(structure_menu, "Copiar a árvore indentada", None, edits.copy_outline)
+        self._add_action(structure_menu, "Mostrar/ocultar o rodapé de símbolos", "F6", edits.toggle_nag_bar)
 
         copy_menu = self.menuBar().addMenu("&Copiar")
         for copy_format in COPY_FORMATS:
@@ -331,7 +325,7 @@ class MainWindow(QMainWindow):
                 copy_menu,
                 copy_format.label,
                 None,
-                lambda _checked=False, key=copy_format.key: self._copy_excerpt(key),
+                lambda _checked=False, key=copy_format.key: edits.copy_excerpt(key),
             )
 
         move_menu = self.menuBar().addMenu("&Lances")
@@ -342,7 +336,7 @@ class MainWindow(QMainWindow):
         move_menu.addSeparator()
         self._add_action(move_menu, "Primeiro lance", "Ctrl+Home", self.chess_panel.go_first)
         self._add_action(move_menu, "Último lance", "Ctrl+End", self.chess_panel.go_last)
-        self._add_action(move_menu, "Sugerir lance legal", "Ctrl+Space", self._suggest_legal_move)
+        self._add_action(move_menu, "Sugerir lance legal", "Ctrl+Space", self.edits.suggest_legal_move)
         self._add_action(move_menu, "Paleta de símbolos", "Ctrl+D", self.editor_panel.open_symbol_palette)
 
         review_menu = self.menuBar().addMenu("&Revisão")
@@ -430,20 +424,6 @@ class MainWindow(QMainWindow):
             suffix=".txt",
             failure_title=failure_title,
         )
-
-    def _apply_text_edit(self, op) -> None:
-        """O caminho comum dos gestos que reescrevem o texto bruto (R-605).
-
-        A analise fica em dia antes de `op()` olhar a arvore. `op` devolve a
-        edicao (`OperationResult`), um aviso para a barra de status, ou None
-        quando nao ha nada a fazer nem a dizer. A edicao entra como qualquer
-        outra: um Ctrl+Z desfaz, e a reanalise vem em seguida.
-        """
-        self.editor_panel.ensure_current_analysis()
-        outcome = op()
-        if isinstance(outcome, OperationResult):
-            outcome = self.editor_panel.apply_operation(outcome) or outcome.message
-        self.report(outcome)
 
     def _save_via_dialog(
         self,
@@ -551,40 +531,6 @@ class MainWindow(QMainWindow):
         if saved is not None:
             self.report(f"Diagnóstico salvo em {saved.name}.")
 
-    def _wrap_comment(self):
-        self.report(self.editor_panel.action_wrap_comment())
-
-    def _wrap_variation(self):
-        self.report(self.editor_panel.action_wrap_variation())
-
-    def _unwrap(self):
-        self.report(self.editor_panel.action_unwrap())
-
-    def _paragraph_to_comment(self):
-        self.report(self.editor_panel.action_paragraph_to_comment())
-
-    def _paste_comment(self, before: bool):
-        """A prosa da area de transferencia vira comentario do lance escolhido.
-
-        O lance e o da arvore do PGN, quando ha um selecionado ali, e o do
-        cursor quando nao ha -- os dois andam juntos, porque a arvore segue o
-        cursor e clicar nela move o cursor.
-        """
-        self.report(self.editor_panel.action_paste_comment(before, self.editor_panel.pgn_tree.selected_node_id()))
-
-    def _comment_edit(self):
-        """Edita o comentário do lance selecionado, preservando NAGs e setas."""
-        entry = self.chess_panel.current_entry()
-        if entry is None:
-            return "Selecione um lance no tabuleiro ou na árvore primeiro."
-        from ..core.annotations import strip_annotations
-
-        current = " ".join(entry.node.comments_after)
-        dialog = CommentEditorDialog(strip_annotations(current), self.chess_panel.current_annotations(), self)
-        if dialog.exec() != CommentEditorDialog.DialogCode.Accepted:
-            return None
-        return insert_comment(self.editor_panel.document_text(), entry.node, dialog.comment_text(), before=False)
-
     def _export_current_diagram(self):
         board = self.chess_panel.board.copy(stack=False)
 
@@ -609,155 +555,6 @@ class MainWindow(QMainWindow):
         )
         if saved is not None:
             self.report(f"Diagrama exportado para {saved.name}.")
-
-    def _renumber(self):
-        self.report(self.editor_panel.action_renumber())
-
-    def _annotations_edit(self, node_id: str, annotations):
-        """A seta desenhada no tabuleiro vira `[%cal]` no texto bruto.
-
-        Passa pelo mesmo caminho de qualquer outro gesto: uma edicao no texto,
-        um Ctrl+Z para desfazer, reanalise em seguida. Nao existe anotacao que
-        viva fora do texto.
-        """
-        entry = self.chess_panel.entry_by_node_id.get(node_id)
-        if entry is None:
-            return None
-        result = set_move_annotations(self.editor_panel.document_text(), entry.node, annotations)
-        return result if result.ok else None
-
-    def _promotion(self):
-        entry = self.chess_panel.current_entry()
-        if entry is None or len(entry.path) < 2:
-            return "Selecione um lance de variante para promovê-la."
-        owner, variation_index = self.chess_panel.variation_owner_of(entry)
-        if owner is None:
-            return "Este lance já está na linha principal."
-        return promote_variation(
-            self.editor_panel.document_text(), self.editor_panel.current_ast, owner, variation_index
-        )
-
-    def _variation_target(self):
-        """`(dono, indice)` da variante sob o cursor, ou `(None, None)`."""
-        entry = self.chess_panel.current_entry()
-        if entry is None or len(entry.path) < 2:
-            return (None, None)
-        return self.chess_panel.variation_owner_of(entry)
-
-    def _demotion(self):
-        """O inverso de promover: a linha principal daqui vira variante.
-
-        E a mesma troca, vista do outro lado -- por isso o lance sob o cursor
-        precisa ter uma variante para trocar de lugar com ele.
-        """
-        entry = self.chess_panel.current_entry()
-        if entry is None or not entry.node.variations:
-            return "Ponha o cursor num lance que tenha variante para rebaixar a linha principal."
-        return promote_variation(self.editor_panel.document_text(), self.editor_panel.current_ast, entry.node, 0)
-
-    def _variation_move(self, delta: int):
-        owner, variation_index = self._variation_target()
-        if owner is None:
-            return "Selecione um lance de variante para movê-la entre as irmãs."
-        return move_variation(self.editor_panel.document_text(), owner, variation_index, delta)
-
-    def _reanchoring(self):
-        """Pendura a variante selecionada no lance onde o cursor esta.
-
-        A ancoragem por legalidade acerta quase sempre; quando erra, este e o
-        caminho de volta -- sem recortar e colar a mao.
-        """
-        owner, variation_index = self._variation_target()
-        if owner is None:
-            return "Selecione um lance da variante que precisa mudar de lugar."
-        destination = self.editor_panel.move_at_cursor()
-        if destination is None:
-            return "Ponha o cursor no lance que deve passar a segurar a variante."
-        return reanchor_variation(self.editor_panel.document_text(), owner, variation_index, destination)
-
-    def _suggest_legal_move(self):
-        """Ctrl+Espaço: sugere e pode inserir um lance legal no cursor."""
-        suggestions = self.editor_panel.legal_move_suggestions()
-        if not suggestions:
-            self.report("Não da para saber a posição neste ponto do texto.")
-            return
-        dialog = LegalMoveDialog(suggestions, self)
-        if dialog.exec() != LegalMoveDialog.DialogCode.Accepted:
-            return
-        san = dialog.selected_move()
-        board = self.editor_panel.board_at_cursor()
-        if not san or board is None:
-            return
-        self.editor_panel.insert_board_move(san, board.turn, board.fullmove_number)
-        self.report(f"Lance {san} inserido no ponto do cursor.")
-
-    def _indent_variations(self):
-        self.report(self.editor_panel.action_indent_variations())
-
-    def _flatten_variations(self):
-        self.report(self.editor_panel.action_flatten_variations())
-
-    def _toggle_pgn_tree(self):
-        visible = self.editor_panel.toggle_pgn_tree()
-        self.report("Árvore do PGN visível." if visible else "Árvore do PGN oculta.")
-
-    def _show_outline(self):
-        self.chess_panel.show_outline()
-
-    def _copy_outline(self):
-        text = self.chess_panel.outline_panel.copy_outline()
-        self.report(f"Árvore copiada ({len(text.splitlines())} linha(s))." if text else "Não há árvore para copiar.")
-
-    def _toggle_nag_bar(self):
-        visible = self.editor_panel.toggle_nag_bar()
-        self.report("Rodapé de símbolos visível." if visible else "Rodapé de símbolos oculto.")
-
-    def _convert_book_text(self):
-        """Ctrl+Shift+L -- converte a selecao, ou o documento inteiro."""
-        cursor = self.editor_panel.text_edit.textCursor()
-        source = (
-            cursor.selectedText().replace(" ", "\n") if cursor.hasSelection() else self.editor_panel.document_text()
-        )
-        if not source.strip():
-            self.report("Não há texto para converter.")
-            return
-
-        dialog = BookImportDialog(source, self)
-        if dialog.exec() != BookImportDialog.DialogCode.Accepted:
-            return
-
-        self.report(self.editor_panel.action_convert_book_text(dialog.options(), dialog.converted_text()))
-
-    def _clean_paste(self):
-        text = self.editor_panel.document_text()
-        if not text.strip():
-            self.report("Não há texto para limpar.")
-            return
-
-        dialog = CleanupDialog(text, self)
-        if dialog.exec() == CleanupDialog.DialogCode.Accepted:
-            self.report(self.editor_panel.action_clean_paste(dialog.options()))
-
-    def _check_balance(self):
-        problems = self.editor_panel.balance_problems()
-        if not problems:
-            self.report("Delimitadores balanceados.")
-            return
-
-        self.editor_panel.focus_span(problems[0].position, problems[0].position + 1)
-        detail = "\n".join(f"- posição {problem.position}: {problem.message}" for problem in problems[:12])
-        QMessageBox.warning(
-            self,
-            "Delimitadores",
-            f"{len(problems)} problema(s) encontrado(s):\n\n{detail}",
-        )
-
-    def _copy_excerpt(self, key: str):
-        text = self.chess_panel.copy_excerpt(key)
-        if text:
-            first_line = text.splitlines()[0]
-            preview = first_line[:60] + ("..." if len(first_line) > 60 else "")
-            self.report(f"Copiado: {preview}")
 
     # ------------------------------------------------------------------
     # Exportacao
@@ -935,11 +732,6 @@ class MainWindow(QMainWindow):
         )
         if saved is not None:
             self.statusBar().showMessage(f"HTML navegável gravado em {saved}", 8000)
-
-    def _search_document(self):
-        dialog = SearchDialog(self.editor_panel.document_text(), self.editor_panel.analyze_whole_book, self)
-        dialog.hit_selected_signal.connect(self.editor_panel.focus_span)
-        dialog.exec()
 
     def export_book(self):
         analyses = self._analyses_to_export("Exportar livro")

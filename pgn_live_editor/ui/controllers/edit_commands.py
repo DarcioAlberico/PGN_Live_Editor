@@ -1,0 +1,225 @@
+"""Os gestos de edicao: estrutura do texto, comentarios, variantes, busca e copia (R-605, R-601)."""
+
+from __future__ import annotations
+
+from PyQt6.QtWidgets import QMessageBox
+
+from ...core.text_ops import (
+    OperationResult,
+    insert_comment,
+    move_variation,
+    promote_variation,
+    reanchor_variation,
+    set_move_annotations,
+)
+from ..book_import_dialog import BookImportDialog
+from ..cleanup_dialog import CleanupDialog
+from ..comment_editor_dialog import CommentEditorDialog
+from ..legal_move_dialog import LegalMoveDialog
+from ..search_dialog import SearchDialog
+from .base import Controller
+
+
+class EditCommands(Controller):
+    """Cada gesto vira uma edicao no texto bruto: um Ctrl+Z desfaz, e a reanalise vem atras."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.board = window.chess_panel
+
+    def run(self, action, *args) -> None:
+        """Um gesto do editor que devolve o aviso para a barra de status."""
+        self.window.report(action(*args))
+
+    def apply(self, op) -> None:
+        """O caminho comum dos gestos que reescrevem o texto bruto (R-605).
+
+        A analise fica em dia antes de `op()` olhar a arvore. `op` devolve a
+        edicao (`OperationResult`), um aviso para a barra de status, ou None
+        quando nao ha nada a fazer nem a dizer.
+        """
+        self.editor.ensure_current_analysis()
+        outcome = op()
+        if isinstance(outcome, OperationResult):
+            outcome = self.editor.apply_operation(outcome) or outcome.message
+        self.window.report(outcome)
+
+    # ------------------------------------------------------------------
+    # Comentarios e anotacoes
+    # ------------------------------------------------------------------
+
+    def paste_comment(self, before: bool):
+        """A prosa da area de transferencia vira comentario do lance escolhido.
+
+        O lance e o da arvore do PGN, quando ha um selecionado ali, e o do
+        cursor quando nao ha -- os dois andam juntos, porque a arvore segue o
+        cursor e clicar nela move o cursor.
+        """
+        self.run(self.editor.action_paste_comment, before, self.editor.pgn_tree.selected_node_id())
+
+    def comment_edit(self):
+        """Edita o comentario do lance selecionado, preservando NAGs e setas."""
+        entry = self.board.current_entry()
+        if entry is None:
+            return "Selecione um lance no tabuleiro ou na árvore primeiro."
+        from ...core.annotations import strip_annotations
+
+        current = " ".join(entry.node.comments_after)
+        dialog = CommentEditorDialog(strip_annotations(current), self.board.current_annotations(), self.window)
+        if dialog.exec() != CommentEditorDialog.DialogCode.Accepted:
+            return None
+        return insert_comment(self.editor.document_text(), entry.node, dialog.comment_text(), before=False)
+
+    def on_annotations_changed(self, node_id: str, annotations) -> None:
+        """A seta desenhada no tabuleiro vira `[%cal]` no texto bruto.
+
+        Passa pelo mesmo caminho de qualquer outro gesto. Nao existe anotacao
+        que viva fora do texto.
+        """
+        self.apply(lambda: self._annotations_edit(node_id, annotations))
+
+    def _annotations_edit(self, node_id: str, annotations):
+        entry = self.board.entry_by_node_id.get(node_id)
+        if entry is None:
+            return None
+        result = set_move_annotations(self.editor.document_text(), entry.node, annotations)
+        return result if result.ok else None
+
+    # ------------------------------------------------------------------
+    # Variantes
+    # ------------------------------------------------------------------
+
+    def promotion(self):
+        entry = self.board.current_entry()
+        if entry is None or len(entry.path) < 2:
+            return "Selecione um lance de variante para promovê-la."
+        owner, variation_index = self.board.variation_owner_of(entry)
+        if owner is None:
+            return "Este lance já está na linha principal."
+        return promote_variation(self.editor.document_text(), self.editor.current_ast, owner, variation_index)
+
+    def demotion(self):
+        """O inverso de promover: a linha principal daqui vira variante.
+
+        E a mesma troca, vista do outro lado -- por isso o lance sob o cursor
+        precisa ter uma variante para trocar de lugar com ele.
+        """
+        entry = self.board.current_entry()
+        if entry is None or not entry.node.variations:
+            return "Ponha o cursor num lance que tenha variante para rebaixar a linha principal."
+        return promote_variation(self.editor.document_text(), self.editor.current_ast, entry.node, 0)
+
+    def _variation_edit(self, missing: str, build):
+        """Gesto sobre a variante sob o cursor: `build(texto, dono, indice)`, ou o aviso `missing`."""
+        entry = self.board.current_entry()
+        owner, variation_index = (None, None)
+        if entry is not None and len(entry.path) >= 2:
+            owner, variation_index = self.board.variation_owner_of(entry)
+        if owner is None:
+            return missing
+        return build(self.editor.document_text(), owner, variation_index)
+
+    def variation_move(self, delta: int):
+        return self._variation_edit(
+            "Selecione um lance de variante para movê-la entre as irmãs.",
+            lambda text, owner, index: move_variation(text, owner, index, delta),
+        )
+
+    def reanchoring(self):
+        """Pendura a variante selecionada no lance onde o cursor esta.
+
+        A ancoragem por legalidade acerta quase sempre; quando erra, este e o
+        caminho de volta -- sem recortar e colar a mao.
+        """
+
+        def build(text, owner, index):
+            destination = self.editor.move_at_cursor()
+            if destination is None:
+                return "Ponha o cursor no lance que deve passar a segurar a variante."
+            return reanchor_variation(text, owner, index, destination)
+
+        return self._variation_edit("Selecione um lance da variante que precisa mudar de lugar.", build)
+
+    # ------------------------------------------------------------------
+    # Lances, arvores e conferencias
+    # ------------------------------------------------------------------
+
+    def suggest_legal_move(self):
+        """Ctrl+Espaco: sugere e pode inserir um lance legal no cursor."""
+        suggestions = self.editor.legal_move_suggestions()
+        if not suggestions:
+            self.window.report("Não da para saber a posição neste ponto do texto.")
+            return
+        dialog = LegalMoveDialog(suggestions, self.window)
+        if dialog.exec() != LegalMoveDialog.DialogCode.Accepted:
+            return
+        san = dialog.selected_move()
+        board = self.editor.board_at_cursor()
+        if not san or board is None:
+            return
+        self.editor.insert_board_move(san, board.turn, board.fullmove_number)
+        self.window.report(f"Lance {san} inserido no ponto do cursor.")
+
+    def toggle_pgn_tree(self):
+        visible = self.editor.toggle_pgn_tree()
+        self.window.report("Árvore do PGN visível." if visible else "Árvore do PGN oculta.")
+
+    def copy_outline(self):
+        text = self.board.outline_panel.copy_outline()
+        self.window.report(
+            f"Árvore copiada ({len(text.splitlines())} linha(s))." if text else "Não há árvore para copiar."
+        )
+
+    def toggle_nag_bar(self):
+        visible = self.editor.toggle_nag_bar()
+        self.window.report("Rodapé de símbolos visível." if visible else "Rodapé de símbolos oculto.")
+
+    def check_balance(self):
+        problems = self.editor.balance_problems()
+        if not problems:
+            self.window.report("Delimitadores balanceados.")
+            return
+
+        self.editor.focus_span(problems[0].position, problems[0].position + 1)
+        detail = "\n".join(f"- posição {problem.position}: {problem.message}" for problem in problems[:12])
+        QMessageBox.warning(self.window, "Delimitadores", f"{len(problems)} problema(s) encontrado(s):\n\n{detail}")
+
+    def copy_excerpt(self, key: str):
+        text = self.board.copy_excerpt(key)
+        if text:
+            first_line = text.splitlines()[0]
+            preview = first_line[:60] + ("..." if len(first_line) > 60 else "")
+            self.window.report(f"Copiado: {preview}")
+
+    def search_document(self):
+        dialog = SearchDialog(self.editor.document_text(), self.editor.analyze_whole_book, self.window)
+        dialog.hit_selected_signal.connect(self.editor.focus_span)
+        dialog.exec()
+
+    # ------------------------------------------------------------------
+    # Conversao e limpeza do texto inteiro
+    # ------------------------------------------------------------------
+
+    def convert_book_text(self):
+        """Ctrl+Shift+L -- converte a selecao, ou o documento inteiro."""
+        cursor = self.editor.text_edit.textCursor()
+        source = cursor.selectedText().replace("\u2029", "\n") if cursor.hasSelection() else self.editor.document_text()
+        if not source.strip():
+            self.window.report("Não há texto para converter.")
+            return
+
+        dialog = BookImportDialog(source, self.window)
+        if dialog.exec() != BookImportDialog.DialogCode.Accepted:
+            return
+
+        self.run(self.editor.action_convert_book_text, dialog.options(), dialog.converted_text())
+
+    def clean_paste(self):
+        text = self.editor.document_text()
+        if not text.strip():
+            self.window.report("Não há texto para limpar.")
+            return
+
+        dialog = CleanupDialog(text, self.window)
+        if dialog.exec() == CleanupDialog.DialogCode.Accepted:
+            self.run(self.editor.action_clean_paste, dialog.options())
