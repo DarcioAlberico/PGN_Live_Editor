@@ -56,7 +56,6 @@ from __future__ import annotations
 import logging
 import math
 import re
-import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
@@ -64,6 +63,7 @@ from typing import Literal
 import chess
 import pymupdf as fitz
 
+from ..core.side_to_move import SideDeclaration, decide, exercise_prompt, stated_side
 from .pdf_io import PdfSource
 from .semantics import CaptionMove, parse_caption_move
 
@@ -71,10 +71,11 @@ logger = logging.getLogger(__name__)
 
 Placement = Literal["above", "below", "left", "right", "overlapping"]
 
-SideOrigin = Literal["text", "text-page-scope"]
-"""De onde veio a declaração: a legenda do diagrama, ou a faixa de margem que vale para a
-página inteira (`LAS BLANCAS JUEGAN PRIMERO` no topo do `Reinfeld`) -- esta vale menos que
-uma legenda e mais que o padrão "brancas"."""
+SideOrigin = Literal["text", "symbol", "text-page-scope"]
+"""De onde veio a declaração: frase da legenda do diagrama, pergunta de exercício `□ 1.?` na
+legenda (`core.side_to_move`), ou a faixa de margem que vale para a página inteira (`LAS
+BLANCAS JUEGAN PRIMERO` no topo do `Reinfeld`) -- esta vale menos que uma legenda e mais que
+o padrão "brancas"."""
 
 DEFAULT_RADIUS_PT = 60.0
 """Raio de busca em pontos do PDF. As legendas medidas ficam a 0-20 pt do diagrama."""
@@ -155,142 +156,6 @@ class DiagramContext:
         return not any(
             (self.caption, self.side_to_move is not None, self.exercise_number, self.players, self.event, self.year)
         )
-
-
-# --------------------------------------------------------------------------------------
-# Normalizacao e padroes de lado a jogar
-# --------------------------------------------------------------------------------------
-
-_DASHES = "‐‑‒–—―−"
-
-
-def fold(text: str) -> str:
-    """Minúsculas, sem acento, espaços colapsados, travessão virando hífen.
-
-    `ß` é tratado à parte porque NFKD não a decompõe: sem isso "Weiß am Zug" não casa com
-    padrão nenhum, e o alemão é um dos três idiomas do acervo.
-    """
-    text = text.replace("ß", "ss")
-    text = unicodedata.normalize("NFKD", text)
-    text = "".join(ch for ch in text if not unicodedata.combining(ch))
-    for dash in _DASHES:
-        text = text.replace(dash, "-")
-    return re.sub(r"\s+", " ", text).strip().lower()
-
-
-# O portugues do acervo nao segue uma forma so. Levantadas as legendas do `400
-# Quebra-cabecas` (400 exercicios), aparecem cinco: "brancas jogam" (117), "jogada das
-# pretas" (52), "jogada de pretas" (27), "pretas jogam" (13), "jogar de pretas" (12) e
-# "jogam as pretas" (1). Cobrir so as duas que a S-16 listou deixaria 39 exercicios sem
-# lado a jogar num livro que declara todos.
-_PT_PLAY = r"jog(?:ada|ar|am|a)\s+(?:d(?:as|os|a|o|e)|as|os)\s+"
-
-_WHITE_PATTERNS: tuple[str, ...] = (
-    r"\b(?:as\s+)?brancas\s+(?:jogam|jogar|comecam|iniciam)\b",
-    rf"\b{_PT_PLAY}brancas\b",
-    r"\b(?:e\s+a\s+)?vez\s+d[ao]s\s+brancas\b",
-    r"\bbrancas\s+no\s+lance\b",
-    r"\bwhite\s+to\s+(?:move|play)\b",
-    r"\bwhite\s+(?:plays|moves|begins|starts)\b",
-    r"\bweiss?\s+(?:am\s+zug|zieht|beginnt|spielt|setzt)\b",
-    r"\bam\s+zug\s*:\s*weiss?\b",
-    r"\b(?:juegan\s+(?:las\s+)?blancas|blancas\s+juegan|turno\s+de\s+las\s+blancas)\b",
-    r"\b(?:les\s+)?blancs\s+jouent\b",
-    r"\btrait\s+aux\s+blancs\b",
-)
-
-_BLACK_PATTERNS: tuple[str, ...] = (
-    r"\b(?:as\s+)?(?:pretas|negras)\s+(?:jogam|jogar|comecam|iniciam)\b",
-    rf"\b{_PT_PLAY}(?:pretas|negras)\b",
-    r"\b(?:e\s+a\s+)?vez\s+d[ao]s\s+(?:pretas|negras)\b",
-    r"\b(?:pretas|negras)\s+no\s+lance\b",
-    r"\bblack\s+to\s+(?:move|play)\b",
-    r"\bblack\s+(?:plays|moves|begins|starts)\b",
-    r"\bschwarz\s+(?:am\s+zug|zieht|beginnt|spielt|setzt)\b",
-    r"\bam\s+zug\s*:\s*schwarz\b",
-    r"\b(?:juegan\s+(?:las\s+)?negras|negras\s+juegan|turno\s+de\s+las\s+negras)\b",
-    r"\b(?:les\s+)?noirs\s+jouent\b",
-    r"\btrait\s+aux\s+noirs\b",
-)
-
-_WHITE_SYMBOLS = "◻□▫⬜◽⚪"
-_BLACK_SYMBOLS = "◼■▪⬛◾⚫"
-
-_SUBORDINATORS = (
-    "se",
-    "if",
-    "when",
-    "wenn",
-    "quando",
-    "after",
-    "depois",
-    "apos",
-    "because",
-    "porque",
-    "since",
-    "although",
-    "though",
-    "embora",
-    "caso",
-    "que",
-    "para",
-    "wo",
-    "als",
-    "nachdem",
-    "wie",
-)
-"""Palavra imediatamente antes do padrão que transforma declaração em hipótese.
-
-"Se as brancas jogarem 32.f2xg2" fala de uma variante imaginária, não de quem está na vez.
-Foi um dos falsos positivos medidos, no `Melhores Finais de Capablanca`.
-"""
-
-
-def _match_side(folded: str) -> tuple[chess.Color, str] | None:
-    """Lado a jogar declarado neste texto já normalizado, com o trecho que decidiu."""
-    hits: list[tuple[int, chess.Color, str]] = []
-    for patterns, color in ((_WHITE_PATTERNS, chess.WHITE), (_BLACK_PATTERNS, chess.BLACK)):
-        for pattern in patterns:
-            match = re.search(pattern, folded)
-            if match is None:
-                continue
-            if _preceded_by_subordinator(folded, match.start()):
-                logger.debug("padrão de lado a jogar descartado por contexto hipotético: %r", match.group(0))
-                continue
-            hits.append((match.start(), color, match.group(0)))
-
-    if not hits:
-        return None
-
-    hits.sort()
-    # Duas declaracoes opostas na mesma legenda: a pagina esta dizendo as duas coisas (caso
-    # tipico da pagina de solucoes que lista varios exercicios). Nao ha o que escolher.
-    colors = {color for _, color, _ in hits}
-    if len(colors) > 1:
-        logger.debug("declarações de lado a jogar conflitantes em %r", folded[:80])
-        return None
-
-    _, color, evidence = hits[0]
-    return color, evidence
-
-
-def _preceded_by_subordinator(folded: str, start: int) -> bool:
-    prefix_words = folded[:start].split()
-    return bool(prefix_words) and prefix_words[-1] in _SUBORDINATORS
-
-
-def _match_side_symbol(text: str) -> tuple[chess.Color, str] | None:
-    """Convenção tipográfica: quadrado vazado = brancas, cheio = pretas.
-
-    Só vale em texto curto. Num parágrafo o mesmo símbolo é ornamento ou peça, e o
-    chamador já filtra por `is_caption_like`.
-    """
-    for ch in text:
-        if ch in _WHITE_SYMBOLS:
-            return chess.WHITE, ch
-        if ch in _BLACK_SYMBOLS:
-            return chess.BLACK, ch
-    return None
 
 
 # --------------------------------------------------------------------------------------
@@ -885,7 +750,7 @@ def _parse_players(text: str) -> tuple[str, str] | None:
     candidate = _strip_number_prefix(text).strip(" .;")
     if not candidate or _MOVE_TEXT.search(candidate):
         return None
-    if _match_side(fold(candidate)) is not None:
+    if stated_side(candidate) is not None:
         return None
 
     match = _PLAYERS.search(candidate)
@@ -914,29 +779,20 @@ def _parse_event_year(text: str) -> tuple[str | None, int | None]:
     return (event or None), year
 
 
-def _side_from_line(text: str, *, caption_like: bool) -> tuple[chess.Color, str] | None:
+def _side_from_line(text: str, *, caption_like: bool) -> SideDeclaration | None:
     """Lado a jogar declarado nesta linha, com a exigência valendo pelo formato dela.
 
-    Em legenda o padrão vale onde estiver. Em parágrafo vale só quando **abre** a linha --
+    Em legenda a frase vale onde estiver. Em parágrafo vale só quando **abre** a linha --
     e essa distinção é o que mantém a precisão sem custar recall. Os falsos positivos
     medidos são todos oracionais ("se as brancas jogarem 32.f2xg2", "it was possible for
     White to play 20.Nd3", "In this position, White surprised Black"); os verdadeiros que
     moram em parágrafo são todos de abertura, porque o `AAGAARD` escreve o enunciado do
     exercício grudado no comentário ("White to play and win — Do you like having pieces...").
+
+    Símbolo só decide quando a linha inteira é a pergunta de exercício (`□ 1.?`): solto numa
+    legenda, `□` é o sinal de lance único (O-01).
     """
-    symbol = _match_side_symbol(text) if caption_like else None
-    if symbol is not None:
-        return symbol
-
-    folded = fold(text)
-    found = _match_side(folded)
-    if found is None:
-        return None
-    if caption_like:
-        return found
-
-    color, evidence = found
-    return found if folded.startswith(evidence) else None
+    return exercise_prompt(text) or stated_side(text, opening_only=not caption_like)
 
 
 @dataclass(frozen=True)
@@ -951,26 +807,20 @@ class _ParsedLine:
     """Veio da legenda deste diagrama, e não de um vizinho que passou perto."""
 
 
-def _side_from_tier(lines: Sequence[_ParsedLine]) -> tuple[chess.Color, str] | None:
+def _side_from_tier(lines: Sequence[_ParsedLine]) -> SideDeclaration | None:
     """Lado a jogar deste conjunto de linhas, ou `None` se ele disser as duas coisas.
 
     A checagem de contradição vale **dentro** do conjunto, e é por isso que o chamador
     separa legenda de vizinhança. Uma página de soluções que lista `11: Brancas jogam` e
     `12: Pretas jogam` na mesma legenda não tem resposta; já uma legenda que diz "brancas"
-    ao lado do comentário de *outro* diagrama que diz "pretas" tem, e é a da legenda.
+    ao lado do comentário de *outro* diagrama que diz "pretas" tem, e é a da legenda. Dentro
+    do conjunto a frase vence o símbolo (`core.side_to_move.decide`).
     """
-    found = [
+    return decide(
         declaration
         for line in lines
         if (declaration := _side_from_line(line.text, caption_like=line.caption_like)) is not None
-    ]
-    if not found:
-        return None
-
-    if len({color for color, _ in found}) > 1:
-        logger.debug("declarações de lado a jogar conflitantes em %d linhas", len(found))
-        return None
-    return found[0]
+    )
 
 
 def _parse_lines(lines: Sequence[_ParsedLine], *, page_number: int | None) -> DiagramContext:
@@ -1012,9 +862,9 @@ def _parse_lines(lines: Sequence[_ParsedLine], *, page_number: int | None) -> Di
 
     return DiagramContext(
         caption="\n".join(item.text for item in lines),
-        side_to_move=None if decision is None else decision[0],
-        side_to_move_evidence="" if decision is None else decision[1],
-        side_to_move_origin=None if decision is None else "text",
+        side_to_move=None if decision is None else decision.color,
+        side_to_move_evidence="" if decision is None else decision.evidence,
+        side_to_move_origin=None if decision is None else decision.source,
         caption_move=caption_move,
         exercise_number=exercise_number,
         players=players,
@@ -1077,21 +927,18 @@ def page_scope_declaration(page: fitz.Page) -> PageScope | None:
 
     Uma contradição dentro da faixa -- `White to Move` no topo e `Black to Move` no rodapé --
     devolve `None`, pela mesma regra dos tiers: a página está dizendo as duas coisas.
+
+    Só frase conta aqui. Símbolo na margem é a chave de símbolos do livro (`□ only move`), não
+    uma pergunta de exercício.
     """
-    declarations = [
-        found
-        for line in page_margin_lines(page)
-        if (found := _side_from_line(line.text, caption_like=True)) is not None
-    ]
-    if not declarations:
-        return None
-    if len({color for color, _ in declarations}) > 1:
-        logger.debug("faixa de margem declara os dois lados; sem escopo de página")
+    found = decide(
+        declaration for line in page_margin_lines(page) if (declaration := stated_side(line.text)) is not None
+    )
+    if found is None:
         return None
 
-    color, evidence = declarations[0]
-    logger.info("declaração de escopo de página: %r", evidence)
-    return PageScope(color=color, evidence=evidence)
+    logger.info("declaração de escopo de página: %r", found.evidence)
+    return PageScope(color=found.color, evidence=found.evidence)
 
 
 def _apply_page_scope(context: DiagramContext, scope: PageScope) -> DiagramContext:

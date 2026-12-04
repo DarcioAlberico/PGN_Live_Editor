@@ -42,10 +42,13 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
+import chess
+
 from .delimiters import comment_spans, in_comment
 from .fen_tools import DIAGRAM_MARK
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols
 from .normalizer import comment_span_end
+from .side_to_move import exercise_prompt
 
 # ----------------------------------------------------------------------
 # Reconhecimento de notacao
@@ -77,9 +80,6 @@ _TOKEN_RE = re.compile(
 
 #: Rotulo de variante da Thinkers/Quality/Everyman: `A)`, `C2)`, `B1.2)`.
 LABEL_RE = re.compile(r"^([A-Z]\d*(?:\.\d+)*)\)\s+")
-
-#: `□ 1.?` / `■ 1...?` -- a pergunta de um exercicio, com o lado que joga.
-EXERCISE_RE = re.compile(r"^([□■])\s*1\s*\.{1,3}\s*\?$")
 
 _CHAPTER_HEADER_RE = re.compile(r"^Chapter\s+\d+$", re.IGNORECASE)
 _PART_HEADER_RE = re.compile(r"^Part\s+[IVXLC]+$", re.IGNORECASE)
@@ -176,9 +176,10 @@ def _strip_lines(text: str, options: BookImportOptions, report: BookImportReport
             kept.append("")
             continue
 
-        exercise = EXERCISE_RE.match(line)
-        if exercise and options.exercises_to_games:
-            side = "brancas jogam" if exercise.group(1) == "□" else "pretas jogam"
+        # `□ 1.?` / `■ 1...?` -- a pergunta de um exercicio, com o lado que joga.
+        exercise = exercise_prompt(line)
+        if exercise is not None and options.exercises_to_games:
+            side = "brancas jogam" if exercise.color == chess.WHITE else "pretas jogam"
             title = " — ".join(
                 part for part in (f"Exercício {pending_number}" if pending_number else "", pending_chapter) if part
             )

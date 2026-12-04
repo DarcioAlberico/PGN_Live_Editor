@@ -138,3 +138,27 @@ def test_a_move_inside_a_paragraph_is_not_a_caption():
     context = _read_caption(("64...Kd7 and the rook is lost", 80, True))
 
     assert infer_side_to_move(KD7_POSITION, context).source == "default"
+
+
+# Torre preta em e8 e cavalo branco em e5: `23...Rxe5` é lance das pretas daqui.
+RXE5_POSITION = "4r1k1/8/8/4N3/8/8/8/6K1"
+
+
+def test_the_only_move_sign_after_a_caption_move_leaves_the_move_to_decide():
+    """O-01: o `□` de `23...Rxe5□` é lance único, não "brancas jogam"."""
+    side = infer_side_to_move(RXE5_POSITION, _read_caption(("23...Rxe5□", 1, True)))
+
+    assert (side.color, side.source, side.fullmove) == (chess.BLACK, "caption-move", 23)
+
+
+def test_the_only_move_sign_alone_decides_nothing():
+    # Aqui nenhuma peça preta alcança e5: sem lance legal, sem frase, sem exercício.
+    side = infer_side_to_move(KD7_POSITION, _read_caption(("23...Rxe5□", 1, True)))
+
+    assert (side.color, side.source) == (chess.WHITE, "default")
+
+
+def test_black_to_move_beside_the_only_move_sign_is_black():
+    side = infer_side_to_move(KD7_POSITION, _read_caption(("Black to move □", 3, True)))
+
+    assert (side.color, side.source) == (chess.BLACK, "text")

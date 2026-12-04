@@ -13,6 +13,8 @@ import _isolation  # noqa: F401
 import chess
 import pytest
 
+from pgn_live_editor.core.nag_table import NAG_TABLE
+
 pymupdf = pytest.importorskip("pymupdf")
 
 from pgn_live_editor.chess_diagram_ocr.pdf_text import (  # noqa: E402
@@ -23,7 +25,6 @@ from pgn_live_editor.chess_diagram_ocr.pdf_text import (  # noqa: E402
     context_from_lines,
     contexts_for_page,
     contexts_for_pdf_page,
-    fold,
     is_diagram_font,
     page_text_lines,
     running_page_number,
@@ -51,13 +52,16 @@ def _line(text: str, x0: float, y0: float, x1: float, y1: float, *, block_words:
     return TextLine(text=text, bbox=(x0, y0, x1, y1), block_words=block_words, group_id=group)
 
 
-def _pdf(pages: list[list[tuple[str, float, float]]]):
-    """Um PDF com o texto dado em cada pagina, cada item em `(texto, x, y da linha de base)`."""
+def _pdf(pages: list[list[tuple[str, float, float]]], *, fontname: str = "helv"):
+    """Um PDF com o texto dado em cada pagina, cada item em `(texto, x, y da linha de base)`.
+
+    `china-s` e a fonte embutida do MuPDF que tem `□`: na Helvetica ele sai como `·`.
+    """
     doc = pymupdf.open()
     for lines in pages:
         page = doc.new_page(width=595, height=PAGE_HEIGHT)
         for text, x, y in lines:
-            page.insert_text((x, y), text, fontsize=11)
+            page.insert_text((x, y), text, fontsize=11, fontname=fontname)
     return doc
 
 
@@ -113,9 +117,8 @@ def _texts(doc, index: int = 0) -> list[str]:
         ("Juegan las negras", chess.BLACK),
         ("Les noirs jouent", chess.BLACK),
         ("Trait aux blancs", chess.WHITE),
-        # quadrado vazado e brancas, cheio e pretas
-        ("◻ 12", chess.WHITE),
-        ("◼ 13", chess.BLACK),
+        # O-01: o `□` e o lance unico, quem decide e a frase
+        ("Black to move □", chess.BLACK),
     ],
 )
 def test_a_caption_declaring_the_side_is_understood(caption, expected):
@@ -123,6 +126,30 @@ def test_a_caption_declaring_the_side_is_understood(caption, expected):
 
     assert (context.side_to_move, context.side_to_move_origin) == (expected, "text")
     assert context.side_to_move_evidence
+
+
+@pytest.mark.parametrize(("caption", "expected"), [("□ 1.?", chess.WHITE), ("■ 1...?", chess.BLACK)])
+def test_the_exercise_prompt_decides_by_its_square(caption, expected):
+    context = _caption(caption)
+
+    assert (context.side_to_move, context.side_to_move_origin) == (expected, "symbol")
+
+
+def test_a_phrase_in_the_caption_beats_the_exercise_square():
+    context = _caption("□ 1.?\nBlack to move")
+
+    assert (context.side_to_move, context.side_to_move_origin) == (chess.BLACK, "text")
+
+
+def _nag_glyphs() -> list[str]:
+    return sorted({glyph for nag in NAG_TABLE for glyph in (nag.glyph, *nag.aliases)})
+
+
+@pytest.mark.parametrize("glyph", _nag_glyphs())
+def test_no_annotation_glyph_in_a_caption_decides_the_side(glyph):
+    """O-01, cruzado com a `nag_table`: `23...Rxe5□` nao e "brancas jogam"."""
+    for caption in (f"23...Rxe5{glyph}", f"{glyph} 12", glyph):
+        assert _caption(caption).side_to_move is None, caption
 
 
 @pytest.mark.parametrize(
@@ -137,15 +164,13 @@ def test_a_caption_declaring_the_side_is_understood(caption, expected):
         "Bremen 1998",
         # pagina de solucoes: duas respostas sao o mesmo que nenhuma
         "11: Brancas jogam\n12: Pretas jogam",
+        # quadrado fora da pergunta de exercicio: lance unico, ornamento ou peca (O-01)
+        "◻ 12",
+        "◼ 13",
     ],
 )
 def test_text_that_does_not_declare_the_side_decides_nothing(caption):
     assert _caption(caption).side_to_move is None
-
-
-def test_fold_drops_accents_case_spacing_and_dashes():
-    assert fold("Weiß  am   ZUG") == "weiss am zug"
-    assert fold("Morphy – De Riviere") == "morphy - de riviere"
 
 
 # --------------------------------------------------------------- dados da legenda
@@ -410,8 +435,27 @@ def test_a_header_declaring_the_side_covers_the_diagrams_whose_caption_is_silent
     ]
 
 
+def test_the_only_move_sign_read_from_the_page_is_not_white_to_move():
+    """O-01 com o texto saindo do PDF: `□` lido da página, ao lado de lance e de frase."""
+    doc = _pdf([[("23...Rxe5□", 120, 320), ("Black to move □", 120, 720)]], fontname="china-s")
+
+    contexts = contexts_for_page(doc[0], [(100.0, 100.0, 400.0, 300.0), (100.0, 500.0, 400.0, 700.0)])
+
+    assert [(c.side_to_move, c.side_to_move_origin) for c in contexts] == [(None, None), (chess.BLACK, "text")]
+
+
 def test_a_margin_that_says_both_sides_covers_nothing():
     doc = _pdf([[("White to Move", 150, 30), ("Black to Move", 150, 820), ("12", 120, 320)]])
+
+    (context,) = contexts_for_page(doc[0], [(100.0, 100.0, 400.0, 300.0)])
+
+    assert context.side_to_move is None
+
+
+def test_the_key_to_symbols_in_the_margin_is_not_a_page_scope():
+    """`Modern Endgame Manual` vol. 6 p.3: `□ only move` na chave de símbolos."""
+    doc = _pdf([[("□ only move", 150, 30), ("12", 120, 320)]], fontname="china-s")
+    assert "□ only move" in doc[0].get_text()
 
     (context,) = contexts_for_page(doc[0], [(100.0, 100.0, 400.0, 300.0)])
 
