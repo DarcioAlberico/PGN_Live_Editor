@@ -6,18 +6,26 @@ from pathlib import Path
 
 from PyQt6.QtWidgets import QMessageBox
 
+from ...chess_diagram_ocr.record_fields import as_int, as_sequence
 from ...core.diagram_review import upsert_record
 from ...core.diagram_text import diagram_comment, diagram_header_block
 from .base import Controller
 
 
 def full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[str, object]], str]:
-    """O texto, os registros de diagrama e o resumo do reconhecimento do PDF inteiro."""
+    """O texto, os registros de diagrama e o resumo do reconhecimento do PDF inteiro.
+
+    As paginas chegam do subprocesso pelo `collect_pages`, que entrega de proposito o
+    que ele chegou a gravar -- inclusive de uma execucao que morreu no meio. Nenhum
+    campo tem tipo garantido aqui, e sao lidos pelos leitores da `record_fields`
+    (R-903): uma pagina torta nao pode levar embora a entrega de todas as outras,
+    depois de ate uma hora de OCR.
+    """
     blocks: list[str] = []
     records: list[dict[str, object]] = []
     pending = 0
     for page in pages:
-        page_number = int(page.get("page", 0))
+        page_number = as_int(page.get("page"))
         blocks.append(f"{{ PDF página {page_number} }}")
         text = str(page.get("text", "")).strip()
         if text:
@@ -32,7 +40,7 @@ def full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[st
         ocr_error = str(page.get("ocr_error", "")).strip()
         if ocr_error:
             blocks.append(f"{{ OCR de diagramas indisponível nesta página: {ocr_error} }}")
-        for record in page.get("diagrams", []):
+        for record in as_sequence(page.get("diagrams")):
             if not isinstance(record, dict):
                 continue
             records.append(record)

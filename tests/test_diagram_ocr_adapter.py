@@ -55,7 +55,9 @@ def _recognition(provenance: DiagramProvenance, **fields) -> DiagramRecognition:
     return DiagramRecognition(**{**values, **fields})
 
 
-def test_recognition_creates_pgn_headers_and_flags_review():
+def test_a_reading_below_the_confidence_floor_needs_review():
+    """As tags PGN do diagrama saem de `diagram_text.diagram_header_block`, que e quem
+    o editor usa; a leitura so decide se ela precisa de olho humano (R-505)."""
     result = _recognition(
         _provenance("8/8/8/8/8/8/4K3/4k3 b - - 0 1"),
         index=1,
@@ -66,14 +68,9 @@ def test_recognition_creates_pgn_headers_and_flags_review():
         is_legal=False,
         problems=("reis adjacentes",),
     )
+
     assert result.needs_review
-    assert result.pgn_headers() == {
-        "SetUp": "1",
-        "FEN": "8/8/8/8/8/8/4K3/4k3 b - - 0 1",
-        "DiagramOCR": "1",
-        "DiagramOCRConfidence": "0.7200",
-        "DiagramOCRReview": "1",
-    }
+    assert result.review_reasons == [ReviewReason.LOW_CONFIDENCE, ReviewReason.IMPOSSIBLE]
 
 
 def test_a_side_nothing_declared_never_comes_out_accepted():
@@ -85,7 +82,6 @@ def test_a_side_nothing_declared_never_comes_out_accepted():
 
     assert result.review_reasons == [ReviewReason.SIDE_UNKNOWN]
     assert record["review"] == "pending"
-    assert result.pgn_headers()["DiagramOCRReview"] == "1"
 
 
 def test_recognition_record_contains_source_and_review_state():

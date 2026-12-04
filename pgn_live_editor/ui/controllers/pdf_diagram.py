@@ -10,6 +10,7 @@ from pathlib import Path
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QMessageBox
 
+from ...chess_diagram_ocr.record_fields import as_bbox, as_int
 from ...core.diagram_review import apply_manual_fen, record_key, upsert_record
 from ...core.diagram_text import diagram_block, has_block, sync_reviewed_blocks
 from ...core.revision import SpanRef
@@ -42,9 +43,11 @@ class DiagramDestination:
 
 
 def point_in_bbox(x: float, y: float, bbox: object, padding: float = 8.0) -> bool:
-    if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
+    """O ponto clicado esta dentro do retangulo gravado. Sem retangulo, nao esta (R-903)."""
+    sides = as_bbox(bbox)
+    if sides is None:
         return False
-    left, top, right, bottom = (float(value) for value in bbox)
+    left, top, right, bottom = sides
     return left - padding <= x <= right + padding and top - padding <= y <= bottom + padding
 
 
@@ -191,7 +194,7 @@ class PdfDiagramController(Controller):
         page_records = [
             record
             for record in self.records
-            if same_pdf(record.get("pdf_path", ""), path) and int(record.get("page", 0)) == page + 1
+            if same_pdf(record.get("pdf_path", ""), path) and as_int(record.get("page")) == page + 1
         ]
         matching = [record for record in page_records if point_in_bbox(x, y, record.get("bbox_pdf"))]
         if matching:

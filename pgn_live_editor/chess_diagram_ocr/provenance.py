@@ -15,6 +15,7 @@ from typing import Literal, cast
 
 from .config import ACCEPT_MIN_CONFIDENCE, ORIENTATION_MIN_MARGIN
 from .fen_utils import check_position
+from .record_fields import as_float, as_optional_float, as_sequence
 
 CastlingSource = Literal["text", "inferred", "none"]
 """`text`: o livro declarou o roque. `inferred`: so a posicao o permite, e por isso ele fica
@@ -100,24 +101,20 @@ class DiagramProvenance:
         confidences = record.get("square_confidence")
         if not isinstance(confidences, Mapping):
             confidences = {}
-        margin = record.get("orientation_margin")
         return cls(
             fen=str(record["fen"]),
             side_source=str(record.get("side_source", "")),
             side_conflicting=bool(record.get("side_conflicting", False)),
             castling=str(record.get("castling", "-")),
             castling_source=cast(CastlingSource, castling_source),
-            repaired_squares=tuple(str(square) for square in _items(record.get("repaired_squares"))),
-            square_confidence={str(square): float(value) for square, value in confidences.items()},
+            repaired_squares=tuple(str(square) for square in as_sequence(record.get("repaired_squares"))),
+            # A casa continua listada mesmo com a confianca ilegivel: ela foi lida.
+            square_confidence={str(square): as_float(value) for square, value in confidences.items()},
             model_sha256=str(record.get("model_sha256", "")),
             model_arch=str(record.get("model_arch", "")),
-            orientation_margin=float(margin) if isinstance(margin, int | float) else None,
-            detection_warnings=tuple(str(warning) for warning in _items(record.get("detection_warnings"))),
+            orientation_margin=as_optional_float(record.get("orientation_margin")),
+            detection_warnings=tuple(str(warning) for warning in as_sequence(record.get("detection_warnings"))),
         )
-
-
-def _items(value: object) -> list[object]:
-    return list(value) if isinstance(value, list | tuple) else []
 
 
 class ReviewReason(StrEnum):

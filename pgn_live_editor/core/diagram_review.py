@@ -9,11 +9,17 @@ import chess
 
 from ..chess_diagram_ocr.fen_utils import check_position
 from ..chess_diagram_ocr.provenance import DiagramProvenance, ReviewReason, review_reasons
+from ..chess_diagram_ocr.record_fields import as_float, as_int
 
 
 def record_key(record: dict[str, Any]) -> tuple[str, int, int]:
-    """Identidade de uma leitura: documento, página e índice do diagrama."""
-    return str(record.get("pdf_path", "")), int(record.get("page", 0)), int(record.get("diagram", 0))
+    """Identidade de uma leitura: documento, página e índice do diagrama.
+
+    Roda em todo registro do projeto, e por isso nunca levanta (R-903): um campo
+    estragado num registro tirava do ar a fila de revisao inteira, e nao so aquele
+    diagrama.
+    """
+    return str(record.get("pdf_path", "")), as_int(record.get("page")), as_int(record.get("diagram"))
 
 
 def pending_records(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -52,7 +58,7 @@ def record_review_reasons(record: dict[str, Any]) -> list[ReviewReason]:
     """
     return review_reasons(
         DiagramProvenance.from_record(record),
-        confidence=float(record.get("min_confidence", 0.0)),
+        confidence=as_float(record.get("min_confidence")),
         orientation_ambiguous=bool(record.get("orientation_ambiguous", False)),
     )
 

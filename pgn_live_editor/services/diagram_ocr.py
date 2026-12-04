@@ -18,6 +18,7 @@ from typing import Any
 
 from ..chess_diagram_ocr.config import DEFAULT_MODEL_PATH
 from ..chess_diagram_ocr.provenance import DiagramProvenance, ReviewReason, review_reasons
+from ..chess_diagram_ocr.record_fields import as_bbox, as_float, as_int, as_optional_int, as_sequence
 
 NATIVE_SOURCE_ROOT = Path(__file__).resolve().parents[1]
 MODEL_PATH_ENV = "PGN_DIAGRAM_OCR_MODEL"
@@ -29,33 +30,6 @@ _DLL_DIRECTORIES: list[Any] = []
 
 class DiagramOcrUnavailable(RuntimeError):
     """O OCR opcional não pode ser carregado neste ambiente."""
-
-
-# ----------------------------------------------------------------------
-# Leitura do registro: o JSON do processo isolado do OCR nao tem tipo antes
-# de passar por aqui, e um campo fora de forma vale o mesmo que um ausente.
-# ----------------------------------------------------------------------
-
-
-def _as_int(value: object, default: int = 0) -> int:
-    return int(value) if isinstance(value, int | float | str) else default
-
-
-def _as_float(value: object, default: float = 0.0) -> float:
-    return float(value) if isinstance(value, int | float | str) else default
-
-
-def _as_sequence(value: object) -> list[Any]:
-    return list(value) if isinstance(value, list | tuple) else []
-
-
-def _as_bbox(value: object) -> tuple[float, float, float, float] | None:
-    """O retangulo so existe com os quatro lados; outro formato nao e retangulo."""
-    sides = _as_sequence(value)
-    if len(sides) != 4:
-        return None
-    x0, y0, x1, y1 = (float(side) for side in sides)
-    return (x0, y0, x1, y1)
 
 
 @dataclass(frozen=True)
@@ -99,16 +73,6 @@ class DiagramRecognition:
     def needs_review(self) -> bool:
         return bool(self.review_reasons)
 
-    def pgn_headers(self) -> dict[str, str]:
-        """Tags mínimas para transformar o diagrama em posição inicial PGN."""
-        return {
-            "SetUp": "1",
-            "FEN": self.fen,
-            "DiagramOCR": "1",
-            "DiagramOCRConfidence": f"{self.min_confidence:.4f}",
-            "DiagramOCRReview": "1" if self.needs_review else "0",
-        }
-
     def to_record(self, *, pdf_path: str, page: int) -> dict[str, object]:
         """Serializa o resultado no formato persistido pelo projeto."""
         source_id = hashlib.sha256(f"{Path(pdf_path).resolve()}|{int(page)}|{self.index}".encode()).hexdigest()[:24]
@@ -135,20 +99,24 @@ class DiagramRecognition:
 
     @classmethod
     def from_record(cls, record: dict[str, object]) -> DiagramRecognition:
-        """Reconstrói um resultado devolvido pelo processo isolado do OCR."""
+        """Reconstrói um resultado devolvido pelo processo isolado do OCR.
+
+        Campo a campo pelos leitores da `record_fields`: o JSON vem de outro
+        processo, e um campo fora de forma vale o mesmo que um ausente (R-903).
+        """
         legal = record.get("is_legal")
-        rotation = record.get("rotation")
         return cls(
-            index=_as_int(record.get("diagram")),
+            index=as_int(record.get("diagram")),
             provenance=DiagramProvenance.from_record(record),
-            min_confidence=_as_float(record.get("min_confidence")),
-            mean_confidence=_as_float(record.get("mean_confidence")),
-            uncertain_squares=tuple(_as_int(value) for value in _as_sequence(record.get("uncertain_squares"))),
-            rotation=_as_int(rotation) if rotation is not None else None,
+            min_confidence=as_float(record.get("min_confidence")),
+            mean_confidence=as_float(record.get("mean_confidence")),
+            uncertain_squares=tuple(as_int(value) for value in as_sequence(record.get("uncertain_squares"))),
+            # Zero e uma rotacao de verdade; campo ilegivel nao e rotacao nenhuma.
+            rotation=as_optional_int(record.get("rotation")),
             orientation_ambiguous=bool(record.get("orientation_ambiguous", False)),
             is_legal=bool(legal) if legal is not None else None,
-            problems=tuple(str(value) for value in _as_sequence(record.get("problems"))),
-            bbox_pdf=_as_bbox(record.get("bbox_pdf")),
+            problems=tuple(str(value) for value in as_sequence(record.get("problems"))),
+            bbox_pdf=as_bbox(record.get("bbox_pdf")),
             detection_source=str(record.get("detection_source", "native")),
             source_root=str(record.get("source_root", NATIVE_SOURCE_ROOT)),
         )
@@ -289,7 +257,7 @@ class DiagramOcrAdapter:
             orientation_ambiguous=bool(item.orientation_ambiguous),
             is_legal=item.is_legal,
             problems=tuple(str(problem) for problem in item.problems),
-            bbox_pdf=_as_bbox(item.bbox_pdf),
+            bbox_pdf=as_bbox(item.bbox_pdf),
             detection_source=str(item.detection_source),
             source_root=str(source_root),
         )
