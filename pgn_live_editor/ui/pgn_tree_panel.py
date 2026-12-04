@@ -195,14 +195,23 @@ class PgnTreePanel(QWidget):
         """Prosa em tom apagado: ela acompanha o lance, nao disputa com ele."""
         return QBrush(QColor(palette_of(self.theme)["muted"]))
 
-    def _build_move(self, move: MoveItem) -> QTreeWidgetItem:
-        color = self._color_for(move.kind, move.depth)
-        node = QTreeWidgetItem([move.title, move.comment])
-        node.setData(0, _SPAN_ROLE, (move.start_index, move.end_index, color))
-        node.setData(0, _ID_ROLE, move.node_id)
-        node.setData(0, _KEY_ROLE, move.node_id)
+    def _span_node(self, title: str, comment: str, span: tuple[int, int], color: str) -> QTreeWidgetItem:
+        """Item de duas colunas que aponta para `span` no texto bruto, na cor da linha.
+
+        A cor viaja **dentro** do dado do trecho porque quem a quer de volta e o
+        realce do editor, que recebe o item e nao o lance.
+        """
+        node = QTreeWidgetItem([title, comment])
+        node.setData(0, _SPAN_ROLE, (span[0], span[1], color))
         node.setForeground(0, QBrush(QColor(color)))
         node.setForeground(1, self._comment_brush())
+        return node
+
+    def _build_move(self, move: MoveItem) -> QTreeWidgetItem:
+        color = self._color_for(move.kind, move.depth)
+        node = self._span_node(move.title, move.comment, (move.start_index, move.end_index), color)
+        node.setData(0, _ID_ROLE, move.node_id)
+        node.setData(0, _KEY_ROLE, move.node_id)
         if move.depth == 0:
             font = node.font(0)
             font.setWeight(QFont.Weight.Bold)
@@ -222,15 +231,13 @@ class PgnTreePanel(QWidget):
 
     def _build_variation(self, variation: VariationItem) -> QTreeWidgetItem:
         color = color_for_depth(self.theme, variation.depth)
-        node = QTreeWidgetItem([variation.title, variation.leading_comment])
-        node.setData(0, _SPAN_ROLE, (variation.start_index, variation.end_index, color))
+        span = (variation.start_index, variation.end_index)
+        node = self._span_node(variation.title, variation.leading_comment, span, color)
         node.setData(0, _KEY_ROLE, f"({variation.label})")
         # Colar comentario "no" cabecalho da variante e colar no primeiro lance
         # dela -- e o que "antes desta variante" quer dizer no texto.
         if variation.moves:
             node.setData(0, _ID_ROLE, variation.moves[0].node_id)
-        node.setForeground(0, QBrush(QColor(color)))
-        node.setForeground(1, self._comment_brush())
         # Italico: a linha de uma variante e um rotulo, nao um lance. Sem isto
         # ela se le como se fosse mais um lance da linha de cima.
         font = node.font(0)
