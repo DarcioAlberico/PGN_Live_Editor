@@ -105,13 +105,26 @@ def open_document(pdf_source: PdfSource) -> Iterator[fitz.Document]:
         doc.close()
 
 
-def render_pdf_page(pdf_source: PdfSource, page_index: int, dpi: int = 220) -> np.ndarray:
-    """Renderiza uma pagina do PDF como array RGB (H, W, 3) proprio e gravavel."""
+@contextmanager
+def open_page(pdf_source: PdfSource, page_index: int) -> Iterator[tuple[fitz.Document, fitz.Page]]:
+    """A pagina `page_index` de `pdf_source`, e o documento aberto ao redor dela.
+
+    O documento vem junto porque o texto de uma pagina depende das vizinhas (o numero
+    impresso de `running_page_number` sai de ate quatro delas).
+
+    A conferencia do intervalo mora aqui: `doc[page_index]` fora da faixa levanta erro
+    do PyMuPDF que nao diz quantas paginas o documento tem, e esta mensagem estava
+    copiada em tres modulos -- render de pagina, deteccao e texto.
+    """
     with open_document(pdf_source) as doc:
         if page_index < 0 or page_index >= doc.page_count:
             raise ValueError(f"Página {page_index} fora do intervalo (0..{doc.page_count - 1})")
+        yield doc, doc[page_index]
 
-        page = doc[page_index]
+
+def render_pdf_page(pdf_source: PdfSource, page_index: int, dpi: int = 220) -> np.ndarray:
+    """Renderiza uma pagina do PDF como array RGB (H, W, 3) proprio e gravavel."""
+    with open_page(pdf_source, page_index) as (_doc, page):
         matrix = fitz.Matrix(dpi / 72.0, dpi / 72.0)
         pix = page.get_pixmap(matrix=matrix, alpha=False)
 

@@ -828,13 +828,11 @@ def detect_diagrams_in_pdf_page(
     aqui que morria uma das três aberturas por página. A assinatura continua aceitando caminho,
     que é a porta dos CLIs.
     """
-    from ..pdf_io import open_document
+    from ..pdf_io import open_page
 
-    with open_document(pdf_source) as doc:
-        if page_index < 0 or page_index >= doc.page_count:
-            raise ValueError(f"Página {page_index} fora do intervalo (0..{doc.page_count - 1})")
+    with open_page(pdf_source, page_index) as (_doc, page):
         return detect_diagrams(
-            doc[page_index],
+            page,
             page_rgb,
             max_boards=max_boards,
             reading_order=reading_order,

@@ -990,16 +990,14 @@ def contexts_for_pdf_page(
     de até quatro páginas vizinhas para `running_page_number` -- irrelevante ao lado do
     render a 220 DPI e das 64 inferências que a mesma página vai custar.
     """
-    from .pdf_io import open_document
+    from .pdf_io import open_page
 
     if not bboxes:
         return []
 
-    with open_document(pdf_source) as doc:
-        if page_index < 0 or page_index >= doc.page_count:
-            raise ValueError(f"Página {page_index} fora do intervalo (0..{doc.page_count - 1})")
+    with open_page(pdf_source, page_index) as (doc, page):
         return contexts_for_page(
-            doc[page_index],
+            page,
             bboxes,
             radius_pt=radius_pt,
             page_number=running_page_number(doc, page_index),
