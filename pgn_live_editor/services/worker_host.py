@@ -19,6 +19,7 @@ travando a fila (S-03). O contrato fica aqui, uma vez:
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -266,6 +267,14 @@ def run_process(
     foi o prazo que matou o filho, o fim termina com "tempo esgotado (N s)".
     """
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    # O `stderr` e lido como UTF-8 logo abaixo, entao o filho tem de escrever em
+    # UTF-8. Rodando do codigo-fonte o filho e um Python comum, que segue a
+    # pagina de codigo do Windows -- cp1252 de fabrica: sem isto "Falha no OCR
+    # da pagina 3" chega ao usuario como "p?gina" (R-702). No exe congelado esta
+    # variavel e ignorada (o bootloader do PyInstaller usa
+    # `PyConfig_InitIsolatedConfig`), e quem garante os dois casos e o
+    # `_stderr_in_utf8()` do lado do filho, em `worker_commands`.
+    environment = dict(os.environ, PYTHONIOENCODING="utf-8")
     process = subprocess.Popen(
         list(command),
         stdout=subprocess.DEVNULL,
@@ -274,6 +283,7 @@ def run_process(
         encoding="utf-8",
         errors="replace",
         creationflags=creationflags,
+        env=environment,
     )
 
     def stop() -> None:
