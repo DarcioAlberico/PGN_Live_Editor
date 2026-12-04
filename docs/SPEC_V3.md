@@ -412,7 +412,8 @@ Construtores validam as combinações; dicionários crus só em `to_json/from_js
 class DiagramProvenance:
     fen: str                                   # o FEN canônico do serviço — único
     side_to_move: Literal["w","b"]
-    side_source: Literal["text","symbol","pattern","legality","default"]
+    side_source: str  # "text","symbol","text-page-scope","caption-move","legality",
+                      # "impossible","default"; "manual" depois da revisao
     side_conflicting: bool
     castling: str
     castling_source: Literal["text","inferred","none"]
@@ -429,14 +430,15 @@ inferência.
 
 ### 6.4 Política de revisão — R-505
 
-`needs_review(p: DiagramProvenance, legality: Legality, confidence: float) -> list[Reason]`,
+`review_reasons(p: DiagramProvenance, *, confidence: float, orientation_ambiguous: bool) -> list[ReviewReason]`
+(em `chess_diagram_ocr/provenance.py`; a legalidade é a do próprio `p.fen`),
 pura, uma linha por regra:
 
 | Regra | Razão |
 |---|---|
 | `confidence < ACCEPT_MIN_CONFIDENCE` (hoje 0,80 em `chess_diagram_ocr/config.py:47`) | `LOW_CONFIDENCE` |
 | posição ilegal / rei ausente / dois reis em xeque | `ILLEGAL` / `MISSING_KING` / `IMPOSSIBLE` |
-| `orientation_margin < ORIENTATION_MIN_MARGIN` (inclui margem negativa; valor inicial 0,10, a calibrar com o corpus de diagramas antes de fixar) | `AMBIGUOUS_ORIENTATION` |
+| `orientation_margin < ORIENTATION_MIN_MARGIN` (inclui margem negativa; 0,10, medido em 2 588 diagramas: a menor margem entre leituras confiantes é 0,111; sem margem gravada vale o `orientation_ambiguous` antigo) | `AMBIGUOUS_ORIENTATION` |
 | `side_source == "default"` ou `side_conflicting` | `SIDE_UNKNOWN` |
 | `castling_source == "inferred"` | `CASTLING_INFERRED` |
 | `repaired_squares` não vazio | `REPAIRED` |

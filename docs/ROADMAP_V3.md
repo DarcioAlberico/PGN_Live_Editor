@@ -32,6 +32,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 16 | Parar a corrupção silenciosa — parte 2 | 13 | ✅ 2026-11-10 (branch `fase-16`) |
 | 17 | Coerência assíncrona (inclui o registro de revisão tipado) | 10 | ✅ 2026-11-11 (branch `fase-17`) |
 | 18 | Escala de livro — desempenho | 5 | ✅ 2026-11-11 (branch `fase-18`; orçamento de throughput revisto) |
+| 19 | Proveniência de diagramas e relatórios (com a R-701 da Fase 21) | 7 | ✅ 2026-12-04 (branch `fase-19`) |
 | — | Correções da auditoria de 2026-12-03 (fora das fases) | 7 commits | ✅ 2026-12-04 (branches `correcoes-auditoria-2026-12` e `melhorias-p2-p3-2026-12`, já na `master`) |
 | 19 | Proveniência de diagramas e relatórios | 6 | ⬜ |
 | 20 | Make it Right — estrutura | 8 | ⬜ |
@@ -305,7 +306,6 @@ português — teria pegado D-01 a D-03.
   cursor de espera). Tirá-la dali é trabalho de `services/` — vai com a Fase 20.
 - **Exportar** ainda leva ~4 s: é a conferência de ida e volta em
   `export_service.build_book_pgn`.
-- **`□` na legenda** ainda vence o lance escrito como texto explícito — continua na R-506.
 - **`tests/test_preferences.py`** não confere mais que a faixa de alertas inteira é salva e
   restaurada com o layout (passa porque a janela não é mostrada).
 - **Premissa descartada:** "diálogos modais nunca são liberados" vinha de testes que
@@ -320,6 +320,53 @@ veio cada parte do FEN, e os relatórios contam o que de fato existe. (O registr
 tipado e a reconciliação por alinhamento foram para a Fase 17 — R-302a/b —
 porque o `SpanRef` depende deles para relocalizar.) **Pré-requisito:** R-701, para
 não refatorar um subsistema com 0 % de cobertura.
+
+> **Concluída em 2026-12-04**, no branch `fase-19`. R-701 → `7b948e6`; R-503 → `313f30a`;
+> R-507 → `6cd0b64` + `a6404af`; R-508 → `d6f1202` + `1a7594e`; R-504 → `7f38574`;
+> R-506 → `1916805`; R-505 → `02933a6`. Cada commit passa a suíte sozinho (R-504 e R-506
+> conferidos numa worktree limpa, porque foram feitos em paralelo).
+>
+> Medido:
+> - **Cobertura de `chess_diagram_ocr/`: 0 → 90 %** no job novo `diagram-ocr` (piso 60 %),
+>   com PDFs sintéticos gerados na hora; 14 de 14 mutantes morrem.
+> - **Um FEN só:** 13 diagramas de 5 livros lidos pelo serviço, pelo adaptador e pelo
+>   subprocesso do editor saem iguais, e iguais depois de salvar e reabrir o `.plez`.
+> - **`□` fora do exercício:** nos 5 livros de `pdf/` (2 588 diagramas) nenhum muda de lado;
+>   no acervo inteiro (140 PDFs, 1,25 milhão de linhas) as 6 195 decisões por frase são
+>   idênticas e só 69 linhas de ruído de tabuleiro escaneado (`■mm`) deixam de decidir.
+> - **Política de revisão:** pendentes 35 → 2 101 de 2 588. São 2 076 só por "lado a jogar
+>   incerto" (o livro não diz de quem é a vez e a legalidade não decide); sem essa regra
+>   seriam 25. O caso do O-02 (PART_2, p. 10) deixa de sair aceito.
+> - **Motor:** a linha da celada do Panov dá 0 alertas e 1 info.
+>
+> Decisões e correções de rumo:
+> - **Limiares medidos, não chutados:** confiança fica em 0,80 (as 5 leituras entre 0,80 e
+>   0,90 estavam todas certas; o adaptador usava 0,90). Margem de orientação mínima 0,10 (a
+>   menor entre leituras confiantes é 0,111; as 12 leituras giradas 180° eram lixo e ficam
+>   abaixo). `uncertain_squares` saiu como motivo: era exatamente `min_conf < 0,90`.
+> - **Origens do lado a jogar** de fato emitidas: `text`, `symbol`, `text-page-scope`,
+>   `caption-move`, `legality`, `impossible` (O-08: os dois reis em xeque), `default`, e
+>   `manual` depois da revisão. A SPEC §6.3 listava `pattern`, que ninguém emite: o lugar
+>   dele é o `caption-move` da D-14.
+> - **Roque inferido** fica na proveniência com `-` no FEN; o diálogo de revisão tem uma
+>   caixa para confirmá-lo.
+> - **Modelo de fora** só carrega com o sha256 confirmado em `PGN_DIAGRAM_OCR_MODEL_SHA256`;
+>   sem isso a mensagem traz o valor a conferir.
+> - Achados no caminho: o diálogo de revisão de diagrama quebrava ao abrir (`.decode` numa
+>   `str`); a revisão por clique editava uma cópia do registro; o diálogo perdia o número do
+>   lance ao devolver o FEN.
+>
+> O que ficou aberto:
+> - **A fila de diagramas virou quase só "lado a jogar incerto"** (81 % dos diagramas). Falta
+>   uma ação em lote para aceitar o lado assumido nas linhas filtradas, e um filtro por motivo;
+>   até lá o aviso de pendências na exportação aparece em quase todo projeto.
+> - **Prosa lida como legenda:** nestes livros a prosa vem em blocos curtos e passa por
+>   legenda ("Otherwise Black plays ...Kf6."). Já era assim; corrigir pede separar legenda de
+>   prosa em `pdf_text` e medir contra um gabarito.
+> - O relatório de qualidade não diz quantas cascatas omitiu; a marca de cascata se perde
+>   depois de uma correção provisória.
+> - O job `diagram-ocr` ainda não rodou no GitHub; o `uv.lock` traz o torch com CUDA (alguns
+>   GB no primeiro download).
 
 | Item | Tam. | O quê | Achados | Aceite verificável |
 |---|---|---|---|---|
@@ -355,7 +402,7 @@ mudou (suíte + corpus + mutação no módulo tocado).
 
 | Item | Tam. | O quê | Achados | Aceite verificável |
 |---|---|---|---|---|
-| R-701 | M | Job de CI **com os extras** (`diagram-ocr`) e testes portados do upstream para `decode`, `orientation`, `fen_utils`, `semantics`, `pdf_text` (com PDFs sintéticos pequenos, como `tests/pdf_fixture.py`). | Q-04, O-* | Cobertura de `chess_diagram_ocr/` ≥ 60 % no job com extras. |
+| R-701 | M | Job de CI **com os extras** (`diagram-ocr`) e testes portados do upstream para `decode`, `orientation`, `fen_utils`, `semantics`, `pdf_text` (com PDFs sintéticos pequenos, como `tests/pdf_fixture.py`). ✅ Feito na Fase 19 (`7b948e6`, cobertura 90 %). | Q-04, O-* | Cobertura de `chess_diagram_ocr/` ≥ 60 % no job com extras. |
 | R-702 | M | **Job Windows** (`windows-latest`): suíte + teste de caminho com acento (`Sem título.plez`) + build PyInstaller + smoke do exe com `--diagnostico` e com `--worker diagram-ocr`. | Q-05, S-11 | Job verde; artefato do exe publicado. |
 | R-703 | M | `mypy` em `services/` obrigatório, `ui/` em modo gradual (lista de exclusões que só diminui). | Q-05 | `mypy services` limpo; contador de erros de `ui/` no CI monotonicamente decrescente. |
 | R-704 | M | Placar de mutação ≥ 80 % nos módulos de decisão (`tokenizer`, `normalizer`, `candidates`, `parser`, `descriptive`, `game_splitter`, `notation_detect`), começando pelos sobreviventes da §6.3 da auditoria (`normalizer.py:294`, mapa de spans `normalizer.py:173-186`, `_mark_notation_context`). | auditoria §6.3 | Relatório do mutator no CI acima do alvo. |
