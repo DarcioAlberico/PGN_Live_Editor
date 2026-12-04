@@ -19,7 +19,7 @@ from typing import Literal
 import chess
 import chess.pgn
 
-from ..core.move_tree import build_move_entries, render_game_html, render_game_pgn
+from ..core.move_tree import build_move_entries, pgn_line, render_game_html, render_game_pgn
 from ..core.parser import GameAST, MoveNode
 from .durable_io import write_durable_text
 from .observability import measure
@@ -94,11 +94,12 @@ def _iter_all_moves(moves: list[MoveNode]):
 
 
 def _mainline_uci(ast: GameAST, start_fen: str) -> list[str]:
+    """A linha principal que o PGN escreve: sem os lances nao reconhecidos, e com a continuacao."""
     board = chess.Board(start_fen)
     ucis: list[str] = []
-    for move in ast.moves:
+    for move, _alternatives in pgn_line(ast.moves):
         if not move.is_valid:
-            break
+            continue
         try:
             ucis.append(board.push_san(move.display_san).uci())
         except ValueError:

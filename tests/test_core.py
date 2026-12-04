@@ -324,10 +324,13 @@ class CorePipelineTests(unittest.TestCase):
 
         self.assertEqual(
             rendered,
+            # A variante parte depois de `3...Nf6`, o ultimo lance da linha: no
+            # PGN ela continua a linha, porque `( 4. Bc4 ... )` seria alternativa
+            # a `3...Nf6` e o leitor nao conseguiria joga-la.
             # `5... d5` depois do fecha-parenteses: o numero e reafirmado para
             # que o PGN nao dependa de o leitor contar lances (defeito D13).
-            "1. e4 e5 2. Nf3 Nc6 3. Nc3 Nf6 ( 4. Bc4 {contra a qual} 4... Nxe4 {e uma boa resposta. Por exemplo:} "
-            "5. Nxe4 ( {ou} 5. Bxf7+ Kxf7 6. Nxd4 d5 ) 5... d5 {em ambos os casos com boa partida.} ) *",
+            "1. e4 e5 2. Nf3 Nc6 3. Nc3 Nf6 4. Bc4 {contra a qual} 4... Nxe4 {e uma boa resposta. Por exemplo:} "
+            "5. Nxe4 ( {ou} 5. Bxf7+ Kxf7 6. Nxd4 d5 ) 5... d5 {em ambos os casos com boa partida.} *",
         )
 
     def test_render_game_pgn_includes_standard_headers(self):

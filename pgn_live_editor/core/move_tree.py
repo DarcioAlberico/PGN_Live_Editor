@@ -1,11 +1,11 @@
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from html import escape
 
 import chess
 
 from .nag_table import NAG_BY_GLYPH, Nag
-from .parser import GameAST, MoveNode
+from .parser import GameAST, MoveNode, Variation
 from .pgn_headers import STANDARD_PGN_HEADERS, normalize_pgn_date, normalize_pgn_result
 from .text_ops import move_number_for
 from .tree_walk import Line
@@ -116,6 +116,41 @@ def find_entry_for_insertion_position(entries: Sequence[MoveEntry], position: in
     return max(preceding_entries, key=lambda entry: (entry.end_index, entry.depth, len(entry.path)))
 
 
+def pgn_line(moves: Sequence[MoveNode]) -> Iterator[tuple[MoveNode, list[Variation]]]:
+    """Os lances da linha na ordem em que o PGN os escreve, cada um com as variantes que sao alternativa a ele.
+
+    O leitor de PGN so entende variante como alternativa ao lance que acabou de
+    ler, saindo da posicao antes dele; a AST guarda mais que isso. O leitor do
+    python-chess 1.11, diante de um SAN que nao consegue jogar dentro de
+    variante, desalinha a pilha de tabuleiros, perde os lances seguintes e pode
+    quebrar com `IndexError`. Entao:
+
+    - lance nao reconhecido nao vai como lance (o escritor o poe em comentario)
+      e nao anda o tabuleiro: as variantes guardadas nele esperam o proximo
+      lance reconhecido da linha;
+    - variante `anchor_after` sai da posicao depois do lance dono: espera o
+      lance reconhecido seguinte;
+    - as que ainda esperam quando a linha acaba saem do fim dela: a primeira
+      continua a linha, e as outras sao alternativa ao primeiro lance dela.
+
+    `export_service` le a linha principal por aqui, para conferir a mesma
+    linha que o PGN escreve. Lance nao reconhecido vem com a lista vazia.
+    """
+    waiting: list[Variation] = []
+    while True:
+        for move in moves:
+            if not move.is_valid:
+                waiting.extend(variation for variation in move.variations if variation)
+                yield move, []
+                continue
+            before = [variation for variation in move.variations if variation and not variation.anchor_after]
+            yield move, before + waiting
+            waiting = [variation for variation in move.variations if variation and variation.anchor_after]
+        if not waiting:
+            return
+        moves, waiting = waiting[0], waiting[1:]
+
+
 def render_game_movetext(ast: GameAST, result_override: str | None = None, canonical_nags: bool = False) -> str:
     def render_comments(comments: Sequence[str]) -> list[str]:
         return [f"{{{comment}}}" for comment in comments if comment]
@@ -139,21 +174,6 @@ def render_game_movetext(ast: GameAST, result_override: str | None = None, canon
             rendered_nags.append(CANONICAL_NAG_MAP.get(nag, nag))
         return rendered_nags
 
-    def _variations_for_anchor(move: MoveNode, anchor_after: bool) -> list[list[MoveNode]]:
-        variations: list[list[MoveNode]] = []
-        for variation in move.variations:
-            if variation.anchor_after == anchor_after:
-                variations.append(variation)
-        return variations
-
-    def render_variation_lines(variations: Sequence[Sequence[MoveNode]]) -> list[str]:
-        parts: list[str] = []
-        for variation in variations:
-            variation_text = render_line(variation)
-            if variation_text:
-                parts.append(f"( {variation_text} )")
-        return parts
-
     def render_move(move: MoveNode, force_number: bool = False) -> str:
         parts: list[str] = []
         parts.extend(render_comments(move.comments_before))
@@ -172,29 +192,27 @@ def render_game_movetext(ast: GameAST, result_override: str | None = None, canon
         parts.extend(render_comments(move.comments_after))
         return " ".join(parts)
 
+    def render_unrecognized(move: MoveNode) -> str:
+        label = " ".join(part for part in (move.number, move.display_san, *move.nags) if part)
+        return " ".join([*render_comments(move.comments_before), f"{{{label}}}", *render_comments(move.comments_after)])
+
     def render_line(moves: Sequence[MoveNode]) -> str:
         rendered_parts: list[str] = []
-        pending_after_variations: list[list[MoveNode]] = []
         # Depois de fechar uma variante, o proximo lance da linha principal
         # precisa reafirmar o numero (`) 12... Be6`), senao leitores como o
-        # ChessBase podem se perder.
+        # ChessBase podem se perder. Depois de um lance que virou comentario, idem.
         force_number = False
 
-        for move in moves:
-            if not move:
+        for move, alternatives in pgn_line(moves):
+            if not move.is_valid:
+                rendered_parts.append(render_unrecognized(move))
+                force_number = True
                 continue
 
             rendered_parts.append(render_move(move, force_number=force_number))
+            rendered_parts.extend(f"( {render_line(variation)} )" for variation in alternatives)
+            force_number = bool(alternatives)
 
-            before_variations = render_variation_lines(_variations_for_anchor(move, anchor_after=False))
-            pending_rendered = render_variation_lines(pending_after_variations)
-            rendered_parts.extend(before_variations)
-            rendered_parts.extend(pending_rendered)
-            force_number = bool(before_variations or pending_rendered)
-
-            pending_after_variations = _variations_for_anchor(move, anchor_after=True)
-
-        rendered_parts.extend(render_variation_lines(pending_after_variations))
         return " ".join(rendered_parts)
 
     movetext = render_line(ast.moves).strip()
