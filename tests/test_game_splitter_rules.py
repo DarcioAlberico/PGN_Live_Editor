@@ -64,15 +64,69 @@ def test_without_any_segment_the_index_is_still_zero():
     assert find_segment_at([], 0) is None
 
 
-def test_two_separator_lines_in_a_row_open_two_games():
-    # Um separador no inicio do proprio segmento so empurra o conteudo para
-    # depois dele. O segundo separador ja nao esta no inicio: ele abre uma
-    # partida nova, e a de cima fica vazia -- o usuario pediu o corte.
-    segments = split_games("=== A ===\n=== B ===\n1. e4\n")
+def test_separator_lines_in_a_row_open_one_game_not_an_empty_one():
+    # Um separador so abre partida quando a de cima ja tem conteudo. Dois
+    # seguidos nao tem nada entre si: eles so empurram o comeco do conteudo, e
+    # a lista nao ganha uma partida sem lance nenhum (R-804).
+    texto = "=== A ===\n=== B ===\n1. e4\n"
+
+    segments = split_games(texto)
+
+    assert len(segments) == 1
+    assert (segments[0].start_offset, segments[0].content_offset) == (0, 20)
+    assert segments[0].body == "1. e4\n"
+    # O separador mais perto do conteudo e o que nomeia a partida.
+    assert segments[0].headers["Event"] == "B"
+
+
+def test_a_separator_without_a_title_does_not_erase_the_name_above_it():
+    # Uma regua decorativa depois do titulo nao apaga o titulo.
+    segments = split_games("=== A ===\n==========\n1. e4\n")
+
+    assert segments[0].headers["Event"] == "A"
+
+
+def test_a_blank_line_before_the_first_separator_does_not_open_an_empty_game():
+    # Texto colado de PDF costuma comecar com linha em branco. Antes, ela abria
+    # uma "Partida 1" vazia e a partida de verdade virava a numero 2 (R-804).
+    texto = "\n=== Partida 1 ===\n1. e4 e5\n"
+
+    segments = split_games(texto)
+
+    assert len(segments) == 1
+    assert segments[0].body == "1. e4 e5\n"
+    # Os segmentos continuam ladrilhando o documento: a linha em branco do
+    # inicio pertence ao unico segmento que existe.
+    assert (segments[0].start_offset, segments[0].end_offset) == (0, len(texto))
+
+
+def test_the_separator_title_names_the_game():
+    # `=== Defesa Siciliana ===` e o unico nome que a partida tem enquanto nao
+    # houver cabecalho. Ele entra como `Event`, que e o rotulo que a lista, o
+    # titulo da exportacao e o nome do arquivo ja usam quando faltam jogadores
+    # -- `White` faria do separador um nome de jogador.
+    segments = split_games("=== Defesa Siciliana ===\n1. e4 c5\n")
+
+    assert segments[0].headers["Event"] == "Defesa Siciliana"
+    assert segments[0].title == "1. Defesa Siciliana"
+
+
+def test_an_event_header_in_the_text_wins_over_the_separator_title():
+    # O separador nomeia o que nao tem nome; ele nao reescreve o cabecalho que
+    # o usuario digitou.
+    segments = split_games('=== Rascunho ===\n[Event "Torneio de Moscou"]\n\n1. e4\n')
+
+    assert segments[0].headers["Event"] == "Torneio de Moscou"
+
+
+def test_a_separator_after_a_header_block_cuts_and_keeps_the_headers():
+    # Cabecalho e conteudo: o separador depois dele abre partida nova. Trata-lo
+    # como separador inicial empurraria o conteudo para depois dele e apagaria
+    # esses cabecalhos do modelo.
+    segments = split_games('[Event "Torneio"]\n=== 2 ===\n1. e4\n')
 
     assert len(segments) == 2
-    assert (segments[0].start_offset, segments[0].content_offset) == (0, 10)
-    assert segments[0].body == ""
+    assert segments[0].headers["Event"] == "Torneio"
     assert segments[1].body == "1. e4\n"
 
 

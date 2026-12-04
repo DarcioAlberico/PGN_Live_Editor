@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from .pgn_headers import HEADER_LINE_RE, extract_pgn_headers
 
@@ -27,6 +28,11 @@ from .pgn_headers import HEADER_LINE_RE, extract_pgn_headers
 DEFAULT_SEPARATOR_PATTERN = r"^\s*={2,}[^=\n]*={2,}\s*$"
 
 _YEAR_RE = re.compile(r"^(\d{4})")
+
+# O enfeite de uma linha separadora: `=== Partida 2 ===` deixa `Partida 2`. O
+# padrao e configuravel, entao a regra vale para qualquer enfeite -- `--- 2 ---`
+# tambem deixa `2`.
+_SEPARATOR_DECORATION_RE = re.compile(r"^\W+|\W+$")
 
 
 @dataclass
@@ -63,42 +69,83 @@ def _iter_lines(text: str):
         offset += len(line)
 
 
-def _boundaries(raw_text: str, separator_pattern: str | None) -> list[tuple[int, int]]:
-    """Pares (inicio do segmento, inicio do conteudo).
+class _Boundary(NamedTuple):
+    """Onde um segmento comeca, onde o texto dele comeca, e como se chama.
 
-    Os dois so diferem quando o segmento comeca por uma linha separadora: ela
-    delimita, mas nao faz parte do texto da partida -- deixa-la no corpo faria
-    o tokenizador ler `===` como tres simbolos de avaliacao.
+    `start` e `content` so diferem quando o segmento comeca por linhas
+    separadoras: elas delimitam, mas nao fazem parte do texto da partida --
+    deixa-las no corpo faria o tokenizador ler `===` como tres simbolos de
+    avaliacao. `title` e o que estava escrito dentro da ultima delas.
     """
+
+    start: int
+    content: int
+    title: str
+
+
+def _boundaries(raw_text: str, separator_pattern: str | None) -> list[_Boundary]:
     separator_re = re.compile(separator_pattern) if separator_pattern else None
 
-    boundaries: list[tuple[int, int]] = [(0, 0)]
+    boundaries = [_Boundary(0, 0, "")]
     saw_body = False
+    saw_content = False
 
     for offset, line in _iter_lines(raw_text):
         stripped = line.strip()
         if not stripped:
             continue
         if separator_re is not None and separator_re.match(stripped):
-            # Separador logo no inicio de um segmento nao abre outro: so empurra
-            # o comeco do conteudo para depois dele.
-            if offset == boundaries[-1][0]:
-                boundaries.pop()
-            boundaries.append((offset, offset + len(line)))
+            title = _SEPARATOR_DECORATION_RE.sub("", stripped)
+            if saw_content:
+                boundaries.append(_Boundary(offset, offset + len(line), title))
+            else:
+                # Separador antes de qualquer conteudo nao abre partida nenhuma:
+                # ele so empurra o comeco do conteudo e nomeia a partida que ja
+                # estava aberta. Sem isso, a linha em branco que vem colada de um
+                # PDF, ou um segundo separador seguido, abriam uma partida sem
+                # lance nenhum na lista (R-804).
+                open_segment = boundaries[-1]
+                boundaries[-1] = _Boundary(
+                    open_segment.start,
+                    offset + len(line),
+                    title or open_segment.title,
+                )
             saw_body = False
-        elif HEADER_LINE_RE.match(stripped) is None:
-            saw_body = True
+            saw_content = False
+            continue
         # O corte e "cabecalho depois de movetext", e nao "cabecalho depois de
         # linha em branco". O padrao PGN exige a linha em branco entre partidas,
         # mas arquivo concatenado a mao e texto de OCR nem sempre a trazem -- e
         # ali, fundir as duas partidas produz lance ilegal, que e pior do que
         # qualquer corte errado. `saw_body` tambem garante o inverso: uma linha
         # em branco no meio do bloco de tags nao parte a partida ao meio.
+        if HEADER_LINE_RE.match(stripped) is None:
+            saw_body = True
         elif saw_body:
-            boundaries.append((offset, offset))
+            boundaries.append(_Boundary(offset, offset, ""))
             saw_body = False
+        # Cabecalho tambem e conteudo, e e por isso que `saw_content` existe
+        # separado de `saw_body`: um separador depois de um bloco de tags abre
+        # partida nova, em vez de empurrar o conteudo para depois dele e apagar
+        # essas tags do modelo.
+        saw_content = True
 
     return boundaries
+
+
+def _titled_headers(headers: dict[str, str], separator_title: str) -> dict[str, str]:
+    """O titulo do separador entra como `Event` quando a partida nao tem um.
+
+    `Event` e o rotulo que a lista de partidas, o titulo da exportacao e o nome
+    do arquivo ja usam quando faltam os jogadores, entao e onde um nome de
+    partida pertence. `White` nao serve: faria do separador um nome de jogador.
+    Cabecalho escrito no texto sempre ganha -- o separador nomeia o que ainda
+    nao tem nome.
+    """
+    title = _clean(separator_title)
+    if not title or _clean(headers.get("Event")):
+        return headers
+    return headers | {"Event": title}
 
 
 def split_games(
@@ -109,20 +156,21 @@ def split_games(
     boundaries = _boundaries(raw_text, separator_pattern)
 
     segments: list[GameSegment] = []
-    for index, (start_offset, content_start) in enumerate(boundaries):
-        end_offset = boundaries[index + 1][0] if index + 1 < len(boundaries) else len(raw_text)
-        chunk = raw_text[content_start:end_offset]
+    for index, boundary in enumerate(boundaries):
+        end_offset = boundaries[index + 1].start if index + 1 < len(boundaries) else len(raw_text)
+        chunk = raw_text[boundary.content : end_offset]
         headers, body, consumed = extract_pgn_headers(chunk)
+        headers = _titled_headers(headers, boundary.title)
 
         segments.append(
             GameSegment(
                 index=index,
                 headers=headers,
                 body=body,
-                raw_offset=content_start + consumed,
-                start_offset=start_offset,
+                raw_offset=boundary.content + consumed,
+                start_offset=boundary.start,
                 end_offset=end_offset,
-                content_offset=content_start,
+                content_offset=boundary.content,
                 title=build_segment_title(index, headers, body),
             )
         )
