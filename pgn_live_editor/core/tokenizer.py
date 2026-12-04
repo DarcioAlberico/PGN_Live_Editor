@@ -104,73 +104,75 @@ class PGNTokenizer:
 
         tokens: list[Token] = []
         for match in self.tokenizer_regex.finditer(text):
+            # Os grupos sao alternativas no nivel de cima: so um participa.
             for name, _pattern in self.TOKEN_PATTERNS:
                 value = match.group(name)
-                if not value or not value.strip():
-                    continue
-
-                token_type = name
-                cleaned = value.strip()
-
-                # A final period is sentence punctuation in prose-heavy book
-                # notation (`... B3T.`), not part of the descriptive token.
-                if token_type == "MOVE_CANDIDATE" and cleaned.endswith("."):
-                    cleaned = cleaned.rstrip(".")
-                    if not cleaned:
-                        continue
-
-                # O regex de candidato e amplo de proposito; o filtro semantico
-                # ("tem cara de lance?") decide se ele vira candidato ou prosa.
-                # Prosa volta com a pontuacao que tinha: o ponto so sai de quem
-                # continua lance (N-04; antes "good." chegava ao PGN como "good").
-                if token_type == "MOVE_CANDIDATE" and not looks_like_move(cleaned):
-                    token_type = "TEXT"
-                    cleaned = value.strip()
-
-                normalized_start = match.start(name)
-                normalized_end = match.end(name)
-                if token_type == "MOVE_CANDIDATE":
-                    normalized_end -= len(value.strip()) - len(cleaned)
-
-                if normalized is None:
-                    start_index = normalized_start
-                    end_index = normalized_end
-                else:
-                    start_index, end_index = normalized.raw_span_for(normalized_start, normalized_end)
-
-                tokens.append(
-                    Token(
-                        type=token_type,
-                        value=cleaned,
-                        start_index=start_index,
-                        end_index=end_index,
-                        normalized_start_index=normalized_start,
-                        normalized_end_index=normalized_end,
-                    )
-                )
-                break
+                if value and value.strip():
+                    token = self._token(name, value, match, normalized)
+                    if token is not None:
+                        tokens.append(token)
+                    break
 
         self._mark_notation_context(tokens)
         return tokens
 
     @staticmethod
-    def _mark_notation_context(tokens: list[Token]) -> None:
-        separators = {",", ";"}
-        for index, token in enumerate(tokens):
-            if token.type != "MOVE_CANDIDATE":
-                continue
+    def _token(name: str, value: str, match: re.Match[str], normalized: NormalizedText | None) -> Token | None:
+        token_type = name
+        cleaned = value.strip()
+        if token_type == "MOVE_CANDIDATE":
+            # A final period is sentence punctuation in prose-heavy book
+            # notation (`... B3T.`), not part of the descriptive token.
+            cleaned = cleaned.rstrip(".")
+            if not cleaned:
+                return None
+            # O regex de candidato e amplo de proposito; o filtro semantico
+            # ("tem cara de lance?") decide se ele vira candidato ou prosa.
+            # Prosa volta com a pontuacao que tinha: o ponto so sai de quem
+            # continua lance (N-04; antes "good." chegava ao PGN como "good").
+            if not looks_like_move(cleaned):
+                token_type = "TEXT"
+                cleaned = value.strip()
 
-            previous = index - 1
-            while previous >= 0 and tokens[previous].type == "TEXT" and tokens[previous].value in separators:
-                previous -= 1
-            following = index + 1
-            while (
-                following < len(tokens) and tokens[following].type == "TEXT" and tokens[following].value in separators
-            ):
-                following += 1
-            previous_type = tokens[previous].type if previous >= 0 else None
-            next_type = tokens[following].type if following < len(tokens) else None
-            token.in_notation_context = previous_type in NOTATION_NEIGHBOURS or next_type in NOTATION_NEIGHBOURS
+        normalized_start = match.start(name)
+        normalized_end = match.end(name)
+        if token_type == "MOVE_CANDIDATE":
+            normalized_end -= len(value.strip()) - len(cleaned)
+
+        if normalized is None:
+            start_index = normalized_start
+            end_index = normalized_end
+        else:
+            start_index, end_index = normalized.raw_span_for(normalized_start, normalized_end)
+
+        return Token(
+            type=token_type,
+            value=cleaned,
+            start_index=start_index,
+            end_index=end_index,
+            normalized_start_index=normalized_start,
+            normalized_end_index=normalized_end,
+        )
+
+    @staticmethod
+    def _mark_notation_context(tokens: list[Token]) -> None:
+        for index, token in enumerate(tokens):
+            if token.type == "MOVE_CANDIDATE":
+                token.in_notation_context = (
+                    _neighbour_type(tokens, index, -1) in NOTATION_NEIGHBOURS
+                    or _neighbour_type(tokens, index, 1) in NOTATION_NEIGHBOURS
+                )
+
+
+_SEPARATORS = {",", ";"}
+
+
+def _neighbour_type(tokens: list[Token], index: int, step: int) -> str | None:
+    """Tipo do token vizinho na direcao `step`, pulando virgula e ponto e virgula soltos."""
+    index += step
+    while 0 <= index < len(tokens) and tokens[index].type == "TEXT" and tokens[index].value in _SEPARATORS:
+        index += step
+    return tokens[index].type if 0 <= index < len(tokens) else None
 
 
 def comment_is_unclosed(value: str) -> bool:
