@@ -6,14 +6,18 @@ import chess
 
 from .nag_table import NAG_BY_GLYPH, Nag
 from .parser import GameAST, MoveNode, Variation
-from .pgn_headers import STANDARD_PGN_HEADERS, normalize_pgn_date, normalize_pgn_result
-from .text_ops import move_number_for
-from .tree_walk import Line
+from .pgn_headers import (
+    STANDARD_PGN_HEADERS,
+    escape_tag_value,
+    normalize_pgn_date,
+    normalize_pgn_result,
+)
+from .tree_walk import Line, move_label
 
 #: Glifo -> `$n`, para os simbolos que nao dependem do lado. Vem da tabela
 #: unica de `nag_table`; os que dependem do lado (zugzwang, compensacao,
 #: iniciativa, ataque, contrajogo, apuro de tempo) sao resolvidos em
-#: `render_nags`, que tem o tabuleiro na mao.
+#: `_canonical_nag`, que tem o tabuleiro na mao.
 CANONICAL_NAG_MAP: dict[str, str] = {
     nag.glyph: nag.code
     for nag in NAG_BY_GLYPH.values()
@@ -116,6 +120,59 @@ def find_entry_for_insertion_position(entries: Sequence[MoveEntry], position: in
     return max(preceding_entries, key=lambda entry: (entry.end_index, entry.depth, len(entry.path)))
 
 
+# ----------------------------------------------------------------------
+# O que as duas vistas da partida tem igual
+#
+# O movetext do PGN e o HTML do painel escrevem a mesma arvore, e por lance
+# escrevem os mesmos pedacos na mesma ordem: comentario antes, o lance com os
+# NAGs dele, comentario depois, as variantes. O que muda e a forma de cada
+# pedaco -- `{prosa}` contra `<span class='comment'>`, `( ... )` contra
+# `<span class='variation'>` -- e de onde sai a variante de cada lance. A ordem
+# dos pedacos mora em `_parts_in_order` e o rotulo (`12... Be6`) em
+# `tree_walk.move_label`, de onde as outras tres vistas ja o tiravam (R-604):
+# antes cada uma destas duas tinha a sua copia dos dois.
+# ----------------------------------------------------------------------
+
+
+def _parts_in_order(before: Sequence[str], body: Sequence[str], after: Sequence[str]) -> str:
+    """Os pedacos de um lance, na ordem em que as duas vistas os escrevem.
+
+    `body` e o lance com os NAGs dele. A variante vem depois de tudo isto,
+    acrescentada pela linha -- as duas vistas a poem no mesmo lugar, cada uma
+    com o seu delimitador. Pedaco vazio nao entra, para nao sobrar espaco duplo
+    no meio do texto.
+    """
+    return " ".join(part for part in (*before, *body, *after) if part)
+
+
+@dataclass(frozen=True)
+class _Alternatives:
+    """As variantes nao vazias de um lance, como o escritor de PGN as ve.
+
+    Variante vazia nao e alternativa a nada: nao vai para o PGN nem entra na
+    fila de espera, e por isso nao esta em nenhuma destas listas.
+    """
+
+    #: Todas, na ordem do texto. E a ordem em que entram na fila de espera
+    #: quando o lance nao anda o tabuleiro -- e a ordem da fila decide qual
+    #: delas continua a linha no fim, entao `before + after` nao serve aqui.
+    every: list[Variation]
+    #: Partem da posicao antes do lance: sao alternativa a ele.
+    before: list[Variation]
+    #: `anchor_after`: partem da posicao depois dele, entao sao alternativa ao
+    #: lance reconhecido seguinte, e nao a este.
+    after: list[Variation]
+
+
+def _anchored_variations(move: MoveNode) -> _Alternatives:
+    every = [variation for variation in move.variations if variation]
+    return _Alternatives(
+        every=every,
+        before=[variation for variation in every if not variation.anchor_after],
+        after=[variation for variation in every if variation.anchor_after],
+    )
+
+
 def pgn_line(moves: Sequence[MoveNode]) -> Iterator[tuple[MoveNode, list[Variation]]]:
     """Os lances da linha na ordem em que o PGN os escreve, cada um com as variantes que sao alternativa a ele.
 
@@ -139,83 +196,91 @@ def pgn_line(moves: Sequence[MoveNode]) -> Iterator[tuple[MoveNode, list[Variati
     waiting: list[Variation] = []
     while True:
         for move in moves:
+            alternatives = _anchored_variations(move)
             if not move.is_valid:
-                waiting.extend(variation for variation in move.variations if variation)
+                waiting.extend(alternatives.every)
                 yield move, []
                 continue
-            before = [variation for variation in move.variations if variation and not variation.anchor_after]
-            yield move, before + waiting
-            waiting = [variation for variation in move.variations if variation and variation.anchor_after]
+            yield move, alternatives.before + waiting
+            waiting = alternatives.after
         if not waiting:
             return
         moves, waiting = waiting[0], waiting[1:]
 
 
+# ----------------------------------------------------------------------
+# Movetext: a partida como o arquivo PGN a escreve
+# ----------------------------------------------------------------------
+
+
+def _movetext_comments(comments: Sequence[str]) -> list[str]:
+    return [f"{{{comment}}}" for comment in comments if comment]
+
+
+def _canonical_nag(move: MoveNode, nag: str) -> str:
+    """O `$n` do glifo, ou o proprio glifo quando a tabela nao tem numero para ele."""
+    entry = NAG_BY_GLYPH.get(nag)
+    if entry is not None and entry.is_side_dependent:
+        # `\u2a00`, `\u00a9`, `\u2192`, `\u2191`, `\u21c6`, `\u2a01` mudam de numero conforme quem
+        # jogou. Depois do `push_san`, `board.turn` e o adversario --
+        # entao vez das pretas significa que **as brancas** jogaram.
+        return _side_dependent_code(move, entry) or nag
+    return CANONICAL_NAG_MAP.get(nag, nag)
+
+
+def _movetext_nags(move: MoveNode, canonical_nags: bool) -> list[str]:
+    if not canonical_nags:
+        return list(move.nags)
+    return [_canonical_nag(move, nag) for nag in move.nags]
+
+
+def _unrecognized_move(move: MoveNode) -> str:
+    """O lance que o leitor de PGN nao reconhece, dentro de um comentario.
+
+    Numero, SAN e NAGs num bloco so. Vai como prosa e nao como lance porque um
+    SAN impossivel desalinha a pilha de tabuleiros do leitor, que ai perde o
+    resto da variante -- e o alerta do editor ja disse que o lance esta torto.
+    """
+    label = " ".join(part for part in (move.number, move.display_san, *move.nags) if part)
+    return _parts_in_order(
+        _movetext_comments(move.comments_before),
+        [f"{{{label}}}"],
+        _movetext_comments(move.comments_after),
+    )
+
+
+def _movetext_move(move: MoveNode, force_number: bool, canonical_nags: bool) -> str:
+    if not move.is_valid:
+        return _unrecognized_move(move)
+    return _parts_in_order(
+        _movetext_comments(move.comments_before),
+        [
+            # Com comentario antes, o numero vem mesmo que o texto nao o traga:
+            # `{prosa} Be6` sozinho nao diz em que lance o leitor esta.
+            move_label(move, force_number=force_number or bool(move.comments_before)),
+            *_movetext_nags(move, canonical_nags),
+        ],
+        _movetext_comments(move.comments_after),
+    )
+
+
+def _movetext_line(moves: Sequence[MoveNode], canonical_nags: bool) -> str:
+    rendered_parts: list[str] = []
+    # Depois de fechar uma variante, o proximo lance da linha principal
+    # precisa reafirmar o numero (`) 12... Be6`), senao leitores como o
+    # ChessBase podem se perder. Depois de um lance que virou comentario, idem.
+    force_number = False
+
+    for move, alternatives in pgn_line(moves):
+        rendered_parts.append(_movetext_move(move, force_number, canonical_nags))
+        rendered_parts.extend(f"( {_movetext_line(variation, canonical_nags)} )" for variation in alternatives)
+        force_number = not move.is_valid or bool(alternatives)
+
+    return " ".join(rendered_parts)
+
+
 def render_game_movetext(ast: GameAST, result_override: str | None = None, canonical_nags: bool = False) -> str:
-    def render_comments(comments: Sequence[str]) -> list[str]:
-        return [f"{{{comment}}}" for comment in comments if comment]
-
-    def render_nags(move: MoveNode, nags: Sequence[str]) -> list[str]:
-        rendered_nags: list[str] = []
-        for nag in nags:
-            if not canonical_nags:
-                rendered_nags.append(nag)
-                continue
-
-            entry = NAG_BY_GLYPH.get(nag)
-            if entry is not None and entry.is_side_dependent:
-                # `\u2a00`, `\u00a9`, `\u2192`, `\u2191`, `\u21c6`, `\u2a01` mudam de numero conforme quem
-                # jogou. Depois do `push_san`, `board.turn` e o adversario --
-                # entao vez das pretas significa que **as brancas** jogaram.
-                code = _side_dependent_code(move, entry)
-                rendered_nags.append(code if code else nag)
-                continue
-
-            rendered_nags.append(CANONICAL_NAG_MAP.get(nag, nag))
-        return rendered_nags
-
-    def render_move(move: MoveNode, force_number: bool = False) -> str:
-        parts: list[str] = []
-        parts.extend(render_comments(move.comments_before))
-
-        number = move.number
-        if not number and (force_number or move.comments_before):
-            number = move_number_for(move)
-
-        move_label = " ".join(part for part in [number, move.display_san] if part)
-        if move_label:
-            parts.append(move_label)
-
-        if move.nags:
-            parts.extend(render_nags(move, move.nags))
-
-        parts.extend(render_comments(move.comments_after))
-        return " ".join(parts)
-
-    def render_unrecognized(move: MoveNode) -> str:
-        label = " ".join(part for part in (move.number, move.display_san, *move.nags) if part)
-        return " ".join([*render_comments(move.comments_before), f"{{{label}}}", *render_comments(move.comments_after)])
-
-    def render_line(moves: Sequence[MoveNode]) -> str:
-        rendered_parts: list[str] = []
-        # Depois de fechar uma variante, o proximo lance da linha principal
-        # precisa reafirmar o numero (`) 12... Be6`), senao leitores como o
-        # ChessBase podem se perder. Depois de um lance que virou comentario, idem.
-        force_number = False
-
-        for move, alternatives in pgn_line(moves):
-            if not move.is_valid:
-                rendered_parts.append(render_unrecognized(move))
-                force_number = True
-                continue
-
-            rendered_parts.append(render_move(move, force_number=force_number))
-            rendered_parts.extend(f"( {render_line(variation)} )" for variation in alternatives)
-            force_number = bool(alternatives)
-
-        return " ".join(rendered_parts)
-
-    movetext = render_line(ast.moves).strip()
+    movetext = _movetext_line(ast.moves, canonical_nags).strip()
     result = result_override or ast.result or "*"
     if movetext:
         return f"{movetext} {result}".strip()
@@ -244,14 +309,9 @@ def _side_dependent_code(move: MoveNode, entry: Nag) -> str:
     return entry.code_for(subject_is_white)
 
 
-def render_game_pgn(ast: GameAST) -> str:
-    def escape_tag_value(value: str) -> str:
-        return value.replace("\\", "\\\\").replace('"', '\\"')
-
-    header_values = dict(ast.headers)
-    result = normalize_pgn_result(ast.result or header_values.get("Result") or "*")
-
-    merged_headers = {tag: value for tag, value in STANDARD_PGN_HEADERS}
+def _pgn_headers(ast: GameAST) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """Os sete cabecalhos padrao com o valor da partida, e os demais na ordem do texto."""
+    merged_headers = dict(STANDARD_PGN_HEADERS)
     extra_headers: list[tuple[str, str]] = []
 
     for tag, value in ast.headers:
@@ -263,9 +323,15 @@ def render_game_pgn(ast: GameAST) -> str:
     merged_headers["Date"] = normalize_pgn_date(merged_headers["Date"])
 
     # `SetUp` e derivado, nunca copiado: sem isso o PGN sai incoerente com o FEN.
-    fen = header_values.get("FEN", "").strip()
-    if fen:
+    if dict(ast.headers).get("FEN", "").strip():
         extra_headers.append(("SetUp", "1"))
+
+    return merged_headers, extra_headers
+
+
+def render_game_pgn(ast: GameAST) -> str:
+    merged_headers, extra_headers = _pgn_headers(ast)
+    result = normalize_pgn_result(ast.result or dict(ast.headers).get("Result") or "*")
 
     header_lines = [f'[{tag} "{escape_tag_value(merged_headers[tag])}"]' for tag, _default in STANDARD_PGN_HEADERS]
     header_lines.append(f'[Result "{escape_tag_value(result)}"]')
@@ -275,63 +341,62 @@ def render_game_pgn(ast: GameAST) -> str:
     return "\n".join(header_lines + ["", movetext])
 
 
+# ----------------------------------------------------------------------
+# HTML: a mesma partida no painel ao lado do editor
+# ----------------------------------------------------------------------
+
+
+def _html_comments(comments: Sequence[str]) -> str:
+    if not comments:
+        return ""
+    return " ".join(f"<span class='comment'>{{{escape(comment)}}}</span>" for comment in comments)
+
+
+def _html_classes(move: MoveNode, is_current: bool) -> list[str]:
+    move_classes = ["move"]
+    if is_current:
+        move_classes.append("current")
+    if not move.is_valid:
+        move_classes.append("invalid")
+    elif move.corrected_san:
+        move_classes.append("corrected")
+    return move_classes
+
+
+def _html_title(move: MoveNode) -> str:
+    """A dica de tela do lance: o que o editor fez com ele, quando fez algo."""
+    if move.corrected_san:
+        return f"Corrigido: {move.san} -> {move.corrected_san}"
+    if not move.is_valid:
+        return f"Lance inválido: {move.san}"
+    return ""
+
+
+def _html_move(move: MoveNode, by_move_identity: dict[int, MoveEntry], current_node_id: str | None) -> str:
+    entry = by_move_identity[id(move)]
+    move_classes = " ".join(_html_classes(move, current_node_id == entry.node_id))
+    rendered_label = escape(move_label(move, force_number=False))
+    link = f"<a name='{entry.node_id}'></a><a href='move:{entry.node_id}' class='{move_classes}' title='{escape(_html_title(move))}'>{rendered_label}</a>"
+    nags = f"<span class='nag'>{escape(''.join(move.nags))}</span>" if move.nags else ""
+    return _parts_in_order([_html_comments(move.comments_before)], [link, nags], [_html_comments(move.comments_after)])
+
+
+def _html_line(moves: Sequence[MoveNode], by_move_identity: dict[int, MoveEntry], current_node_id: str | None) -> str:
+    rendered_parts: list[str] = []
+    for move in moves:
+        rendered_parts.append(_html_move(move, by_move_identity, current_node_id))
+        for variation in move.variations:
+            # Variante vazia nao vira nada: o painel nao mostra `( )`.
+            variation_html = _html_line(variation, by_move_identity, current_node_id)
+            if variation_html:
+                rendered_parts.append(f"<span class='variation'>( {variation_html} )</span>")
+    return " ".join(rendered_parts)
+
+
 def render_game_html(ast: GameAST, entries: Sequence[MoveEntry], current_node_id: str | None = None) -> str:
     _by_node_id, by_move_identity = build_entry_maps(entries)
 
-    def render_comments(comments: Sequence[str]) -> str:
-        if not comments:
-            return ""
-        return " ".join(f"<span class='comment'>{{{escape(comment)}}}</span>" for comment in comments)
-
-    def render_move(move: MoveNode) -> str:
-        entry = by_move_identity[id(move)]
-        move_classes = ["move"]
-        if current_node_id == entry.node_id:
-            move_classes.append("current")
-        if not move.is_valid:
-            move_classes.append("invalid")
-        elif move.corrected_san:
-            move_classes.append("corrected")
-
-        title = ""
-        if move.corrected_san:
-            title = f"Corrigido: {move.san} -> {move.corrected_san}"
-        elif not move.is_valid:
-            title = f"Lance inválido: {move.san}"
-
-        label_parts = []
-        if move.number:
-            label_parts.append(move.number)
-        label_parts.append(move.display_san)
-        move_label = escape(" ".join(label_parts))
-
-        parts = []
-        before_comments = render_comments(move.comments_before)
-        if before_comments:
-            parts.append(before_comments)
-
-        parts.append(
-            f"<a name='{entry.node_id}'></a><a href='move:{entry.node_id}' class='{' '.join(move_classes)}' title='{escape(title)}'>{move_label}</a>"
-        )
-
-        if move.nags:
-            parts.append(f"<span class='nag'>{escape(''.join(move.nags))}</span>")
-
-        after_comments = render_comments(move.comments_after)
-        if after_comments:
-            parts.append(after_comments)
-
-        for variation in move.variations:
-            variation_html = render_line(variation)
-            if variation_html:
-                parts.append(f"<span class='variation'>( {variation_html} )</span>")
-
-        return " ".join(part for part in parts if part)
-
-    def render_line(moves: Sequence[MoveNode]) -> str:
-        return " ".join(render_move(move) for move in moves if move)
-
-    movetext = render_line(ast.moves)
+    movetext = _html_line(ast.moves, by_move_identity, current_node_id)
     if ast.result:
         movetext = f"{movetext} <span class='result'>{escape(ast.result)}</span>".strip()
 
