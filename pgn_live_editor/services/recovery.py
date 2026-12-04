@@ -26,6 +26,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO, Any
 
 from .durable_io import write_durable_text
 from .project_service import Project, load_project, project_from_parts, project_to_parts, recovery_dir
@@ -112,7 +113,7 @@ class RecoverySession:
 
     def __init__(self) -> None:
         self.instance = uuid.uuid4().hex
-        self._lock_handle = None
+        self._lock_handle: IO[bytes] | None = None
 
     @property
     def snapshot_path(self) -> Path:
@@ -194,12 +195,14 @@ def _read(path: Path) -> RecoverySnapshot | None:
         return None
     if not isinstance(payload, dict):
         return None
+    parts: dict[str, Any]
     if path.name == LEGACY_FILE:
         parts = {"raw_text": payload.get("raw_text")}
     else:
-        parts = payload.get("project")
-        if not isinstance(parts, dict):
+        project_parts = payload.get("project")
+        if not isinstance(project_parts, dict):
             return None
+        parts = project_parts
     raw_text = parts.get("raw_text")
     if not isinstance(raw_text, str) or not raw_text.strip():
         return None

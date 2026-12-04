@@ -12,7 +12,7 @@ from .base import Controller
 
 
 def _encoded(state: QByteArray) -> str:
-    return bytes(state.toBase64()).decode("ascii")
+    return state.toBase64().data().decode("ascii")
 
 
 def _decoded(text: str) -> QByteArray:

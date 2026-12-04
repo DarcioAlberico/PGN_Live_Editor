@@ -158,7 +158,7 @@ class ChessPanel(QWidget):
         self._refresh_preview()
         self._update_controls()
 
-    def resizeEvent(self, event: QResizeEvent):
+    def resizeEvent(self, event: QResizeEvent | None):
         super().resizeEvent(event)
         self.render_board(self.current_last_move)
 
@@ -480,7 +480,9 @@ class ChessPanel(QWidget):
             self.lbl_status.setText("Não há o que copiar nesta posição.")
             return ""
 
-        QGuiApplication.clipboard().setText(text)
+        clipboard = QGuiApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(text)
         self.excerpt_copied_signal.emit(text)
         return text
 

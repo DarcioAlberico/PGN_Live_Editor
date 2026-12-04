@@ -29,6 +29,33 @@ class DiagramOcrUnavailable(RuntimeError):
     """O OCR opcional não pode ser carregado neste ambiente."""
 
 
+# ----------------------------------------------------------------------
+# Leitura do registro: o JSON do processo isolado do OCR nao tem tipo antes
+# de passar por aqui, e um campo fora de forma vale o mesmo que um ausente.
+# ----------------------------------------------------------------------
+
+
+def _as_int(value: object, default: int = 0) -> int:
+    return int(value) if isinstance(value, int | float | str) else default
+
+
+def _as_float(value: object, default: float = 0.0) -> float:
+    return float(value) if isinstance(value, int | float | str) else default
+
+
+def _as_sequence(value: object) -> list[Any]:
+    return list(value) if isinstance(value, list | tuple) else []
+
+
+def _as_bbox(value: object) -> tuple[float, float, float, float] | None:
+    """O retangulo so existe com os quatro lados; outro formato nao e retangulo."""
+    sides = _as_sequence(value)
+    if len(sides) != 4:
+        return None
+    x0, y0, x1, y1 = (float(side) for side in sides)
+    return (x0, y0, x1, y1)
+
+
 @dataclass(frozen=True)
 class DiagramRecognition:
     """Resultado independente da implementação nativa do OCR."""
@@ -107,18 +134,19 @@ class DiagramRecognition:
     @classmethod
     def from_record(cls, record: dict[str, object]) -> DiagramRecognition:
         """Reconstrói um resultado devolvido pelo processo isolado do OCR."""
-        bbox = record.get("bbox_pdf")
+        legal = record.get("is_legal")
+        rotation = record.get("rotation")
         return cls(
-            index=int(record.get("diagram", 0)),
+            index=_as_int(record.get("diagram")),
             provenance=DiagramProvenance.from_record(record),
-            min_confidence=float(record.get("min_confidence", 0.0)),
-            mean_confidence=float(record.get("mean_confidence", 0.0)),
-            uncertain_squares=tuple(int(value) for value in record.get("uncertain_squares", [])),
-            rotation=int(record["rotation"]) if record.get("rotation") is not None else None,
+            min_confidence=_as_float(record.get("min_confidence")),
+            mean_confidence=_as_float(record.get("mean_confidence")),
+            uncertain_squares=tuple(_as_int(value) for value in _as_sequence(record.get("uncertain_squares"))),
+            rotation=_as_int(rotation) if rotation is not None else None,
             orientation_ambiguous=bool(record.get("orientation_ambiguous", False)),
-            is_legal=record.get("is_legal"),
-            problems=tuple(str(value) for value in record.get("problems", [])),
-            bbox_pdf=tuple(float(value) for value in bbox) if bbox else None,
+            is_legal=bool(legal) if legal is not None else None,
+            problems=tuple(str(value) for value in _as_sequence(record.get("problems"))),
+            bbox_pdf=_as_bbox(record.get("bbox_pdf")),
             detection_source=str(record.get("detection_source", "native")),
             source_root=str(record.get("source_root", NATIVE_SOURCE_ROOT)),
         )
@@ -235,7 +263,6 @@ class DiagramOcrAdapter:
 
     @staticmethod
     def _adapt(item: Any, *, source_root: Path) -> DiagramRecognition:
-        bbox = item.bbox_pdf
         return DiagramRecognition(
             index=int(item.index),
             provenance=item.provenance,
@@ -246,7 +273,7 @@ class DiagramOcrAdapter:
             orientation_ambiguous=bool(item.orientation_ambiguous),
             is_legal=item.is_legal,
             problems=tuple(str(problem) for problem in item.problems),
-            bbox_pdf=tuple(float(value) for value in bbox) if bbox is not None else None,
+            bbox_pdf=_as_bbox(item.bbox_pdf),
             detection_source=str(item.detection_source),
             source_root=str(source_root),
         )

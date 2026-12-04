@@ -41,7 +41,7 @@ class DiagramReviewDialog(QDialog):
         layout.addWidget(self.lbl_status)
 
         self.piece_picker = QComboBox()
-        choices = [("Apagar", None)]
+        choices: list[tuple[str, chess.Piece | None]] = [("Apagar", None)]
         choices += [
             (f"Brancas: {name}", chess.Piece(kind, chess.WHITE))
             for kind, name in (

@@ -215,7 +215,9 @@ class DiagramQueueDialog(QDialog):
 
     def _selected_records(self) -> list[dict]:
         rows = self._visible_records()
-        return [rows[index.row()] for index in self.table.selectionModel().selectedRows()]
+        selection = self.table.selectionModel()
+        selected_rows = selection.selectedRows() if selection is not None else []
+        return [rows[index.row()] for index in selected_rows]
 
     def decide_side(self, side: Literal["b"] | None):
         """Responde a vez dos selecionados pendentes so pelo lado; `side` None aceita o da leitura.

@@ -55,7 +55,8 @@ class AnalysisBinder(QObject):
         # aplicado se ainda corresponder ao texto que esta na tela. Nao copie o
         # documento aqui: `toPlainText()` seria O(tamanho do livro) por tecla.
         interval = self.parser.FAST_DEBOUNCE_MS
-        if self._text_edit.document().characterCount() > self.parser.SMALL_DOCUMENT_BYTES:
+        document = self._text_edit.document()
+        if document is not None and document.characterCount() > self.parser.SMALL_DOCUMENT_BYTES:
             interval = self.parser.SLOW_DEBOUNCE_MS
         self._schedule_timer.start(interval)
 

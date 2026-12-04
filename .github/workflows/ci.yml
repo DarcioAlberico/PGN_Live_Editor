@@ -32,8 +32,14 @@ jobs:
       - name: Formatacao
         run: uv run ruff format --check pgn_live_editor tests tools
 
-      - name: Tipos (modo gradual, obrigatorio em core/)
+      - name: Tipos (obrigatorio em core/ e services/)
         run: uv run mypy
+
+      # Catraca da ui/ (R-703): o teto de erros por arquivo esta em
+      # `[tool.mypy_ratchet.baseline]` do pyproject.toml e so pode cair. Para
+      # baixar: `uv run python tools/ci/mypy_ratchet.py --update`.
+      - name: Tipos da ui/ (catraca que so desce)
+        run: uv run python tools/ci/mypy_ratchet.py
 
       - name: Testes e cobertura
         env:

@@ -215,7 +215,7 @@ class EngineSession:
     def __init__(self, settings: EngineSettings | None = None):
         self.settings = settings or EngineSettings()
         self.path = discover_engine_path(self.settings.path)
-        self._engine = None
+        self._engine: chess.engine.SimpleEngine | None = None
 
     # ------------------------------------------------------------------
 
@@ -734,14 +734,14 @@ def scan_game(
     settings = settings or EngineSettings()
     report = ScanReport()
 
-    mainline = []
+    mainline: list[Step] = []
     for step in iter_mainline(ast, start_fen):
         if len(mainline) >= settings.max_moves:
             report.truncated = True
             break
         mainline.append(step)
 
-    variations = []
+    variations: list[Step] = []
     if settings.include_variations:
         for step in iter_variations(ast):
             if len(variations) >= settings.max_variation_moves:

@@ -91,7 +91,9 @@ def collect_pages(output_path: Path, *, return_code: int, stderr_tail: str) -> l
     if not pages:
         raise ValueError("O reconhecimento integral não produziu resultado.")
     if return_code != 0:
-        last_page = max(int(page.get("page", 0) or 0) for page in pages)
+        # O JSON vem de outro processo: o numero de pagina so conta quando e um inteiro.
+        numbers = [page.get("page") for page in pages]
+        last_page = max((number for number in numbers if isinstance(number, int)), default=0)
         pages.append(
             {"page": last_page + 1, "text": "", "text_method": "interrupted", "diagrams": [], "ocr_error": reason}
         )

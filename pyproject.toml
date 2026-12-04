@@ -71,14 +71,35 @@ ignore = ["E501"]
 [tool.ruff.format]
 docstring-code-format = true
 
-# Type-check em modo gradual (SPEC 6.2): `core/` e obrigatorio e esta limpo --
-# e onde mora a logica que decide o que vira lance. `ui/` e `services/` ficam
-# para depois: a maior parte do que o mypy tem a dizer ali e sobre `QWidget |
-# None` do proprio Qt, e nao sobre o programa.
+# Type-check em modo gradual (SPEC 6.2, R-703): `core/` e `services/` sao
+# obrigatorios e estao limpos -- e onde mora a logica que decide o que vira lance e
+# quem fala com disco, motor e subprocesso. `ui/` fica em modo gradual na catraca
+# abaixo: a maior parte do que o mypy tem a dizer ali e sobre `QWidget | None` do
+# proprio Qt, e nao sobre o programa.
 [tool.mypy]
 python_version = "3.12"
 ignore_missing_imports = true
-files = ["pgn_live_editor/core"]
+files = ["pgn_live_editor/core", "pgn_live_editor/services"]
+
+# Catraca da `ui/` (R-703), conferida por `tools/ci/mypy_ratchet.py` no CI. Cada
+# linha do `baseline` e o teto de erros de um arquivo que ainda nao esta limpo: o
+# numero so pode cair, e arquivo zerado sai da lista e passa a ser obrigatorio.
+# Quem corrige tipos roda `python tools/ci/mypy_ratchet.py --update` e comita isto.
+[tool.mypy_ratchet]
+paths = ["pgn_live_editor/ui"]
+
+[tool.mypy_ratchet.baseline]
+"pgn_live_editor/ui/board_view.py" = 10
+"pgn_live_editor/ui/controllers/full_pdf.py" = 2
+"pgn_live_editor/ui/dictionary_dialog.py" = 6
+"pgn_live_editor/ui/editor/cursor_context.py" = 17
+"pgn_live_editor/ui/editor/edit_operations.py" = 67
+"pgn_live_editor/ui/editor/highlighting.py" = 6
+"pgn_live_editor/ui/editor_panel.py" = 1
+"pgn_live_editor/ui/main_window.py" = 4
+"pgn_live_editor/ui/outline_panel.py" = 5
+"pgn_live_editor/ui/pdf_panel.py" = 4
+"pgn_live_editor/ui/pgn_tree_panel.py" = 8
 
 [tool.coverage.run]
 source = ["pgn_live_editor/core"]
