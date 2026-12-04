@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -229,6 +231,39 @@ class ColumnsButtonTests(unittest.TestCase):
 
         self.assertTrue(panel.btn_columns.isEnabled())
         self.assertNotIn("diagram-ocr", panel.btn_columns.toolTip())
+
+    def test_a_pymupdf_that_does_not_load_says_so_on_the_status_bar(self):
+        """Instalacao quebrada (DLL): o `find_spec` acha, o `import` levanta."""
+        panel = self.panel_with_pdf(pymupdf=True)
+        seen: list[str] = []
+        panel.range_status_signal.connect(seen.append)
+
+        with (
+            mock.patch.dict(sys.modules, {"pymupdf": None}),
+            self.assertLogs("pgn_live_editor.ui.pdf_panel", level="ERROR"),
+        ):
+            panel.btn_columns.click()
+
+        self.assertEqual(1, len(seen))
+        self.assertIn("PyMuPDF", seen[0])
+        self.assertIn("diagram-ocr", seen[0])
+
+    def test_a_page_that_cannot_be_read_says_which_page_and_why(self):
+        panel = self.panel_with_pdf(pymupdf=True)
+        seen: list[str] = []
+        panel.range_status_signal.connect(seen.append)
+        broken = types.ModuleType("pymupdf")
+        broken.open = mock.Mock(side_effect=OSError("arquivo truncado"))  # type: ignore[attr-defined]
+
+        with (
+            mock.patch.dict(sys.modules, {"pymupdf": broken}),
+            self.assertLogs("pgn_live_editor.ui.pdf_panel", level="ERROR"),
+        ):
+            panel.btn_columns.click()
+
+        self.assertEqual(1, len(seen))
+        self.assertIn("página 1", seen[0])
+        self.assertIn("arquivo truncado", seen[0])
 
 
 class ColumnOrderDialogTests(unittest.TestCase):

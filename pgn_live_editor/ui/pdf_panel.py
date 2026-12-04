@@ -23,6 +23,7 @@ um capítulo sem sair do teclado.
 from __future__ import annotations
 
 import importlib.util
+import logging
 from pathlib import Path
 
 from PyQt6.QtCore import QBuffer, QByteArray, QEvent, QPointF, QSize, Qt
@@ -52,6 +53,14 @@ SCANNED_PAGE_HINT = "Página sem camada de texto (escaneada)."
 
 COLUMNS_HINT = "Detecta blocos posicionais e permite escolher a ordem de leitura."
 COLUMNS_MISSING_HINT = "Precisa do PyMuPDF para ler os blocos da página: instale o extra 'diagram-ocr'."
+#: O botao desabilitado cobre o PyMuPDF ausente (U-16); estas duas cobrem o que
+#: resta -- a instalacao que nao carrega e a pagina que nao da para ler.
+COLUMNS_BROKEN_HINT = (
+    "Ordenar colunas: o PyMuPDF está instalado mas não carregou nesta máquina. Reinstale o extra 'diagram-ocr'."
+)
+COLUMNS_UNREADABLE_HINT = "Ordenar colunas: não foi possível ler a página {page} deste PDF: {reason}"
+
+logger = logging.getLogger(__name__)
 
 
 def pymupdf_available() -> bool:
@@ -97,7 +106,8 @@ class PdfPanel(QWidget):
     diagram_ocr_cancel_requested_signal = Signal()
     diagram_review_queue_requested_signal = Signal()
     diagram_clicked_signal = Signal(int, float, float)
-    #: Mensagem da leitura de intervalo para a barra de status.
+    #: Mensagem do painel para a barra de status da janela: a leitura de
+    #: intervalo e a falha de "Ordenar colunas". O nome ficou do primeiro uso.
     range_status_signal = Signal(str)
 
     def __init__(self):
@@ -328,8 +338,14 @@ class PdfPanel(QWidget):
             dialog = PdfColumnsDialog(columns, self)
             if dialog.exec() == dialog.DialogCode.Accepted:
                 self.txt_page.setPlainText(dialog.ordered_text())
-        except (ImportError, OSError, ValueError):
-            return
+        # Falhar calado aqui era o pior dos mundos: o usuario clicava e nada
+        # acontecia, sem motivo na tela nem rastro no log (SPEC §3.2).
+        except ImportError:
+            logger.exception("PyMuPDF não carregou ao ordenar colunas")
+            self.range_status_signal.emit(COLUMNS_BROKEN_HINT)
+        except (OSError, ValueError) as exc:
+            logger.exception("Falha ao ler a página %d para ordenar colunas", self.current_page())
+            self.range_status_signal.emit(COLUMNS_UNREADABLE_HINT.format(page=self.current_page() + 1, reason=exc))
 
     def open_pdf(self, path: Path, page: int = 0) -> str:
         """Abre o PDF e vai para `page`. Devolve mensagem de erro, ou vazio.
