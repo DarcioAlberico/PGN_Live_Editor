@@ -125,6 +125,10 @@ class DiagramQueueDialog(QDialog):
         self.btn_copy = QPushButton("Copiar FEN")
         self.btn_copy.clicked.connect(self.copy_fen)
         self.btn_apply = QPushButton("Usar FEN na partida")
+        self.btn_apply.setToolTip(
+            "Põe esta posição como início da partida sob o cursor do editor. "
+            "O bloco do próprio diagrama no texto já acompanha a revisão ao fechar a fila."
+        )
         self.btn_apply.clicked.connect(self.apply_fen)
         self.btn_next = QPushButton("Revisar próximo")
         self.btn_next.clicked.connect(self.review_next)

@@ -1,0 +1,188 @@
+"""O texto que o editor escreve para cada diagrama OCR, e a revisao levada a ele depois.
+
+Cada diagrama lido vira um comentario `{ Diagrama OCR ... }` e, na linha seguinte, um
+cabecalho PGN com `[FEN]` e `[DiagramOCRReview]`. A revisao muda o registro depois;
+`sync_reviewed_blocks` leva a mudanca ao texto, mas so onde o texto ainda diz o que foi gerado.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .text_ops import TextEdit
+
+Record = Mapping[str, Any]
+
+# Linhas de tag seguidas; linha em branco entre elas nao parte o cabecalho, como no
+# `game_splitter`.
+_HEADER_BLOCK_RE = re.compile(
+    r'(?:^\[[A-Za-z0-9_]+[ \t]+"(?:[^"\\\n]|\\.)*"\][ \t]*(?:\n|\Z)(?:[ \t]*\n)*)+', re.MULTILINE
+)
+_TAG_LINE_RE = re.compile(r'^\[(?P<tag>[A-Za-z0-9_]+)[ \t]+"(?P<value>(?:[^"\\\n]|\\.)*)"\]', re.MULTILINE)
+_COMMENT_PREFIX = "{ Diagrama OCR "
+
+
+def _pending(record: Record) -> bool:
+    return str(record.get("review", "pending")) == "pending"
+
+
+def _site(record: Record) -> str:
+    pdf_name = Path(str(record.get("pdf_path", ""))).name or "PDF"
+    return f"{pdf_name} - página {int(record.get('page', 0))}"
+
+
+def _review_flag(record: Record) -> str:
+    return "1" if _pending(record) else "0"
+
+
+def diagram_header_block(record: Record) -> str:
+    """O diagrama como partida PGN completa, que parte da posicao do registro."""
+    return "\n".join(
+        [
+            '[Event "PDF Diagram OCR"]',
+            f'[Site "{_site(record)}"]',
+            '[Date "????.??.??"]',
+            '[Round "?"]',
+            '[White "?"]',
+            '[Black "?"]',
+            '[Result "*"]',
+            '[SetUp "1"]',
+            f'[FEN "{record.get("fen", "")}"]',
+            f'[DiagramOCR "{record.get("diagram", "?")}"]',
+            f'[DiagramOCRConfidence "{float(record.get("min_confidence", 0.0)):.4f}"]',
+            f'[DiagramOCRReview "{_review_flag(record)}"]',
+        ]
+    )
+
+
+def diagram_comment(record: Record, *, problems: bool) -> str:
+    """O comentario da linha de cima do cabecalho; a leitura de uma pagina lista tambem os problemas."""
+    confidence = f"confiança {float(record.get('min_confidence', 0.0)):.1%}"
+    review = " revisão necessária" if _pending(record) else ""
+    parts = [f"{_COMMENT_PREFIX}{record.get('diagram', '?')}: {confidence}{review}"]
+    if problems:
+        parts.append(f"problemas: {', '.join(str(item) for item in record.get('problems', [])) or 'nenhum'}")
+    parts.append(f"origem: página {int(record.get('page', 0))} }}")
+    return " | ".join(parts)
+
+
+@dataclass(frozen=True)
+class _Generated:
+    """O que a revisao pode mudar no bloco que um registro gerou."""
+
+    fen: str
+    flag: str
+    comments: tuple[str, str]
+    """O comentario sem e com a lista de problemas (PDF inteiro, leitura de uma pagina)."""
+
+    @classmethod
+    def of(cls, record: Record) -> _Generated:
+        return cls(
+            str(record.get("fen", "")),
+            _review_flag(record),
+            (diagram_comment(record, problems=False), diagram_comment(record, problems=True)),
+        )
+
+
+@dataclass(frozen=True)
+class BlockSync:
+    """O que levar a revisao ao texto pede: uma edicao por bloco, e os blocos que ficam como estao."""
+
+    edits: list[TextEdit]
+    left_alone: list[Record]
+    """O registro revisado de cada bloco deixado como estava."""
+
+    @property
+    def updated(self) -> int:
+        return len(self.edits)
+
+
+def sync_reviewed_blocks(text: str, changes: Iterable[tuple[Record, Record]]) -> BlockSync:
+    """Reescreve o bloco gerado de cada diagrama revisado, numa passada so pelo texto.
+
+    `changes` sao pares (antes, depois) do registro. O bloco e achado pelo cabecalho que o
+    gerou -- o `Site` (nome do PDF e pagina) com o `DiagramOCR` -- e o comentario dele e o
+    fim da linha logo acima, quando for o deste diagrama. O FEN, o `DiagramOCRReview` e o comentario
+    so mudam se cada um ainda diz o que o registro de antes gerou (ou ja diz o de depois); se
+    a pessoa mexeu num deles, o bloco inteiro fica como esta e volta em `left_alone`. Os
+    outros cabecalhos e os lances do bloco nunca sao tocados. Rodar de novo nao muda nada.
+    """
+    by_anchor: dict[tuple[str, str], list[tuple[_Generated, _Generated, Record]]] = {}
+    for before, after in changes:
+        old, new = _Generated.of(before), _Generated.of(after)
+        if old != new:
+            by_anchor.setdefault((_site(after), str(after.get("diagram", "?"))), []).append((old, new, after))
+    edits: list[TextEdit] = []
+    left_alone: list[Record] = []
+    if not by_anchor:
+        return BlockSync(edits, left_alone)
+
+    for block in _HEADER_BLOCK_RE.finditer(text):
+        if '[DiagramOCR "' not in block.group():
+            continue
+        tags: dict[str, list[re.Match[str]]] = {}
+        for line in _TAG_LINE_RE.finditer(text, block.start(), block.end()):
+            tags.setdefault(line["tag"], []).append(line)
+        sites, diagrams = tags.get("Site", []), tags.get("DiagramOCR", [])
+        if len(sites) != 1 or len(diagrams) != 1:
+            continue
+        reviews = by_anchor.get((sites[0]["value"], diagrams[0]["value"]))
+        if reviews is None:
+            continue
+        # Dois registros com o mesmo cabecalho (o mesmo nome de PDF em pastas diferentes):
+        # nada no texto diz de qual deles e o bloco.
+        replacement = _rewrite(text, block.start(), tags, *reviews[0]) if len(reviews) == 1 else None
+        if replacement is None:
+            left_alone.append(reviews[0][2])
+        elif replacement.replacement != text[replacement.start : replacement.end]:
+            edits.append(replacement)
+    return BlockSync(edits, left_alone)
+
+
+def _rewrite(
+    text: str, block_start: int, tags: dict[str, list[re.Match[str]]], old: _Generated, new: _Generated, after: Record
+) -> TextEdit | None:
+    """O bloco com o FEN, a marca e o comentario do registro revisado; None se a pessoa os mudou."""
+    fens, flags = tags.get("FEN", []), tags.get("DiagramOCRReview", [])
+    if len(fens) != 1 or len(flags) != 1:
+        return None
+    fen, flag = fens[0], flags[0]
+    if fen["value"] not in (old.fen, new.fen) or flag["value"] not in (old.flag, new.flag):
+        return None
+    swaps = [(*fen.span("value"), new.fen), (*flag.span("value"), new.flag)]
+    comment = _comment_above(text, block_start, after)
+    if comment is not None:
+        start, end = comment
+        variant = 1 if " | problemas: " in text[start:end] else 0
+        if text[start:end] not in (old.comments[variant], new.comments[variant]):
+            return None
+        swaps.append((start, end, new.comments[variant]))
+    # Uma edicao so, do primeiro trecho trocado ao ultimo: o que fica entre eles vai como esta.
+    swaps.sort()
+    first, last = swaps[0][0], swaps[-1][1]
+    pieces: list[str] = []
+    cursor = first
+    for start, end, value in swaps:
+        pieces += [text[cursor:start], value]
+        cursor = end
+    return TextEdit(first, last, "".join(pieces))
+
+
+def _comment_above(text: str, block_start: int, record: Record) -> tuple[int, int] | None:
+    """O comentario deste diagrama no fim da linha de cima do cabecalho, que e onde o editor o escreve.
+
+    A leitura de uma pagina insere no cursor, entao o comentario pode vir colado a lances. Movido
+    para longe do cabecalho, ele nao e procurado: o numero do diagrama e a pagina, sem o PDF, nao
+    dizem de quem ele e.
+    """
+    if block_start == 0:
+        return None
+    end = block_start - 1
+    line_start = text.rfind("\n", 0, end) + 1
+    start = text.rfind(f"{_COMMENT_PREFIX}{record.get('diagram', '?')}: ", line_start, end)
+    origin = f"| origem: página {int(record.get('page', 0))} }}"
+    return (start, end) if start >= 0 and text.endswith(origin, start, end) else None

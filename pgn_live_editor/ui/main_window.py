@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.diagram_review import apply_manual_fen, pending_only_for_side, record_key, upsert_record
+from ..core.diagram_text import diagram_comment, diagram_header_block, sync_reviewed_blocks
 from ..core.issues import ENGINE_ISSUE_CODES
 from ..core.parser import iter_moves
 from ..core.project_diff import compare_projects, format_project_diff
@@ -141,32 +142,6 @@ def _same_pdf(saved: object, current: Path) -> bool:
         return False
 
 
-def _diagram_header_block(record: dict[str, object]) -> str:
-    """Formata uma posição de diagrama como partida PGN completa."""
-    pdf_name = Path(str(record.get("pdf_path", ""))).name or "PDF"
-    page = int(record.get("page", 0))
-    diagram = record.get("diagram", "?")
-    fen = str(record.get("fen", ""))
-    confidence = float(record.get("min_confidence", 0.0))
-    review = "1" if str(record.get("review", "pending")) == "pending" else "0"
-    return "\n".join(
-        [
-            '[Event "PDF Diagram OCR"]',
-            f'[Site "{pdf_name} - página {page}"]',
-            '[Date "????.??.??"]',
-            '[Round "?"]',
-            '[White "?"]',
-            '[Black "?"]',
-            '[Result "*"]',
-            '[SetUp "1"]',
-            f'[FEN "{fen}"]',
-            f'[DiagramOCR "{diagram}"]',
-            f'[DiagramOCRConfidence "{confidence:.4f}"]',
-            f'[DiagramOCRReview "{review}"]',
-        ]
-    )
-
-
 def _full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[str, object]], str]:
     """O texto, os registros de diagrama e o resumo do reconhecimento do PDF inteiro."""
     blocks: list[str] = []
@@ -192,15 +167,9 @@ def _full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[s
             if not isinstance(record, dict):
                 continue
             records.append(record)
-            needs_review = str(record.get("review", "pending")) == "pending"
-            pending += int(needs_review)
-            review = " revisão necessária" if needs_review else ""
-            blocks.append(
-                "{ Diagrama OCR "
-                f"{record.get('diagram', '')}: confiança {float(record.get('min_confidence', 0)):.1%}"
-                f"{review} | origem: página {page_number} }}"
-            )
-            blocks.append(_diagram_header_block(record))
+            pending += str(record.get("review", "pending")) == "pending"
+            blocks.append(diagram_comment(record, problems=False))
+            blocks.append(diagram_header_block(record))
         blocks.append("")
     failed_pages = sum(bool(str(page.get("ocr_error", "")).strip()) for page in pages)
     suffix = f", {pending} pendente(s) de revisão" if pending else ""
@@ -1177,8 +1146,10 @@ class MainWindow(QMainWindow):
             if dialog.exec() != DiagramReviewDialog.DialogCode.Accepted:
                 return
             fen = dialog.reviewed_fen()
+            before = dict(record)
             apply_manual_fen(record, fen)
             self._state_dirty = True
+            self._sync_diagram_blocks([(before, record)])
         # Grava a posição no cabeçalho PGN da partida sob o foco. Assim o
         # parser não perde a posição na próxima análise ou edição do texto.
         self._report(self.editor_panel.action_set_start_fen(fen))
@@ -1245,13 +1216,7 @@ class MainWindow(QMainWindow):
                     apply_manual_fen(record, dialog.reviewed_fen())
             upsert_record(self.project.state.diagram_records, record)
             records.append(record)
-            review = " revisão necessária" if record["review"] == "pending" else ""
-            blocks.append(
-                "{ Diagrama OCR "
-                f"{result.index}: confiança {result.min_confidence:.1%}{review} "
-                f"| problemas: {', '.join(record['problems']) or 'nenhum'} "
-                f"| origem: página {page_number} }}\n" + _diagram_header_block(record) + "\n"
-            )
+            blocks.append(diagram_comment(record, problems=True) + "\n" + diagram_header_block(record) + "\n")
         # Onde estava o cursor ao pedir -- o usuario pode ter seguido digitando.
         located = destination.insert_at.locate(self.editor_panel.document_text())
         if located is not None:
@@ -1287,10 +1252,37 @@ class MainWindow(QMainWindow):
         if records != before:
             self._state_dirty = True
             self._update_window_title()
-            self._report("Fila de revisão atualizada.")
+            # A fila so muda registros no lugar: o de antes de cada um esta na mesma posicao.
+            changed = [(old, new) for old, new in zip(before, records, strict=True) if old != new]
+            self._report(f"Fila de revisão atualizada. {self._sync_diagram_blocks(changed)}".strip())
+
+    def _sync_diagram_blocks(self, changes: list[tuple[dict, dict]]) -> str:
+        """Leva a revisao dos registros aos blocos que o editor gerou para eles, num Ctrl+Z so.
+
+        Devolve o resumo para a barra de status; os blocos mudados a mao, que ficam como
+        estao, sao ditos numa caixa: sem isso o PGN exportado contradiria a revisao calado.
+        """
+        sync = sync_reviewed_blocks(self.editor_panel.document_text(), changes)
+        if sync.edits:
+            self.editor_panel.apply_operation(OperationResult(sync.edits))
+        if sync.left_alone:
+            listed = ", ".join(f"pág. {r.get('page', '?')}/d.{r.get('diagram', '?')}" for r in sync.left_alone[:8])
+            more = f" e mais {len(sync.left_alone) - 8}" if len(sync.left_alone) > 8 else ""
+            QMessageBox.information(
+                self,
+                "Diagramas mudados no texto",
+                f"{len(sync.left_alone)} bloco(s) de diagrama no texto não estão mais como foram gerados "
+                f"(FEN, revisão ou comentário mudados à mão) e ficaram como estavam: {listed}{more}.\n\n"
+                "A revisão vale no projeto. Confira o FEN desses blocos antes de exportar.",
+            )
+        return f"{sync.updated} diagrama(s) atualizado(s) no texto." if sync.updated else ""
 
     def _apply_diagram_fen(self, fen: str):
-        """Aplica uma FEN da fila à partida sob o cursor, sem alterar a origem."""
+        """Poe a posicao de um diagrama da fila como inicio da partida sob o cursor.
+
+        O bloco do proprio diagrama ja acompanha a revisao (`_sync_diagram_blocks`); isto e
+        para outra partida que parta da mesma posicao, como a do texto do livro.
+        """
         self._report(self.editor_panel.action_set_start_fen(fen))
 
     def _set_start_fen_from_board(self):

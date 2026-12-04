@@ -15,20 +15,25 @@ from unittest import mock
 
 import _isolation  # noqa: F401
 from pdf_fixture import write_pdf
+from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance
 from pgn_live_editor.core.diagram_review import record_review_reasons
 from pgn_live_editor.services.diagram_ocr import DiagramRecognition
+from pgn_live_editor.services.export_service import build_book_pgn
+from pgn_live_editor.services.parse_worker import build_games_for_export
 from pgn_live_editor.services.project_service import Project, ProjectState, load_project, save_project
 from pgn_live_editor.ui.diagram_queue_dialog import DiagramQueueDialog
 from pgn_live_editor.ui.diagram_review_dialog import DiagramReviewDialog
-from pgn_live_editor.ui.main_window import MainWindow
+from pgn_live_editor.ui.main_window import MainWindow, _full_pdf_document
 
 _app = QApplication.instance() or QApplication([])
 
 # O caso real da O-02: lido com confianca alta, as duas vezes legais, o lado e chute.
 FEN = "8/8/5N2/8/7p/8/8/5K1k w - - 0 1"
+# A mesma posicao com as pretas jogando: o que a pessoa decide na fila ou no duplo clique.
+BLACK_TO_MOVE = "8/8/5N2/8/7p/8/8/5K1k b - - 0 1"
 # Legal com as brancas jogando; com as pretas, o rei branco ficaria em xeque sem ser a vez dele.
 WHITE_IN_CHECK = "4k3/8/8/8/8/8/8/4K2r w - - 0 1"
 
@@ -273,6 +278,159 @@ class QueueSideDecisionTests(unittest.TestCase):
         self.assertEqual(("accepted", "manual", "b"), (record["review"], record["side_source"], record["side_to_move"]))
         self.assertEqual([], record_review_reasons(record))
         self.assertEqual(0, self.open(record).table.rowCount())
+
+
+def _when_modal_opens(action):
+    """Roda `action(dialogo)` e fecha o dialogo assim que o proximo modal abrir."""
+
+    def run():
+        dialog = QApplication.activeModalWidget()
+        if dialog is not None:
+            action(dialog)
+            dialog.done(0)
+
+    QTimer.singleShot(0, run)
+
+
+def _diagram_block(text: str) -> str:
+    """O cabecalho que a janela escreveu para o diagrama, do `[Event]` ao `[DiagramOCRReview]`."""
+    start = text.index('[Event "PDF Diagram OCR"]')
+    end = text.find("\n", text.index("[DiagramOCRReview", start))
+    return text[start : end if end >= 0 else len(text)]
+
+
+class ReviewedBlockTests(unittest.TestCase):
+    """O bloco que a janela escreveu para o diagrama segue a revisao, em todo caminho dela.
+
+    Antes so o registro mudava: o texto, e o PGN exportado, seguiam com o FEN lido, o
+    `DiagramOCRReview "1"` e a marca de revisao necessaria, sem aviso.
+    """
+
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp.cleanup)
+        self.book = write_pdf(Path(self._temp.name) / "livro.pdf", [["Diagrama 1"]])
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            self.window = MainWindow()
+        self.addCleanup(self.window.deleteLater)
+        self.addCleanup(self.window.pdf_panel.close_pdf)
+        mock.patch.object(self.window.diagram_ocr, "request", return_value=1).start()
+        self.addCleanup(mock.patch.stopall)
+        self.window.pdf_panel.open_pdf(self.book)
+        self.editor = self.window.editor_panel
+
+    def whole_pdf(self) -> str:
+        """O PDF inteiro chega com um diagrama pendente so pelo lado, na pagina 10."""
+        record = _reading().to_record(pdf_path=str(self.book), page=10)
+        self.window._on_full_pdf_recognized([{"page": 10, "text": "Texto da página.", "diagrams": [record]}])
+        return self.editor.document_text()
+
+    def review_in_queue(self, action):
+        _when_modal_opens(action)
+        self.window._review_diagram_queue()
+
+    def test_black_decided_in_bulk_reaches_the_text_and_the_exported_pgn(self):
+        loaded = self.whole_pdf()
+
+        def black_to_move(dialog):
+            dialog.table.selectAll()
+            with _answer(QMessageBox.StandardButton.Yes):
+                dialog.btn_side_black.click()
+
+        self.review_in_queue(black_to_move)
+
+        block = _diagram_block(self.editor.document_text())
+        self.assertIn(f'[FEN "{BLACK_TO_MOVE}"]', block)
+        self.assertIn('[DiagramOCRReview "0"]', block)
+        self.assertIn("{ Diagrama OCR 1: confiança 99.0% | origem: página 10 }", self.editor.document_text())
+        pgn, _report = build_book_pgn(build_games_for_export(self.editor.analyze_whole_book()))
+        self.assertIn(f'[FEN "{BLACK_TO_MOVE}"]', pgn)
+        self.assertNotIn(f'[FEN "{FEN}"]', pgn)
+        self.assertIn("1 diagrama(s) atualizado(s) no texto", self.window.statusBar().currentMessage())
+
+        self.editor.text_edit.undo()
+        self.assertEqual(loaded, self.editor.document_text(), "um Ctrl+Z desfaz o lote inteiro no texto")
+
+    def test_accepting_in_the_queue_clears_the_marks(self):
+        self.whole_pdf()
+
+        def accept(dialog):
+            dialog.table.selectRow(0)
+            dialog.btn_accept.click()
+
+        self.review_in_queue(accept)
+
+        text = self.editor.document_text()
+        self.assertIn(f'[FEN "{FEN}"]', _diagram_block(text))
+        self.assertIn('[DiagramOCRReview "0"]', _diagram_block(text))
+        self.assertNotIn("revisão necessária", text)
+
+    def test_a_diagram_reviewed_by_double_click_rewrites_its_block(self):
+        self.editor.load_document_text("1. e4 e5 *", cursor_position=len("1. e4 e5 *"))
+        self.window._read_diagrams_from_pdf()
+        with mock.patch.object(DiagramReviewDialog, "exec", return_value=QDialog.DialogCode.Rejected):
+            self.window._on_diagrams_read((0, [_reading()]))
+        # O cursor volta a partida da pessoa: o FEN do duplo clique vai para ela, e o bloco
+        # do diagrama so muda pela revisao.
+        self.editor.load_document_text(self.editor.document_text(), cursor_position=2)
+
+        with (
+            _person_confirms(),
+            mock.patch.object(DiagramReviewDialog, "reviewed_fen", return_value=BLACK_TO_MOVE),
+            mock.patch.object(self.window.chess_panel, "show_fen_position"),
+        ):
+            self.window._on_diagram_clicked(0, 50.0, 50.0)
+
+        text = self.editor.document_text()
+        self.assertIn(f'[FEN "{BLACK_TO_MOVE}"]', _diagram_block(text))
+        self.assertIn('[DiagramOCRReview "0"]', _diagram_block(text))
+        self.assertIn("{ Diagrama OCR 1: confiança 99.0% | problemas: nenhum | origem: página 1 }", text)
+        self.assertNotIn("revisão necessária", text)
+
+    def test_a_block_changed_by_hand_is_left_alone_and_the_person_is_told(self):
+        hand_fen = "8/8/5N2/8/8/7p/8/5K1k w - - 0 1"
+        self.editor.load_document_text(self.whole_pdf().replace(FEN, hand_fen))
+
+        def accept(dialog):
+            dialog.table.selectRow(0)
+            dialog.btn_accept.click()
+
+        with mock.patch.object(QMessageBox, "information") as told:
+            self.review_in_queue(accept)
+
+        block = _diagram_block(self.editor.document_text())
+        self.assertIn(f'[FEN "{hand_fen}"]', block)
+        self.assertIn('[DiagramOCRReview "1"]', block)
+        self.assertIn("1 bloco(s) de diagrama", told.call_args.args[2])
+        self.assertIn("pág. 10/d.1", told.call_args.args[2])
+
+    def test_using_the_fen_in_the_game_still_sets_the_game_under_the_cursor(self):
+        """'Usar FEN na partida' e para outra partida: o bloco do diagrama ja segue sozinho."""
+        record = _reading().to_record(pdf_path=str(self.book), page=10)
+        text, records, _summary = _full_pdf_document([{"page": 10, "text": "", "diagrams": [record]}])
+        text += "\n*\n\n"
+        self.editor.load_document_text(text + '[Event "Exercício 1"]\n\n*\n', cursor_position=len(text) + 2)
+        self.window.project.state.diagram_records = copy.deepcopy(records)
+
+        def review_then_use(dialog):
+            dialog.cmb_state.setCurrentIndex(dialog.cmb_state.findData("all"))
+            dialog.table.selectRow(0)
+            with (
+                _person_confirms(),
+                mock.patch.object(DiagramReviewDialog, "reviewed_fen", return_value=BLACK_TO_MOVE),
+            ):
+                dialog.btn_review.click()
+            dialog.table.selectRow(0)
+            dialog.btn_apply.click()
+
+        with mock.patch.object(QMessageBox, "information") as told:
+            self.review_in_queue(review_then_use)
+
+        result = self.editor.document_text()
+        self.assertEqual(2, result.count(f'[FEN "{BLACK_TO_MOVE}"]'))
+        self.assertIn(f'[FEN "{BLACK_TO_MOVE}"]', _diagram_block(result))
+        self.assertIn('[DiagramOCRReview "0"]', _diagram_block(result))
+        told.assert_not_called()
 
 
 if __name__ == "__main__":
