@@ -37,4 +37,3 @@ def test_the_installable_package_does_not_carry_the_weights():
 def test_the_installable_package_still_carries_the_json_data():
     """`substitutions.json` e `header_templates.json` sao lidos em tempo de execucao."""
     assert "data/*.json" in _package_data()
-
