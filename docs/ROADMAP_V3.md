@@ -37,6 +37,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 20 | Make it Right — estrutura (com 4 correções achadas no caminho) | 8 | ✅ 2026-12-04 (branch `fase-20`) |
 | 21 | Dívida de testes e CI (com 5 correções achadas no caminho) | 6 | ✅ 2026-12-04 (branch `fase-21`) |
 | 22 | Ferramentas do usuário (com 3 correções achadas no caminho) | 7 | ✅ 2026-12-04 (branch `fase-22`) |
+| 23 | Fechar a v3: portões da Definição de pronto (com 4 correções achadas no caminho) | 9 | ✅ 2026-12-04 (branch `fase-23`) |
 
 ---
 
@@ -440,9 +441,9 @@ mudou (suíte + corpus + mutação no módulo tocado).
 > - ~~Duplo clique num diagrama escreve o FEN na partida sob o cursor~~ — corrigido na Fase 21 (`54e33e4`).
 > - `text_ops.move_number_for` pode usar `MoveNode.parent_move_identity()` (mesmo PGN, mais
 >   rápido).
-> - **`move_tree.py` acima de CRAP 10:** os cinco renderizadores repetem a mesma decisão
+> - ~~**`move_tree.py` acima de CRAP 10:** os cinco renderizadores repetem a mesma decisão
 >   por nó (comentário, NAG, variante, número de lance); dividir pede um visitante comum,
->   com o harness da R-604 como prova.
+>   com o harness da R-604 como prova.~~ Feito na R-905 (`8be2fd6`).
 > - O teclado tem p95 de ~18–20 ms contra o orçamento de 16 ms (dentro de 2×).
 
 | Item | Tam. | O quê | Fonte | Aceite verificável |
@@ -505,15 +506,19 @@ mudou (suíte + corpus + mutação no módulo tocado).
 >   passou no push da Fase 21; o `quality` caiu antes da mutação (corrigido em `fd683b5`).
 > - O exe embala `models/piece_classifier.pt` (8,8 MiB) mesmo sem torch. A R-807 tirou o
 >   modelo do wheel, não do exe.
-> - A exportação avisa só de diagrama pendente; um rejeitado ainda leva ao PGN o FEN lido.
-> - A leitura do registro que vem do subprocesso existe três vezes (`provenance._items`,
->   `diagram_ocr`, `controllers/full_pdf`): falta um módulo comum.
-> - `editor_panel.locale` (propriedade) sombreia `QWidget.locale()`.
-> - `WorkerHost.shutdown` solta o `_Runner` da thread principal, contra o próprio comentário
->   do arquivo; não causa defeito visível hoje.
+> - ~~A exportação avisa só de diagrama pendente~~; o rejeitado passou a ser avisado na R-901
+>   (`10cabb5`). Ele ainda leva ao PGN o FEN lido: tirá-lo é decisão do dono (Fase 23).
+> - ~~A leitura do registro que vem do subprocesso existe três vezes (`provenance._items`,
+>   `diagram_ocr`, `controllers/full_pdf`): falta um módulo comum.~~ R-903
+>   (`chess_diagram_ocr/record_fields.py`, `0e1a336`).
+> - ~~`editor_panel.locale` (propriedade) sombreia `QWidget.locale()`.~~ Virou
+>   `notation_locale` (`083eb50`).
+> - ~~`WorkerHost.shutdown` solta o `_Runner` da thread principal, contra o próprio comentário
+>   do arquivo.~~ Premissa refutada: o trabalhador morre na própria thread, e um teste fixa
+>   isso agora (`47adc38`).
 > - ~~O comentário de `notation_detect.py:52-53` diz que `T` ajuda o bispo `B` a decidir o
 >   português, mas o padrão só tem `[CD]`.~~ Corrigido na R-805 (`f6924ff`).
-> - `services/diagram_ocr.pgn_headers()` só é chamado por teste.
+> - ~~`services/diagram_ocr.pgn_headers()` só é chamado por teste.~~ Removido na R-903.
 
 | Item | Tam. | O quê | Achados | Aceite verificável |
 |---|---|---|---|---|
@@ -576,13 +581,15 @@ mudou (suíte + corpus + mutação no módulo tocado).
 > - Movetext espanhol sem prosa não é sugerido (es e it são letra a letra iguais).
 > - Construir wheel no checkout exige apagar `pgn_live_editor.egg-info/` antes: o
 >   setuptools relê o `SOURCES.txt` antigo e o `.pt` volta (nota em `packaging/README.md`).
-> - A regra de escape de tag existe em três lugares (`pgn_headers._escape_tag_value`,
->   `move_tree.render_game_pgn` e o que a cópia agora reusa).
-> - `diagram_text.diagram_comment` monta `{ Diagrama OCR ... }` com texto do OCR sem trocar
->   chaves.
-> - `pgn_headers.merge_headers`: sem bloco de tags no texto, um campo apagado no diálogo some
->   do bloco em vez de voltar ao padrão.
-> - `range_status_signal` do painel de PDF já é o status geral do painel; o nome ficou velho.
+> - ~~A regra de escape de tag existe em três lugares (`pgn_headers._escape_tag_value`,
+>   `move_tree.render_game_pgn` e o que a cópia agora reusa).~~ Uma só,
+>   `pgn_headers.escape_tag_value` (R-902/R-905).
+> - ~~`diagram_text.diagram_comment` monta `{ Diagrama OCR ... }` com texto do OCR sem trocar
+>   chaves.~~ Troca `{}` por `()` (R-902, `0efc809`).
+> - ~~`pgn_headers.merge_headers`: sem bloco de tags no texto, um campo apagado no diálogo some
+>   do bloco em vez de voltar ao padrão.~~ Tag das sete obrigatórias volta ao padrão (R-902).
+> - ~~`range_status_signal` do painel de PDF já é o status geral do painel; o nome ficou
+>   velho.~~ Virou `status_message_signal` (`04646bc`).
 > - O grupo de faixa (título) aparece como "Coluna N" no diálogo de colunas.
 
 Só depois de as fases 14–17 estarem verdes: são melhorias, não proteção.
@@ -596,6 +603,94 @@ Só depois de as fases 14–17 estarem verdes: são melhorias, não proteção.
 | R-805 | P | Detecção de notação: sinais de espanhol além de `A` (palavras `jaque`, `enroque`, `negras`), teste de fronteira do limiar 1,5×. | L-14 | Partida espanhola de 24 lances detectada. |
 | R-806 | P | Cópia para a área de transferência escapa `"` em tags e `}` em comentários; `shutil.which` do motor ignora o diretório corrente. | S-15 | PGN copiado relido por `python-chess` sem perda. |
 | R-807 | P | Modelo de OCR fora do `package-data`: download opcional com sha256 conferido, ou extra separado; o diagnóstico mostra a versão do modelo. | O-13 | Wheel sem `.pt`; `--diagnostico` lista o modelo e o hash. |
+
+---
+
+## Fase 23 — Fechar a v3 · ~3 dias
+
+**Objetivo:** levar à Definição de pronto o que a auditoria dela, feita sobre `2520f23`,
+achou faltando. Cada critério que dá para medir na máquina vira um portão do CI que
+reprova, e não um relatório que alguém precisa abrir.
+
+> **Concluída em 2026-12-04**, no branch `fase-23` (worktree própria; a pasta principal
+> segue com trabalho de outra sessão em `core/`). R-901 → `10cabb5`; R-902 → `0efc809`;
+> R-903 → `0e1a336` + `e25067d`; R-904 → `083eb50`, `47adc38`, `04646bc`; R-905 →
+> `8be2fd6`; R-906 → `81e11dc`, `f5797a3`, `3ddfc1c`, `dc27af2`, `fbc53f2`; R-907 →
+> `e172f73`, `ddd4e65`, `d8fd538`; R-908 → `f705222`, `9d00834`, `570ac6b`; R-909 →
+> `eace4ed`..`611a3d2` (6 uniões) + `78a5e31` (portão). Correções achadas no caminho,
+> cada uma em commit próprio, exceto a última: o modelo de OCR recusado e ilegível escondia
+> a dica (`edeb632`); a trava da recuperação que não se apaga não chegava ao log (`f6b4d3b`);
+> a configuração ilegível do usuário voltava ao padrão calada e a primeira gravação apagava
+> a única cópia (`81ab14d`, que guarda `<nome>.corrompido`); uma parte do `.plez` com CRC
+> quebrado levantava `BadZipFile`, que derrubava a abertura ou chegava como traceback
+> (dentro de `fbc53f2`).
+>
+> Medido:
+> - **CRAP em `core/`:** 7 funções ≥ 10 → 0 (`move_tree` dividido com 72 393 saídas iguais
+>   byte a byte; `detect_columns` 14 → 3; `_boundaries` 10 → 8).
+> - **Duplicação:** 29 pares ≥ 0,8 → 22, os 22 na `dry_allowlist.txt` com o porquê (11 de
+>   simetria legítima, 11 de coincidência de forma do medidor). Saíram 7 pares, entre eles
+>   a conferência de página do PDF copiada em três módulos.
+> - **Silêncio:** 6 `except` que voltavam ao padrão sem dizer nada, mais o `.plez` com parte
+>   cortada, que perdia título, idiomas, partidas concluídas, cursor, cabeçalhos ou
+>   dicionário e a janela dizia só "Projeto aberto".
+> - **Suíte:** 1 476 → 1 706 testes, verde em cada um dos 29 commits numa
+>   worktree limpa; ruff, `mypy` (Windows e `--platform linux`) limpos; catraca da `ui/`
+>   130 → 127.
+>
+> Decisões:
+> - **Os portões rodam no job `test`, não no `quality`:** o `quality` é
+>   `continue-on-error`, e um portão que não reprova não é portão. O CRAP lê a cobertura
+>   que o `test` já gera.
+> - **A chave da allowlist é `caminho:função`, nunca a linha**, e a justificativa é
+>   obrigatória: lista ilegível ou linha sem porquê sai com código 2, e não passa calada.
+> - **Simetria não se une à força** (R-909): `_lock`/`_unlock`, `_first`/`_last_move_number`,
+>   `toggled_arrow`/`toggled_square` ficam com nome próprio, porque a união precisaria de uma
+>   bandeira ou de uma função como argumento.
+> - **Parte ausente do `.plez` segue calada, parte ilegível avisa** (R-906): ausente é o
+>   arquivo antigo abrindo, a mesma regra do campo ausente em `schemas`. Sem cópia
+>   `.corrompido` para o `.plez`, porque a cadeia de `.bak` guarda o arquivo ilegível por 3
+>   gravações (medido byte a byte).
+> - **`alternation` ordena o literal antes de escapar** (R-909): era a leitura do
+>   `nag_table`; a do `descriptive` escapava antes, o que troca a ordem de `+/=` e `+=`. Os
+>   8 padrões gerados saem iguais.
+> - **Exportação avisa o rejeitado, não o tira** (R-901): o aviso lista o diagrama
+>   rejeitado e o cabeçalho incoerente; a política `quarantine` existe e segue sem uso.
+
+| Item | Tam. | O quê | Aceite verificável |
+|---|---|---|---|
+| R-901 | P | Exportação avisa do diagrama rejeitado e do cabeçalho que `validate_pgn_headers` reprova. | `BookExportReport.ok` falso com um dos dois; testes `test_export_unapproved_diagrams`, `test_export_book_headers`. |
+| R-902 | P | Tag obrigatória apagada volta ao padrão; `escape_tag_value` público; `diagram_comment` troca chaves. | `test_pgn_write_safety`. |
+| R-903 | M | Um leitor só do registro de diagrama (`record_fields`), tolerante; `needs_review` público. | Os três leitores antigos somem; `test_diagram_record_fields`. |
+| R-904 | P | Nomes velhos: `notation_locale`, `status_message_signal`; teste fixa a thread do `WorkerHost`. | `editor_panel` fora da catraca. |
+| R-905 | M | `move_tree` abaixo de CRAP 10. | Saída idêntica byte a byte no corpus. |
+| R-906 | M | Nenhum `except` que volta ao padrão calado: dicionário, preferências, OCR, trava, configuração, `.plez`. | Um teste por caso, vermelho antes. |
+| R-907 | P | ruff `BLE001` + `S110`; teste que importa todo módulo; Stockfish no CI. | O teste de integração do motor roda no CI. |
+| R-908 | M | CRAP < 10 em `core/` e portão com `--allowlist`. | Passo do CI reprova uma função nova acima de 10. |
+| R-909 | M | Duplicação: unir o que é cópia, listar o resto com o porquê, portão com `--allowlist`. | Passo do CI reprova um par novo ≥ 0,8 (provado com um par temporário). |
+
+> O que ficou aberto (decisões do dono primeiro):
+> - **Diagrama rejeitado na exportação:** hoje avisa e ainda leva o FEN lido. Tirá-lo é
+>   ligar a política `quarantine`, que existe e não tem uso.
+> - **Diagrama "ignorado" na exportação:** não avisa. Ignorar é decisão do usuário, mas o
+>   FEN vai junto do mesmo jeito.
+> - **Rótulos do livro (`A1)`, `A2)`) no importador:** segue da Fase 22.
+> - **`fen_tools.start_fen_of`** volta em silêncio à posição inicial com FEN inválido.
+> - **Exe:** embala o `.pt` sem torch, e o do CI não leva o extra `diagram-ocr`, então o
+>   smoke não prova a leitura de diagrama nem a de PDF inteiro (último critério da
+>   Definição de pronto). Dar o extra ao exe custa ~700 MiB.
+> - **Suíte 20× no Linux:** não medida.
+> - `diagram_header_block` não escapa os valores das tags.
+> - Entrada velha nas allowlists de CRAP e de duplicação não é detectada: um par que deixou
+>   de existir fica listado.
+> - `nag_table.symbolic_nag_pattern` monta a alternância sem ordenar do mais longo ao mais
+>   curto, o defeito que o próprio módulo documenta. Corrigir muda o padrão gerado.
+> - `pdf_io` não tem teste próprio. A conferência de página de `render_pdf_page` e de
+>   `detect_diagrams_in_pdf_page` foi provada por script, não pela suíte.
+> - O `README.md` ainda diz que os relatórios de qualidade não bloqueiam.
+> - A 4ª gravação sobre um `.plez` aberto com avisos tira da cadeia a última cópia legível.
+> - O CI avisa que `actions/checkout@v4`, `upload-artifact@v4` e `setup-uv@v5` usam
+>   Node 20, já descontinuado.
 
 ---
 
@@ -622,6 +717,18 @@ Só depois de as fases 14–17 estarem verdes: são melhorias, não proteção.
 - Nenhum `except Exception: pass/return` sem log e sem mensagem (§3.2).
 - Suíte verde 20 vezes seguidas (sem intermitência) em Linux **e** Windows.
 - Exe empacotado lê diagrama e PDF inteiro numa máquina limpa.
+
+Estado em 2026-12-04, ao fim da Fase 23 (auditado em `2520f23`, refeito depois dela):
+
+| Critério | Estado |
+|---|---|
+| Achado CONF com teste | ⚠️ 73 de 79 na auditoria. O teste do Q-03 passou a rodar no CI (R-907); os de O-03, O-06 e O-07 seguem fora do job padrão. Os 6 sem teste não foram medidos de novo. |
+| `crapper` em `core/` | ✅ 7 funções ≥ 10 → 0; portão bloqueante no CI, lista de exceções vazia (R-908). |
+| `dryer` ≥ 0,8 | ✅ 29 pares → 22, todos na lista com o porquê; portão bloqueante no CI (R-909). |
+| Mutação ≥ 80 % | ✅ desde as Fases 21–22, medida no CI. |
+| `except` cego | ✅ 6 calados corrigidos (R-906); ruff `BLE001` + `S110` reprova um novo (R-907). |
+| Suíte 20× em Linux e Windows | ⚠️ Windows 20/20; Linux não medido 20 vezes (o CI roda uma). |
+| Exe lê diagrama e PDF inteiro | ✗ O exe do CI não leva o extra `diagram-ocr`; o smoke prova o modelo embutido, não a leitura. |
 
 ---
 
