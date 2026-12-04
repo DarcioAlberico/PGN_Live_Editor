@@ -42,6 +42,37 @@ jobs:
           uv run coverage run -m pytest -q
           uv run coverage report
 
+  # OCR de diagramas com o extra `diagram-ocr` (R-701 do docs/ROADMAP_V3.md). O job
+  # `test` nao instala torch/OpenCV/PyMuPDF e pula estes testes; aqui eles rodam com o
+  # modelo embutido, e `chess_diagram_ocr/` tem piso de 60 % de cobertura (SPEC_V3 §9).
+  diagram-ocr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # O uv.lock fixa o torch do PyPI, que no Linux traz as bibliotecas CUDA (alguns GB):
+      # o cache do uv poupa o download nas execucoes seguintes.
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      # O `opencv-python` carrega libGL.so.1 e libgthread ao importar.
+      - name: Bibliotecas de sistema do OpenCV
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgl1 libglib2.0-0
+
+      - name: Instalar dependencias com o extra diagram-ocr
+        run: uv sync --frozen --extra dev --extra diagram-ocr
+
+      # `--noconftest`: o conftest importa o PyQt6, e os testes do OCR nao usam Qt.
+      - name: Testes do OCR de diagramas e cobertura
+        run: |
+          uv run coverage run --source=pgn_live_editor/chess_diagram_ocr -m pytest --noconftest -q \
+            tests/test_chess_diagram_ocr_*.py tests/test_side_to_move_caption.py
+          uv run coverage report --fail-under=60
+
   # Relatorios de qualidade (R-004 do docs/ROADMAP_V3.md). Nao bloqueiam ainda:
   # as metas da SPEC v3 §9 viram portao depois das fases 16 e 20.
   quality:

@@ -1,0 +1,286 @@
+"""O OCR de diagramas de ponta a ponta, com o modelo embutido e paginas sinteticas (R-701).
+
+E o caminho que o adaptador (`services/diagram_ocr.py`) usa: `OcrService.recognize_page`
+sobre um PDF e `recognize_image` sobre uma imagem solta. Cada pagina aqui reproduz um
+formato do acervo -- imagem embutida, desenho vetorial com moldura, scan da pagina
+inteira, pagina com `/Rotate`, diagrama partido em ladrilhos -- e o teste confere o que
+quem chama ve: a FEN, de quem e a vez e por que, e onde o diagrama esta na pagina.
+
+Precisa do extra `diagram-ocr` (numpy, OpenCV, PyMuPDF, torch); sem ele o arquivo inteiro
+e pulado.
+"""
+
+from __future__ import annotations
+
+import _isolation  # noqa: F401
+import pytest
+
+np = pytest.importorskip("numpy")
+pytest.importorskip("cv2")
+pytest.importorskip("torch")
+pymupdf = pytest.importorskip("pymupdf")
+
+from chess_diagram_fixture import (  # noqa: E402
+    board_png,
+    board_rgb,
+    draw_vector_board,
+    new_page,
+    png_from_rgb,
+)
+
+from pgn_live_editor.chess_diagram_ocr.board_detection import NoBoardDetectedError  # noqa: E402
+from pgn_live_editor.chess_diagram_ocr.config import ACCEPT_MIN_CONFIDENCE  # noqa: E402
+from pgn_live_editor.chess_diagram_ocr.detection import detect_diagrams_in_pdf_page  # noqa: E402
+from pgn_live_editor.chess_diagram_ocr.pdf_io import render_pdf_page  # noqa: E402
+from pgn_live_editor.chess_diagram_ocr.service import OcrService, RecognitionOptions  # noqa: E402
+
+# Rei preto em e6 e torre em d6: `64...Kd7?` e lance legal das pretas aqui.
+ENDGAME = "8/8/3rk3/P7/8/1K6/8/R7"
+# Abertura com pecas em todas as filas: qualquer casa trocada muda a FEN.
+ITALIAN = "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR"
+# Rei preto em xeque pela torre de e7: so pode ser a vez das pretas.
+BLACK_IN_CHECK = "4k3/4R3/8/8/8/8/8/4K3"
+QUIET = "k3r3/8/8/8/8/8/8/4K2R"
+
+DIAGRAM = pymupdf.Rect(100, 200, 300, 400)
+
+
+@pytest.fixture(scope="module")
+def service() -> OcrService:
+    """Um servico por arquivo: o modelo e carregado na primeira leitura e reaproveitado."""
+    return OcrService()
+
+
+def _pdf(build) -> bytes:
+    doc = pymupdf.open()
+    build(new_page(doc))
+    return doc.tobytes()
+
+
+def _read(service: OcrService, pdf: bytes, **options):
+    return service.recognize_page(pdf, 0, options=RecognitionOptions(**options))
+
+
+def test_an_embedded_diagram_is_read_with_the_side_from_its_caption_move(service):
+    def build(page):
+        page.insert_image(DIAGRAM, stream=board_png(ENDGAME))
+        page.insert_text((100, 418), "64...Kd7?", fontsize=11)
+
+    (diagram,) = _read(service, _pdf(build))
+
+    assert diagram.placement == ENDGAME
+    assert (diagram.side_to_move, diagram.side_to_move_source, diagram.fullmove) == ("b", "caption-move", 64)
+    assert diagram.detection_source == "embedded"
+    assert diagram.bbox_pdf == pytest.approx(tuple(DIAGRAM))
+    assert diagram.is_legal is True
+    assert diagram.min_confidence >= ACCEPT_MIN_CONFIDENCE
+
+
+def test_a_framed_vector_diagram_takes_number_players_and_event_from_the_caption_above(service):
+    def build(page):
+        page.insert_text((100, 160), "5", fontsize=11)
+        page.insert_text((100, 174), "Morphy - Anderssen", fontsize=11)
+        page.insert_text((100, 188), "Paris, 1858", fontsize=11)
+        draw_vector_board(page, DIAGRAM, ITALIAN)
+
+    (diagram,) = _read(service, _pdf(build))
+
+    assert diagram.placement == ITALIAN
+    assert diagram.detection_source == "contour"
+    assert diagram.exercise_number == 5
+    context = diagram.context
+    assert (context.players, context.event, context.year) == (("Morphy", "Anderssen"), "Paris", 1858)
+    assert "Morphy - Anderssen" in diagram.caption
+
+
+def test_each_column_keeps_its_own_side_to_move(service):
+    def build(page):
+        page.insert_image(pymupdf.Rect(60, 200, 260, 400), stream=board_png(QUIET))
+        page.insert_text((60, 418), "White to move", fontsize=11)
+        page.insert_image(pymupdf.Rect(330, 200, 530, 400), stream=board_png(BLACK_IN_CHECK))
+        page.insert_text((330, 418), "Black to move", fontsize=11)
+
+    diagrams = _read(service, _pdf(build))
+
+    assert [(d.placement, d.side_to_move, d.side_to_move_source) for d in diagrams] == [
+        (QUIET, "w", "text"),
+        (BLACK_IN_CHECK, "b", "text"),
+    ]
+    assert [d.context.side_to_move_evidence for d in diagrams] == ["white to move", "black to move"]
+
+
+def test_without_a_caption_the_position_decides_who_moves(service):
+    diagrams = _read(service, _pdf(lambda page: page.insert_image(DIAGRAM, stream=board_png(BLACK_IN_CHECK))))
+
+    assert [(d.side_to_move, d.side_to_move_source, d.side_conflicting) for d in diagrams] == [("b", "legality", False)]
+
+
+def test_a_caption_contradicted_by_the_position_loses_and_is_flagged(service):
+    def build(page):
+        page.insert_image(DIAGRAM, stream=board_png(BLACK_IN_CHECK))
+        page.insert_text((100, 418), "White to move", fontsize=11)
+
+    (diagram,) = _read(service, _pdf(build))
+
+    assert (diagram.side_to_move, diagram.side_to_move_source, diagram.side_conflicting) == ("b", "legality", True)
+    assert diagram.is_legal is True
+
+
+def test_an_upside_down_diagram_is_turned_back_before_reading(service):
+    pdf = _pdf(lambda page: page.insert_image(DIAGRAM, stream=board_png(ITALIAN), rotate=180))
+
+    (diagram,) = _read(service, pdf)
+
+    assert diagram.placement == ITALIAN
+    assert (diagram.rotation, diagram.orientation_ambiguous) == (180, False)
+
+
+def test_an_imposed_orientation_is_obeyed_and_said(service):
+    pdf = _pdf(lambda page: page.insert_image(DIAGRAM, stream=board_png(ITALIAN)))
+
+    (diagram,) = _read(service, pdf, orientation="0")
+
+    assert (diagram.placement, diagram.rotation) == (ITALIAN, 0)
+    assert "imposta" in diagram.orientation_reason
+
+
+def test_a_page_without_diagrams_says_so_with_its_own_error(service):
+    pdf = _pdf(lambda page: page.insert_text((72, 100), "Only prose on this page.", fontsize=11))
+
+    with pytest.raises(NoBoardDetectedError):
+        _read(service, pdf)
+
+
+def test_a_scanned_page_is_read_through_the_board_contour(service):
+    def build(page):
+        draw_vector_board(page, pymupdf.Rect(150, 300, 350, 500), ITALIAN)
+        page.insert_text((150, 520), "Diagram 5", fontsize=11)
+
+    original = pymupdf.open(stream=_pdf(build), filetype="pdf")
+    scan = original[0].get_pixmap(dpi=150).tobytes("png")
+
+    (diagram,) = _read(service, _pdf(lambda page: page.insert_image(page.rect, stream=scan)))
+
+    assert (diagram.placement, diagram.detection_source) == (ITALIAN, "contour")
+
+
+def test_a_landscape_scan_with_page_rotation_keeps_diagram_and_caption_together(service):
+    """`/Rotate 90`: o PDF guarda imagem e texto girados, e a pagina se le de pe (S-129)."""
+    doc = pymupdf.open()
+    page = new_page(doc)
+    page.set_rotation(90)
+    page.insert_image(DIAGRAM * page.derotation_matrix, stream=board_png(ENDGAME), rotate=90)
+    page.insert_text(pymupdf.Point(100, 418) * page.derotation_matrix, "64...Kd7?", fontsize=11, rotate=90)
+
+    (diagram,) = _read(service, doc.tobytes())
+
+    assert diagram.placement == ENDGAME
+    assert diagram.bbox_pdf == pytest.approx(tuple(DIAGRAM))
+    assert (diagram.side_to_move, diagram.fullmove) == ("b", 64)
+
+
+def test_a_diagram_stored_as_two_image_strips_is_read_as_one(service):
+    image = board_rgb(ITALIAN)
+
+    def build(page):
+        page.insert_image(pymupdf.Rect(100, 200, 300, 300), stream=png_from_rgb(image[:120]))
+        page.insert_image(pymupdf.Rect(100, 300, 300, 400), stream=png_from_rgb(image[120:]))
+
+    diagrams = _read(service, _pdf(build))
+
+    assert [d.placement for d in diagrams] == [ITALIAN]
+    assert diagrams[0].bbox_pdf == pytest.approx(tuple(DIAGRAM))
+
+
+def test_white_margin_and_frame_inside_the_embedded_image_are_trimmed(service):
+    board = board_rgb(ITALIAN)
+    padded = np.full((board.shape[0] + 60, board.shape[1] + 60, 3), 255, np.uint8)
+    padded[30:-30, 30:-30] = board
+    padded[27:29, 27:-27] = padded[-29:-27, 27:-27] = 0
+    padded[27:-27, 27:29] = padded[27:-27, -29:-27] = 0
+
+    pdf = _pdf(lambda page: page.insert_image(pymupdf.Rect(100, 200, 330, 430), stream=png_from_rgb(padded)))
+
+    assert [d.placement for d in _read(service, pdf)] == [ITALIAN]
+
+
+def test_candidates_already_detected_are_the_ones_read(service):
+    """S-501: o visualizador detecta para desenhar e passa a lista; o "3" da tela e o 3 lido."""
+
+    def build(page):
+        page.insert_image(pymupdf.Rect(60, 200, 260, 400), stream=board_png(QUIET))
+        page.insert_image(pymupdf.Rect(330, 200, 530, 400), stream=board_png(ITALIAN))
+
+    pdf = _pdf(build)
+    page_rgb = render_pdf_page(pdf, 0, dpi=220)
+    candidates = detect_diagrams_in_pdf_page(pdf, 0, page_rgb, max_boards=12)
+
+    diagrams = service.recognize_page(pdf, 0, page_rgb, options=RecognitionOptions(), candidates=candidates[1:])
+
+    assert [(d.index, d.placement, d.bbox_pdf) for d in diagrams] == [(0, ITALIAN, candidates[1].bbox_pdf)]
+
+
+def test_a_password_protected_pdf_is_refused_before_reading():
+    doc = pymupdf.open()
+    new_page(doc).insert_text((72, 100), "secret", fontsize=11)
+    locked = doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="dono", user_pw="leitor")
+
+    with pytest.raises(ValueError, match="senha"):
+        OcrService().recognize_page(locked, 0, options=RecognitionOptions())
+
+
+def test_a_page_outside_the_document_is_refused():
+    pdf = _pdf(lambda page: page.insert_text((72, 100), "one page", fontsize=11))
+
+    with pytest.raises(ValueError):
+        OcrService().recognize_page(pdf, 3, options=RecognitionOptions())
+
+
+# ------------------------------------------------------------------------- imagem solta
+
+
+def _photo_of_a_page(placement: str) -> np.ndarray:
+    """Uma pagina fotografada: fundo branco, o diagrama com moldura no meio."""
+    page = np.full((900, 700, 3), 255, np.uint8)
+    page[200:520, 150:470] = board_rgb(placement, size=320)
+    page[196:199, 146:474] = page[521:524, 146:474] = 0
+    page[196:524, 146:149] = page[196:524, 471:474] = 0
+    return page
+
+
+@pytest.mark.parametrize("refine", [False, True])
+def test_a_loose_image_is_searched_for_the_board(service, refine):
+    diagrams = service.recognize_image(
+        _photo_of_a_page(ITALIAN), options=RecognitionOptions(refine_detected_boards=refine)
+    )
+
+    assert [d.placement for d in diagrams] == [ITALIAN]
+    assert diagrams[0].quad is not None
+    assert diagrams[0].side_to_move_source == "default"
+
+
+def test_a_board_the_caller_already_cropped_skips_detection(service):
+    board = board_rgb(ENDGAME)
+
+    diagrams = service.recognize_image(board, options=RecognitionOptions(), boards=[(board, None)])
+
+    assert [(d.placement, d.quad) for d in diagrams] == [(ENDGAME, None)]
+
+
+def test_an_area_without_a_board_is_refused_or_sent_to_review(service):
+    blank = np.full((300, 300, 3), 255, np.uint8)
+
+    with pytest.raises(NoBoardDetectedError):
+        service.recognize_image(blank, options=RecognitionOptions())
+
+    # Quem recortou a area ja disse onde esta o tabuleiro: le, mas nada ali passa no gate.
+    (diagram,) = service.recognize_image(blank, options=RecognitionOptions(fallback_to_full_image=True))
+    assert diagram.min_confidence < ACCEPT_MIN_CONFIDENCE
+
+
+def test_a_missing_model_is_refused_instead_of_inventing_a_position(tmp_path):
+    missing = tmp_path / "piece_classifier.pt"
+    board = board_rgb(ENDGAME)
+
+    with pytest.raises(FileNotFoundError, match="piece_classifier.pt"):
+        OcrService().recognize_image(board, options=RecognitionOptions(model_path=missing), boards=[(board, None)])
