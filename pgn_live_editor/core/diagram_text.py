@@ -111,28 +111,17 @@ def sync_reviewed_blocks(text: str, changes: Iterable[tuple[Record, Record]]) ->
     a pessoa mexeu num deles, o bloco inteiro fica como esta e volta em `left_alone`. Os
     outros cabecalhos e os lances do bloco nunca sao tocados. Rodar de novo nao muda nada.
     """
-    by_anchor: dict[tuple[str, str], list[tuple[_Generated, _Generated, Record]]] = {}
-    for before, after in changes:
-        old, new = _Generated.of(before), _Generated.of(after)
-        if old != new:
-            by_anchor.setdefault((_site(after), str(after.get("diagram", "?"))), []).append((old, new, after))
+    by_anchor = _changed_by_anchor(changes)
     edits: list[TextEdit] = []
     left_alone: list[Record] = []
     if not by_anchor:
         return BlockSync(edits, left_alone)
 
     for block in _HEADER_BLOCK_RE.finditer(text):
-        if '[DiagramOCR "' not in block.group():
+        found = _block_reviews(text, block, by_anchor)
+        if found is None:
             continue
-        tags: dict[str, list[re.Match[str]]] = {}
-        for line in _TAG_LINE_RE.finditer(text, block.start(), block.end()):
-            tags.setdefault(line["tag"], []).append(line)
-        sites, diagrams = tags.get("Site", []), tags.get("DiagramOCR", [])
-        if len(sites) != 1 or len(diagrams) != 1:
-            continue
-        reviews = by_anchor.get((sites[0]["value"], diagrams[0]["value"]))
-        if reviews is None:
-            continue
+        tags, reviews = found
         # Dois registros com o mesmo cabecalho (o mesmo nome de PDF em pastas diferentes):
         # nada no texto diz de qual deles e o bloco.
         replacement = _rewrite(text, block.start(), tags, *reviews[0]) if len(reviews) == 1 else None
@@ -143,8 +132,39 @@ def sync_reviewed_blocks(text: str, changes: Iterable[tuple[Record, Record]]) ->
     return BlockSync(edits, left_alone)
 
 
+# (o que o registro de antes gerou, o que o de depois gera, o registro de depois)
+_Review = tuple[_Generated, _Generated, Record]
+_Tags = dict[str, list[re.Match[str]]]
+
+
+def _changed_by_anchor(changes: Iterable[tuple[Record, Record]]) -> dict[tuple[str, str], list[_Review]]:
+    """As revisoes que mudam o texto gerado, pelo cabecalho (`Site`, `DiagramOCR`) do bloco."""
+    by_anchor: dict[tuple[str, str], list[_Review]] = {}
+    for before, after in changes:
+        old, new = _Generated.of(before), _Generated.of(after)
+        if old != new:
+            by_anchor.setdefault((_site(after), str(after.get("diagram", "?"))), []).append((old, new, after))
+    return by_anchor
+
+
+def _block_reviews(
+    text: str, block: re.Match[str], by_anchor: dict[tuple[str, str], list[_Review]]
+) -> tuple[_Tags, list[_Review]] | None:
+    """Os cabecalhos do bloco e as revisoes do diagrama dele; None se o bloco nao e de um diagrama revisado."""
+    if '[DiagramOCR "' not in block.group():
+        return None
+    tags: _Tags = {}
+    for line in _TAG_LINE_RE.finditer(text, block.start(), block.end()):
+        tags.setdefault(line["tag"], []).append(line)
+    sites, diagrams = tags.get("Site", []), tags.get("DiagramOCR", [])
+    if len(sites) != 1 or len(diagrams) != 1:
+        return None
+    reviews = by_anchor.get((sites[0]["value"], diagrams[0]["value"]))
+    return None if reviews is None else (tags, reviews)
+
+
 def _rewrite(
-    text: str, block_start: int, tags: dict[str, list[re.Match[str]]], old: _Generated, new: _Generated, after: Record
+    text: str, block_start: int, tags: _Tags, old: _Generated, new: _Generated, after: Record
 ) -> TextEdit | None:
     """O bloco com o FEN, a marca e o comentario do registro revisado; None se a pessoa os mudou."""
     fens, flags = tags.get("FEN", []), tags.get("DiagramOCRReview", [])
