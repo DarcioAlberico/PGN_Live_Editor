@@ -265,7 +265,11 @@ class EngineSession:
         try:
             engine.quit()
         except Exception:  # noqa: BLE001 - encerrar motor nunca pode derrubar a UI
-            pass
+            logger.warning("O motor nao respondeu ao quit", exc_info=True)
+        finally:
+            # Um motor travado ignora o `quit`: `close` mata o processo e a
+            # thread do python-chess, senao os dois ficavam orfaos.
+            engine.close()
 
     def __enter__(self) -> EngineSession:
         return self.open()

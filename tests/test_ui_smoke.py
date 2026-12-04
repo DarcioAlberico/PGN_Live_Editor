@@ -429,6 +429,19 @@ class EngineIssuesInTheWindowTests(unittest.TestCase):
         self.addCleanup(self.window.deleteLater)
         self.addCleanup(self.window.editor_panel.shutdown)
 
+    def test_the_chosen_engine_survives_a_restart(self):
+        from PyQt6.QtWidgets import QFileDialog
+
+        chosen = str(Path(tempfile.mkdtemp()) / "meu_motor.exe")
+        with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(chosen, "")):
+            self.window._configure_engine()
+
+        reopened = MainWindow()
+        self.addCleanup(reopened.deleteLater)
+        self.addCleanup(reopened.editor_panel.shutdown)
+
+        self.assertEqual(chosen, reopened.engine_settings.path)
+
     def _scan(self, text: str = "") -> None:
         """Faz o que `_scan_with_engine` faria, sem o processo do motor."""
         self.window.editor_panel.load_document_text(text or self.GAME)

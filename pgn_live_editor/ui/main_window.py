@@ -1924,6 +1924,10 @@ class MainWindow(QMainWindow):
 
         self.engine_settings = replace(self.engine_settings, path=file_path)
         save_engine_settings(self.engine_settings)
+        # A abertura aplica as preferencias por cima do engine.json: sem isto o
+        # motor escolhido voltava a vazio no proximo inicio.
+        self.preferences.engine_path = file_path
+        save_preferences(self.preferences)
         self._report(f"Motor de xadrez: {Path(file_path).name}")
 
     def _offer_engine_setup(self):

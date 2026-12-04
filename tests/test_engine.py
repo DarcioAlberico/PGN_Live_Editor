@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -276,6 +277,19 @@ class EngineDiscoveryTests(unittest.TestCase):
         self.assertEqual(EngineSettings.from_dict([]), EngineSettings())
 
 
+#: Motor UCI minimo que responde ao aperto de mao e ignora o `quit`.
+HUNG_ENGINE = """\
+import sys, time
+for line in sys.stdin:
+    command = line.strip()
+    if command == "uci":
+        print("id name Travado"); print("uciok"); sys.stdout.flush()
+    elif command == "isready":
+        print("readyok"); sys.stdout.flush()
+time.sleep(120)
+"""
+
+
 class EngineSessionTests(unittest.TestCase):
     """Sem motor instalado o programa segue inteiro -- so a varredura nao acontece."""
 
@@ -310,6 +324,36 @@ class EngineSessionTests(unittest.TestCase):
 
     def test_closing_a_session_that_never_opened_is_harmless(self):
         EngineSession().close()
+
+    def test_closing_a_hung_engine_ends_its_process(self):
+        import subprocess
+        import sys
+
+        script = Path(tempfile.mkdtemp()) / "motor_travado.py"
+        script.write_text(HUNG_ENGINE, encoding="utf-8")
+        session = EngineSession()
+        session.path = [sys.executable, str(script)]
+        with mock.patch("pgn_live_editor.services.engine_service.ENGINE_START_TIMEOUT_S", 2.0):
+            session.open()
+            pid = session._engine.transport.get_pid()
+            session.close()
+
+        def alive() -> bool:
+            if sys.platform == "win32":
+                listing = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout
+                return str(pid) in listing
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                return False
+            return True
+
+        deadline = time.monotonic() + 5
+        while alive() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if alive():
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+            self.fail("o motor que ignora `quit` continuou vivo depois do close")
 
 
 class VariationScanTests(unittest.TestCase):
