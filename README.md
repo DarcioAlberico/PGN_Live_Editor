@@ -359,8 +359,10 @@ uv run python tools/quality/dryer.py pgn_live_editor
 uv run python tools/quality/mutator.py pgn_live_editor/core/candidates.py --tests tests/test_regressions.py tests/test_historic_guards.py
 ```
 
-O CI publica os três relatórios como artefato; por enquanto eles **não**
-bloqueiam (as metas estão na SPEC v3, §9).
+O CRAP de `core/` e a duplicação são portão no job `test` e **reprovam** o CI
+(R-908 e R-909); cada um tem a sua allowlist em `tools/quality/`. A mutação e os
+orçamentos de desempenho ficam no job `quality`, que publica os relatórios como
+artefato e **não** bloqueia (as metas estão na SPEC v3, §9).
 
 ### Corpus de regressao
 
