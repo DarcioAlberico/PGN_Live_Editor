@@ -19,7 +19,7 @@ from PyQt6.QtGui import QTextCursor  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 from window_driver import open_project  # noqa: E402
 
-from pgn_live_editor.core.pdf_columns import PdfTextBlock  # noqa: E402
+from pgn_live_editor.core.pdf_columns import PdfGroup, PdfTextBlock, detect_columns  # noqa: E402
 from pgn_live_editor.services.project_service import (  # noqa: E402
     Project,
     load_project,
@@ -271,8 +271,8 @@ class ColumnOrderDialogTests(unittest.TestCase):
 
     def setUp(self):
         self.columns = [
-            [PdfTextBlock("PARTIDA\nN.o 13", x=40, y=100, width=200)],
-            [PdfTextBlock("1.e4   c5", x=400, y=100, width=200)],
+            PdfGroup([PdfTextBlock("PARTIDA\nN.o 13", x=40, y=100, width=200)], is_band=False),
+            PdfGroup([PdfTextBlock("1.e4   c5", x=400, y=100, width=200)], is_band=False),
         ]
 
     def test_the_dialog_opens_with_one_row_per_column(self):
@@ -297,6 +297,47 @@ class ColumnOrderDialogTests(unittest.TestCase):
         dialog._move(-1)
 
         self.assertEqual("1.e4   c5\nPARTIDA\nN.o 13", dialog.ordered_text())
+
+
+class BandInTheDialogTests(unittest.TestCase):
+    """Uma faixa de largura total na lista de ordenar: o que o usuario le nela."""
+
+    def setUp(self):
+        # A4 de 595 pt com titulo de largura total sobre duas colunas, montada
+        # pelo detector de verdade: o rotulo precisa valer para o que o painel
+        # entrega ao dialogo, nao para grupos feitos a mao.
+        self.groups = detect_columns(
+            [
+                PdfTextBlock("PARTIDA N.o 13", x=40, y=40, width=515, height=20),
+                PdfTextBlock("L1", x=40, y=100, width=247, height=180),
+                PdfTextBlock("R1", x=308, y=100, width=247, height=180),
+            ],
+            page_width=595.0,
+        )
+
+    def labels(self, dialog: PdfColumnsDialog) -> list[str]:
+        items = (dialog.list.item(row) for row in range(dialog.list.count()))
+        return [item.text() for item in items if item is not None]
+
+    def test_the_band_is_named_a_band_and_the_columns_keep_counting_from_one(self):
+        dialog = PdfColumnsDialog(self.groups)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertEqual(
+            ["Faixa 1: PARTIDA N.o 13", "Coluna 1: L1", "Coluna 2: R1"],
+            self.labels(dialog),
+        )
+
+    def test_moving_the_band_below_the_columns_reads_it_last(self):
+        dialog = PdfColumnsDialog(self.groups)
+        self.addCleanup(dialog.deleteLater)
+        dialog.list.setCurrentRow(0)
+
+        dialog._move(1)
+        dialog._move(1)
+
+        self.assertEqual(["Coluna 1: L1", "Coluna 2: R1", "Faixa 1: PARTIDA N.o 13"], self.labels(dialog))
+        self.assertEqual("L1\nR1\nPARTIDA N.o 13", dialog.ordered_text())
 
 
 if __name__ == "__main__":

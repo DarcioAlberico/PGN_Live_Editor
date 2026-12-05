@@ -6,14 +6,14 @@ import unittest
 
 import _isolation  # noqa: F401
 
-from pgn_live_editor.core.pdf_columns import PdfTextBlock, detect_columns, order_columns
+from pgn_live_editor.core.pdf_columns import PdfGroup, PdfTextBlock, detect_columns, order_columns
 
 # Largura de uma pagina A4 em pontos -- a medida que a SPEC v3 §7 usa nos testes.
 A4 = 595.0
 
 
-def texts(columns: list[list[PdfTextBlock]]) -> list[list[str]]:
-    return [[block.text for block in column] for column in columns]
+def texts(groups: list[PdfGroup]) -> list[list[str]]:
+    return [[block.text for block in group.blocks] for group in groups]
 
 
 def two_columns() -> list[PdfTextBlock]:
@@ -127,8 +127,10 @@ class DetectColumnsTests(unittest.TestCase):
 class OrderColumnsTests(unittest.TestCase):
     def test_columns_follow_the_chosen_order_and_blank_blocks_are_dropped(self):
         columns = [
-            [PdfTextBlock(" L1 ", 0, 0), PdfTextBlock("   ", 0, 10), PdfTextBlock("L2", 0, 20)],
-            [PdfTextBlock("R1", 300, 0)],
+            PdfGroup(
+                [PdfTextBlock(" L1 ", 0, 0), PdfTextBlock("   ", 0, 10), PdfTextBlock("L2", 0, 20)], is_band=False
+            ),
+            PdfGroup([PdfTextBlock("R1", 300, 0)], is_band=False),
         ]
 
         self.assertEqual("R1\nL1\nL2", order_columns(columns, [1, 0]))

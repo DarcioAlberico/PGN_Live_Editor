@@ -31,7 +31,21 @@ class PdfTextBlock:
         return self.y + self.height / 2.0
 
 
-def detect_columns(blocks: list[PdfTextBlock], *, page_width: float) -> list[list[PdfTextBlock]]:
+@dataclass
+class PdfGroup:
+    """Um grupo da ordem de leitura: ou uma coluna, ou uma faixa de largura total.
+
+    So o detector sabe qual dos dois cada grupo e, porque e ele que compara a
+    largura do bloco com a da pagina. Quem mostra a lista ao usuario precisa do
+    fato, nao da medida: por isso ele viaja aqui, e a largura da pagina para na
+    `detect_columns`.
+    """
+
+    blocks: list[PdfTextBlock]
+    is_band: bool
+
+
+def detect_columns(blocks: list[PdfTextBlock], *, page_width: float) -> list[PdfGroup]:
     """Agrupa os blocos da pagina em colunas, ja na ordem de leitura.
 
     `page_width` e a largura real da pagina (`page.rect.width`). Medir pelo
@@ -67,27 +81,25 @@ def _strips(blocks: list[PdfTextBlock], bands: list[PdfTextBlock], band_width: f
     return strips
 
 
-def _reading_order(
-    strips: list[list[PdfTextBlock]], bands: list[PdfTextBlock], gutter: float
-) -> list[list[PdfTextBlock]]:
+def _reading_order(strips: list[list[PdfTextBlock]], bands: list[PdfTextBlock], gutter: float) -> list[PdfGroup]:
     """Cada tira virada em colunas, seguida da faixa que a fecha.
 
     Faixas seguidas, sem coluna entre elas, ficam no mesmo grupo: numa pagina de
     uma coluna cada paragrafo passa dos 60 % e e faixa -- ali o usuario tem uma
-    coluna para ordenar, nao uma por paragrafo.
+    faixa para ordenar, nao uma por paragrafo.
     """
-    groups: list[list[PdfTextBlock]] = []
+    groups: list[PdfGroup] = []
     in_band_run = False
     for index, strip in enumerate(strips):
         columns = _columns(strip, gutter)
         if columns:
-            groups.extend(columns)
+            groups.extend(PdfGroup(column, is_band=False) for column in columns)
             in_band_run = False
         if index < len(bands):
             if in_band_run:
-                groups[-1].append(bands[index])
+                groups[-1].blocks.append(bands[index])
             else:
-                groups.append([bands[index]])
+                groups.append(PdfGroup([bands[index]], is_band=True))
                 in_band_run = True
     return groups
 
@@ -107,5 +119,5 @@ def _columns(blocks: list[PdfTextBlock], gutter: float) -> list[list[PdfTextBloc
     return [sorted(column, key=lambda item: (item.y, item.x)) for column in columns]
 
 
-def order_columns(columns: list[list[PdfTextBlock]], order: list[int]) -> str:
-    return "\n".join(block.text.strip() for index in order for block in columns[index] if block.text.strip())
+def order_columns(groups: list[PdfGroup], order: list[int]) -> str:
+    return "\n".join(block.text.strip() for index in order for block in groups[index].blocks if block.text.strip())

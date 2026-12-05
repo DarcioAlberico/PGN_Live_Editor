@@ -329,11 +329,11 @@ class PdfPanel(QWidget):
                                 float(block[3] - block[1]),
                             )
                         )
-            columns = detect_columns(blocks, page_width=page_width)
-            if len(columns) < 2:
+            groups = detect_columns(blocks, page_width=page_width)
+            if len(groups) < 2:
                 self.txt_page.setPlainText("\n".join(block.text.strip() for block in blocks).strip())
                 return
-            dialog = PdfColumnsDialog(columns, self)
+            dialog = PdfColumnsDialog(groups, self)
             if dialog.exec() == dialog.DialogCode.Accepted:
                 self.txt_page.setPlainText(dialog.ordered_text())
         # Falhar calado aqui era o pior dos mundos: o usuario clicava e nada
