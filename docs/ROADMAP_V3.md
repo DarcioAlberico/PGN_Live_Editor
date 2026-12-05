@@ -41,6 +41,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 24 | Dívida aberta da Fase 23 (sem decisão do dono) | 9 commits | ✅ 2026-12-05 (branch `fase-24`) |
 | 25 | Portão da auditoria, estabilidade e o teclado em capítulo grande | 6 commits | ✅ 2026-12-05 (branch `fase-25`) |
 | 26 | A travada ao digitar num livro grande | 3 commits | ✅ 2026-12-05 (branch `fase-26`) |
+| 27 | As quatro decisões do dono: quarentena, aviso do ignorado, rótulos, dois exes | 6 commits | ✅ 2026-12-05 (branch `fase-27`) |
 
 ---
 
@@ -674,18 +675,22 @@ reprova, e não um relatório que alguém precisa abrir.
 | R-909 | M | Duplicação: unir o que é cópia, listar o resto com o porquê, portão com `--allowlist`. | Passo do CI reprova um par novo ≥ 0,8 (provado com um par temporário). |
 
 > O que ficou aberto (decisões do dono primeiro):
-> - **Diagrama rejeitado na exportação:** hoje avisa e ainda leva o FEN lido. Tirá-lo é
->   ligar a política `quarantine`, que existe e não tem uso.
-> - **Diagrama "ignorado" na exportação:** não avisa. Ignorar é decisão do usuário, mas o
->   FEN vai junto do mesmo jeito.
-> - **Rótulos do livro (`A1)`, `A2)`) no importador:** segue da Fase 22.
+> - ~~**Diagrama rejeitado na exportação:** hoje avisa e ainda leva o FEN lido.~~ Sai do
+>   PGN pela política `quarantine` (Fase 27, `2d6dd68`).
+> - ~~**Diagrama "ignorado" na exportação:** não avisa.~~ Entra no aviso e o FEN segue
+>   (Fase 27, `2d6dd68`).
+> - ~~**Rótulos do livro (`A1)`, `A2)`) no importador.**~~ O importador os escreve (Fase
+>   27, `8331638`).
 > - ~~**`fen_tools.start_fen_of`** volta em silêncio à posição inicial com FEN inválido.~~
 >   A queda fica, mas agora o painel diz por quê (`INVALID_FEN`, Fase 24, `8f8eccc`).
-> - **Exe:** embala o `.pt` sem torch, e o do CI não leva o extra `diagram-ocr`, então o
+> - ~~**Exe:** embala o `.pt` sem torch, e o do CI não leva o extra `diagram-ocr`, então o
 >   smoke não prova a leitura de diagrama nem a de PDF inteiro (último critério da
->   Definição de pronto). Dar o extra ao exe custa ~700 MiB.
-> - **Suíte 20× no Linux:** não medida. A Fase 25 trouxe o workflow `estabilidade.yml`; falta
->   rodá-lo.
+>   Definição de pronto). Dar o extra ao exe custa ~700 MiB.~~ Fase 27: são **dois**
+>   executáveis, do mesmo spec. O leve fica como estava (121 MiB) e o completo leva o
+>   extra (717 MiB medidos, torch é 365 deles). O smoke `--com-ocr` exige a leitura, e o
+>   job `windows-diagram-ocr` o roda no CI.
+> - ~~**Suíte 20× no Linux:** não medida.~~ 20 de 20 nos dois sistemas
+>   (`estabilidade.yml`, Fase 25).
 > - ~~`diagram_header_block` não escapa os valores das tags.~~ Fase 24 (`85e8d5e`).
 > - ~~Entrada velha nas allowlists de CRAP e de duplicação não é detectada.~~ Fase 24
 >   (`c40a946`).
@@ -861,6 +866,67 @@ CI (67 a 121 ms em cinco rodadas) e passou do teto de 2× no push da Fase 25.
 
 ---
 
+## Fase 27 — As quatro decisões do dono · ~1 dia
+
+**Objetivo:** aplicar as decisões que a Fase 23 deixou para o dono, tomadas em
+2026-12-05: o diagrama rejeitado sai do PGN, o ignorado entra no aviso da exportação, o
+importador escreve os rótulos do livro, e são dois executáveis.
+
+> **Concluída em 2026-12-05**, no branch `fase-27`:
+> - **Exportação** (`2d6dd68`): a política `quarantine` passa a ser o padrão de
+>   `build_book_pgn`. A partida com diagrama rejeitado sai das três saídas em arquivo e
+>   entra no relatório como `quarantined`; o texto do editor não muda. O diagrama
+>   ignorado segue com o FEN, como o dono decidiu, e o aviso da exportação o lista. Os
+>   dois mexiam nos mesmos trechos e foram num commit só.
+> - **Rótulos do livro** (`8331638`): o importador escreve `{A2)}` na cabeça de cada
+>   variante irmã. A árvore de lances sai idêntica nas 25 páginas do corpus; o PGN
+>   esperado do Najdorf muda só por `{B)}`, `{C)}` e `{C2)}`.
+> - **Dois executáveis, um spec:**
+>   - `3cc9376`: `PGN_BUNDLE_DIAGRAM_OCR=1` declara o pacote completo, e o spec para se
+>     o ambiente discordar (o extra ausente com a variável, o torch presente sem ela).
+>   - `fd6cc2d`: o smoke ganha `--com-ocr`, que exige a FEN exata de um diagrama e um PDF
+>     de 3 páginas pelo `--worker full-pdf`. No leve, ler passa a reprovar.
+>   - `db443d0`: dois defeitos que só existiam no exe completo, achados por esse smoke. O
+>     `unittest` estava nos `excludes`, e o `torch` o importa. E o PyQt6 traz a própria
+>     `MSVCP140.dll`, de 2019, na qual o `c10.dll` do torch não carrega (`WinError 1114`).
+>     Agora o runtime do Visual C++ vem do `System32` da máquina que empacota.
+>   - `c2d42fa`: job `windows-diagram-ocr` no CI e `packaging/README.md`.
+>
+> Medido:
+> - **Pacotes:** o leve tem 121 MiB e o completo 717 MiB, dos quais o torch é 365. O
+>   palpite de "~700 MiB" da Fase 23 era bom. O leve reconstruído saiu com os mesmos 141 arquivos e os mesmos 412 módulos de antes.
+> - **Smoke local:** 6 de 6 nos dois pacotes. No completo, FEN exata com confiança mínima
+>   1,000, e 3 páginas no JSONL com os 2 diagramas nas páginas certas.
+> - **Suíte:** 1 782 → 1 798 testes, verde em cada um dos 6 commits numa worktree
+>   limpa; ruff e `mypy` (Windows e `--platform linux`) limpos; catraca da `ui/` em 127;
+>   portões de CRAP, duplicação e CONF passam.
+>
+> Decisões:
+> - **A variável declara o pacote, não escolhe o conteúdo.** Quem escolhe é o ambiente
+>   que empacota, como no `text-ocr`. As duas paradas não são simétricas: o PyMuPDF
+>   sozinho não obriga a declarar nada, porque serve ao botão "Ordenar colunas".
+> - **Job próprio, não matriz:** mudam a instalação, a variável, o smoke e o artefato, e
+>   uma matriz rodaria a suíte duas vezes no mesmo sistema. O artefato fica 3 dias.
+> - **O runtime do Visual C++ só é trocado no pacote completo:** o leve não carrega
+>   torch e fica como estava.
+>
+> O que ficou aberto:
+> - **A prova do critério é o CI:** o exe completo só foi construído e conferido numa
+>   máquina de desenvolvimento. Falta a primeira execução verde do `windows-diagram-ocr`.
+> - **O artefato de 717 MiB sobe em todo push** (`if: always()`). `if: failure()` cortaria
+>   o custo e ainda daria o pacote quando é preciso.
+> - O `--diagnostico` não diz se o exe tem o leitor; hoje só o tamanho da pasta distingue.
+> - Nada no spec reprova duas versões do mesmo nome de DLL no pacote, o sinal barato que
+>   teria mostrado o defeito do runtime na primeira olhada.
+> - **Rótulos:** rótulos iguais em profundidades diferentes (dois "C") seguem a regra
+>   R-803; um `)` na prosa escapa do comentário (`_TOKEN_RE`, já existia); com
+>   `labels_to_variations=False` o rótulo se perde (já existia).
+> - **Quarentena:** um bloco de diagrama seguido direto de outro bloco de tags se junta a
+>   ele no `game_splitter`, e a quarentena vale para a partida que sai dessa junção.
+> - `test_variation_scale` falha às vezes sob cobertura: tem um teto de 1 s de relógio.
+
+---
+
 ## Ordem e paralelismo
 
 ```
@@ -895,7 +961,7 @@ Estado em 2026-12-04, ao fim da Fase 23 (auditado em `2520f23`, refeito depois d
 | Mutação ≥ 80 % | ✅ desde as Fases 21–22, medida no CI. |
 | `except` cego | ✅ 6 calados corrigidos (R-906); ruff `BLE001` + `S110` reprova um novo (R-907). |
 | Suíte 20× em Linux e Windows | ✅ 20 de 20 no Linux e 20 de 20 no Windows (`estabilidade.yml`, run 47503781709, 2026-12-05). |
-| Exe lê diagrama e PDF inteiro | ✗ O exe do CI não leva o extra `diagram-ocr`; o smoke prova o modelo embutido, não a leitura. |
+| Exe lê diagrama e PDF inteiro | ✗ **em prova.** Fase 27: o segundo pacote existe (`PGN_BUNDLE_DIAGRAM_OCR=1`, 717 MiB) e o smoke `--com-ocr` exige a FEN exata de um diagrama e o JSONL de um PDF de 3 páginas pelo `--worker full-pdf`. Verde numa máquina de desenvolvimento (6 de 6); a prova é a primeira execução verde do job `windows-diagram-ocr`. |
 
 ---
 
