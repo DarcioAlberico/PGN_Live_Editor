@@ -163,6 +163,67 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # O segundo executavel (decisao do dono, 2026-12-05): o mesmo spec com
+  # `PGN_BUNDLE_DIAGRAM_OCR=1`, que leva o leitor de diagramas (torch CPU, OpenCV,
+  # PyMuPDF). Ele existe por uma razao so, e e essa que o smoke confere: **ler**. Do exe
+  # leve se exige que recuse dizendo o que falta instalar; deste se exige a FEN certa de
+  # um diagrama de verdade e um PDF inteiro pelo caminho do botao (`--worker full-pdf`).
+  #
+  # E o ultimo critério da Definição de pronto v3. O runner e uma maquina nova a cada
+  # execucao, e o pacote sai do lock, sem nada da maquina de quem desenvolve. O venv com
+  # o torch existe ao lado (e dele que o PyInstaller empacota), mas o exe congelado so
+  # importa do proprio pacote: o que ele le, le com o que levou.
+  #
+  # Job separado em vez de matriz do `windows`: mudam a instalacao, a variavel, a chamada
+  # do smoke, o nome e a retencao do artefato, e a matriz rodaria a suite duas vezes no
+  # mesmo sistema de graca. Aqui a suite nao roda -- o job `windows` ja a roda no Windows,
+  # e o `diagram-ocr` ja roda os testes do OCR.
+  windows-diagram-ocr:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # `enable-cache`: o torch do Windows e um wheel de 124 MiB, baixado a cada execucao
+      # sem o cache.
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      # O torch do uv.lock vem do PyPI, e no Windows o wheel de la **ja e** o de CPU (ele
+      # se identifica como `2.14.0+cpu`): no lock, toda dependencia CUDA do torch esta
+      # marcada `sys_platform == 'linux'`. Nao ha indice extra para configurar aqui nem
+      # lock para mudar -- o que o Linux baixa em alguns GB, o Windows baixa em 124 MiB.
+      - name: Instalar dependencias com o extra diagram-ocr
+        run: uv sync --frozen --extra dev --extra package --extra diagram-ocr
+
+      # A variavel nao escolhe o que entra (quem escolhe e o ambiente); ela declara qual
+      # dos dois pacotes se esta construindo, e o spec para se o ambiente discordar.
+      #
+      # Neste caminho o spec tambem tira do pacote as copias do runtime do Visual C++ que
+      # as rodas trazem e põe no lugar as do `System32` do runner: a do PyQt6 e de 2019 e
+      # o `c10.dll` do torch nao carrega nela (ver packaging/README.md). O runner do
+      # Windows traz o redistribuivel instalado; se um dia nao trouxer, o build para
+      # dizendo isso, em vez de publicar um exe que nao le.
+      - name: Construir o executavel com o leitor de diagramas
+        env:
+          PGN_BUNDLE_DIAGRAM_OCR: "1"
+        run: uv run pyinstaller packaging/pgn-live-editor.spec --noconfirm
+
+      - name: Smoke do executavel, com a prova da leitura
+        run: uv run python tools/ci/smoke_exe.py --com-ocr "dist/PGN Live Editor/PGN Live Editor.exe"
+
+      # Retencao curta: a pasta tem 717 MiB medidos, contra os 121 MiB do pacote leve. Sobe
+      # mesmo vermelho, pelo mesmo motivo do job acima -- e com o pacote na mao que se
+      # descobre qual peca o PyInstaller deixou para tras.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pgn-live-editor-windows-diagram-ocr
+          path: dist/PGN Live Editor/
+          if-no-files-found: ignore
+          retention-days: 3
+
   # OCR de diagramas com o extra `diagram-ocr` (R-701 do docs/ROADMAP_V3.md). O job
   # `test` nao instala torch/OpenCV/PyMuPDF e pula estes testes; aqui eles rodam com o
   # modelo embutido, e `chess_diagram_ocr/` tem piso de 60 % de cobertura (SPEC_V3 §9).

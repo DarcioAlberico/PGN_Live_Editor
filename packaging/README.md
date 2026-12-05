@@ -3,19 +3,89 @@
 O público-alvo não instala Python. O que ele quer é um `.exe` que abre.
 
 ```powershell
-uv sync --extra dev
+uv sync --extra dev --extra package
 uv run pyinstaller packaging/pgn-live-editor.spec --noconfirm
 ```
 
 O resultado sai em `dist/PGN Live Editor/`. A pasta inteira é o programa —
 copiar só o `.exe` não funciona.
 
+## Dois executáveis, um spec
+
+São dois pacotes, e a diferença entre eles é o leitor de diagramas (o extra
+`diagram-ocr`: torch, torchvision, OpenCV, PyMuPDF, numpy).
+
+| Pacote | Como | Tamanho medido | O que faz |
+|---|---|---|---|
+| leve | `uv sync --frozen --extra dev --extra package` | 121 MiB | edita PGN, abre PDF, confere com o motor. Pedir leitura de diagrama responde dizendo o que instalar. |
+| completo | o mesmo, com `--extra diagram-ocr` e `PGN_BUNDLE_DIAGRAM_OCR=1` | 717 MiB | o mesmo, e lê diagrama e PDF inteiro sem nada instalado na máquina. |
+
+```powershell
+uv sync --frozen --extra dev --extra package --extra diagram-ocr
+$env:PGN_BUNDLE_DIAGRAM_OCR = "1"
+uv run pyinstaller packaging/pgn-live-editor.spec --noconfirm
+```
+
+A variável **não escolhe o que entra** no pacote: quem escolhe é o ambiente que
+empacota, como já acontece com o `text-ocr` mais abaixo. Ela declara qual dos
+dois se está construindo, e o spec para se o ambiente discordar. Sem essa
+declaração os dois jeitos de errar passam calados:
+
+- `uv sync` com o extra e sem a variável: o pacote "leve" sai com 717 MiB.
+  Ninguém pesa uma pasta antes de publicar, e são seis vezes o download
+  prometido.
+- a variável sem o extra: sai um pacote "completo" que abre, deixa escolher o
+  PDF, e só na leitura diz que falta instalar coisa — num pacote que existe para
+  ler.
+
+As duas paradas não são simétricas. Com a variável em 1 exigem-se os cinco
+pacotes do extra: faltando um, não há leitura. Sem a variável basta o `torch`
+estar ausente — o peso é ele (365 MiB dos 717) e é o único que ninguém
+tem instalado por outro motivo. O PyMuPDF sozinho vale o botão "Ordenar colunas"
+do painel de PDF, e por isso não obriga a declarar nada.
+
+Os dois pacotes têm o mesmo nome de executável, de propósito: é o mesmo programa.
+Para construir os dois lado a lado, separe a saída com `--distpath dist/completo`.
+
+### Duas coisas que o pacote completo precisa e o leve não
+
+Nenhuma das duas aparece no código-fonte: a suíte roda com torch instalado no
+sistema, e as duas só existem dentro do `.exe`. O smoke `--com-ocr` achou as
+duas na primeira construção.
+
+**O `unittest` tem de entrar.** O `torch.utils.data.dataloader` o importa no
+topo. Ele está nos `excludes` do pacote leve, onde não serve para nada; no
+completo, sem ele, a primeira leitura morre com `ModuleNotFoundError: No module
+named 'unittest'` — depois de carregar 365 MiB de torch, e só na mão do usuário.
+
+**O runtime do Visual C++ vem do sistema, não das rodas.** Cada roda traz a sua
+cópia, e elas não têm a mesma idade: a do PyQt6 (`PyQt6/Qt6/bin/MSVCP140.dll`) é
+a **14.26, de 2019**, e a que o numpy traz é a 14.40. O PyInstaller junta as duas
+no mesmo pacote, com o mesmo nome em pastas diferentes, e quem carrega depois usa
+a que o Windows achar primeiro. Para o editor de texto isso nunca importou. Para
+o torch importa: com a pasta do Qt na busca de DLL, o `c10.dll` casa com a 14.26
+e falha com `WinError 1114` ("uma rotina de inicialização da biblioteca falhou").
+Isolado a um arquivo: tirar `PyQt6/Qt6/bin/MSVCP140.dll` da busca faz o `c10.dll`
+carregar; devolver, falhar.
+
+O conserto não é escolher entre as cópias das rodas, é parar de distribuir cópia
+de roda. O runtime do Visual C++ é componente do sistema, atualizado pelo Windows
+Update, e a cópia do `System32` é a mais nova por construção (14.51 na máquina
+onde isto foi medido). O spec troca a origem de todos eles, e **para o build** se
+a máquina que empacota não tiver o runtime instalado, dizendo o que instalar — um
+pacote montado com a cópia de 2019 constrói, abre, e só não lê diagrama.
+
+O `MSVCP140_1.dll` e o `MSVCP140_2.dll` continuam no pacote: o `Qt6Core.dll` e o
+`Qt6Gui.dll` os importam, e só a roda do PyQt6 os traz. Deixá-los de fora
+obrigaria o usuário a instalar o redistribuível à mão.
+
 ## Duas decisões que estão no spec
 
 **Pasta única, não arquivo único.** O `--onefile` descompacta o Qt inteiro numa
 pasta temporária *a cada abertura*: são alguns segundos de espera antes da
-janela aparecer, e é o padrão que mais aciona antivírus. Uma pasta de 109 MB que
-abre na hora vale mais que um arquivo de 60 MB que demora.
+janela aparecer, e é o padrão que mais aciona antivírus. Uma pasta de 121 MiB que
+abre na hora vale mais que um arquivo de 60 MB que demora. No pacote completo a
+conta é a mesma seis vezes maior: são 717 MiB para descompactar a cada abertura.
 
 **Sem os módulos Qt que o programa não usa.** QML, Quick, Multimedia e
 WebEngine somam cerca de 40 MB e não entram em nada aqui. Já `QtPdf`, `QtSvg` e
@@ -27,8 +97,12 @@ só aparece na mão do usuário.
 
 ## O modelo de diagramas vai junto
 
-O `piece_classifier.pt` (8,8 MB) entra no pacote, e é o único jeito de o `.exe`
-ler diagrama. Ele vem de `pgn_live_editor/models/` no repositório, e não do
+O `piece_classifier.pt` (8,8 MB) entra nos **dois** pacotes, e é o único jeito de
+um `.exe` ler diagrama. No completo é ele que faz a leitura acontecer sem arquivo
+nenhum de fora. No leve ele viaja sem o torch que o usa — 8,8 MB que ninguém lá
+vai abrir, e que ficam porque é no exe leve que o `--diagnostico` do CI prova, de
+fora, que o spec embutiu os pesos e que o programa os acha dentro do pacote
+(R-807). Ele vem de `pgn_live_editor/models/` no repositório, e não do
 pacote instalado: ele saiu do `package-data` para não pesar em todo wheel
 (R-807), então um ambiente com o programa instalado não editável não o teria.
 Se o arquivo não estiver lá, o build para com uma mensagem — um `.exe` sem o
@@ -44,7 +118,7 @@ No CI a pasta não existe e o problema não aparece.
 
 ## Stockfish junto (opcional)
 
-Por padrão o motor **não** vai no pacote: o executável tem ~100 MB e o programa
+Por padrão o motor **não** vai no pacote: o executável já tem 121 MiB e o programa
 funciona sem ele. Para levar o Stockfish que está em `engine/`:
 
 ```powershell
@@ -67,7 +141,28 @@ extra, o executável funciona igual, só sem o botão de OCR.
 
 ## Conferência
 
-Vale abrir o executável construído antes de distribuir e passar por:
-abrir um PDF, exportar um PGN, conferir com o motor. São os três caminhos que
-dependem de arquivo externo, e portanto os três que o empacotamento pode quebrar
-sem que nenhum teste perceba.
+O `tools/ci/smoke_exe.py` aciona o executável de fora, como o usuário o aciona, e
+cada pacote tem a sua prova:
+
+```powershell
+uv run python tools/ci/smoke_exe.py "dist/PGN Live Editor/PGN Live Editor.exe"
+uv run python tools/ci/smoke_exe.py --com-ocr "dist/PGN Live Editor/PGN Live Editor.exe"
+```
+
+Sem `--com-ocr` exige-se que a leitura **recuse dizendo o que instalar**; com
+`--com-ocr`, que ela **aconteça**: a FEN exata de um diagrama de verdade
+(desenhado na hora pela mesma `tests/chess_diagram_fixture.py` da suíte) e um PDF
+de três páginas lido pelo caminho do botão, o `--worker full-pdf`, conferindo o
+JSONL página a página, o texto da camada de texto e as linhas de progresso. O
+pacote se declara na linha de comando em vez de o smoke descobrir pelo resultado:
+um smoke que aceita os dois finais não reprova nem o leve que saiu com 717 MiB nem
+o completo que saiu sem o leitor.
+
+É o que o CI roda nos jobs `windows` e `windows-diagram-ocr`. Lá a máquina é
+nova a cada execução e o pacote sai do lock, sem nada da máquina de quem
+desenvolve. O venv que empacota continua ao lado, mas o `.exe` congelado só
+importa do próprio pacote. É o último critério da Definição de pronto v3.
+
+Ainda assim vale abrir o executável à mão antes de distribuir e passar por: abrir
+um PDF, exportar um PGN, conferir com o motor. São os três caminhos que dependem
+de arquivo externo, e nenhum smoke abre a janela.
