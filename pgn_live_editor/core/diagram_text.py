@@ -14,6 +14,7 @@ from pathlib import PureWindowsPath
 from typing import Any
 
 from ..chess_diagram_ocr.record_fields import as_float, as_int
+from .pgn_headers import escape_tag_value, unescape_tag_value
 from .text_ops import TextEdit
 
 Record = Mapping[str, Any]
@@ -90,19 +91,32 @@ def _diagram_label(record: Record) -> str:
 
 
 def diagram_header_block(record: Record) -> str:
-    """O diagrama como partida PGN completa, que parte da posicao do registro."""
+    """O diagrama como partida PGN completa, que parte da posicao do registro.
+
+    Quem escreve a linha de cabecalho e quem a escapa (R-806). O nome do PDF e a
+    leitura do OCR vem do registro, e aspa em titulo de livro e comum
+    (`Kasparov - "Predecessores".pdf`): sem o `\\"` a linha deixa de ser
+    cabecalho para `extract_pgn_headers`, o bloco morre ali e o `[FEN]` do
+    diagrama vai com ele -- a partida volta a comecar da posicao inicial, e o
+    `Site` que ancora a revisao neste bloco deixa de ser achado.
+    """
+    # Os tres valores que vem do registro. A confianca e um float formatado e a
+    # marca de revisao sai de `_REVIEW_FLAGS`: nenhum dos dois tem o que escapar.
+    site = escape_tag_value(_site(record))
+    fen = escape_tag_value(str(record.get("fen", "")))
+    diagram = escape_tag_value(str(record.get("diagram", "?")))
     return "\n".join(
         [
             '[Event "PDF Diagram OCR"]',
-            f'[Site "{_site(record)}"]',
+            f'[Site "{site}"]',
             '[Date "????.??.??"]',
             '[Round "?"]',
             '[White "?"]',
             '[Black "?"]',
             '[Result "*"]',
             '[SetUp "1"]',
-            f'[FEN "{record.get("fen", "")}"]',
-            f'[DiagramOCR "{record.get("diagram", "?")}"]',
+            f'[FEN "{fen}"]',
+            f'[DiagramOCR "{diagram}"]',
             f'[DiagramOCRConfidence "{_confidence(record):.4f}"]',
             f'[DiagramOCRReview "{_review_flag(record)}"]',
         ]
@@ -227,7 +241,9 @@ def _block_anchor(text: str, block: re.Match[str]) -> tuple[tuple[str, str], _Ta
     sites, diagrams = tags.get("Site", []), tags.get("DiagramOCR", [])
     if len(sites) != 1 or len(diagrams) != 1:
         return None
-    return (sites[0]["value"], diagrams[0]["value"]), tags
+    # O valor chega do texto com o escape que `diagram_header_block` escreveu; a
+    # ancora que o registro monta nao tem escape nenhum.
+    return (unescape_tag_value(sites[0]["value"]), unescape_tag_value(diagrams[0]["value"])), tags
 
 
 def _block_reviews(
@@ -250,9 +266,11 @@ def _rewrite(
     if len(fens) != 1 or len(flags) != 1:
         return None
     fen, flag = fens[0], flags[0]
-    if fen["value"] not in (old.fen, new.fen) or flag["value"] not in (old.flag, new.flag):
+    # O FEN esta escapado no texto e cru no registro, nos dois sentidos. A marca
+    # de revisao sai de `_REVIEW_FLAGS` e nao tem o que escapar.
+    if unescape_tag_value(fen["value"]) not in (old.fen, new.fen) or flag["value"] not in (old.flag, new.flag):
         return None
-    swaps = [(*fen.span("value"), new.fen), (*flag.span("value"), new.flag)]
+    swaps = [(*fen.span("value"), escape_tag_value(new.fen)), (*flag.span("value"), new.flag)]
     comment = _comment_above(text, block_start, after)
     if comment is not None:
         start, end = comment

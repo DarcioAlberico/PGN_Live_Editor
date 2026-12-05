@@ -142,7 +142,7 @@ def extract_pgn_headers(raw_text: str) -> tuple[dict[str, str], str, int]:
         if stripped and not match:
             break
         if match:
-            headers[match.group("tag")] = _unescape_tag_value(match.group("value"))
+            headers[match.group("tag")] = unescape_tag_value(match.group("value"))
         consumed += len(line)
     if not headers:
         return ({}, raw_text, 0)
@@ -237,5 +237,11 @@ def escape_tag_value(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def _unescape_tag_value(value: str) -> str:
+def unescape_tag_value(value: str) -> str:
+    """O valor que `escape_tag_value` escreveu, de volta como ele era.
+
+    Publica porque comparar um valor lido do texto com o valor que gerou a
+    linha pede desfazer o escape antes: `diagram_text` acha o bloco de um
+    diagrama pelo `Site` e pelo `DiagramOCR` que ele mesmo escreveu.
+    """
     return value.replace('\\"', '"').replace("\\\\", "\\")

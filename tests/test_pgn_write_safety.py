@@ -12,6 +12,10 @@ pessoa percorre no programa:
   a lista de problemas) para dentro de `{...}`. O PGN nao escapa chave, ela
   abre ou fecha comentario: um `}` vindo do OCR fecha o comentario no meio e o
   resto da linha vira prosa da partida.
+* O cabecalho `[Site "..."]` do mesmo bloco leva o nome do PDF, e `[FEN "..."]`
+  leva a leitura do OCR. O padrao PGN exige aspa e contrabarra escapadas num
+  valor de tag, e e assim que `extract_pgn_headers` le de volta -- a mesma
+  perda que R-806 consertou na copia, no ultimo escritor que ficou de fora.
 """
 
 from __future__ import annotations
@@ -20,7 +24,13 @@ import unittest
 
 import _isolation  # noqa: F401
 
-from pgn_live_editor.core.diagram_text import diagram_block, diagram_comment, has_block, sync_reviewed_blocks
+from pgn_live_editor.core.diagram_text import (
+    diagram_block,
+    diagram_comment,
+    diagram_header_block,
+    has_block,
+    sync_reviewed_blocks,
+)
 from pgn_live_editor.core.pgn_headers import SEVEN_TAG_ROSTER, extract_pgn_headers, upsert_headers
 from pgn_live_editor.core.text_ops import apply_edits
 from pgn_live_editor.core.tokenizer import PGNTokenizer
@@ -149,6 +159,64 @@ class DiagramCommentTests(unittest.TestCase):
 
         self.assertIn('[DiagramOCRReview "0"]', result)
         self.assertNotIn("revisão necessária", result)
+
+
+class DiagramTagValueTests(unittest.TestCase):
+    """Aspas e contrabarra num valor de tag do bloco de diagrama.
+
+    O `[Site]` leva o nome do arquivo e o `[FEN]` leva a leitura do OCR, os dois
+    tirados do registro -- um dicionario de JSON que `record_fields` documenta
+    como vindo tambem de arquivo editado a mao e de processo de outra versao.
+    Aspas em titulo de livro sao comuns, e `"` so e nome de arquivo ilegal no
+    Windows.
+
+    Quem confere aqui e o leitor **deste** programa. O `python-chess` nao serve
+    de juiz: a expressao dele e gulosa, entao engole a aspa sem acusar erro, e
+    ele nem desfaz a contrabarra dobrada que o padrao manda escrever.
+    """
+
+    QUOTED = {**RECORD, "pdf_path": '/livros/Kasparov - "Predecessores".pdf'}
+    #: Contrabarra no fim do valor, que e o que leva embora a aspa de fechamento.
+    BACKSLASHED = {**RECORD, "fen": RECORD["fen"] + "\\"}
+
+    def test_our_reader_gets_the_diagram_position_back(self):
+        headers, body, _consumed = extract_pgn_headers(diagram_header_block(self.QUOTED) + "\n")
+
+        # Sem o escape o bloco morria no `Site`: o `SetUp`, o `FEN` do diagrama e
+        # as tags da revisao ficavam de fora e voltavam como prosa da partida.
+        self.assertEqual('Kasparov - "Predecessores".pdf - página 12', headers.get("Site"))
+        self.assertEqual(RECORD["fen"], headers.get("FEN"))
+        self.assertEqual("1", headers.get("SetUp"))
+        self.assertEqual("7", headers.get("DiagramOCR"))
+        self.assertEqual("", body.strip())
+
+    def test_a_backslash_keeps_the_tags_written_after_it(self):
+        headers, _body, _consumed = extract_pgn_headers(diagram_header_block(self.BACKSLASHED) + "\n")
+
+        self.assertEqual(self.BACKSLASHED["fen"], headers.get("FEN"))
+        self.assertEqual("7", headers.get("DiagramOCR"))
+        self.assertEqual("1", headers.get("DiagramOCRReview"))
+
+    def test_the_review_reaches_a_block_whose_pdf_name_carried_a_quote(self):
+        text = "1. e4 e5\n" + diagram_block(self.QUOTED)
+        accepted = {**self.QUOTED, "review": "accepted"}
+
+        self.assertTrue(has_block(text, self.QUOTED))
+        result = apply_edits(text, sync_reviewed_blocks(text, [(self.QUOTED, accepted)]).edits)
+
+        self.assertIn('[DiagramOCRReview "0"]', result)
+        self.assertNotIn("revisão necessária", result)
+
+    def test_a_reviewed_fen_with_a_backslash_is_rewritten_escaped(self):
+        text = "1. e4 e5\n" + diagram_block(self.BACKSLASHED)
+        fixed = {**self.BACKSLASHED, "fen": RECORD["fen"], "review": "accepted"}
+
+        self.assertTrue(has_block(text, self.BACKSLASHED))
+        result = apply_edits(text, sync_reviewed_blocks(text, [(self.BACKSLASHED, fixed)]).edits)
+
+        headers, _body, _consumed = extract_pgn_headers(result[result.index("[Event") :])
+        self.assertEqual(RECORD["fen"], headers.get("FEN"))
+        self.assertEqual("0", headers.get("DiagramOCRReview"))
 
 
 if __name__ == "__main__":
