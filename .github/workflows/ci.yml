@@ -285,39 +285,9 @@ jobs:
           uv run python tools/quality/crapper.py coverage.json pgn_live_editor/core --threshold 10 > crap.txt
           uv run python tools/quality/dryer.py pgn_live_editor > dry.txt
 
-      # R-704: os sete modulos de decisao, cada um com os testes que seguram as regras
-      # dele. Amostra deterministica de 60 mutantes por modulo (a populacao inteira do
-      # parser passa de 450 e levaria horas em serie); a medicao exaustiva da Fase 21
-      # deu de 80 a 95 % em todos.
-      - name: Mutacao dos modulos de decisao
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          : > mutation.txt
-          mutate() {
-            module=$1; shift
-            uv run python tools/quality/mutator.py "pgn_live_editor/core/$module.py" --max 60 --tests "$@" >> mutation.txt
-          }
-          mutate tokenizer tests/test_core.py tests/test_regressions.py tests/test_parser_comments.py \
-            tests/test_citations.py tests/test_text_hygiene.py tests/test_silent_losses.py \
-            tests/test_historic_guards.py tests/test_corpus.py tests/test_tokenizer_rules.py
-          mutate normalizer tests/test_normalizer_glyphs.py tests/test_text_hygiene.py tests/test_core.py \
-            tests/test_regressions.py tests/test_parser_comments.py tests/test_descriptive_notation.py \
-            tests/test_move_extent.py tests/test_nag_aliases.py tests/test_citations.py tests/test_quick_wins.py \
-            tests/test_corpus.py tests/test_historic_guards.py tests/test_descriptive_context.py \
-            tests/test_normalizer_rules.py
-          mutate notation_detect tests/test_descriptive_languages.py tests/test_notation_detect_rules.py
-          mutate game_splitter tests/test_book_scale.py tests/test_diagram_text.py tests/test_game_splitter_rules.py
-          mutate descriptive tests/test_descriptive_context.py tests/test_descriptive_notation.py \
-            tests/test_descriptive_languages.py tests/test_corpus.py tests/test_descriptive_rules.py
-          mutate candidates tests/test_dictionary.py tests/test_regressions.py tests/test_historic_guards.py \
-            tests/test_descriptive_languages.py tests/test_corpus.py tests/test_core.py tests/test_candidates_rules.py
-          mutate parser tests/test_parser_comments.py tests/test_citations.py tests/test_core.py \
-            tests/test_regressions.py tests/test_corpus.py tests/test_silent_losses.py tests/test_historic_guards.py \
-            tests/test_descriptive_notation.py tests/test_variation_scale.py tests/test_move_extent.py \
-            tests/test_nag_aliases.py tests/test_roundtrip.py tests/test_properties.py \
-            tests/test_descriptive_context.py tests/test_descriptive_languages.py tests/test_book_import.py \
-            tests/test_quick_wins.py tests/test_text_hygiene.py tests/test_parser_rules.py
+      # A mutacao (R-704) saiu daqui para o workflow `Mutacao`, onde ela **reprova**:
+      # este job e `continue-on-error`, e por push a medicao custava horas sem poder
+      # barrar nada. O SPEC_V3 §9 sempre a pediu em "CI noturno", e e la que ela esta.
 
       # Orcamentos da SPEC_V3 §8 (R-401): os tempos vao para o resumo do job e
       # para o relatorio; falha so acima de 2x o orcamento.
@@ -335,5 +305,4 @@ jobs:
           path: |
             crap.txt
             dry.txt
-            mutation.txt
             performance-report.txt

@@ -540,7 +540,7 @@ orçamento estrito e dentro da margem de 2×; ver o roadmap.
 | Cobertura | `core/` ≥ 90 %; pacote ≥ 75 %; `chess_diagram_ocr/` ≥ 60 % no job com extras | CI |
 | **crapper** | nenhuma função de `core/` com CRAP ≥ 10 fora de `tools/quality/crap_allowlist.txt` (cada linha com justificativa) | CI, bloqueante após R-607 |
 | **dryer** | nenhum par ≥ 0,8 fora de `dry_allowlist.txt` | CI, bloqueante após R-605/R-606 |
-| **mutator** | ≥ 80 % nos módulos de decisão (amostra fixa de 40 mutantes, semente fixa) | CI noturno |
+| **mutator** | ≥ 80 % nos módulos de decisão (amostra fixa de 40 mutantes, semente fixa) | workflow `Mutacao`, bloqueante: noturno e sob pedido (`--min-score 0.8 --fail`) |
 | Intermitência | suíte 20× seguidas sem falha (`tools/ci/suite_repeat.py`) | workflow `Intermitencia`, bloqueante: sob pedido (antes de cada release) e semanal, em Linux e Windows |
 | Plataformas | Linux e Windows; exe congelado com smoke | CI |
 | Propriedades | §5.1, §5.6, R-212 com 200 exemplos | CI |

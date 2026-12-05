@@ -1,0 +1,111 @@
+#  Portao de mutacao do SPEC_V3 §9: ">= 80 % nos modulos de decisao (amostra
+#  fixa de 40 mutantes, semente fixa), CI noturno". Era a unica linha daquela
+#  tabela sem portao nenhum: a mutacao rodava no job `quality` do ci.yml, que e
+#  `continue-on-error`, e o `mutator.py` devolvia 0 com qualquer placar. Media e
+#  nao reprovava -- regra sem teste entrava calada, do mesmo jeito que entrava
+#  complexidade antes do portao do CRAP.
+#
+#  Saiu do ci.yml em vez de ser copiada para ca: o mapa de "qual teste segura
+#  qual modulo" existe num lugar so, e por push aquela medicao custava horas sem
+#  poder reprovar nada.
+#
+#  Noturno, e nao por push, porque sao 7 modulos x 40 mutantes e cada mutante
+#  roda um subconjunto da suite. Medido na maquina do dono: 10 mutantes de
+#  `notation_detect` em 13 s, 3 de `parser` em 16 s. Mutante morto sai cedo (o
+#  `mutator` roda os testes com `-x`); quem custa e o sobrevivente, que roda o
+#  subconjunto inteiro -- com 80 a 95 % de mortos, da da ordem de dezenas de
+#  minutos para os sete, nao as horas que a populacao inteira custaria.
+#
+#  So no Linux: as regras mutadas sao de `core/`, que nao toca sistema de
+#  arquivos nem Qt -- medir no Windows dobraria o tempo sem achado novo.
+#  Intermitencia, que e o oposto (depende de sistema), tem o workflow proprio
+#  nos dois.
+name: Mutacao
+
+on:
+  workflow_dispatch:
+    inputs:
+      max:
+        description: "Mutantes por modulo (40 = a amostra do SPEC; 5 para conferir o workflow)"
+        required: false
+        default: "40"
+  schedule:
+    # Todo dia, 03:00 UTC -- antes do workflow semanal de intermitencia (04:00 de
+    # segunda), para que os dois nao disputem runner.
+    - cron: "0 3 * * *"
+
+jobs:
+  mutacao:
+    runs-on: ubuntu-latest
+    # O teto e folgado de proposito: runner lento nao pode virar reprovacao. Ele
+    # existe para o caso de um mutante entrar em laco que o `--timeout` do
+    # mutator nao pegue, e nao para apertar a medicao.
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+
+      # Versao exata pelo mesmo motivo do ci.yml: desde a v8 o setup-uv nao
+      # publica tag de major, e `@v10` nao existe.
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Bibliotecas de sistema do Qt
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0
+
+      - name: Instalar dependencias
+        run: uv sync --frozen --extra dev
+
+      # R-704: os sete modulos de decisao, cada um com os testes que seguram as
+      # regras dele. A medicao exaustiva da Fase 21 deu de 80 a 95 % em todos.
+      #
+      # `set -o pipefail` e obrigatorio: sem ele o `tee` devolve 0 e o `|| estado=1`
+      # nunca ve a reprovacao do mutator -- o portao ficaria verde sempre, que e
+      # exatamente o defeito que este arquivo existe para corrigir. O `-e` que o
+      # GitHub ja poe nao basta, e nao se pode usar `-e` aqui: um modulo reprovado
+      # abortaria o passo e os outros nao seriam medidos.
+      - name: Mutacao dos modulos de decisao
+        env:
+          QT_QPA_PLATFORM: offscreen
+          MUTANTES: ${{ inputs.max || 40 }}
+        run: |
+          set -o pipefail
+          estado=0
+          : > mutation.txt
+          mutar() {
+            modulo=$1; shift
+            uv run python tools/quality/mutator.py "pgn_live_editor/core/$modulo.py" \
+              --max "$MUTANTES" --min-score 0.8 --fail --tests "$@" | tee -a mutation.txt || estado=1
+          }
+          mutar tokenizer tests/test_core.py tests/test_regressions.py tests/test_parser_comments.py \
+            tests/test_citations.py tests/test_text_hygiene.py tests/test_silent_losses.py \
+            tests/test_historic_guards.py tests/test_corpus.py tests/test_tokenizer_rules.py
+          mutar normalizer tests/test_normalizer_glyphs.py tests/test_text_hygiene.py tests/test_core.py \
+            tests/test_regressions.py tests/test_parser_comments.py tests/test_descriptive_notation.py \
+            tests/test_move_extent.py tests/test_nag_aliases.py tests/test_citations.py tests/test_quick_wins.py \
+            tests/test_corpus.py tests/test_historic_guards.py tests/test_descriptive_context.py \
+            tests/test_normalizer_rules.py
+          mutar notation_detect tests/test_descriptive_languages.py tests/test_notation_detect_rules.py
+          mutar game_splitter tests/test_book_scale.py tests/test_diagram_text.py tests/test_game_splitter_rules.py
+          mutar descriptive tests/test_descriptive_context.py tests/test_descriptive_notation.py \
+            tests/test_descriptive_languages.py tests/test_corpus.py tests/test_descriptive_rules.py
+          mutar candidates tests/test_dictionary.py tests/test_regressions.py tests/test_historic_guards.py \
+            tests/test_descriptive_languages.py tests/test_corpus.py tests/test_core.py tests/test_candidates_rules.py
+          mutar parser tests/test_parser_comments.py tests/test_citations.py tests/test_core.py \
+            tests/test_regressions.py tests/test_corpus.py tests/test_silent_losses.py tests/test_historic_guards.py \
+            tests/test_descriptive_notation.py tests/test_variation_scale.py tests/test_move_extent.py \
+            tests/test_nag_aliases.py tests/test_roundtrip.py tests/test_properties.py \
+            tests/test_descriptive_context.py tests/test_descriptive_languages.py tests/test_book_import.py \
+            tests/test_quick_wins.py tests/test_text_hygiene.py tests/test_parser_rules.py
+          exit $estado
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: relatorio-de-mutacao
+          path: mutation.txt
+          if-no-files-found: ignore
+          retention-days: 14

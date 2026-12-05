@@ -369,12 +369,28 @@ uv run python tools/quality/mutator.py pgn_live_editor/core/candidates.py --test
 uv run python tools/quality/conf_tests.py . --allowlist tools/quality/conf_allowlist.txt
 ```
 
-O CRAP de `core/`, a duplicação e a medição achado → teste são portão no job `test`
-e **reprovam** o CI (R-908, R-909 e a definição de pronto v3). Cada um tem a sua
-lista de exceções em `tools/quality/`, onde toda entrada leva justificativa, e cada
-um reprova a entrada que deixou de corresponder a algo medido. A mutação e os
-orçamentos de desempenho ficam no job `quality`, que publica os relatórios como
-artefato e **não** bloqueia (as metas estão na SPEC v3, §9).
+Três medidas são **portão** do CI, no job `test` (R-908, R-909 e a definição de
+pronto v3):
+
+* **CRAP**: nenhuma função de `pgn_live_editor/core/` com CRAP >= 10;
+* **duplicação**: nenhum par de funções do pacote com nota >= 0,8;
+* **achado → teste**: todo achado CONF da auditoria tem o teste que o prova.
+
+Cada um lê as exceções de uma lista em `tools/quality/`, onde a justificativa é
+obrigatória: entrada ali é dívida registrada, e uma lista ilegível reprova com
+código 2 em vez de passar calada. Entrada que ficou velha também reprova, dizendo
+a linha a tirar: sem isso a lista só cresce. Os portões ficam no job `test` de
+propósito — o job `quality` é `continue-on-error`, e um portão que não reprova
+não é portão.
+
+A **mutação** também é portão, mas no workflow `Mutacao`, de madrugada: são 7
+módulos × 40 mutantes, e cada mutante roda um subconjunto da suíte, então por
+push custaria mais do que mede. O `mutator` reprova abaixo de 80 % com
+`--min-score 0.8 --fail`; sem o `--fail` ele só relata, como sempre fez.
+
+Os orçamentos de desempenho ficam no `quality`, que é `continue-on-error`: não
+bloqueiam, e o CI publica os relatórios como artefato. As metas estão na SPEC
+v3, §9.
 
 ### Intermitência
 

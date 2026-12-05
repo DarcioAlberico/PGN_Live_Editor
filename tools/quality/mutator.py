@@ -15,6 +15,13 @@ Mutacoes: troca de comparacao (< <=, == !=, in/not in, is/is not), + <-> -,
 `return x` -> `return None` (pulado quando x ja e None).
 
 A amostra e deterministica (`--seed`), para que dois relatorios sejam comparaveis.
+
+Com `--fail`, sai com codigo 1 se o placar ficar abaixo de `--min-score`
+(portao do SPEC_V3 §9: >= 80 % nos modulos de decisao, no CI noturno). Sem ele
+so relata, que e o que valia antes: medir sem reprovar deixa a regra sem teste
+passar calada, do mesmo jeito que acontecia com o CRAP e com a duplicacao antes
+da Fase 23. Suite que ja falha sem mutacao nenhuma sai com 2 -- nao ha placar a
+medir, e um portao que nao sabe medir nao e um portao verde.
 """
 
 from __future__ import annotations
@@ -28,8 +35,51 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+class Score(NamedTuple):
+    """O placar de um modulo: quantos mutantes morreram, de quantos.
+
+    `NamedTuple` e nao `dataclass` pelo mesmo motivo do `crapper`: a suite
+    carrega esta ferramenta por `importlib`, fora de `sys.modules`, e ali um
+    `dataclass` com anotacao adiada nao resolve o proprio tipo.
+    """
+
+    killed: int
+    survivors: int
+    #: Mutantes que travaram alem do `--timeout`. Contam como mortos (um laco
+    #: infinito e uma falha visivel), e aparecem a parte porque placar alto feito
+    #: de timeout nao e a mesma coisa que placar alto feito de teste.
+    timeouts: int
+
+    @property
+    def total(self) -> int:
+        return self.killed + self.survivors
+
+
+def verdict(module: str, score: Score, min_score: float) -> tuple[int, str]:
+    """O codigo de saida e a linha de placar do relatorio.
+
+    Modulo sem mutante nenhum **passa**: nao ha regra escapando, so nao ha o que
+    mutar (modulo de tabela, de constantes). Reprovar ali seria o portao cobrando
+    teste de mutacao de quem nao tem mutacao possivel -- e, pior, um `--max` que
+    amostrasse zero viraria uma reprovacao que ninguem explica.
+    """
+    if not score.total:
+        return 0, f"{module}: nenhum mutante -- o modulo nao tem no que mutar."
+
+    ratio = score.killed / score.total
+    line = (
+        f"{module}: {score.total} mutantes, {score.killed} mortos "
+        f"({score.timeouts} por timeout), {score.survivors} sobreviventes, placar {ratio:.0%}"
+    )
+    if ratio < min_score:
+        return 1, f"{line} -- abaixo do minimo de {min_score:.0%}"
+    return 0, line
+
 
 CMP_SWAP = {
     ast.Lt: ast.LtE,
@@ -117,6 +167,8 @@ def main() -> int:
     parser.add_argument("--max", type=int, default=25, help="quantos mutantes amostrar")
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--timeout", type=float, default=300.0, help="segundos por mutante")
+    parser.add_argument("--min-score", type=float, default=0.8, help="placar minimo com --fail (padrao: 0,8)")
+    parser.add_argument("--fail", action="store_true", help="codigo 1 se o placar ficar abaixo de --min-score")
     args = parser.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="mutator-") as tmp:
@@ -151,15 +203,11 @@ def main() -> int:
                 timeouts += outcome == "timeout"
         target.write_text(original, encoding="utf-8")
 
-    total = killed + len(survivors)
-    score = killed / total if total else 0.0
-    print(
-        f"{args.module}: {total} mutantes, {killed} mortos ({timeouts} por timeout), "
-        f"{len(survivors)} sobreviventes, placar {score:.0%}"
-    )
+    code, line = verdict(args.module, Score(killed, len(survivors), timeouts), args.min_score)
+    print(line)
     for survivor in survivors:
         print("  SOBREVIVEU", survivor)
-    return 0
+    return code if args.fail else 0
 
 
 if __name__ == "__main__":
