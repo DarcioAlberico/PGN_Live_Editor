@@ -3,11 +3,55 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import platform
 import sys
 from pathlib import Path
 
 from .observability import metrics_path, read_metrics_with_losses, summarize_metrics
+
+#: Os cinco pacotes do extra `diagram-ocr`, sem nenhum dos quais nao ha leitura de
+#: diagrama. `packaging/pgn-live-editor.spec` **le esta lista** em vez de ter a sua: o
+#: portao do build e esta linha do relatorio tem de falar dos mesmos pacotes, senao sai
+#: um pacote aprovado no portao cujo diagnostico mente na mao do suporte.
+DIAGRAM_OCR_PACKAGES = ("torch", "torchvision", "cv2", "numpy", "pymupdf")
+
+
+def _is_installed(name: str) -> bool:
+    """Se o pacote esta ai, sem importar nada dele.
+
+    `find_spec` so resolve onde o modulo mora. Importar o torch custa segundos e
+    365 MiB de DLL, e o diagnostico e justamente o que se pede quando o ambiente
+    esta incompleto: ele nao pode depender de carregar a peca que pode estar
+    quebrada. Nome com pai ausente levanta `ModuleNotFoundError` e modulo sem
+    `__spec__` levanta `ValueError`; as duas coisas sao "nao da para contar com
+    ele", que e o que o relatorio precisa dizer.
+    """
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _diagram_reader_part() -> list[str]:
+    """Se **este** programa le diagrama, e o que falta quando nao le.
+
+    Sao dois executaveis do mesmo spec (`packaging/README.md`), e o leve e o
+    completo menos o leitor. Ate aqui a unica diferenca visivel era o tamanho da
+    pasta -- 121 MiB contra 717 MiB -- e quem manda o diagnostico ao suporte nao
+    pesa pasta nenhuma. Num `.exe` nao ha o que instalar: o programa congelado so
+    importa do proprio pacote, entao a saida e o outro download, e nao um
+    `uv sync` que nao mudaria nada.
+    """
+    missing = [name for name in DIAGRAM_OCR_PACKAGES if not _is_installed(name)]
+    if not missing:
+        return ["Leitor de diagramas: disponível"]
+    fix = (
+        "  Este .exe é o pacote leve. O leitor vem dentro do pacote completo; instalar pacotes aqui não o acrescenta."
+        if getattr(sys, "frozen", False)
+        else "  Instale os pacotes com `uv sync --extra diagram-ocr`."
+    )
+    return [f"Leitor de diagramas: indisponível — faltam {', '.join(missing)}", fix]
 
 
 def _model_part() -> list[str]:
@@ -55,7 +99,7 @@ def _model_part() -> list[str]:
 
 
 def _optional_parts() -> list[str]:
-    """As duas pecas opcionais: sem elas o programa abre, mas perde uma funcao."""
+    """As pecas opcionais: sem elas o programa abre, mas perde uma funcao."""
     # Import tardio: o diagnostico precisa sair mesmo com o ambiente quebrado.
     try:
         from .engine_service import discover_engine_path, load_engine_settings
@@ -76,6 +120,7 @@ def _optional_parts() -> list[str]:
     return [
         f"Motor de xadrez: {engine or 'nenhum encontrado'}",
         f"OCR de texto: {ocr}",
+        *_diagram_reader_part(),
         *_model_part(),
     ]
 

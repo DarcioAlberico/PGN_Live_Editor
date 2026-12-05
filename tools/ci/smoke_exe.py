@@ -19,7 +19,9 @@ O que se confere aqui nao da para conferir na suite: a suite roda **do
 codigo-fonte**, e os tres defeitos que o empacotamento causa so existem no exe.
 
 1. `--diagnostico` grava o relatorio e sai. E o unico jeito de ver o ambiente de
-   um exe sem console (`console=False` no spec), e o que o suporte pede.
+   um exe sem console (`console=False` no spec), e o que o suporte pede. E nele que
+   esta a linha do leitor de diagramas, a unica em que os dois pacotes **tem de**
+   dizer coisas diferentes: cada um confere a sua.
 2. `--diagnostico` num caminho com acento e espaco: o produto e Windows-first e
    o CI so rodava em `ubuntu-latest` (Q-05).
 3. `--worker diagram-ocr` e despachado antes do Qt e **termina por conta
@@ -43,6 +45,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -56,6 +60,9 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from pdf_fixture import write_pdf  # noqa: E402
 
 from pgn_live_editor.chess_diagram_ocr.checkpoint import BUNDLED_MODEL_SHA256  # noqa: E402
+
+#: Uma conferencia: o exe, a pasta de trabalho e o perfil; devolve o detalhe do "ok".
+Check = Callable[[Path, Path, Path], str]
 
 #: Nenhuma destas chamadas faz trabalho de verdade; o que passar disto travou.
 TIMEOUT_S = 90.0
@@ -120,7 +127,15 @@ def run_exe(
         ) from expired
 
 
-def check_diagnostic(executable: Path, scratch: Path, home: Path) -> str:
+def check_diagnostic(executable: Path, scratch: Path, home: Path, *, com_ocr: bool) -> str:
+    """O relatorio sai, e **diz qual dos dois pacotes este exe e**.
+
+    Os dois sao o mesmo spec e a mesma janela; a diferenca e o leitor de diagramas. Ate
+    aqui ela aparecia so no tamanho da pasta (121 MiB contra 717 MiB), e quem manda o
+    diagnostico ao suporte nao pesa pasta. Cada pacote confere a sua linha: um exe
+    completo que saiu sem o leitor e um exe leve que saiu com ele falham aqui, do lado de
+    fora, em vez de na primeira leitura na mao do usuario.
+    """
     target = scratch / "diagnostico.txt"
     completed = run_exe(executable, "--diagnostico", str(target), home=home)
     if completed.returncode != 0:
@@ -131,6 +146,13 @@ def check_diagnostic(executable: Path, scratch: Path, home: Path) -> str:
     for expected in ("PGN Live Editor", "Python:", "Sistema:", str(executable)):
         if expected not in report:
             raise SmokeFailure(f"o diagnostico nao traz {expected!r}:\n{report}")
+    # "disponível" e sufixo de "indisponível": o prefixo inteiro e que decide.
+    reader = f"Leitor de diagramas: {'disponível' if com_ocr else 'indisponível'}"
+    if reader not in report:
+        raise SmokeFailure(
+            f"o diagnostico nao traz {reader!r}. E a linha que diz se este exe le diagrama, "
+            f"e e esta chamada que declara qual pacote ele devia ser. Relatorio:\n{report}"
+        )
     # O modelo saiu do `package-data` e entra no exe pelo spec (R-807). Este e o unico
     # lugar que confere, de fora, que o exe **levou** os pesos e que o programa os acha
     # dentro do bundle: o sha256 no relatorio e o dos bytes que ele leu do disco.
@@ -140,7 +162,7 @@ def check_diagnostic(executable: Path, scratch: Path, home: Path) -> str:
             f"({BUNDLED_MODEL_SHA256[:16]}...): o exe nao levou o modelo, ou o programa "
             f"procurou no lugar errado. Relatorio:\n{report}"
         )
-    return f"{len(report.splitlines())} linhas, aponta para o proprio exe, modelo embutido conferido"
+    return f"{len(report.splitlines())} linhas, aponta para o proprio exe, modelo embutido conferido, {reader.lower()}"
 
 
 def check_diagnostic_at_an_accented_path(executable: Path, scratch: Path, home: Path) -> str:
@@ -400,14 +422,6 @@ def check_a_whole_book_is_read_page_by_page(executable: Path, scratch: Path, hom
     return "3 paginas no JSONL, 2 diagramas nas paginas certas, texto e progresso"
 
 
-#: Conferencias que os dois pacotes tem de passar.
-SHARED_CHECKS = (
-    ("diagnostico", check_diagnostic),
-    ("diagnostico em caminho com acento", check_diagnostic_at_an_accented_path),
-    ("worker despachado antes do Qt", check_worker_is_dispatched_before_qt),
-    ("worker desconhecido", check_unknown_worker_fails_cleanly),
-)
-
 #: So o pacote leve: ele nao le, e o que se exige e que explique.
 LIGHT_CHECKS = (
     ("worker diz o que falta instalar", check_worker_says_what_is_missing),
@@ -419,6 +433,21 @@ OCR_CHECKS = (
     ("diagrama lido com a FEN esperada", check_a_diagram_is_read_with_the_expected_fen),
     ("PDF inteiro lido pagina a pagina", check_a_whole_book_is_read_page_by_page),
 )
+
+
+def checks_for(*, com_ocr: bool) -> tuple[tuple[str, Check], ...]:
+    """As seis conferencias deste pacote: quatro dos dois, duas so dele.
+
+    O diagnostico esta nas quatro comuns e ainda assim depende do pacote: ele e o
+    unico lugar onde os dois exes **tem de dizer coisas diferentes**.
+    """
+    return (
+        ("diagnostico", partial(check_diagnostic, com_ocr=com_ocr)),
+        ("diagnostico em caminho com acento", check_diagnostic_at_an_accented_path),
+        ("worker despachado antes do Qt", check_worker_is_dispatched_before_qt),
+        ("worker desconhecido", check_unknown_worker_fails_cleanly),
+        *(OCR_CHECKS if com_ocr else LIGHT_CHECKS),
+    )
 
 
 def resolve_executable(given: Path) -> Path:
@@ -444,7 +473,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     arguments = parser.parse_args(argv)
 
-    checks = SHARED_CHECKS + (OCR_CHECKS if arguments.com_ocr else LIGHT_CHECKS)
+    checks = checks_for(com_ocr=arguments.com_ocr)
     executable = resolve_executable(arguments.executable)
     print(f"Exe: {executable}")
     print(f"Pacote: {'completo (le diagrama e PDF inteiro)' if arguments.com_ocr else 'leve (nao le diagrama)'}")

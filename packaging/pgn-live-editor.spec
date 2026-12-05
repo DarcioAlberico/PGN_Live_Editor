@@ -16,11 +16,21 @@
 
 import importlib.util
 import os
+import sys
 from pathlib import Path, PureWindowsPath
 
 from PyInstaller.utils.hooks import collect_data_files
 
 PROJECT_ROOT = Path(SPECPATH).parent
+
+# Os cinco pacotes do extra `diagram-ocr` vem do codigo-fonte, e nao de uma copia aqui:
+# e a mesma lista que o `--diagnostico` do exe le para dizer se **este** pacote tem o
+# leitor de diagramas. Duas listas divergindo dariam um exe aprovado no portao abaixo
+# cujo relatorio mente na mao do suporte. A raiz entra na frente do `sys.path`, como o
+# `tools/ci/smoke_exe.py` faz: a lista e a do repositorio mesmo que o ambiente que
+# empacota tenha o programa instalado nao editavel.
+sys.path.insert(0, str(PROJECT_ROOT))
+from pgn_live_editor.services.diagnostics import DIAGRAM_OCR_PACKAGES  # noqa: E402
 
 # Dois executaveis, um spec (decisao do dono, 2026-12-05). A variavel nao escolhe o que
 # entra -- quem escolhe e o ambiente que empacota, como ja acontece com o `text-ocr`
@@ -36,7 +46,6 @@ PROJECT_ROOT = Path(SPECPATH).parent
 # motivo. O PyMuPDF sozinho vale o botao "Ordenar colunas" do painel de PDF (U-16), e por
 # isso nao obriga a declarar nada.
 BUNDLE_DIAGRAM_OCR = os.environ.get("PGN_BUNDLE_DIAGRAM_OCR") == "1"
-DIAGRAM_OCR_PACKAGES = ("torch", "torchvision", "cv2", "numpy", "pymupdf")
 
 if BUNDLE_DIAGRAM_OCR:
     absent = [name for name in DIAGRAM_OCR_PACKAGES if importlib.util.find_spec(name) is None]

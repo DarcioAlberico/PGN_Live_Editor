@@ -47,6 +47,32 @@ do painel de PDF, e por isso não obriga a declarar nada.
 Os dois pacotes têm o mesmo nome de executável, de propósito: é o mesmo programa.
 Para construir os dois lado a lado, separe a saída com `--distpath dist/completo`.
 
+### Qual dos dois é este `.exe`
+
+As duas pastas têm o mesmo nome, o mesmo ícone e a mesma janela. Até aqui a única
+diferença visível era o tamanho — 121 MiB contra 717 MiB — e quem manda o
+diagnóstico ao suporte não pesa pasta nenhuma. O relatório tem uma linha para isso:
+
+```
+Leitor de diagramas: disponível
+```
+
+```
+Leitor de diagramas: indisponível — faltam torch, torchvision, cv2, numpy, pymupdf
+  Este .exe é o pacote leve. O leitor vem dentro do pacote completo; instalar pacotes aqui não o acrescenta.
+```
+
+A segunda linha é diferente fora de um `.exe`: num checkout ou numa instalação por
+wheel ela manda rodar `uv sync --extra diagram-ocr`. Num executável congelado não há
+o que instalar — ele só importa do próprio pacote, e a saída é o outro download.
+
+A procura é por `importlib.util.find_spec`, que acha os pacotes **sem importar
+nenhum**: carregar o torch custa segundos e 365 MiB de DLL, e o diagnóstico é
+justamente o que se pede quando o ambiente está incompleto. A lista dos cinco mora em
+`pgn_live_editor/services/diagnostics.py`, e é a mesma que o spec lê para conferir o
+ambiente que empacota: duas listas dariam um pacote aprovado no portão do build cujo
+relatório mente na mão do suporte.
+
 ### Duas coisas que o pacote completo precisa e o leve não
 
 Nenhuma das duas aparece no código-fonte: a suíte roda com torch instalado no
@@ -148,6 +174,11 @@ cada pacote tem a sua prova:
 uv run python tools/ci/smoke_exe.py "dist/PGN Live Editor/PGN Live Editor.exe"
 uv run python tools/ci/smoke_exe.py --com-ocr "dist/PGN Live Editor/PGN Live Editor.exe"
 ```
+
+São seis conferências para cada pacote: quatro iguais e duas próprias. O
+`--diagnostico` está entre as quatro e ainda assim depende do pacote — é a única
+coisa que os dois exes **têm de dizer diferente**: o leve, que não tem o leitor de
+diagramas; o completo, que tem.
 
 Sem `--com-ocr` exige-se que a leitura **recuse dizendo o que instalar**; com
 `--com-ocr`, que ela **aconteça**: a FEN exata de um diagrama de verdade
