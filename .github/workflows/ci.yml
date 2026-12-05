@@ -8,9 +8,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v5
+      # Versao cheia de proposito: a partir da v8 o setup-uv parou de publicar tag
+      # maior e menor (`@v8`, `@v10`) para fechar a porta do ataque de cadeia que
+      # atingiu o tj-actions. So ha tag imutavel de versao exata, entao atualizar o
+      # setup-uv e trocar o numero nos quatro jobs -- `@v10` nao resolve.
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
 
@@ -109,9 +113,9 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
           enable-cache: true
@@ -140,7 +144,7 @@ jobs:
 
       # O artefato sobe mesmo com o smoke vermelho: e com ele na mao que se descobre
       # por que. 14 dias porque sao ~120 MiB por execucao.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: pgn-live-editor-windows
@@ -154,11 +158,11 @@ jobs:
   diagram-ocr:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # O uv.lock fixa o torch do PyPI, que no Linux traz as bibliotecas CUDA (alguns GB):
       # o cache do uv poupa o download nas execucoes seguintes.
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
           enable-cache: true
@@ -185,9 +189,9 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
 
@@ -252,7 +256,7 @@ jobs:
           PERFORMANCE_REPORT: performance-report.txt
         run: uv run pytest -m slow -s -q tests/test_performance_budgets.py
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: relatorios-de-qualidade
