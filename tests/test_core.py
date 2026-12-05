@@ -462,5 +462,94 @@ class CorePipelineTests(unittest.TestCase):
         self.assertIn('[Result "*"]', rendered)
 
 
+class SelectionSurvivesEditingTests(unittest.TestCase):
+    """O lance selecionado continua selecionado depois que o texto e reanalisado.
+
+    A cada tecla dentro da partida ativa a interface recebe uma AST nova e
+    reencontra a selecao por `resolve_selection_key` (`chess_panel.on_game_parsed`).
+    O que o usuario observa e qual lance volta selecionado -- a forma da chave
+    e assunto interno de `move_tree`, e estes testes nao a olham.
+    """
+
+    def entries_of(self, text: str):
+        tokens = PGNTokenizer().tokenize(LiveTextNormalizer(locale="en").normalize_with_mapping(text))
+        return build_move_entries(TolerantParser().parse(tokens))
+
+    def restore(self, before: str, after: str, selected_san: str, depth: int = 0):
+        """O lance que volta selecionado quando `before` passa a ser `after`."""
+        entries = self.entries_of(before)
+        selected = next(entry for entry in entries if entry.node.san == selected_san and entry.depth == depth)
+        return resolve_selection_key(self.entries_of(after), selected.selection_key)
+
+    def test_a_selection_inside_a_nested_variation_comes_back(self):
+        line = "1. e4 e5 2. Nf3 (2. Bc4 Nf6 (2... Bc5 3. d3) 3. d3) Nc6"
+
+        restored = self.restore(line, line, "Bc5", depth=2)
+
+        self.assertIsNotNone(restored)
+        self.assertEqual("1.0.0.0.0", restored.node_id)
+
+    def test_editing_a_comment_keeps_the_selected_move(self):
+        restored = self.restore("1. e4 e5 2. Nf3 {boa} Nc6", "1. e4 e5 2. Nf3 {boa ideia} Nc6", "Nc6")
+
+        self.assertIsNotNone(restored)
+        self.assertEqual("Nc6", restored.node.san)
+        self.assertEqual(0, restored.depth)
+
+    def test_a_new_variation_before_the_selection_keeps_the_selected_move(self):
+        restored = self.restore("1. e4 e5 2. Nf3 Nc6", "1. e4 e5 (1... c5 2. Nf3 d6) 2. Nf3 Nc6", "Nc6")
+
+        self.assertIsNotNone(restored)
+        self.assertEqual("Nc6", restored.node.san)
+        self.assertEqual(0, restored.depth)
+
+    def test_rewriting_a_later_move_keeps_the_selected_move(self):
+        restored = self.restore("1. e4 e5 2. Nf3 Nc6 3. Bb5", "1. e4 e5 2. Nf3 Nc6 3. Bc4", "Nc6")
+
+        self.assertIsNotNone(restored)
+        self.assertEqual("Nc6", restored.node.san)
+
+    def test_deleting_the_selected_move_falls_back_to_the_move_before_it(self):
+        restored = self.restore("1. e4 e5 2. Nf3 Nc6", "1. e4 e5 2. Nf3", "Nc6")
+
+        self.assertIsNotNone(restored)
+        self.assertEqual("Nf3", restored.node.san)
+
+    def test_a_move_inserted_before_the_selection_falls_back_to_the_first_move(self):
+        """Nada do caminho antigo sobrevive, entao a selecao cai no primeiro lance.
+
+        Inserir `1. d4` renumera a partida toda: nem o primeiro lance do
+        caminho guardado continua igual, o prefixo comum e vazio e sobra o
+        primeiro lance da partida nova. E pouco, mas e o que o usuario ve hoje
+        -- some a selecao de dentro de uma linha longa, nao o cursor do texto.
+        """
+        restored = self.restore("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6", "1. d4 e4 e5 2. Nf3 Nc6 3. Bb5 a6", "a6")
+
+        self.assertIsNotNone(restored)
+        self.assertEqual("d4", restored.node.san)
+
+    def test_every_key_of_every_corpus_page_resolves_to_a_move_with_that_key(self):
+        """Ida e volta em todas as paginas do corpus: a chave guardada reencontra o lance.
+
+        O parse e o mesmo, entao e o caminho de acerto exato -- o que a
+        interface faz quando a tecla nao mexeu em nenhum lance da selecao.
+        """
+        import test_corpus
+
+        pages = test_corpus.entries()
+        self.assertTrue(pages, "corpus vazio")
+        for page in pages:
+            for segment in page.analyze():
+                entries = build_move_entries(segment.ast)
+                for entry in entries:
+                    restored = resolve_selection_key(entries, entry.selection_key)
+                    self.assertIsNotNone(restored, f"{page.name}: {entry.node_id} nao voltou")
+                    self.assertEqual(
+                        entry.selection_key,
+                        restored.selection_key,
+                        f"{page.name}: {entry.node_id} voltou em outro lance",
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()
