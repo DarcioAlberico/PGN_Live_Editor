@@ -49,14 +49,20 @@ from .delimiters import comment_spans, in_comment
 from .fen_tools import DIAGRAM_MARK
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols
 from .normalizer import comment_span_end
+from .patterns import alternation
 from .side_to_move import exercise_prompt
 
 # ----------------------------------------------------------------------
 # Reconhecimento de notacao
 # ----------------------------------------------------------------------
 
-_GLYPH_ALT = "|".join(re.escape(glyph) for glyph in SEARCHABLE_GLYPHS)
-_NAG_ALT = rf"(?:\$\d+|!!|\?\?|!\?|\?!|[!?]|{_GLYPH_ALT})"
+#: A tabela de NAG decide quais glifos existem; `alternation` decide a ordem em
+#: que eles entram na alternancia -- do mais longo ao mais curto, senao `!` casa
+#: antes de `!!` e o `!!` da pagina chega ao PGN como `$1 $1`. Antes, `!!`, `??`,
+#: `!?`, `?!` e `[!?]` vinham tambem escritos a mao aqui, na frente dos glifos:
+#: a ordem passava a nao importar, mas ao custo de repetir num literal metade da
+#: tabela -- um glifo novo de duas letras entraria so num dos dois lugares.
+_NAG_ALT = rf"(?:\$\d+|{alternation(SEARCHABLE_GLYPHS)})"
 
 _SAN_ALT = (
     r"[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[KQRBN])?[+#]?"

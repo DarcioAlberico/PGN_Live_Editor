@@ -77,6 +77,56 @@ class NagTableTests(unittest.TestCase):
         self.assertIn("1. e4 $23 e5 $22", movetext("1.e4⨀ e5⨀ *"))
 
 
+class DoubleBangPageTests(unittest.TestCase):
+    """`!!` e um simbolo so (`$3`), nao dois `!` (`$1 $1`).
+
+    O glifo de dois caracteres e o caso que obriga a alternancia de NAG do
+    conversor a ir do mais longo ao mais curto -- com `!` na frente, `!!` casa
+    duas vezes. Este teste **nao** segura essa ordem, e nenhum teste pode:
+    `patterns.alternation` ordena sozinha, entao o conversor nao tem como
+    receber a ordem errada. Quem quisesse prova-la teria de trocar a propria
+    `alternation`, que e implementacao e nao comportamento.
+
+    O que o teste segura e o resultado, que e o que o usuario ve: `!!` chega ao
+    PGN como um `$3`. Tirar `!!` da tabela de NAG faz a pagina sair `$1 $1` -- o
+    desfecho de que a ordem protege -- e tirar os glifos do padrao do conversor
+    faz o `!!` cair dentro do comentario de prosa. Nenhuma pagina do corpus traz
+    `!!`, e por isso este caminho nao tinha cobertura nenhuma.
+    """
+
+    #: Fegatello (Brancas sacrificam o cavalo em f7). `!!` colado no lance e
+    #: `!!` solto depois dele: as duas formas que o livro imprime.
+    PAGE = "\n".join(
+        [
+            "1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6 4.Ng5 d5 5.exd5 Nxd5",
+            "6.Nxf7!! The Fegatello Attack: White gives the knight for the king.",
+            "6...Kxf7 7.Qf3+ Ke6 8.Nc3 !! the old masters awarded to this quiet move.",
+            "8...Ncb4 9.Qe4",
+        ]
+    )
+
+    def test_the_page_is_read_whole_and_both_double_bangs_become_one_nag(self):
+        rendered = movetext(convert_book_text(self.PAGE).text)
+
+        self.assertEqual(
+            "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. Ng5 d5 5. exd5 Nxd5 "
+            "6. Nxf7 $3 {The Fegatello Attack: White gives the knight for the king.} "
+            "6... Kxf7 7. Qf3+ Ke6 8. Nc3 $3 {the old masters awarded to this quiet move.} "
+            "8... Ncb4 9. Qe4 *",
+            rendered,
+        )
+        self.assertNotIn("$1 $1", rendered)
+
+    def test_no_move_of_the_page_is_lost(self):
+        ast = parse(convert_book_text(self.PAGE).text)
+
+        self.assertEqual([], [issue for issue in ast.issues if issue.severity == "error"])
+        self.assertEqual(
+            "e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nxd5 Nxf7 Kxf7 Qf3+ Ke6 Nc3 Ncb4 Qe4".split(),
+            [move.display_san for move in ast.moves],
+        )
+
+
 class NoveltySuffixTests(unittest.TestCase):
     """SPEC 2.2: sufixo de livro colado no lance, sem quebrar o lance."""
 
