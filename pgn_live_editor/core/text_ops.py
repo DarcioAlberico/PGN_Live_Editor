@@ -166,14 +166,24 @@ def _comment_starting_at(text: str, position: int) -> tuple[int, int] | None:
 
 
 def move_number_for(move: MoveNode, *, force: bool = True) -> str | None:
-    """Numero de lance deduzido da posicao anterior ao lance."""
-    if not move.parent_fen:
+    """Numero de lance deduzido da posicao anterior ao lance.
+
+    Da posicao so interessam duas coisas -- o numero do lance e de quem e a vez
+    --, e as duas estao no instantaneo que o parser guarda. Montar um
+    `chess.Board` para le-las custava ~79 us por lance: `board.fen()` serializa
+    a posicao inteira (31 us) e `chess.Board(fen)` a le de volta (48 us). O
+    `parent_move_identity` custa 0,14 us. A arvore do PGN chama isto uma vez por
+    lance a cada tecla digitada dentro da partida, entao numa pagina de livro de
+    94 lances eram 6 ms de espera por tecla na thread da interface (R-401).
+    """
+    identity = move.parent_move_identity()
+    if identity is None:
         return None
 
-    board = chess.Board(move.parent_fen)
-    if board.turn == chess.WHITE:
-        return f"{board.fullmove_number}."
-    return f"{board.fullmove_number}..." if force else None
+    fullmove_number, black_to_move = identity
+    if not black_to_move:
+        return f"{fullmove_number}."
+    return f"{fullmove_number}..." if force else None
 
 
 def moves_in_span(ast: GameAST, start: int, end: int) -> list[MoveNode]:
@@ -392,7 +402,10 @@ def _renumber_line(text: str, moves: list[MoveNode], edits: list[TextEdit]) -> N
     trustworthy = True
     for position, move in enumerate(moves):
         trustworthy = trustworthy and move.is_valid
-        if trustworthy and move.parent_fen:
+        # `move.parent_fen` aqui so respondia "o lance tem posicao?", mas ler a
+        # propriedade **materializa** a FEN de cada lance do documento: era o
+        # maior custo do Ctrl+R, e nenhum dos dois ramos abaixo precisava dela.
+        if trustworthy and move.parent_move_identity() is not None:
             edit = _number_edit(text, moves, position)
             if edit is not None:
                 edits.append(edit)
@@ -420,7 +433,10 @@ def _number_edit(text: str, moves: list[MoveNode], position: int) -> TextEdit | 
 
 def _needs_number(text: str, moves: list[MoveNode], position: int) -> bool:
     move = moves[position]
-    if chess.Board(move.parent_fen).turn == chess.WHITE or position == 0 or move.number or move.comments_before:
+    # Sem posicao, as brancas: e o que `chess.Board(None)` respondia aqui antes.
+    identity = move.parent_move_identity()
+    white_to_move = identity is None or not identity[1]
+    if white_to_move or position == 0 or move.number or move.comments_before:
         return True
     # Um lance das pretas so precisa de numero quando algo foi impresso entre
     # ele e o lance anterior. Testar isso no texto -- e nao na arvore -- cobre
