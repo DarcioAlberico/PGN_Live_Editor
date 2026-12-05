@@ -12,7 +12,8 @@ allowlist de `--allowlist` (portao de CI, R-909), e tambem se a allowlist tiver
 entrada velha: linha que nao corresponde a nenhum par medido acima da nota,
 porque uma das funcoes sumiu, foi renomeada ou a uniao aconteceu. Sem isso a
 allowlist so cresce, e uma divida ja paga fica listada para sempre. Allowlist
-malformada sai com 2: um portao que nao sabe ler suas excecoes nao e um portao
+malformada sai com 2 -- linha sem justificativa, linha torta e linha repetida
+(veja `allowlists.py`): um portao que nao sabe ler suas excecoes nao e um portao
 verde.
 """
 
@@ -25,8 +26,10 @@ import sys
 import textwrap
 import tokenize
 from difflib import SequenceMatcher
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import NamedTuple
+
+from allowlists import AllowlistError, Line, collect, function_key
 
 KEYWORDS = {
     "def", "return", "if", "elif", "else", "for", "while", "in", "not", "and", "or", "is",
@@ -100,45 +103,25 @@ def pair_key(first: Side, second: Side) -> PairKey:
     return low, high
 
 
-class AllowlistError(ValueError):
-    """Allowlist que o portao nao consegue ler."""
-
-
-def _side(text: str, path: Path, number: int) -> Side:
-    module, separator, function = text.strip().rpartition(":")
-    if not separator or not module or not function:
-        raise AllowlistError(f"{path}:{number}: esperado `caminho:funcao`, veio {text.strip()!r}")
-    # `PureWindowsPath`: a barra invertida vira `/` em qualquer sistema (veja o crapper).
-    return PureWindowsPath(module).as_posix(), function
-
-
 def read_allowlist(path: Path) -> dict[PairKey, int]:
     """Le `caminho:funcao <-> caminho:funcao  # justificativa`, com a linha de cada par.
 
-    A justificativa e obrigatoria: sem ela, uma entrada nao diz por que aquele
-    par fica de fora do portao, e a allowlist deixa de ser divida registrada para
-    ser so uma lista de nomes. Linha em branco e linha que comeca por `#` (o
-    cabecalho do arquivo) passam batidas.
-
-    O valor e o numero da linha, para o portao poder dizer qual linha tirar quando
-    a entrada fica velha. A chave continua sendo o `PairKey`, entao `in` vale como
-    valia no conjunto que isto era, e entrada repetida conta uma vez.
+    A chave e o `PairKey`, entao `in` vale como valia no conjunto que isto era; o
+    valor e o numero da linha, para o portao poder dizer qual linha tirar quando a
+    entrada fica velha. A justificativa obrigatoria, o cabecalho ignorado e a chave
+    repetida -- o mesmo par nas duas ordens, inclusive -- sao a casca comum dos tres
+    portoes, em `allowlists.py`.
     """
-    allowed: dict[PairKey, int] = {}
-    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        entry, _, justification = raw.partition("#")
-        if not entry.strip():
-            continue
-        if not justification.strip():
-            raise AllowlistError(f"{path}:{number}: falta a justificativa depois de `#`: {raw.strip()!r}")
-        first, separator, second = entry.partition(PAIR_SEPARATOR)
-        if not separator:
-            raise AllowlistError(
-                f"{path}:{number}: esperado "
-                f"`caminho:funcao {PAIR_SEPARATOR} caminho:funcao  # justificativa`, veio {entry.strip()!r}"
-            )
-        allowed[pair_key(_side(first, path, number), _side(second, path, number))] = number
-    return allowed
+    return collect(path, _entry)
+
+
+def _entry(line: Line) -> tuple[PairKey, int]:
+    first, separator, second = line.entry.partition(PAIR_SEPARATOR)
+    if not separator:
+        raise line.error(
+            f"esperado `caminho:funcao {PAIR_SEPARATOR} caminho:funcao  # justificativa`, veio {line.entry.strip()!r}"
+        )
+    return pair_key(function_key(first, line), function_key(second, line)), line.number
 
 
 def units(root: Path, min_tokens: int) -> list[Unit]:

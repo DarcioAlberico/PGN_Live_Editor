@@ -15,7 +15,8 @@ allowlist de `--allowlist` (portao de CI, R-908), e tambem se a allowlist tiver
 entrada velha: linha que nao corresponde a nenhuma funcao medida acima do limite,
 porque a funcao sumiu, foi renomeada ou ganhou teste. Sem isso a allowlist so
 cresce, e uma divida ja paga fica listada para sempre. Allowlist malformada sai
-com 2: um portao que nao sabe ler suas excecoes nao e um portao verde.
+com 2 -- linha sem justificativa, linha torta e linha repetida (veja
+`allowlists.py`): um portao que nao sabe ler suas excecoes nao e um portao verde.
 """
 
 from __future__ import annotations
@@ -24,8 +25,10 @@ import argparse
 import ast
 import json
 import sys
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import NamedTuple
+
+from allowlists import AllowlistError, Line, collect, function_key
 
 DECISIONS = (
     ast.If,
@@ -80,36 +83,19 @@ class CrapRow(NamedTuple):
         return f"{self.path}:{self.lineno}"
 
 
-class AllowlistError(ValueError):
-    """Allowlist que o portao nao consegue ler."""
-
-
 def read_allowlist(path: Path) -> dict[tuple[str, str], int]:
     """Le `caminho:funcao  # justificativa`, uma por linha, com a linha de cada entrada.
 
-    A justificativa e obrigatoria: sem ela, uma entrada nao diz por que a funcao
-    fica de fora do portao, e a allowlist deixa de ser divida registrada para ser
-    so uma lista de nomes. Linha em branco e linha que comeca por `#` (o cabecalho
-    do arquivo) passam batidas.
-
-    O valor e o numero da linha, para o portao poder dizer qual linha tirar quando
-    a entrada fica velha. A chave continua sendo `(caminho, funcao)`, entao `in`
-    vale como valia no conjunto que isto era, e entrada repetida conta uma vez.
+    A chave e `(caminho, funcao)`, entao `in` vale como valia no conjunto que isto
+    era; o valor e o numero da linha, para o portao poder dizer qual linha tirar
+    quando a entrada fica velha. A justificativa obrigatoria, o cabecalho ignorado e
+    a chave repetida sao a casca comum dos tres portoes, em `allowlists.py`.
     """
-    allowed: dict[tuple[str, str], int] = {}
-    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        entry, _, justification = raw.partition("#")
-        if not entry.strip():
-            continue
-        if not justification.strip():
-            raise AllowlistError(f"{path}:{number}: falta a justificativa depois de `#`: {raw.strip()!r}")
-        module, separator, function = entry.strip().rpartition(":")
-        if not separator or not module or not function:
-            raise AllowlistError(f"{path}:{number}: esperado `caminho:funcao  # justificativa`, veio {raw.strip()!r}")
-        # `PureWindowsPath`: a barra invertida vira `/` em qualquer sistema; `Path` no
-        # Linux a deixa como parte do nome, e a entrada nunca casaria.
-        allowed[PureWindowsPath(module).as_posix(), function] = number
-    return allowed
+    return collect(path, _entry)
+
+
+def _entry(line: Line) -> tuple[tuple[str, str], int]:
+    return function_key(line.entry, line), line.number
 
 
 def crap_rows(coverage_json: Path, root: Path) -> list[CrapRow]:

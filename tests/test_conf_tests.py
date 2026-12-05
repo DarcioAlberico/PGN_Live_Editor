@@ -24,7 +24,12 @@ from unittest import mock
 import _isolation  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-_SPEC = importlib.util.spec_from_file_location("conf_tests", REPO_ROOT / "tools" / "quality" / "conf_tests.py")
+QUALITY = REPO_ROOT / "tools" / "quality"
+# Como quando o CI roda `python tools/quality/conf_tests.py`: a pasta do script entra no
+# caminho, e com ela o `allowlists.py` que os tres portoes importam.
+if str(QUALITY) not in sys.path:
+    sys.path.insert(0, str(QUALITY))
+_SPEC = importlib.util.spec_from_file_location("conf_tests", QUALITY / "conf_tests.py")
 assert _SPEC is not None and _SPEC.loader is not None
 conf_tests = importlib.util.module_from_spec(_SPEC)
 # No `sys.modules` antes de executar: o `@dataclass` resolve as anotacoes pelo modulo
@@ -32,7 +37,7 @@ conf_tests = importlib.util.module_from_spec(_SPEC)
 sys.modules["conf_tests"] = conf_tests
 _SPEC.loader.exec_module(conf_tests)
 
-REPO_ALLOWLIST = REPO_ROOT / "tools" / "quality" / "conf_allowlist.txt"
+REPO_ALLOWLIST = QUALITY / "conf_allowlist.txt"
 
 #: Auditoria de mentira: um achado CONF que um teste cita, um que nenhum cita e uma
 #: linha que nao e CONF, para o portao nao a contar.
@@ -146,6 +151,28 @@ class AllowlistTests(unittest.TestCase):
             conf_tests.read_allowlist(path)
 
         self.assertIn("R-908", str(caught.exception))
+
+    # A linha repetida: duas entradas para o mesmo achado. Pior que contar uma vez, a
+    # leitura por `dict` deixava a segunda apagar a primeira -- duas justificativas
+    # diferentes no arquivo e so uma valendo, sem nada que apontasse a outra.
+
+    def test_a_repeated_entry_is_an_error(self):
+        path = self._write(
+            "N-92 -> nenhum  # estado de uma vez, nao um invariante\n"
+            "N-92 -> test_modulo.py::test_nome  # e tambem este teste prova\n"
+        )
+
+        with self.assertRaises(conf_tests.AllowlistError) as caught:
+            conf_tests.read_allowlist(path)
+
+        self.assertIn("repetida", str(caught.exception))
+        self.assertIn(":2:", str(caught.exception), "o erro aponta a segunda ocorrencia")
+        self.assertIn("linha 1", str(caught.exception), "e diz onde esta a primeira")
+
+    def test_two_entries_for_different_findings_are_not_repeated(self):
+        path = self._write("N-91 -> nenhum  # motivo\nN-92 -> nenhum  # outro motivo\n")
+
+        self.assertEqual(["N-91", "N-92"], sorted(conf_tests.read_allowlist(path)))
 
     def test_the_repository_allowlist_is_readable_and_every_test_it_names_exists(self):
         # O arquivo de verdade: uma linha torta nele quebraria o CI, nao a suite.
@@ -306,6 +333,16 @@ class GateTests(GateCase):
 
         self.assertEqual(2, code, "lista ilegivel nao e portao verde")
         self.assertIn("justificativa", err)
+
+    def test_a_repeated_allowlist_entry_stops_the_gate(self):
+        entry = "N-92 -> nenhum  # acao do dono do repositorio, nao um invariante"
+
+        code, _, err = self._run("--fail", "--allowlist", self._allowlist(f"{entry}\n{entry}\n"))
+
+        self.assertEqual(2, code, "lista que diz a mesma coisa duas vezes nao e portao verde")
+        self.assertIn("repetida", err)
+        self.assertIn("allowlist.txt:2:", err, "o portao diz qual linha sobrou")
+        self.assertIn("linha 1", err)
 
     def test_an_audit_with_no_conf_row_stops_the_gate(self):
         """Senao a tabela que deixa de casar faz o portao passar sem medir nada."""

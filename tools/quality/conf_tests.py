@@ -27,8 +27,9 @@ lista de excecoes de `--allowlist`, e tambem se a lista tiver entrada velha: ach
 que ja tem teste citando o id (a excecao deixou de ser necessaria), teste citado que
 nao existe mais (a excecao deixou de provar algo) ou id que nao esta nas tabelas CONF.
 Sem isso a lista so cresce, e um teste apagado nao reprova nada. Lista malformada sai
-com 2, e auditoria sem nenhuma linha CONF tambem: um portao que nao sabe ler suas
-excecoes, ou que nao mediu nada, nao e um portao verde.
+com 2 -- linha sem justificativa, linha torta e id repetido (veja `allowlists.py`) --,
+e auditoria sem nenhuma linha CONF tambem: um portao que nao sabe ler suas excecoes, ou
+que nao mediu nada, nao e um portao verde.
 """
 
 from __future__ import annotations
@@ -40,6 +41,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
+
+from allowlists import AllowlistError, Line, collect
 
 AUDIT = Path("docs") / "AUDITORIA_2026-11.md"
 
@@ -90,39 +93,25 @@ class Excuse(NamedTuple):
     line: int
 
 
-class AllowlistError(ValueError):
-    """Lista de excecoes que o portao nao consegue ler."""
-
-
 def read_allowlist(path: Path) -> dict[str, Excuse]:
     """Le `N-03 -> arquivo.py::teste  # justificativa`, uma por linha.
 
     A prova e o nome do teste que cai se o defeito voltar, ou `nenhum` para o achado
-    que nao da teste. A justificativa e obrigatoria: sem ela, uma entrada nao diz por
-    que o achado fica de fora do portao, e a lista deixa de ser divida registrada para
-    ser so uma lista de ids. Linha em branco e linha que comeca por `#` (o cabecalho
-    do arquivo) passam batidas.
-
-    O numero da linha vai no valor, para o portao poder dizer qual linha tirar quando
-    a entrada fica velha. A chave e o id, entao entrada repetida conta uma vez.
+    que nao da teste. A chave e o id, e o numero da linha vai no valor, para o portao
+    poder dizer qual linha tirar quando a entrada fica velha. A justificativa
+    obrigatoria, o cabecalho ignorado e o id repetido sao a casca comum dos tres
+    portoes, em `allowlists.py`.
     """
-    allowed: dict[str, Excuse] = {}
-    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        entry, _, justification = raw.partition("#")
-        if not entry.strip():
-            continue
-        if not justification.strip():
-            raise AllowlistError(f"{path}:{number}: falta a justificativa depois de `#`: {raw.strip()!r}")
-        ident, separator, proof = (part.strip() for part in entry.partition(PROOF_SEPARATOR))
-        if not separator or not ENTRY_ID.match(ident) or not proof:
-            raise AllowlistError(
-                f"{path}:{number}: esperado `N-03 {PROOF_SEPARATOR} arquivo.py::teste  # justificativa`, "
-                f"veio {raw.strip()!r}"
-            )
-        if proof != NO_TEST and "::" not in proof:
-            raise AllowlistError(f"{path}:{number}: a prova e `arquivo.py::teste` ou `{NO_TEST}`, veio {proof!r}")
-        allowed[ident] = Excuse(None if proof == NO_TEST else proof, justification.strip(), number)
-    return allowed
+    return collect(path, _entry)
+
+
+def _entry(line: Line) -> tuple[str, Excuse]:
+    ident, separator, proof = (part.strip() for part in line.entry.partition(PROOF_SEPARATOR))
+    if not separator or not ENTRY_ID.match(ident) or not proof:
+        raise line.error(f"esperado `N-03 {PROOF_SEPARATOR} arquivo.py::teste  # justificativa`, veio {line.text!r}")
+    if proof != NO_TEST and "::" not in proof:
+        raise line.error(f"a prova e `arquivo.py::teste` ou `{NO_TEST}`, veio {proof!r}")
+    return ident, Excuse(None if proof == NO_TEST else proof, line.justification, line.number)
 
 
 @dataclass

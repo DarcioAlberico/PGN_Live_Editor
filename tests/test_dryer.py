@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -18,7 +19,12 @@ from unittest import mock
 import _isolation  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-_SPEC = importlib.util.spec_from_file_location("dryer", REPO_ROOT / "tools" / "quality" / "dryer.py")
+QUALITY = REPO_ROOT / "tools" / "quality"
+# Como quando o CI roda `python tools/quality/dryer.py`: a pasta do script entra no
+# caminho, e com ela o `allowlists.py` que os tres portoes importam.
+if str(QUALITY) not in sys.path:
+    sys.path.insert(0, str(QUALITY))
+_SPEC = importlib.util.spec_from_file_location("dryer", QUALITY / "dryer.py")
 assert _SPEC is not None and _SPEC.loader is not None
 dryer = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(dryer)
@@ -133,9 +139,45 @@ class AllowlistTests(unittest.TestCase):
 
         self.assertEqual({(("core/dois.py", "g"), ("core/um.py", "f")): 1}, dryer.read_allowlist(path))
 
+    # A linha repetida: duas entradas para a mesma chave desculpam o mesmo par, e o
+    # portao de entrada velha so sabe apontar uma delas -- a outra fica no arquivo
+    # para sempre, sem nada que a reprove.
+
+    def test_a_repeated_entry_is_an_error(self):
+        path = self._write(
+            "core/um.py:f <-> core/dois.py:g  # simetria legitima, R-999\n"
+            "core/um.py:f <-> core/dois.py:g  # a mesma excecao, outra vez\n"
+        )
+
+        with self.assertRaises(dryer.AllowlistError) as caught:
+            dryer.read_allowlist(path)
+
+        self.assertIn("repetida", str(caught.exception))
+        self.assertIn(":2:", str(caught.exception), "o erro aponta a segunda ocorrencia")
+        self.assertIn("linha 1", str(caught.exception), "e diz onde esta a primeira")
+
+    def test_the_same_pair_with_the_sides_swapped_is_repeated(self):
+        """O sutil: as duas linhas nao sao iguais, a chave e -- `A <-> B` e `B <-> A`."""
+        path = self._write(
+            "core/um.py:f <-> core/dois.py:g  # motivo\n"
+            "core/dois.py:g <-> core/um.py:f  # o mesmo par na ordem do outro relatorio\n"
+        )
+
+        with self.assertRaises(dryer.AllowlistError) as caught:
+            dryer.read_allowlist(path)
+
+        self.assertIn("repetida", str(caught.exception))
+
+    def test_two_entries_for_different_pairs_are_not_repeated(self):
+        path = self._write(
+            "core/um.py:f <-> core/dois.py:g  # motivo\ncore/um.py:f <-> core/tres.py:h  # outro motivo\n"
+        )
+
+        self.assertEqual(2, len(dryer.read_allowlist(path)))
+
     def test_the_repository_allowlist_is_readable(self):
         # O arquivo de verdade: uma linha torta nele quebraria o CI, nao a suite.
-        allowlist = REPO_ROOT / "tools" / "quality" / "dry_allowlist.txt"
+        allowlist = QUALITY / "dry_allowlist.txt"
 
         self.assertTrue(allowlist.is_file(), "o portao do CI aponta para este arquivo")
         for pair in dryer.read_allowlist(allowlist):
@@ -234,6 +276,16 @@ class GateTests(unittest.TestCase):
 
         self.assertEqual(2, code, "allowlist ilegivel nao e portao verde")
         self.assertIn("justificativa", err)
+
+    def test_a_repeated_allowlist_entry_stops_the_gate(self):
+        entry = self._entrada("soma_a", "soma_b", "simetria de dominio")
+
+        code, _, err = self._run("--fail", "--allowlist", self._allowlist(entry + entry))
+
+        self.assertEqual(2, code, "allowlist que diz a mesma coisa duas vezes nao e portao verde")
+        self.assertIn("repetida", err)
+        self.assertIn("allowlist.txt:2:", err, "o portao diz qual linha sobrou")
+        self.assertIn("linha 1", err)
 
     def test_the_key_survives_a_line_added_above_the_pair(self):
         """A chave e caminho mais nome: mexer no arquivo nao expira a excecao."""

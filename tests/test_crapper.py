@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -19,7 +20,12 @@ from unittest import mock
 import _isolation  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-_SPEC = importlib.util.spec_from_file_location("crapper", REPO_ROOT / "tools" / "quality" / "crapper.py")
+QUALITY = REPO_ROOT / "tools" / "quality"
+# Como quando o CI roda `python tools/quality/crapper.py`: a pasta do script entra no
+# caminho, e com ela o `allowlists.py` que os tres portoes importam.
+if str(QUALITY) not in sys.path:
+    sys.path.insert(0, str(QUALITY))
+_SPEC = importlib.util.spec_from_file_location("crapper", QUALITY / "crapper.py")
 assert _SPEC is not None and _SPEC.loader is not None
 crapper = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(crapper)
@@ -83,9 +89,48 @@ class AllowlistTests(unittest.TestCase):
 
         self.assertEqual({("pgn_live_editor/core/modulo.py", "funcao"): 1}, crapper.read_allowlist(path))
 
+    # A linha repetida: duas entradas para a mesma chave desculpam a mesma coisa, e
+    # o portao de entrada velha so sabe apontar uma delas -- a outra fica no arquivo
+    # para sempre, sem nada que a reprove.
+
+    def test_a_repeated_entry_is_an_error(self):
+        path = self._write(
+            "pgn_live_editor/core/modulo.py:funcao  # tabela de 20 casos, R-999\n"
+            "pgn_live_editor/core/modulo.py:funcao  # a mesma excecao, outra vez\n"
+        )
+
+        with self.assertRaises(crapper.AllowlistError) as caught:
+            crapper.read_allowlist(path)
+
+        self.assertIn("repetida", str(caught.exception))
+        self.assertIn(":2:", str(caught.exception), "o erro aponta a segunda ocorrencia")
+        self.assertIn("linha 1", str(caught.exception), "e diz onde esta a primeira")
+
+    def test_the_same_function_in_two_spellings_is_repeated(self):
+        """O sutil: as duas linhas nao sao iguais, a chave e."""
+        path = self._write(
+            "pgn_live_editor/core/modulo.py:funcao  # motivo\n"
+            "pgn_live_editor\\core\\modulo.py:funcao  # colada do relatorio no Windows\n"
+        )
+
+        with self.assertRaises(crapper.AllowlistError) as caught:
+            crapper.read_allowlist(path)
+
+        self.assertIn("repetida", str(caught.exception))
+
+    def test_two_entries_for_different_functions_are_not_repeated(self):
+        path = self._write(
+            "pgn_live_editor/core/modulo.py:uma  # motivo\npgn_live_editor/core/modulo.py:outra  # outro motivo\n"
+        )
+
+        self.assertEqual(
+            {("pgn_live_editor/core/modulo.py", "uma"): 1, ("pgn_live_editor/core/modulo.py", "outra"): 2},
+            crapper.read_allowlist(path),
+        )
+
     def test_the_repository_allowlist_is_readable(self):
         # O arquivo de verdade: uma linha torta nele quebraria o CI, nao a suite.
-        allowlist = REPO_ROOT / "tools" / "quality" / "crap_allowlist.txt"
+        allowlist = QUALITY / "crap_allowlist.txt"
 
         self.assertTrue(allowlist.is_file(), "o portao do CI aponta para este arquivo")
         for module, function in crapper.read_allowlist(allowlist):
@@ -178,6 +223,16 @@ class GateTests(unittest.TestCase):
 
         self.assertEqual(2, code, "allowlist ilegivel nao e portao verde")
         self.assertIn("justificativa", err)
+
+    def test_a_repeated_allowlist_entry_stops_the_gate(self):
+        entry = f"{(self.root / 'ruim.py').as_posix()}:ruim  # tabela de 11 casos"
+
+        code, _, err = self._run("--fail", "--allowlist", self._allowlist(f"{entry}\n{entry}\n"))
+
+        self.assertEqual(2, code, "allowlist que diz a mesma coisa duas vezes nao e portao verde")
+        self.assertIn("repetida", err)
+        self.assertIn("allowlist.txt:2:", err, "o portao diz qual linha sobrou")
+        self.assertIn("linha 1", err)
 
     # A entrada velha: a excecao sobrevive a divida que a justificava. Sem este
     # portao a allowlist so cresce, e nada mais na suite reprova uma linha que
