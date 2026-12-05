@@ -14,6 +14,7 @@
 # Com o leitor de diagramas junto (717 MiB no lugar de 121 MiB, medidos):
 #     $env:PGN_BUNDLE_DIAGRAM_OCR = "1"; uv run pyinstaller packaging/pgn-live-editor.spec --noconfirm
 
+import hashlib
 import importlib.util
 import os
 import sys
@@ -221,6 +222,40 @@ VC_RUNTIME_NAMES = {
     "vcruntime140_1.dll",
 }
 
+
+def conflicting_dll_names(binaries):
+    """`{nome: [origens]}` para cada nome de DLL que entra no pacote com dois conteudos.
+
+    O defeito do runtime acima nao se parecia com um defeito: o pacote construia, o exe
+    abria, e so o `c10.dll` nao carregava. O sinal que o teria mostrado na primeira
+    olhada e este: duas entradas com o mesmo nome de arquivo e conteudos diferentes. O
+    carregador do Windows resolve dependencia **por nome**, e com as duas no pacote quem
+    carrega leva a que ele achar primeiro -- e qual das duas nao esta escrito em lugar
+    nenhum.
+
+    So `.dll`, de proposito. Um `.pyd` e carregado pelo caminho completo do pacote que o
+    contem, e nome repetido ali e normal (o `mypy` do ambiente de desenvolvimento tem
+    onze `__init__.cp312-win_amd64.pyd` diferentes, medidos): a ambiguidade que derruba
+    o torch nao existe para eles.
+
+    Agrupa pelo nome em minusculas (o carregador nao distingue caixa) e le o conteudo so
+    dos nomes repetidos: assim o portao nao passa o sha256 nos 717 MiB do pacote completo
+    para conferir o que nao repete.
+    """
+    by_name = {}
+    for destination, source, _kind in binaries:
+        name = PureWindowsPath(destination).name.lower()
+        if name.endswith(".dll"):
+            by_name.setdefault(name, []).append(source)
+    conflicting = {}
+    for name, sources in sorted(by_name.items()):
+        if len(sources) < 2:
+            continue
+        if len({hashlib.sha256(Path(source).read_bytes()).hexdigest() for source in sources}) > 1:
+            conflicting[name] = sources
+    return conflicting
+
+
 if BUNDLE_DIAGRAM_OCR:
     # `PureWindowsPath`: o destino na lista do PyInstaller vem com `\`, e este spec so
     # roda no Windows (o produto e um `.exe`).
@@ -246,6 +281,29 @@ if BUNDLE_DIAGRAM_OCR:
             "release/vc_redist.x64.exe) na maquina que empacota."
         )
     print(f"spec: {len(from_the_system)} arquivos do runtime do Visual C++ vindos de {system32}")
+
+    # O portao vem **depois** da troca: antes dela ele acusaria justamente o que a troca
+    # consegue consertar. Ele vale so para o pacote completo, e isso foi medido, nao
+    # suposto: o pacote leve sai hoje com 88 `.dll` em 85 nomes, e os tres nomes que
+    # repetem entram com conteudos diferentes (`msvcp140.dll`, `vcruntime140.dll` e
+    # `vcruntime140_1.dll` -- a copia da roda do PyQt6 contra a do winrt e a que vem com
+    # o Python). Sao exatamente os arquivos que a troca acima conserta. Ligar o portao no
+    # leve exigiria fazer a mesma troca lado a lado, e a decisao do dono mantem aquele
+    # exe como esta; e uma lista de excecoes com esses tres nomes cegaria o portao para o
+    # unico defeito que ele existe para pegar.
+    conflicting = conflicting_dll_names(analysis.binaries)
+    if conflicting:
+        where = "\n".join(f"  {name}\n    " + "\n    ".join(sources) for name, sources in conflicting.items())
+        raise SystemExit(
+            "o mesmo nome de DLL entra no pacote por duas origens, com conteudos diferentes:\n"
+            f"{where}\n"
+            "O carregador do Windows resolve por nome e usa a que achar primeiro, entao qual "
+            "delas o torch (ou o Qt) vai carregar nao esta decidido em lugar nenhum. Foi "
+            "assim que a copia de 2019 do MSVCP140 da roda do PyQt6 derrubou o c10.dll, sem "
+            "o build reclamar de nada. Troque a origem pela do System32 (ver VC_RUNTIME_NAMES "
+            "acima) ou deixe uma das duas copias fora do pacote."
+        )
+    print(f"spec: nenhum nome de DLL repetido com conteudo diferente em {len(analysis.binaries)} binarios")
 
 pyz = PYZ(analysis.pure)
 

@@ -105,6 +105,36 @@ O `MSVCP140_1.dll` e o `MSVCP140_2.dll` continuam no pacote: o `Qt6Core.dll` e o
 `Qt6Gui.dll` os importam, e só a roda do PyQt6 os traz. Deixá-los de fora
 obrigaria o usuário a instalar o redistribuível à mão.
 
+### O portão: um nome de DLL, duas origens
+
+Aquele defeito não se parecia com um defeito. O pacote construía, o exe abria, e só o
+`c10.dll` não carregava. O sinal que o teria mostrado na primeira olhada está na lista
+de binários do PyInstaller: duas entradas com o mesmo nome de arquivo e conteúdos
+diferentes. Depois da troca pelo System32, o spec confere isso e **para o build** se
+achar, dizendo quais nomes e de onde vem cada cópia.
+
+Só `.dll`. Um `.pyd` é carregado pelo caminho completo do pacote que o contém, e nome
+repetido ali é normal — o `mypy` do ambiente de desenvolvimento tem onze
+`__init__.cp312-win_amd64.pyd` diferentes. A ambiguidade que derruba o torch é a do
+carregador do Windows, que resolve dependência **por nome**.
+
+**Só no pacote completo, e isso foi medido antes de ligar o portão.** O pacote leve
+sai hoje com 88 `.dll` em 85 nomes, e os três nomes que repetem entram com conteúdos
+diferentes:
+
+| Nome | As duas origens |
+|---|---|
+| `msvcp140.dll` | `PyQt6/Qt6/bin/` e `winrt/` (roda do extra `text-ocr`) |
+| `vcruntime140.dll` | `PyQt6/Qt6/bin/` e a raiz do pacote (a cópia que vem com o Python) |
+| `vcruntime140_1.dll` | as mesmas duas |
+
+São exatamente os arquivos que a troca pelo System32 conserta — e ela só acontece no
+pacote completo. Ligar o portão no leve exigiria fazer a mesma troca lá, e a decisão é
+manter aquele executável como está: ele não carrega torch e não tem o defeito. Uma
+lista de exceções com esses três nomes seria pior que portão nenhum, porque cegaria
+justamente para o único defeito que ele existe para pegar. (No CI o job do pacote leve
+não instala o extra `text-ocr`, então lá a primeira linha da tabela não aparece.)
+
 ## Duas decisões que estão no spec
 
 **Pasta única, não arquivo único.** O `--onefile` descompacta o Qt inteiro numa
