@@ -343,7 +343,7 @@ preferências, o dicionário global ou os recentes.
 
 ### Ferramentas de qualidade
 
-Três medidas que a suíte sozinha não dá, em `tools/quality/` (R-004 do
+Quatro medidas que a suíte sozinha não dá, em `tools/quality/` (R-004 do
 [roadmap v3](docs/ROADMAP_V3.md)):
 
 ```powershell
@@ -357,10 +357,15 @@ uv run python tools/quality/dryer.py pgn_live_editor
 
 # Mutação: regras que nenhum teste segura (roda numa cópia, nunca no projeto)
 uv run python tools/quality/mutator.py pgn_live_editor/core/candidates.py --tests tests/test_regressions.py tests/test_historic_guards.py
+
+# Achado CONF da auditoria -> teste que o prova (hoje 78 de 79)
+uv run python tools/quality/conf_tests.py . --allowlist tools/quality/conf_allowlist.txt
 ```
 
-O CRAP de `core/` e a duplicação são portão no job `test` e **reprovam** o CI
-(R-908 e R-909); cada um tem a sua allowlist em `tools/quality/`. A mutação e os
+O CRAP de `core/`, a duplicação e a medição achado → teste são portão no job `test`
+e **reprovam** o CI (R-908, R-909 e a definição de pronto v3). Cada um tem a sua
+lista de exceções em `tools/quality/`, onde toda entrada leva justificativa, e cada
+um reprova a entrada que deixou de corresponder a algo medido. A mutação e os
 orçamentos de desempenho ficam no job `quality`, que publica os relatórios como
 artefato e **não** bloqueia (as metas estão na SPEC v3, §9).
 

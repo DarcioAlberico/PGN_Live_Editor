@@ -1,0 +1,46 @@
+# Lista de excecoes do portao "achado CONF -> teste que o prova" (definicao de
+# pronto v3, docs/ROADMAP_V3.md). O CI falha quando um achado CONF de
+# `docs/AUDITORIA_2026-11.md` nao tem teste nenhum e nao esta listado aqui.
+#
+# Uma linha por achado, no formato:
+#
+#     N-03 -> test_modulo.py::teste  # por que ele fica de fora
+#
+# A prova e o nome do teste que cai se o defeito voltar, no arquivo de `tests/`.
+# O portao exige que esse teste exista: se alguem o apagar ou renomear, a linha
+# vira entrada velha e o CI reprova -- e esse o ponto de a prova ter nome.
+# Para o achado que nao da teste, a prova e `nenhum`, e a justificativa tem de
+# dizer por que nao da.
+#
+# A justificativa depois do `#` e obrigatoria -- linha sem ela e erro, e o portao
+# sai com codigo 2 em vez de passar. Linha em branco e linha que comeca por `#`
+# sao ignoradas.
+#
+# Entrada aqui e divida registrada, nao licenca. O portao tambem reprova a
+# entrada velha: o achado que ganhou um teste citando o id (a excecao deixou de
+# ser necessaria, e o teste que a cita e melhor do que a lista), o teste citado
+# que saiu da suite, e o id que nao esta nas tabelas CONF. Nenhuma expira
+# sozinha; o portao diz qual linha tirar.
+#
+# A forma preferida de sair desta lista e o teste citar o id: um `# L-06` no
+# corpo dele, ou o id no nome. Ai o portao credita o nivel 1, esta linha vira
+# velha e some.
+
+# ---------------------------------------------------------------------------
+# Tem teste, mas nenhum que cite o id. Conferidos a mao em 2026-12-05, lendo o
+# corpo de cada um contra a linha "Defeito -> efeito" da auditoria. Sem estas
+# linhas a medicao os daria por descobertos, e os cinco testes abaixo seriam
+# apagaveis sem nada reprovar.
+# ---------------------------------------------------------------------------
+
+L-06 -> test_search_rules.py::test_pawn_capture_query_does_not_find_the_bishop_move  # busca SAN sem caixa (`bxb5` de peao achando `Bxb5` de bispo): o teste exige lista vazia para a consulta em minuscula e o achado para a maiuscula
+L-07 -> test_search_rules.py::test_text_hit_span_cuts_the_query_out_of_the_original_text  # offset medido no `casefold()` e aplicado ao texto original: o teste recorta `raw[hit.start:hit.end]` em `Straße` e `İstanbul`, onde o tamanho muda
+L-08 -> test_search_rules.py::test_interrupted_walk_does_not_repeat_the_position_as_final  # lance invalido interrompia a caminhada e a posicao saia duas vezes, a segunda rotulada "posicao final": o teste compara os rotulos da linha quebrada e da inteira
+L-13 -> test_game_splitter_rules.py::test_a_blank_line_before_the_first_separator_does_not_open_an_empty_game  # linha em branco antes do primeiro `=== ... ===` abria "Partida 1" vazia: o teste divide um texto que comeca em branco e conta os segmentos
+S-10 -> test_worker_host.py::test_a_child_flooding_stdout_does_not_hang  # `stdout=PIPE` nunca lido dava deadlock com ~400 KB de saida: o teste roda um filho que escreve 2 MB e exige que o host termine
+
+# ---------------------------------------------------------------------------
+# Sem teste por decisao.
+# ---------------------------------------------------------------------------
+
+Q-01 -> nenhum  # acao do dono do repositorio (R-001), nao um invariante: o aceite e um estado de uma vez (`git status` limpo, `git log` com >= 6 commits novos), e uma suite que exigisse arvore limpa reprovaria todo trabalho em andamento

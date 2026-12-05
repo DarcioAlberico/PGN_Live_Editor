@@ -105,6 +105,17 @@ jobs:
           uv run python tools/quality/dryer.py pgn_live_editor \
             --min-rank 0.8 --allowlist tools/quality/dry_allowlist.txt --fail
 
+      # Portao "achado CONF -> teste que o prova" (definicao de pronto v3): hoje 78 de
+      # 79, com o Q-01 justificado na lista. Fica no fim do job porque e a medicao da
+      # suite inteira, e aqui e nao no job `quality` pelo mesmo motivo dos dois acima:
+      # aquele e `continue-on-error`, e um portao que nao reprova nao e portao. Tambem
+      # reprova a excecao velha -- o achado que ganhou teste citando o id, e o teste
+      # citado que saiu da suite. Sem isso um teste apagado nao reprovava nada.
+      - name: Portao achado CONF -> teste (definicao de pronto v3)
+        run: |
+          uv run python tools/quality/conf_tests.py . \
+            --allowlist tools/quality/conf_allowlist.txt --fail
+
   # Windows e o sistema do usuario (Q-05 da docs/AUDITORIA_2026-11.md): o produto tem o
   # OCR do WinRT, e empacotado com PyInstaller e abre arquivos em caminhos com acento,
   # e nada disso o `ubuntu-latest` prova. Aqui a suite roda no Windows, o executavel e

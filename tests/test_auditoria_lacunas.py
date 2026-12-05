@@ -10,13 +10,12 @@ teste; o quarto, nao:
   um invariante. Uma suite que exigisse arvore limpa reprovaria todo trabalho em andamento.
   Fica sem teste de proposito.
 
-Outros cinco -- L-06, L-07, L-08, L-13 e S-10 -- *tinham* teste, mas nenhum que citasse o
-id, e por isso a medicao ingenua (procurar `L-06` nos testes) os dava por descobertos. Sao
-`test_search_rules.py::test_pawn_capture_query_does_not_find_the_bishop_move` (L-06),
-`::test_text_hit_span_cuts_the_query_out_of_the_original_text` (L-07),
-`::test_interrupted_walk_does_not_repeat_the_position_as_final` (L-08),
-`test_game_splitter_rules.py::test_a_blank_line_before_the_first_separator_does_not_open_an_empty_game`
-(L-13) e `test_worker_host.py::test_a_child_flooding_stdout_does_not_hang` (S-10).
+A medicao em si virou portao de CI: `tools/quality/conf_tests.py`, com as excecoes em
+`tools/quality/conf_allowlist.txt` e o veredito testado em `test_conf_tests.py`. E la que
+moram o Q-01 e os outros cinco achados -- L-06, L-07, L-08, L-13 e S-10 -- que *tinham*
+teste, mas nenhum que citasse o id, e que por isso a medicao ingenua (procurar `L-06` nos
+testes) dava por descobertos. Cada um leva o nome do teste que o prova, e o portao exige
+que esse teste ainda exista.
 
 Os tres achados deste arquivo nao sao defeito de codigo: sao do repositorio, do CI e da
 documentacao. O que se afirma aqui e o aceite escrito na

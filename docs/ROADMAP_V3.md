@@ -748,8 +748,9 @@ continuam listadas no fim da Fase 23.
 >   importa (`!` contra `!!`). Funciona só porque `SEARCHABLE_GLYPHS` já vem ordenada.
 > - `export_service` repete `is_valid_fen` inline.
 > - `issues.MISSING_SETUP` não tem uso (arquivo com trabalho de outra sessão).
-> - A medição achado → teste vive num script fora do repositório
->   (`medir_conf.py`); a próxima pessoa a refaz do zero.
+> - ~~A medição achado → teste vive num script fora do repositório
+>   (`medir_conf.py`); a próxima pessoa a refaz do zero.~~ Fase 25:
+>   `tools/quality/conf_tests.py`, portão bloqueante no fim do job `test`.
 > - O CRAP máximo em `core/` é 9,4 contra o teto de 10: pouca folga.
 > - Linha duplicada numa allowlist conta uma vez e não é apontada.
 
@@ -783,7 +784,7 @@ Estado em 2026-12-04, ao fim da Fase 23 (auditado em `2520f23`, refeito depois d
 
 | Critério | Estado |
 |---|---|
-| Achado CONF com teste | ✅ 78 de 79 (Fase 24, medido de novo: os ids colados em nome de teste contam, e a série S- do OCR fica separada). O que falta é o Q-01, sem teste por decisão: é um estado do repositório, não um invariante. Os testes de O-03, O-06 e O-07 rodam só no job `diagram-ocr`. |
+| Achado CONF com teste | ✅ 78 de 79, medido por `tools/quality/conf_tests.py` (portão bloqueante no job `test`, Fase 25; os ids colados em nome de teste contam, e a série S- do OCR fica separada). O que falta é o Q-01, sem teste por decisão: é um estado do repositório, não um invariante, e está em `tools/quality/conf_allowlist.txt` com o porquê. Os testes de O-03, O-06 e O-07 rodam só no job `diagram-ocr`. |
 | `crapper` em `core/` | ✅ 7 funções ≥ 10 → 0; portão bloqueante no CI, lista de exceções vazia (R-908). |
 | `dryer` ≥ 0,8 | ✅ 29 pares → 22, todos na lista com o porquê; portão bloqueante no CI (R-909). |
 | Mutação ≥ 80 % | ✅ desde as Fases 21–22, medida no CI. |
