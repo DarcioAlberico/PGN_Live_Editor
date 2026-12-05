@@ -42,6 +42,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 25 | Portão da auditoria, estabilidade e o teclado em capítulo grande | 6 commits | ✅ 2026-12-05 (branch `fase-25`) |
 | 26 | A travada ao digitar num livro grande | 3 commits | ✅ 2026-12-05 (branch `fase-26`) |
 | 27 | As quatro decisões do dono: quarentena, aviso do ignorado, rótulos, dois exes | 6 commits | ✅ 2026-12-05 (branch `fase-27`) |
+| 28 | Dívida aberta da Fase 27: partida colada no diagrama, parêntese de prosa, diagnóstico do exe | 7 commits | ✅ 2026-12-05 (branch `fase-28`) |
 
 ---
 
@@ -916,15 +917,79 @@ importador escreve os rótulos do livro, e são dois executáveis.
 >   do `System32` do runner) e o smoke `--com-ocr` passou 6 de 6.
 > - **O artefato de 717 MiB sobe em todo push** (`if: always()`). `if: failure()` cortaria
 >   o custo e ainda daria o pacote quando é preciso.
-> - O `--diagnostico` não diz se o exe tem o leitor; hoje só o tamanho da pasta distingue.
-> - Nada no spec reprova duas versões do mesmo nome de DLL no pacote, o sinal barato que
->   teria mostrado o defeito do runtime na primeira olhada.
+> - ~~O `--diagnostico` não diz se o exe tem o leitor.~~ Fase 28 (`7822a21`).
+> - ~~Nada no spec reprova duas versões do mesmo nome de DLL no pacote.~~ Fase 28
+>   (`ffd0f5e`).
 > - **Rótulos:** rótulos iguais em profundidades diferentes (dois "C") seguem a regra
->   R-803; um `)` na prosa escapa do comentário (`_TOKEN_RE`, já existia); com
->   `labels_to_variations=False` o rótulo se perde (já existia).
-> - **Quarentena:** um bloco de diagrama seguido direto de outro bloco de tags se junta a
->   ele no `game_splitter`, e a quarentena vale para a partida que sai dessa junção.
-> - `test_variation_scale` falha às vezes sob cobertura: tem um teto de 1 s de relógio.
+>   R-803; ~~um `)` na prosa escapa do comentário~~ (Fase 28, `8d0cef7`); ~~com
+>   `labels_to_variations=False` o rótulo se perde~~ (Fase 28, `eaf3076`).
+> - ~~**Quarentena:** um bloco de diagrama seguido direto de outro bloco de tags se junta a
+>   ele no `game_splitter`.~~ Fase 28 (`43bf55b`).
+> - ~~`test_variation_scale` falha às vezes sob cobertura.~~ Fase 28 (`40cc105`).
+
+---
+
+## Fase 28 — Dívida aberta da Fase 27 · ~1 dia
+
+**Objetivo:** fechar os abertos da Fase 27 que não pedem decisão do dono.
+
+> **Concluída em 2026-12-05**, no branch `fase-28`, um commit por defeito:
+> - **Diagrama rejeitado levava a partida de baixo** (`43bf55b`): o separador só cortava
+>   cabeçalho que vinha depois de movetext. Um bloco de diagrama (só tags) com uma partida
+>   colada embaixo virava uma partida só: os cabeçalhos se misturavam, a partida herdava a
+>   posição do diagrama (3 lances ilegais no painel) e a quarentena da Fase 27 a tirava do
+>   arquivo calada. Agora uma tag repetida no bloco aberto abre partida nova, como o PGN
+>   pede (nome de tag único no bloco). A linha em branco dentro de um bloco de OCR segue
+>   sem partir a partida.
+> - **Rótulo com a regra 1 desligada** (`eaf3076`): com `labels_to_variations=False` o
+>   `A)` sumia do PGN; agora fica como `{A)}` na frente do parágrafo.
+> - **Parêntese de prosa no importador** (`8d0cef7`): "The knight (on b3)" virava uma
+>   variante fantasma com `b3` como lance, e "the line in C) above" deixava um `)` solto.
+>   `_settle_parens` decide pelo par: parêntese que não fecha, ou par sem notação dentro,
+>   volta à prosa.
+> - **`--diagnostico` diz se o exe lê diagrama** (`7822a21`): "Leitor de diagramas:
+>   disponível" ou "indisponível" com o que falta, por `find_spec`, sem importar o torch. A
+>   lista dos cinco pacotes passa a morar em `services/diagnostics.py`, e o spec a lê de lá.
+> - **DLL de mesmo nome vinda de duas origens** (`ffd0f5e`): o pacote completo para o build
+>   e diz quais. Era o sinal barato que teria mostrado o runtime de 2019 do PyQt6.
+> - **Linha repetida nas allowlists** (`1c49a2f`): os três portões reprovam e citam as duas
+>   linhas. A leitura das três listas foi para `tools/quality/allowlists.py`.
+> - **`test_variation_scale`** (`40cc105`): o teto de 1 s de relógio virou contagem de
+>   `chess.Board.fen()`. Sem o cache do N-16 cai uma asserção; sem a poda da âncora, as duas.
+>
+> Medido:
+> - **Separador:** 42 arquivos do corpus e um livro de 4 099 partidas com fronteiras iguais
+>   nas duas regras; só o texto do defeito muda.
+> - **Importador:** as 3 páginas do corpus que passam por ele saem iguais byte a byte; das
+>   20, 17 iguais e 3 (que não passam por ele) melhoram ou ficam neutras.
+> - **Pacote leve:** 88 `.dll` em 85 nomes; os 3 nomes repetidos são o runtime do Visual
+>   C++ que a troca pelo `System32` conserta no completo.
+> - **Suíte:** 1 798 → 1 828 testes, verde em cada um dos 7 commits numa worktree
+>   limpa; ruff e `mypy` (Windows e `--platform linux`) limpos; catraca da `ui/` em 127;
+>   portões de CRAP, duplicação e CONF passam.
+>
+> Decisões:
+> - **O portão de DLL vale só para o pacote completo:** no leve ele acusaria os 3 nomes do
+>   runtime, e a decisão do dono mantém aquele exe como está. Uma lista de exceções com os
+>   3 o cegaria para o único defeito que ele pega.
+> - **Chave repetida na allowlist é erro de leitura (código 2)**, como linha sem porquê.
+> - **O relógio do `test_variation_scale` não voltou com folga maior:** o tempo segue medido
+>   no orçamento de desempenho, marcado `slow` e fora do coverage.
+>
+> O que ficou aberto:
+> - **O exe completo com o portão de DLL e a linha "disponível"** só o CI prova (job
+>   `windows-diagram-ocr`); aqui provou-se o portão contra o pacote leve construído e a
+>   linha num venv com o extra.
+> - **`)` sozinho entre dois lances, sem letra ao lado,** ainda sai cru do importador. Contê-
+>   lo pede contar o equilíbrio por partida, não por parágrafo: fechado por parágrafo, a
+>   página `smyslov_rudakovsky_1945` cai de 18 nós para 9. Há teste fixando o caso.
+> - `[...]` sem lance numerado dentro vira comentário, mas `report.stats["brackets"]` o conta.
+> - O dryer sobre `tools/quality/` acha `main` do crapper e do dryer em 0,83 (fora do portão,
+>   que mede só `pgn_live_editor/`).
+> - Decisões do dono: o artefato de 717 MiB sobe em todo push (`if: always()`); a 4ª gravação
+>   de um `.plez` com avisos tira da cadeia a última cópia legível.
+> - Arquivos com trabalho de outra sessão: espera pelo GIL em `parse_worker`;
+>   `issues.MISSING_SETUP` sem uso.
 
 ---
 
