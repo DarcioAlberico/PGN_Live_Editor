@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import re
 import unittest
+from unittest import mock
 
 import _isolation  # noqa: F401
 
+from pgn_live_editor.core import nag_table
 from pgn_live_editor.core.descriptive import ENGLISH, PORTUGUESE
 from pgn_live_editor.core.nag_table import BOOK_SYMBOL_PATTERN
 from pgn_live_editor.core.patterns import alternation
@@ -57,6 +59,20 @@ class RealPatternTests(unittest.TestCase):
         pattern = re.compile(BOOK_SYMBOL_PATTERN)
 
         self.assertEqual("+/=", pattern.match("+/=").group(0))
+
+    def test_the_nag_pattern_orders_the_glyphs_it_is_given(self):
+        """`symbolic_nag_pattern` ordena, em vez de herdar a ordem de `SYMBOLIC_GLYPHS`.
+
+        Hoje nenhum glifo simbolico e prefixo de outro, entao a ordem da tabela
+        nao erra e o defeito nao aparece em texto de livro nenhum. O `+` que o
+        proprio `nag_table` cita no comentario e o caso que separa as duas
+        leituras: com ele na tabela, quem monta a alternancia na ordem recebida
+        le "22.a3+-" como "melhor e" e deixa o `-` para tras.
+        """
+        with mock.patch.object(nag_table, "SYMBOLIC_GLYPHS", ("+", "+-")):
+            pattern = re.compile(nag_table.symbolic_nag_pattern())
+
+        self.assertEqual("+-", pattern.search("22.a3+- e as brancas ganham").group(0))
 
 
 if __name__ == "__main__":

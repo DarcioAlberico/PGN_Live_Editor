@@ -243,8 +243,16 @@ SUFFIX_GLYPHS: tuple[str, ...] = tuple(nag.glyph for nag in NAG_TABLE if nag.suf
 
 
 def symbolic_nag_pattern() -> str:
-    """Alternancia de regex com todos os glifos simbolicos conhecidos."""
-    return "(?:" + "|".join(re.escape(glyph) for glyph in SYMBOLIC_GLYPHS) + ")"
+    """Alternancia de regex com todos os glifos simbolicos conhecidos.
+
+    Quem monta a alternancia responde pela ordem dela, e a ordem e a de
+    `alternation`: do glifo mais longo ao mais curto, para que `+` nao case
+    antes de `+-`. Montar na ordem recebida dava o mesmo padrao byte a byte --
+    nenhum glifo simbolico de hoje e prefixo de outro, e `SYMBOLIC_GLYPHS` ja
+    vem ordenada --, mas a ordem certa ficava a cargo de quem escrevesse a
+    tabela.
+    """
+    return f"(?:{alternation(SYMBOLIC_GLYPHS)})"
 
 
 def suffix_nag_pattern() -> str:
