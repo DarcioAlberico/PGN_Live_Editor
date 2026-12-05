@@ -236,7 +236,7 @@ class LabelTests(unittest.TestCase):
             ]
         )
         converted = convert_book_text(page).text
-        self.assertEqual("7...h6 8.Be3 ( 8.Bh4 Nxe4 ) ( 8.Bxf6 Qxf6 ) Ng4 9.0-0-0", converted)
+        self.assertEqual("7...h6 8.Be3 ( {B)} 8.Bh4 Nxe4 ) ( {C)} 8.Bxf6 Qxf6 ) Ng4 9.0-0-0", converted)
 
     def test_a_sub_label_nests_inside_its_parent(self):
         page = "\n".join(
@@ -248,7 +248,62 @@ class LabelTests(unittest.TestCase):
             ]
         )
         converted = convert_book_text(page).text
-        self.assertEqual("9...Nc6 8.Bxf6 Qxf6 10.Nb3 ( 10.Nxc6 bxc6 ) b5", converted)
+        self.assertEqual("9...Nc6 8.Bxf6 Qxf6 10.Nb3 ( {C2)} 10.Nxc6 bxc6 ) b5", converted)
+
+
+class BookLabelReachesTheSummaryTests(unittest.TestCase):
+    """O rotulo impresso tem de chegar ao sumario, da pagina crua (L-09, R-803).
+
+    O contado por nivel do sumario nao o reproduz: ele conta as variantes do
+    PGN, e o livro conta as alternativas que **ele** rotulou. Quem le `C2)` na
+    pagina tem de achar `C2)` na arvore, que e a unica coisa para que o rotulo
+    serve -- e a pagina do capitulo 1 e justo onde isso falhava, com `C2)`
+    saindo como `C3.2)` porque a linha-mae era uma variante.
+
+    A pagina e a do corpus, crua, e nao uma montada aqui: a contagem por nivel
+    casa por acaso com a do livro quando o grupo de rotulos sai da linha
+    principal, e so a pagina de verdade tem o grupo dentro de uma variante.
+    """
+
+    def labeled_lines(self, name: str) -> list[tuple[str, str]]:
+        """`(rotulo, previa)` de cada linha rotulada da pagina crua do corpus."""
+        import test_corpus
+
+        page = next(entry for entry in test_corpus.entries() if entry.name == name)
+        return [
+            (line.label, line.preview)
+            for analysis in page.analyze()
+            for line in flatten_outline(build_outline(analysis.ast))
+            if line.label
+        ]
+
+    def test_the_summary_calls_each_line_what_the_printed_page_calls_it(self):
+        lines = self.labeled_lines("najdorf_bg5_7qd2")
+
+        def label_of(first_move: str) -> str:
+            return next(label for label, preview in lines if preview.startswith(first_move))
+
+        self.assertEqual("B", label_of("8. Bh4"))
+        self.assertEqual("C", label_of("8. Bxf6"))
+        self.assertEqual("C2", label_of("10. Nxc6"))
+
+    def test_a_label_in_the_middle_of_the_prose_is_not_a_label(self):
+        """`C)` numa frase e assunto, nao cabeca de linha: so o `B)` do livro rotula.
+
+        O `)` solto desta frase sai do comentario e vira parentese -- qualquer
+        `)` de prosa faz isso, com ou sem rotulo, e e defeito de antes desta
+        regra. O que este teste fixa e so que a frase nao ganha rotulo.
+        """
+        page = "\n".join(
+            [
+                "7...h6",
+                "A) 8.Be3 Ng4 9.0-0-0",
+                "B) 8.Bh4 Nxe4 wins a pawn, as the line in C) above also shows.",
+            ]
+        )
+        ast = parse(convert_book_text(page).text)
+
+        self.assertEqual(["B"], [line.label for line in flatten_outline(build_outline(ast)) if line.label])
 
 
 class BracketTests(unittest.TestCase):
@@ -315,11 +370,11 @@ class SeparatorTests(unittest.TestCase):
     def test_a_labeled_line_right_after_a_separator_starts_the_next_game(self):
         """O separador que o trecho rotulado traz ja abriu a partida: nao encerra o grupo dele."""
         report = convert_book_text("1.e4 e5\n\n=== Outra ===\nA) 1.d4 d5 2.c4\nB) 1.c4")
-        self.assertEqual("1.e4 e5\n\n=== Outra ===\n\n1.d4 ( 1.c4 ) d5 2.c4", report.text)
+        self.assertEqual("1.e4 e5\n\n=== Outra ===\n\n1.d4 ( {B)} 1.c4 ) d5 2.c4", report.text)
 
     def test_a_separator_inside_a_label_group_still_closes_the_game(self):
         report = convert_book_text("=== Primeira ===\nA) 1.d4 d5\n=== Segunda ===\nA) 1.e4 e5\nB) 1.c4")
-        self.assertEqual("=== Primeira ===\n\n1.d4 d5\n\n=== Segunda ===\n\n1.e4 ( 1.c4 ) e5", report.text)
+        self.assertEqual("=== Primeira ===\n\n1.d4 d5\n\n=== Segunda ===\n\n1.e4 ( {B)} 1.c4 ) e5", report.text)
 
 
 class MoveNumberRegressionTests(unittest.TestCase):

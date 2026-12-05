@@ -114,7 +114,7 @@ class WindowIntegrationTests(unittest.TestCase):
         text = self.window.editor_panel.document_text()
         self.assertEqual("Texto de livro convertido.", message)
         self.assertNotIn("Position after", text)
-        self.assertIn("( 8.Bh4? {falls into an elementary trap:} 8...Nxe4!∓ )", text)
+        self.assertIn("( {B)} 8.Bh4? {falls into an elementary trap:} 8...Nxe4!∓ )", text)
 
     def test_converting_undoes_in_one_step(self):
         """A SPEC 3.5 exige isso de todo gesto: um Ctrl+Z desfaz o gesto inteiro."""
@@ -133,7 +133,7 @@ class WindowIntegrationTests(unittest.TestCase):
         self.window.editor_panel.action_convert_book_text(BookImportOptions())
         text = self.window.editor_panel.document_text()
         self.assertTrue(text.startswith("1.e4 c5"))
-        self.assertIn("2.Nf3 ( 2.Nc3 Nc6 ) d6", text)
+        self.assertIn("2.Nf3 ( {B)} 2.Nc3 Nc6 ) d6", text)
 
 
 class BookImportDialogTests(unittest.TestCase):

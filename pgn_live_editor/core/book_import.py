@@ -671,14 +671,31 @@ def _render_group(children: list[_Node]) -> str:
     head, tail = _first_move_split(first.text)
 
     parts = [head]
-    parts.extend(f"( {_render_node(sibling)} )" for sibling in siblings)
+    parts.extend(f"( {_render_sibling(sibling)} )" for sibling in siblings)
     parts.append(tail)
     parts.append(_render_group(first.children))
     return " ".join(part for part in parts if part)
 
 
-def _render_node(node: _Node) -> str:
-    return " ".join(part for part in (node.text, _render_group(node.children)) if part)
+def _render_sibling(node: _Node) -> str:
+    """A irma do grupo, com o rotulo que o livro lhe deu na cabeca da linha.
+
+    O rotulo e a unica coisa com que o leitor acha na arvore a linha que acabou
+    de ler na pagina, e a contagem por nivel do sumario nao o reproduz: ela
+    conta as variantes do PGN, e o livro conta as alternativas que **ele**
+    rotulou. Um colchete embutido, ou um grupo dentro de outra variante, ja
+    basta para as duas divergirem -- e ai quem le `C2)` na pagina acha `C3.2)`
+    na arvore (L-09). A forma e a que `tree_walk.book_label` le: um comentario
+    que e so o rotulo, com o `)` que o livro escreve (R-803).
+
+    So a irma leva rotulo, porque so ela e uma variante: a primeira do grupo
+    continua a linha-mae, em PGN ela **e** a linha-mae, e um comentario no meio
+    dela nao seria rotulo de linha nenhuma. E a mesma razao por que a contagem
+    de `tree_walk.branches` comeca em `B`: o livro chama de `A)` a linha que
+    continua. Trecho sem rotulo -- a raiz do grupo -- nao escreve comentario.
+    """
+    label = f"{{{node.label})}}" if node.label else ""
+    return " ".join(part for part in (label, node.text, _render_group(node.children)) if part)
 
 
 # ----------------------------------------------------------------------
