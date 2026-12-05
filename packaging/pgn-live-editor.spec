@@ -16,7 +16,7 @@
 
 import importlib.util
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from PyInstaller.utils.hooks import collect_data_files
 
@@ -147,6 +147,12 @@ excluded_qt = [
     "PyQt6.QtDataVisualization",
 ]
 
+# O `unittest` nao serve a um programa de desktop e sai do pacote leve. No completo ele
+# **entra**: o `torch.utils.data.dataloader` o importa no topo, e sem ele a primeira
+# leitura de diagrama morre com `ModuleNotFoundError: No module named 'unittest'` --
+# depois de carregar 365 MiB de torch, e so na mao do usuario. Medido no exe completo.
+excluded_stdlib = ["tkinter", "pytest"] if BUNDLE_DIAGRAM_OCR else ["tkinter", "unittest", "pytest"]
+
 analysis = Analysis(
     [str(PROJECT_ROOT / "main.py")],
     pathex=[str(PROJECT_ROOT)],
@@ -169,9 +175,68 @@ analysis = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "unittest", "pytest", *excluded_qt],
+    excludes=[*excluded_stdlib, *excluded_qt],
     noarchive=False,
 )
+
+# Um runtime do Visual C++ so no pacote, e o da maquina que empacota.
+#
+# As rodas trazem cada uma a sua copia do runtime, e elas nao sao da mesma idade: a do
+# PyQt6 (`PyQt6/Qt6/bin/MSVCP140.dll`) e a 14.26, de 2019, e a que o numpy traz e a
+# 14.40. O PyInstaller junta as duas no mesmo pacote com o mesmo nome de arquivo em
+# pastas diferentes, e ai quem carrega depois usa a que o Windows achar primeiro.
+#
+# Para o editor de texto isso nunca importou. Para o leitor de diagramas importa: com a
+# pasta do Qt na busca de DLL, o `c10.dll` do torch casa com a 14.26 e a inicializacao
+# dele falha com WinError 1114 ("uma rotina de inicializacao da biblioteca falhou").
+# Medido no exe completo, e isolado a um arquivo: tirar `PyQt6/Qt6/bin/MSVCP140.dll` da
+# busca faz o `c10.dll` carregar; devolver, falhar.
+#
+# O conserto nao e escolher entre as copias das rodas, e sim parar de distribuir copia de
+# roda: o runtime do Visual C++ e componente do sistema, atualizado pelo Windows Update,
+# e a copia do `System32` e a mais nova por construcao. As duas da roda ficam datadas no
+# dia em que a roda foi publicada. `MSVCP140_1.dll` e `MSVCP140_2.dll` entram tambem, e
+# nao podem sair do pacote: o `Qt6Core.dll` e o `Qt6Gui.dll` os importam, e so a roda do
+# PyQt6 os traz -- deixa-los de fora obrigaria o usuario a instalar o redistribuivel.
+#
+# So no pacote completo, de proposito. O leve nao carrega torch, nao tem o defeito, e a
+# decisao do dono e manter aquele exe como esta.
+VC_RUNTIME_NAMES = {
+    "concrt140.dll",
+    "msvcp140.dll",
+    "msvcp140_1.dll",
+    "msvcp140_2.dll",
+    "msvcp140_atomic_wait.dll",
+    "msvcp140_codecvt_ids.dll",
+    "vcruntime140.dll",
+    "vcruntime140_1.dll",
+}
+
+if BUNDLE_DIAGRAM_OCR:
+    # `PureWindowsPath`: o destino na lista do PyInstaller vem com `\`, e este spec so
+    # roda no Windows (o produto e um `.exe`).
+    system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    from_the_system = []
+    rebuilt = []
+    for destination, source, kind in analysis.binaries:
+        name = PureWindowsPath(destination).name
+        system_copy = system32 / name
+        if name.lower() in VC_RUNTIME_NAMES and system_copy.is_file():
+            source = str(system_copy)
+            from_the_system.append(name)
+        rebuilt.append((destination, source, kind))
+    analysis.binaries = rebuilt
+    if not from_the_system:
+        # Nenhum arquivo trocado quer dizer que o `System32` desta maquina nao tem o
+        # runtime, e nao que o pacote esta bom: seguir daqui empacota a copia de 2019 do
+        # Qt e o exe sai sem ler diagrama. Para o build e diz o que instalar.
+        raise SystemExit(
+            f"nenhum runtime do Visual C++ encontrado em {system32}: o pacote sairia com a copia "
+            "que o PyQt6 traz (14.26, de 2019) e o torch nao carregaria nela (WinError 1114 no "
+            "c10.dll). Instale o Microsoft Visual C++ Redistributable x64 (https://aka.ms/vs/17/"
+            "release/vc_redist.x64.exe) na maquina que empacota."
+        )
+    print(f"spec: {len(from_the_system)} arquivos do runtime do Visual C++ vindos de {system32}")
 
 pyz = PYZ(analysis.pure)
 
