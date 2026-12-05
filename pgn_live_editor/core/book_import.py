@@ -318,11 +318,21 @@ def _continues_paragraph(paragraph: str, last_physical: str, line: str, width: i
     # perdia um nivel.
     if LABEL_RE.match(line) or _is_separator(line):
         return False
-    # Colchete aberto nao atravessa paragrafo. `15.Bxf6 [15.Bb7 Rb8=` cai
+    # Delimitador aberto nao atravessa paragrafo. `15.Bxf6 [15.Bb7 Rb8=` cai
     # exatamente na folga da margem e termina num `=`, que sao os dois
     # sinais de fim de paragrafo -- mas a variante embutida continua na
-    # linha de baixo, e o `]` dela ficaria orfao.
-    return paragraph.count("[") > paragraph.count("]") or _reaches_margin(last_physical, width)
+    # linha de baixo, e o `]` dela ficaria orfao. O `(` da pagina que
+    # **escreve** parenteses vale o mesmo: partido em dois paragrafos, nenhuma
+    # das metades fecha e `_settle_parens` devolve as duas a prosa -- e com uma
+    # palavra ao lado elas entram no comentario, calando a variante inteira.
+    if _unclosed(paragraph, "[", "]") or _unclosed(paragraph, "(", ")"):
+        return True
+    return _reaches_margin(last_physical, width)
+
+
+def _unclosed(paragraph: str, opener: str, closer: str) -> bool:
+    """O paragrafo abriu o delimitador e nao o fechou -- ou seja, ele continua na linha de baixo."""
+    return paragraph.count(opener) > paragraph.count(closer)
 
 
 def _is_separator(line: str) -> bool:
@@ -455,6 +465,56 @@ def _classify(text: str) -> list[_Tok]:
     return tokens
 
 
+def _settle_parens(tokens: list[_Tok]) -> None:
+    """Parentese de prosa volta a ser prosa; so o par que delimita uma linha fica notacao.
+
+    O `(` da frase e o `(` da variante sao o mesmo caractere, entao `_TOKEN_RE`
+    nao tem como separa-los -- e nenhuma regra sobre um parentese **sozinho**
+    separa. Quem decide e o **par**, por duas condicoes.
+
+    A primeira nao e heuristica nenhuma: parentese que nao fecha nao delimita
+    nada. `wins a pawn, as the line in C) above also shows.` e `the trap (see
+    the diagram below.` sao as duas formas que o livro imprime, e as duas
+    deixavam o PGN desequilibrado -- a primeira fechava a variante irma no meio
+    da frase e ainda sobrava um `)`, e o editor recebia arvore quebrada.
+
+    A segunda olha dentro do par: uma variante tem lance, e lance com numero
+    grudado nao deixa duvida (`( 8...b5 9.f3 )`). `the knight (on b3) was badly
+    placed` nao tem nenhum -- `b3` ali e casa citada, nao lance --, e o par
+    inteiro volta a prosa, com a frase inteira num comentario so.
+
+    Decidir por par, e nao por caractere, e o que mantem o resto equilibrado:
+    de cada par, ou os dois sao notacao, ou nenhum e.
+    """
+    opened: list[int] = []
+    to_prose: list[int] = []
+
+    for index, token in enumerate(tokens):
+        if token.kind != "notation":
+            continue
+        if token.text == "(":
+            opened.append(index)
+        elif token.text == ")":
+            if not opened:
+                to_prose.append(index)
+                continue
+            start = opened.pop()
+            if not _holds_a_line(tokens, start, index):
+                to_prose += [start, index]
+
+    for index in to_prose + opened:
+        tokens[index].kind = "prose"
+
+
+def _holds_a_line(tokens: list[_Tok], start: int, end: int) -> bool:
+    """O par guarda notacao propria -- lance numerado, numero de lance ou comentario ja escrito?
+
+    Os parenteses de dentro nao contam: cada par tem de ter o seu, senao
+    `(on b3)` herdaria a variante de verdade que estivesse aninhada nele.
+    """
+    return any(token.kind == "notation" and token.text not in "()" for token in tokens[start + 1 : end])
+
+
 def _promote_adjacent_moves(tokens: list[_Tok]) -> None:
     """Um lance solto e notacao se **encostar** em notacao.
 
@@ -553,8 +613,21 @@ def _settle_run(tokens: list[_Tok], index: int, started: list[bool], report: Boo
 
 def _is_citation(tokens: list[_Tok], index: int, end: int, line_started: bool) -> bool:
     """Poucos lances com prosa dos dois lados, numa linha que ja comecou ou depois de uma frase inteira."""
-    surrounded = index > 0 and end < len(tokens) and tokens[index - 1].kind == "prose" and tokens[end].kind == "prose"
+    surrounded = index > 0 and end < len(tokens) and _in_a_sentence(tokens[index - 1]) and _in_a_sentence(tokens[end])
     return surrounded and end - index <= _CITATION_RUN_LIMIT and (line_started or _opened_by_prose(tokens, index))
+
+
+def _in_a_sentence(token: _Tok) -> bool:
+    """O vizinho e prosa de frase, ou so um parentese que abre e fecha?
+
+    `8...Nxe4 (a known resource) 9.Bxd8` tem um `(` depois do lance, nao uma
+    palavra: o lance nao esta no meio de frase nenhuma, e sem esta distincao a
+    regra de citacao o levava para dentro do comentario em vez de deixa-lo na
+    linha. So o parentese que `_settle_parens` devolveu a prosa cai aqui, e
+    antes dela nenhum caia -- a pontuacao do fim da frase continua valendo por
+    frase, como sempre valeu.
+    """
+    return token.kind == "prose" and token.text not in "()"
 
 
 def _opened_by_prose(tokens: list[_Tok], index: int) -> bool:
@@ -583,8 +656,11 @@ def _tidy_prose(body: str) -> str:
     """
     # O `(?!\.)` preserva a reticencia de lance das pretas dentro da prosa:
     # "the 'free' move ...h6" nao pode virar "move...h6".
-    body = re.sub(r"\s+([,;:!?%])", r"\1", body)
+    body = re.sub(r"\s+([,;:!?%)])", r"\1", body)
     body = re.sub(r"\s+\.(?!\.)", ".", body)
+    # O parentese de prosa (`_settle_parens`) chega aqui como palavra solta;
+    # sem isto a frase sairia "the knight ( on b3 ) was badly placed".
+    body = re.sub(r"\(\s+", "(", body)
     body = re.sub(r"^[\s.,;:]+", "", body)
     return re.sub(r"\s{2,}", " ", body).strip()
 
@@ -592,6 +668,7 @@ def _tidy_prose(body: str) -> str:
 def _wrap_prose(text: str, report: BookImportReport) -> str:
     """Envolve em `{}` todo trecho que nao e notacao."""
     tokens = _classify(text)
+    _settle_parens(tokens)
     _promote_adjacent_moves(tokens)
     _demote_citations(tokens, report)
 
@@ -604,7 +681,14 @@ def _wrap_prose(text: str, report: BookImportReport) -> str:
         body = _tidy_prose(" ".join(prose_run))
         prose_run.clear()
         if not _HAS_LETTER_RE.search(body):
-            # Pontuacao solta nao merece um comentario so para ela.
+            # Pontuacao solta nao merece um comentario so para ela -- e um
+            # parentese sem prosa ao lado passa cru **de proposito**, por mais
+            # que `_settle_parens` o tenha dado por prosa: o par dele pode
+            # estar em outro paragrafo, e so o parser do documento casa os
+            # dois. Fechar esta porta corta a arvore da pagina que atravessa
+            # parenteses por linha em branco (medido: 18 nos -> 9 em
+            # `tests/corpus/smyslov_rudakovsky_1945.txt`). Conter esse tambem
+            # pede equilibrio contado por partida, nao por paragrafo.
             if body:
                 parts.append(body)
             return

@@ -405,7 +405,9 @@ Seis regras, cada uma desligável, com prévia e relatório:
 impressa, e a quebra carrega significado: `7...Be7` sozinho numa linha é um
 lance da linha principal, enquanto uma linha de 98 caracteres continua na
 seguinte. O critério é **a margem direita**, não o conteúdo. Duas guardas:
-um rótulo sempre abre parágrafo, e colchete aberto nunca atravessa parágrafo.
+um rótulo sempre abre parágrafo, e delimitador aberto — colchete ou parêntese —
+nunca atravessa parágrafo, porque partido em dois nenhuma das metades fecha e a
+variante inteira some.
 
 **Citação vs. linha.** Um lance no meio de uma frase — "transposes to the
 `6.Be3 e6` variation", "threatens both `Nxe6` and `Nd5`" — é assunto, não
@@ -413,6 +415,19 @@ continuação. Regra: até dois lances seguidos, cercados de prosa dos dois lado
 com a linha já começada naquele nível **ou** com mais de três palavras de prosa
 antes, voltam a ser prosa. Errar para o lado do comentário preserva o texto
 inteiro; errar para o lado do lance quebra a linha.
+
+**Parêntese de prosa vs. parêntese de variante.** O `(` da frase e o `(` da
+variante são o mesmo caractere, e nenhuma regra sobre um parêntese **sozinho**
+os separa — quem decide é o **par**, por duas condições. A primeira não é
+heurística: parêntese que não fecha não delimita nada — `as the line in C)
+above also shows.` e `the trap (see the diagram below.` são as duas formas que
+a página imprime. A segunda olha dentro do par: variante tem lance, e lance com
+número grudado não deixa dúvida (`( 8...b5 9.f3 )`); `the knight (on b3) was
+badly placed` não tem nenhum — ali `b3` é casa citada. Nos dois casos o
+parêntese volta à prosa e a frase inteira sai num comentário só. Decidir por
+par, e não por caractere, é o que mantém o resto equilibrado: de cada par, ou
+os dois são notação, ou nenhum é. Errar para o lado da variante fechava a irmã
+no meio da frase e deixava um `)` solto no PGN — árvore quebrada no editor.
 
 Tudo que o módulo decide sem certeza sai em `report.notes`, separado das
 contagens — é a aplicação direta do princípio 3 da §0.

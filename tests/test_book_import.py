@@ -213,6 +213,19 @@ class WrappedLineTests(unittest.TestCase):
         self.assertEqual(1, len(joined))
         self.assertIn("repeats the position.] 15...Rxc6", joined[0])
 
+    def test_an_open_parenthesis_holds_the_paragraph_together(self):
+        """Mesma razao do colchete, para a pagina que **escreve** parenteses.
+
+        A linha nao bate na margem e acaba em `=`: os dois sinais de fim de
+        paragrafo. Mas o `)` esta na linha de baixo, e partir a variante em dois
+        paragrafos deixa as duas metades sem fechamento -- e ai nenhuma delas e
+        variante, e os lances dela caem calados na linha principal.
+        """
+        lines = ["w" * 96, "", "15.Bxf6 (15.Bb7 Rb8=", "repeats the position.) 15...Rxc6"]
+        joined = join_wrapped_lines(lines)
+        self.assertEqual(2, len(joined))
+        self.assertEqual("15.Bxf6 (15.Bb7 Rb8= repeats the position.) 15...Rxc6", joined[-1])
+
     def test_hand_typed_text_is_never_joined(self):
         """Sem coluna impressa não há margem a consultar: adivinhar seria pior."""
         self.assertEqual(["1.e4 c5", "2.Nf3 d6"], join_wrapped_lines(["1.e4 c5", "2.Nf3 d6"]))
@@ -311,12 +324,7 @@ class BookLabelReachesTheSummaryTests(unittest.TestCase):
         self.assertEqual("C2", label_of("10. Nxc6"))
 
     def test_a_label_in_the_middle_of_the_prose_is_not_a_label(self):
-        """`C)` numa frase e assunto, nao cabeca de linha: so o `B)` do livro rotula.
-
-        O `)` solto desta frase sai do comentario e vira parentese -- qualquer
-        `)` de prosa faz isso, com ou sem rotulo, e e defeito de antes desta
-        regra. O que este teste fixa e so que a frase nao ganha rotulo.
-        """
+        """`C)` numa frase e assunto, nao cabeca de linha: so o `B)` do livro rotula."""
         page = "\n".join(
             [
                 "7...h6",
@@ -342,6 +350,81 @@ class BracketTests(unittest.TestCase):
         source = '[Event "Teste"]\n1.e4 {[%cal Ge2e4]} c5'
         self.assertIn('[Event "Teste"]', convert_book_text(source).text)
         self.assertIn("[%cal Ge2e4]", convert_book_text(source).text)
+
+
+class ProseParenthesisTests(unittest.TestCase):
+    """Parentese de prosa nao e parentese de variante.
+
+    O caractere e o mesmo nos dois papeis, entao nenhuma regra local sobre o
+    `(` sozinho acerta: quem decide e o **par**. Um `)` que nao fecha nada nao
+    pode ser delimitador de variante -- e disso nao ha duvida nenhuma --, e um
+    par que nao tem lance nenhum dentro nao delimita linha alguma.
+    """
+
+    def test_a_parenthesis_inside_a_sentence_stays_in_the_comment(self):
+        """A frase e uma, e o parentese e dela. Antes a frase saia partida em
+        tres comentarios, com `b3` virando lance de uma variante fantasma."""
+        converted = convert_book_text("16.Nbd4 The knight (on b3) was badly placed. 16...Qb6").text
+        self.assertEqual("16.Nbd4 {The knight (on b3) was badly placed.} 16...Qb6", converted)
+
+    def test_a_label_cited_in_the_prose_leaves_no_loose_parenthesis(self):
+        """`as the line in C) above also shows.`: o `)` nao fecha a variante do `B)`.
+
+        E o caso que o livro escreve de verdade. O `)` solto fechava a irma no
+        meio da frase e sobrava um segundo `)` no PGN -- arvore quebrada.
+        """
+        page = "\n".join(
+            [
+                "7...h6",
+                "A) 8.Be3 Ng4 9.0-0-0",
+                "B) 8.Bh4 Nxe4 wins a pawn, as the line in C) above also shows.",
+            ]
+        )
+        converted = convert_book_text(page).text
+
+        self.assertEqual(
+            "7...h6 8.Be3 ( {B)} 8.Bh4 Nxe4 {wins a pawn, as the line in C) above also shows.} ) Ng4 9.0-0-0",
+            converted,
+        )
+        self.assertEqual([], [issue.code for issue in parse(converted).issues if issue.code == "UNBALANCED_PAREN"])
+
+    def test_a_parenthesis_with_a_line_inside_is_still_a_variation(self):
+        """A pagina que **escreve** parenteses nao perde nada: lance dentro, variante."""
+        converted = convert_book_text("1.e4 c5 (1...e5 2.Nf3 is the other main line.) 2.Nf3 d6").text
+        self.assertEqual("1.e4 c5 ( 1...e5 2.Nf3 {is the other main line.} ) 2.Nf3 d6", converted)
+
+    def test_a_move_before_a_parenthesis_is_not_a_move_cited_in_a_sentence(self):
+        """Abrir parentese nao e continuar a frase, entao o lance antes dele fica na linha.
+
+        Devolver o parentese a prosa poe prosa dos dois lados de `8...Nxe4`, e
+        a regra de citacao o levaria para dentro do comentario -- um lance fora
+        da arvore em troca de um parentese no lugar.
+        """
+        converted = convert_book_text("8.Bh4 is met by 8...Nxe4 (a known resource) 9.Bxd8").text
+        self.assertEqual("8.Bh4 {is met by} 8...Nxe4 {(a known resource)} 9.Bxd8", converted)
+
+    def test_a_parenthesis_that_never_closes_does_not_open_a_variation(self):
+        """Parentese aberto e nunca fechado era variante aberta ate o fim do PGN."""
+        converted = convert_book_text("8.Bh4 the trap (see the diagram below. 8...Nxe4").text
+        self.assertEqual("8.Bh4 {the trap (see the diagram below.} 8...Nxe4", converted)
+
+    def test_a_variation_split_across_two_paragraphs_still_closes(self):
+        """Parentese sozinho entre dois lances passa cru, e e o que salva esta pagina.
+
+        A linha em branco separa os paragrafos e `_wrap_prose` ve um por vez:
+        nenhuma das metades fecha, e `_settle_parens` da as duas por prosa. Mas
+        um parentese sem prosa ao lado sai cru, e o parser do documento inteiro
+        casa os dois. Conter esse tambem -- poe-lo num comentario, como manda a
+        regra 3 -- cortaria a arvore pela metade: 18 nós viram 9 em
+        `tests/corpus/smyslov_rudakovsky_1945.txt`. Para fechar essa porta sem
+        perder a variante, o equilíbrio tem de ser contado por partida.
+        """
+        page = "\n".join(["1.e4 c5 2.Nf3 d6 (3.Bb5+ Bd7", "", "4.Bxd7+ Qxd7)", "", "3.d4 cxd4"])
+        converted = convert_book_text(page).text
+
+        self.assertIn("( 3.Bb5+ Bd7 4.Bxd7+ Qxd7 )", converted)
+        self.assertEqual([], [issue for issue in parse(converted).issues if issue.severity == "error"])
+        self.assertEqual([], [issue.code for issue in parse(converted).issues if "PAREN" in issue.code])
 
 
 class ProseTests(unittest.TestCase):
