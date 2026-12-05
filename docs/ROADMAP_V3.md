@@ -40,6 +40,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 23 | Fechar a v3: portões da Definição de pronto (com 4 correções achadas no caminho) | 9 | ✅ 2026-12-04 (branch `fase-23`) |
 | 24 | Dívida aberta da Fase 23 (sem decisão do dono) | 9 commits | ✅ 2026-12-05 (branch `fase-24`) |
 | 25 | Portão da auditoria, estabilidade e o teclado em capítulo grande | 6 commits | ✅ 2026-12-05 (branch `fase-25`) |
+| 26 | A travada ao digitar num livro grande | 3 commits | ✅ 2026-12-05 (branch `fase-26`) |
 
 ---
 
@@ -805,14 +806,58 @@ quadrático que a medição do teclado achou.
 >   erro, e `is_valid_fen` só responde sim ou não.
 >
 > O que ficou aberto:
-> - **Estabilidade:** o workflow existe, mas a medição só sai depois do push e de um
->   disparo.
+> - ~~**Estabilidade:** o workflow existe, mas a medição só sai depois do push e de um
+>   disparo.~~ Rodou: 20 de 20 no Linux e no Windows.
 > - Em capítulo de 1 994 nós a montagem das entradas ainda custa ~44 ms por análise que
 >   chega. O peso agora é a construção de cada `MoveEntry`, não a chave.
-> - O p95 de ~20 ms por tecla no livro de 1 MB não tem causa medida.
+> - ~~O p95 de ~20 ms por tecla no livro de 1 MB não tem causa medida.~~ Medida na Fase 26:
+>   espera pelo GIL.
 > - Uma worktree de outra sessão (`fase-24-abertos`) refez em paralelo três itens da
 >   Fase 24 (Node 20, README, FEN inválida) e não foi juntada. Vai conflitar com a
 >   `master`.
+
+---
+
+## Fase 26 — A travada ao digitar num livro grande · ~1 dia
+
+**Objetivo:** o pior caso por tecla do teste de orçamento estava sempre acima de 50 ms no
+CI (67 a 121 ms em cinco rodadas) e passou do teto de 2× no push da Fase 25.
+
+> **Concluída em 2026-12-05**, no branch `fase-26`.
+>
+> **A volta mais lenta não era uma tecla.** Era a chegada do resultado da análise em
+> segundo plano: o preenchimento do livro não reporta nada enquanto roda, e quando a
+> digitação o cancela o resultado traz de uma vez o resumo de ~2 000 partidas. Os
+> painéis se refaziam na mesma volta, cada um pagando pelo tamanho do livro, quase tudo
+> fora da tela. Medido por cronômetro em cada slot (uma rodada típica, 71 ms): realce
+> 21 ms, lista de partidas 16 ms, duas cópias do texto de 1 MB de ~4 ms cada, mais o
+> que é do `parse_worker` (7–14 ms, não mexido).
+>
+> Três cortes, cada um tirando trabalho em vez de adiá-lo:
+> - **Folga do realce em telas** (`ce24996`): os 30 000 caracteres fixos de cada lado
+>   pintavam ~66 telas; agora são 3 telas.
+> - **Linha da lista reescrita só no que mudou** (`7ea8b48`): a chegada muda só o rótulo,
+>   e a linha reescrevia dica, marca, fonte e cor. `set_summaries` de 2 900 linhas
+>   26 → 7 ms.
+> - **Texto do documento guardado entre edições** (`5ff1ee5`): invalidado em
+>   `contentsChange`, não em `textChanged`, que o Qt emite também quando o realce
+>   repinta.
+>
+> Medido (teste de orçamento, 8 rodadas alternadas no mesmo processo): **máximo por tecla
+> 89,7 ms (84–96) → 31,0 ms (30–55)**; os intervalos não se tocam. p95 e mediana iguais.
+> Suíte 1 774 → 1 782 testes, verde em cada um dos 3 commits; portões passam.
+>
+> Decisão: **fatiar o repinte da lista foi tentado e desfeito.** Piorou o máximo (68–334
+> ms): `QTimer.singleShot(0)` não dá volta nova dentro do mesmo `processEvents`, e cada
+> volta extra disputa o GIL com o preenchimento.
+>
+> O que ficou aberto:
+> - **O p95 local de ~20 ms (orçamento 16) é espera pelo GIL, não trabalho da
+>   interface:** com o preenchimento rodando, um slot que não custa nada espera até
+>   21 ms; com a thread de trabalho parada, 0 ms. Quem cede o GIL é o `time.sleep(0)`
+>   entre partidas em `ParsePipeline.fill` (`services/parse_worker.py`, arquivo com
+>   trabalho de outra sessão). No CI o p95 é 1,9 ms.
+> - A cauda local ainda cruza 50 ms em ~2 de 8 rodadas, pelo mesmo motivo.
 
 ---
 
@@ -849,7 +894,7 @@ Estado em 2026-12-04, ao fim da Fase 23 (auditado em `2520f23`, refeito depois d
 | `dryer` ≥ 0,8 | ✅ 29 pares → 22, todos na lista com o porquê; portão bloqueante no CI (R-909). |
 | Mutação ≥ 80 % | ✅ desde as Fases 21–22, medida no CI. |
 | `except` cego | ✅ 6 calados corrigidos (R-906); ruff `BLE001` + `S110` reprova um novo (R-907). |
-| Suíte 20× em Linux e Windows | ⚠️ Windows 20/20 à mão; o workflow `estabilidade.yml` (Fase 25) mede os dois, mas ainda não rodou. |
+| Suíte 20× em Linux e Windows | ✅ 20 de 20 no Linux e 20 de 20 no Windows (`estabilidade.yml`, run 47503781709, 2026-12-05). |
 | Exe lê diagrama e PDF inteiro | ✗ O exe do CI não leva o extra `diagram-ocr`; o smoke prova o modelo embutido, não a leitura. |
 
 ---
