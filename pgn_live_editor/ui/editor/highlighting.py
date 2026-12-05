@@ -30,7 +30,16 @@ class EditorHighlighting:
     # acompanha a rolagem (R-401): realcar um livro de 1 MB inteiro eram 150
     # mil intervalos e ~1 s na thread da interface a cada analise que chegava.
     HIGHLIGHT_WINDOW_TEXT_CHARS = 200_000
-    HIGHLIGHT_WINDOW_MARGIN_CHARS = 30_000
+    #: A folga da janela, em telas do editor de cada lado do que esta visivel.
+    #: Ela existe para que rolar nao mostre texto sem cor, e por isso a unidade
+    #: dela e a tela, nao o caractere: com os 30 000 caracteres fixos de antes,
+    #: um editor de 922 caracteres visiveis pintava ~66 telas de texto -- 9 700
+    #: intervalos e 260 blocos repintados a cada analise que chegava, 20 a 40 ms
+    #: na thread da interface ao digitar num livro de 1 MB (R-401).
+    HIGHLIGHT_WINDOW_SCREENS = 3
+    #: Piso da tela: um editor ainda sem leiaute (nos testes, antes do `show`)
+    #: diz que nada esta visivel, e sem piso ficaria sem folga nenhuma.
+    HIGHLIGHT_SCREEN_FLOOR_CHARS = 2_000
 
     def __init__(self, text_edit: QPlainTextEdit):
         self._text_edit = text_edit
@@ -93,9 +102,10 @@ class EditorHighlighting:
         # profundidade: "o programa mexeu aqui" vale mais do que "isto e uma
         # sub-variante", e o recuo do texto continua dizendo a profundidade.
         if len(analysis.raw_text) > self.HIGHLIGHT_WINDOW_TEXT_CHARS and analysis.segments:
-            low, high = self._visible_range()
-            low = max(0, low - self.HIGHLIGHT_WINDOW_MARGIN_CHARS)
-            high = min(len(analysis.raw_text), high + self.HIGHLIGHT_WINDOW_MARGIN_CHARS)
+            visible = self._visible_range()
+            margin = self._window_margin(visible)
+            low = max(0, visible[0] - margin)
+            high = min(len(analysis.raw_text), visible[1] + margin)
             self._window = (low, high)
             spans = analysis.highlight_spans_between(low, high)
             delimiter_segments = analysis.segments_between(low, high)
@@ -117,13 +127,18 @@ class EditorHighlighting:
         bottom = self._text_edit.cursorForPosition(QPoint(viewport.width(), viewport.height())).position()
         return (min(top, bottom), max(top, bottom))
 
+    def _window_margin(self, visible: tuple[int, int]) -> int:
+        """Quanto texto pintar de cada lado do visivel, em telas do editor."""
+        screen = max(visible[1] - visible[0], self.HIGHLIGHT_SCREEN_FLOOR_CHARS)
+        return screen * self.HIGHLIGHT_WINDOW_SCREENS
+
     def _on_scrolled(self) -> None:
         window = self._window
         if window is None:
             return
         low, high = self._visible_range()
-        # So refaz quando a tela chega perto da borda do que ja esta realcado.
-        margin = self.HIGHLIGHT_WINDOW_MARGIN_CHARS // 3
+        # So refaz quando a tela chega a uma tela da borda do que ja esta realcado.
+        margin = self._window_margin((low, high)) // self.HIGHLIGHT_WINDOW_SCREENS
         if (
             low - margin < window[0]
             and window[0] > 0

@@ -13,7 +13,7 @@ import unittest
 
 import _isolation  # noqa: F401
 import chess
-from PyQt6.QtCore import QLocale, QMimeData, Qt
+from PyQt6.QtCore import QLocale, QMimeData, QPoint, Qt
 from PyQt6.QtGui import QFont, QTextCharFormat
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QPushButton
@@ -512,6 +512,22 @@ class BigDocumentHighlightingTests(PanelTestCase):
 
         self.assertTrue(wait_until(lambda: painted_color(self.panel, self.last_move) is not None))
         self.assertIsNone(painted_color(self.panel, self.first_move))
+
+    def test_a_screenful_of_scrolling_lands_on_text_that_is_already_painted(self):
+        """A folga da janela existe para isto: rolar nao pode mostrar texto sem cor.
+
+        Sem esperar nada depois de rolar -- o que o usuario ve e o que ja estava
+        pintado quando a tela mudou.
+        """
+        text_edit = self.panel.text_edit
+        scrollbar = text_edit.verticalScrollBar()
+
+        # `pageStep` e uma tela, na unidade da barra (linhas, nao pixels).
+        scrollbar.setValue(scrollbar.value() + scrollbar.pageStep())
+
+        top = text_edit.cursorForPosition(QPoint(0, 0)).position()
+        move = self.text.index("1. e4", top) + 3
+        self.assertIsNotNone(painted_color(self.panel, move), "o texto que entrou na tela veio sem cor")
 
 
 class SymbolTests(PanelTestCase):
