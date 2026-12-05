@@ -28,6 +28,7 @@ from ..core.annotations import (
 )
 from ..core.move_tree import (
     MoveEntry,
+    SelectionKey,
     build_entry_maps,
     build_move_entries,
     find_entry_for_insertion_position,
@@ -61,7 +62,7 @@ class ChessPanel(QWidget):
         self.entries: list[MoveEntry] = []
         self.entry_by_node_id: dict[str, MoveEntry] = {}
         self.current_entry_index = -1
-        self.current_selection_key: str | None = None
+        self.current_selection_key: SelectionKey | None = None
         self.current_last_move = None
         self.board = chess.Board()
         self.board_flipped = False

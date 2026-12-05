@@ -25,55 +25,75 @@ CANONICAL_NAG_MAP: dict[str, str] = {
 }
 
 
+#: A chave de selecao de um lance: um pedaco por lance do caminho, da partida
+#: inteira ate ele. E o que reencontra o lance selecionado na AST nova que
+#: chega a cada tecla, por igualdade ou pelo maior prefixo comum
+#: (`resolve_selection_key`). Em tupla e nao numa string unica porque as duas
+#: operacoes andam por pedaco: a chave de cada lance sai da do lance anterior,
+#: sem reformatar o caminho, e o resolve compara sem partir texto -- em string,
+#: as duas remontavam o caminho inteiro por lance, e uma partida de 504 nos do
+#: livro do dono gastava 16,5 ms dos 16 ms que R-401 da a thread por tecla.
+#: Ninguem fora deste modulo olha dentro da chave.
+SelectionKey = tuple[str, ...]
+
+
 @dataclass
 class MoveEntry:
     node: MoveNode
     path: tuple[MoveNode, ...]
     depth: int
     node_id: str
-    selection_key: str
+    selection_key: SelectionKey
     start_index: int
     end_index: int
 
 
-def _selection_key_for(path: Sequence[MoveNode]) -> str:
-    parts = []
-    for ply_index, move in enumerate(path):
-        parts.append(f"{ply_index}:{move.number or '_'}:{move.display_san}")
-    return "|".join(parts)
+def _key_part(ply_index: int, move: MoveNode) -> str:
+    return f"{ply_index}:{move.number or '_'}:{move.display_san}"
 
 
 def build_move_entries(ast: GameAST) -> list[MoveEntry]:
     entries: list[MoveEntry] = []
-    _add_entries(Line(ast.moves), (), entries)
+    _add_entries(Line(ast.moves), (), (), entries)
     return entries
 
 
-def _add_entries(line: Line, before: tuple[MoveNode, ...], entries: list[MoveEntry]) -> None:
+def _add_entries(line: Line, before: tuple[MoveNode, ...], before_key: SelectionKey, entries: list[MoveEntry]) -> None:
     """Os lances da linha em ordem de leitura, cada um seguido das variantes guardadas nele.
 
     `before` sao os lances jogados ate o primeiro desta linha: o `path` de cada
     entrada e a partida inteira ate o lance, que e o que a chave de selecao usa.
+    `before_key` e a chave desse mesmo trecho; `keys` guarda a de cada lance
+    desta linha, porque a variante guardada num lance comeca da chave do lance
+    que ela substitui (`Line.replaces`), que nem sempre e o lance anterior.
     """
     branches_of: dict[MoveNode | None, list[Line]] = {}
     for branch in line.branches():
         branches_of.setdefault(branch.anchor, []).append(branch)
 
+    keys: list[SelectionKey] = []
     for move_index, move in enumerate(line.moves):
         path = (*before, *line.moves[: move_index + 1])
+        key = (*(keys[-1] if keys else before_key), _key_part(len(path) - 1, move))
+        keys.append(key)
         entries.append(
             MoveEntry(
                 node=move,
                 path=path,
                 depth=line.depth,
                 node_id=line.node_id(move_index),
-                selection_key=_selection_key_for(path),
+                selection_key=key,
                 start_index=move.start_index,
                 end_index=move.end_index,
             )
         )
         for branch in branches_of.get(move, []):
-            _add_entries(branch, (*before, *line.moves[: branch.replaces]), entries)
+            _add_entries(
+                branch,
+                (*before, *line.moves[: branch.replaces]),
+                keys[branch.replaces - 1] if branch.replaces else before_key,
+                entries,
+            )
 
 
 def build_entry_maps(entries: Sequence[MoveEntry]) -> tuple[dict[str, MoveEntry], dict[int, MoveEntry]]:
@@ -82,7 +102,7 @@ def build_entry_maps(entries: Sequence[MoveEntry]) -> tuple[dict[str, MoveEntry]
     return by_node_id, by_move_identity
 
 
-def resolve_selection_key(entries: Sequence[MoveEntry], selection_key: str | None) -> MoveEntry | None:
+def resolve_selection_key(entries: Sequence[MoveEntry], selection_key: SelectionKey | None) -> MoveEntry | None:
     if not selection_key:
         return None
 
@@ -90,13 +110,11 @@ def resolve_selection_key(entries: Sequence[MoveEntry], selection_key: str | Non
     if exact_match:
         return exact_match
 
-    requested_parts = selection_key.split("|")
     best_match: MoveEntry | None = None
     best_score = -1
     for entry in entries:
-        current_parts = entry.selection_key.split("|")
         score = 0
-        for requested, current in zip(requested_parts, current_parts, strict=False):
+        for requested, current in zip(selection_key, entry.selection_key, strict=False):
             if requested != current:
                 break
             score += 1
