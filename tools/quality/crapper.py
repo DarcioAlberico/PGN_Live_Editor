@@ -21,7 +21,7 @@ import argparse
 import ast
 import json
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import NamedTuple
 
 DECISIONS = (
@@ -99,7 +99,9 @@ def read_allowlist(path: Path) -> set[tuple[str, str]]:
         module, separator, function = entry.strip().rpartition(":")
         if not separator or not module or not function:
             raise AllowlistError(f"{path}:{number}: esperado `caminho:funcao  # justificativa`, veio {raw.strip()!r}")
-        allowed.add((Path(module).as_posix(), function))
+        # `PureWindowsPath`: a barra invertida vira `/` em qualquer sistema; `Path` no
+        # Linux a deixa como parte do nome, e a entrada nunca casaria.
+        allowed.add((PureWindowsPath(module).as_posix(), function))
     return allowed
 
 

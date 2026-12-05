@@ -21,7 +21,7 @@ import sys
 import textwrap
 import tokenize
 from difflib import SequenceMatcher
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import NamedTuple
 
 KEYWORDS = {
@@ -104,7 +104,8 @@ def _side(text: str, path: Path, number: int) -> Side:
     module, separator, function = text.strip().rpartition(":")
     if not separator or not module or not function:
         raise AllowlistError(f"{path}:{number}: esperado `caminho:funcao`, veio {text.strip()!r}")
-    return Path(module).as_posix(), function
+    # `PureWindowsPath`: a barra invertida vira `/` em qualquer sistema (veja o crapper).
+    return PureWindowsPath(module).as_posix(), function
 
 
 def read_allowlist(path: Path) -> set[PairKey]:
