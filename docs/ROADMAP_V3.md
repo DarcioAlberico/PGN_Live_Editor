@@ -39,6 +39,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 22 | Ferramentas do usuário (com 3 correções achadas no caminho) | 7 | ✅ 2026-12-04 (branch `fase-22`) |
 | 23 | Fechar a v3: portões da Definição de pronto (com 4 correções achadas no caminho) | 9 | ✅ 2026-12-04 (branch `fase-23`) |
 | 24 | Dívida aberta da Fase 23 (sem decisão do dono) | 9 commits | ✅ 2026-12-05 (branch `fase-24`) |
+| 25 | Portão da auditoria, estabilidade e o teclado em capítulo grande | 6 commits | ✅ 2026-12-05 (branch `fase-25`) |
 
 ---
 
@@ -440,8 +441,8 @@ mudou (suíte + corpus + mutação no módulo tocado).
 > - ~~"Rejeitar"/"Ignorar" gravam `DiagramOCRReview "0"`~~ (corrigido na Fase 21, `88b9659`); projetos revisados antes de
 >   `0c6ccdb` guardam blocos velhos; Ctrl+Z desfaz a sincronia do texto mas não o registro.
 > - ~~Duplo clique num diagrama escreve o FEN na partida sob o cursor~~ — corrigido na Fase 21 (`54e33e4`).
-> - `text_ops.move_number_for` pode usar `MoveNode.parent_move_identity()` (mesmo PGN, mais
->   rápido).
+> - ~~`text_ops.move_number_for` pode usar `MoveNode.parent_move_identity()` (mesmo PGN, mais
+>   rápido).~~ Fase 25 (`0105c83`).
 > - ~~**`move_tree.py` acima de CRAP 10:** os cinco renderizadores repetem a mesma decisão
 >   por nó (comentário, NAG, variante, número de lance); dividir pede um visitante comum,
 >   com o harness da R-604 como prova.~~ Feito na R-905 (`8be2fd6`).
@@ -682,7 +683,8 @@ reprova, e não um relatório que alguém precisa abrir.
 > - **Exe:** embala o `.pt` sem torch, e o do CI não leva o extra `diagram-ocr`, então o
 >   smoke não prova a leitura de diagrama nem a de PDF inteiro (último critério da
 >   Definição de pronto). Dar o extra ao exe custa ~700 MiB.
-> - **Suíte 20× no Linux:** não medida.
+> - **Suíte 20× no Linux:** não medida. A Fase 25 trouxe o workflow `estabilidade.yml`; falta
+>   rodá-lo.
 > - ~~`diagram_header_block` não escapa os valores das tags.~~ Fase 24 (`85e8d5e`).
 > - ~~Entrada velha nas allowlists de CRAP e de duplicação não é detectada.~~ Fase 24
 >   (`c40a946`).
@@ -743,16 +745,74 @@ continuam listadas no fim da Fase 23.
 >   trabalho de outra sessão nele).
 >
 > O que ficou aberto:
-> - O CI com as actions novas ainda não rodou: só o push prova o Node 24.
-> - `book_import._GLYPH_ALT` é a última alternância de glifos montada à mão, e lá a ordem
->   importa (`!` contra `!!`). Funciona só porque `SEARCHABLE_GLYPHS` já vem ordenada.
-> - `export_service` repete `is_valid_fen` inline.
+> - ~~O CI com as actions novas ainda não rodou.~~ Rodou verde no push da Fase 24.
+> - ~~`book_import._GLYPH_ALT` é a última alternância de glifos montada à mão.~~ Fase 25
+>   (`4a710eb`).
+> - ~~`export_service` repete `is_valid_fen` inline.~~ Fica assim: ele precisa da mensagem
+>   do erro (Fase 25).
 > - `issues.MISSING_SETUP` não tem uso (arquivo com trabalho de outra sessão).
 > - ~~A medição achado → teste vive num script fora do repositório
 >   (`medir_conf.py`); a próxima pessoa a refaz do zero.~~ Fase 25:
 >   `tools/quality/conf_tests.py`, portão bloqueante no fim do job `test`.
 > - O CRAP máximo em `core/` é 9,4 contra o teto de 10: pouca folga.
 > - Linha duplicada numa allowlist conta uma vez e não é apontada.
+
+---
+
+## Fase 25 — Portão da auditoria, estabilidade e o teclado em capítulo grande · ~1 dia
+
+**Objetivo:** pôr no repositório a medição que a Fase 24 fez à mão, preparar a medição de
+estabilidade que nunca foi feita no Linux, e tirar da thread da interface o trabalho
+quadrático que a medição do teclado achou.
+
+> **Concluída em 2026-12-05**, no branch `fase-25`:
+> - **Portão achado → teste** (`e7d10de`): `tools/quality/conf_tests.py` mede quais achados
+>   CONF da auditoria têm um teste que os prova e reprova no job `test`. Exceções em
+>   `conf_allowlist.txt` com o porquê: Q-01 sem teste por decisão, e cinco achados
+>   provados por um teste que não cita o id, com o nome dele, que precisa existir.
+> - **Workflow de estabilidade** (`99e9df6`): `.github/workflows/estabilidade.yml` roda a
+>   suíte 20 vezes em Linux e Windows, à mão (`gh workflow run estabilidade.yml`) e às
+>   segundas. Não roda no push, porque leva ~20 min por sistema.
+> - **Número do lance pelo instantâneo** (`0105c83`): `move_number_for`, `_needs_number` e a
+>   guarda de `_renumber_line` montavam um `chess.Board` (ou materializavam a FEN) só para
+>   saber de quem é a vez.
+> - **Chave de seleção em tupla** (`09caadf` testes, `81dc0cf` mudança): a chave era
+>   remontada desde o lance 1 para cada lance, e a queda no prefixo partia todas em `|`.
+> - **Importador de livro** (`4a710eb`): a alternância de NAG passa por `alternation`, e
+>   os cinco literais `!!|??|!?|?!|[!?]` repetidos saem. Teste com `!!` colado e solto,
+>   que nenhuma página do corpus tinha.
+>
+> Medido (mediana, lados alternados no mesmo processo):
+> - **Por tecla, painéis da partida ativa:** página de 94 lances 4,6 → 1,0 ms (número do
+>   lance). Partida real de 504 nós com variantes aninhadas, a maior de um livro do dono:
+>   16,5 → 7,0 ms (chave de seleção); capítulo sintético de 1 994 nós 204 → 44 ms.
+> - **Ctrl+R** num capítulo de 800 lances: 114 → 1,6 ms.
+> - **Equivalência:** 1 320 números de lance e 313 edições de renumeração iguais às
+>   antigas; 14 616 seleções reencontradas iguais, em seis tipos de edição.
+> - **O p95 do harness de orçamento não mudou** (~20 ms): o livro dele tem partidas de 32
+>   lances, onde nada disto pesa. O que o mantém acima de 16 ms é outro trabalho.
+> - **Suíte:** 1 739 → 1 774 testes, verde em cada um dos 6 commits numa worktree
+>   limpa; ruff, `mypy` (Windows e `--platform linux`), catraca da `ui/` em 127; portões de
+>   CRAP, duplicação e achado → teste passam.
+>
+> Decisões:
+> - **Chave de seleção é tupla, não célula encadeada:** a tupla ocupa a mesma memória que o
+>   `MoveEntry.path`, que o módulo já paga. A célula seria O(n), mas ganha 1,6 ms só na
+>   maior partida real, e custaria uma classe com `__eq__` e hash próprios.
+> - **Citação no docstring do módulo de teste conta como prova** no portão, como contava
+>   na medição da Fase 24 (39 achados). É o nível mais fraco, e o relatório o mostra assim.
+> - **`export_service` segue com o próprio `chess.Board(fen)`:** ele precisa da mensagem do
+>   erro, e `is_valid_fen` só responde sim ou não.
+>
+> O que ficou aberto:
+> - **Estabilidade:** o workflow existe, mas a medição só sai depois do push e de um
+>   disparo.
+> - Em capítulo de 1 994 nós a montagem das entradas ainda custa ~44 ms por análise que
+>   chega. O peso agora é a construção de cada `MoveEntry`, não a chave.
+> - O p95 de ~20 ms por tecla no livro de 1 MB não tem causa medida.
+> - Uma worktree de outra sessão (`fase-24-abertos`) refez em paralelo três itens da
+>   Fase 24 (Node 20, README, FEN inválida) e não foi juntada. Vai conflitar com a
+>   `master`.
 
 ---
 
@@ -789,7 +849,7 @@ Estado em 2026-12-04, ao fim da Fase 23 (auditado em `2520f23`, refeito depois d
 | `dryer` ≥ 0,8 | ✅ 29 pares → 22, todos na lista com o porquê; portão bloqueante no CI (R-909). |
 | Mutação ≥ 80 % | ✅ desde as Fases 21–22, medida no CI. |
 | `except` cego | ✅ 6 calados corrigidos (R-906); ruff `BLE001` + `S110` reprova um novo (R-907). |
-| Suíte 20× em Linux e Windows | ⚠️ Windows 20/20; Linux não medido 20 vezes (o CI roda uma). |
+| Suíte 20× em Linux e Windows | ⚠️ Windows 20/20 à mão; o workflow `estabilidade.yml` (Fase 25) mede os dois, mas ainda não rodou. |
 | Exe lê diagrama e PDF inteiro | ✗ O exe do CI não leva o extra `diagram-ocr`; o smoke prova o modelo embutido, não a leitura. |
 
 ---
