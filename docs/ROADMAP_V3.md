@@ -911,8 +911,9 @@ importador escreve os rótulos do livro, e são dois executáveis.
 >   torch e fica como estava.
 >
 > O que ficou aberto:
-> - **A prova do critério é o CI:** o exe completo só foi construído e conferido numa
->   máquina de desenvolvimento. Falta a primeira execução verde do `windows-diagram-ocr`.
+> - ~~**A prova do critério é o CI.**~~ Provado no push da Fase 27 (run 47543574892): o
+>   job `windows-diagram-ocr` construiu o pacote (718 MiB, 9 arquivos do runtime vindos
+>   do `System32` do runner) e o smoke `--com-ocr` passou 6 de 6.
 > - **O artefato de 717 MiB sobe em todo push** (`if: always()`). `if: failure()` cortaria
 >   o custo e ainda daria o pacote quando é preciso.
 > - O `--diagnostico` não diz se o exe tem o leitor; hoje só o tamanho da pasta distingue.
@@ -960,8 +961,7 @@ Estado em 2026-12-04, ao fim da Fase 23 (auditado em `2520f23`, refeito depois d
 | `dryer` ≥ 0,8 | ✅ 29 pares → 22, todos na lista com o porquê; portão bloqueante no CI (R-909). |
 | Mutação ≥ 80 % | ✅ desde as Fases 21–22, medida no CI. |
 | `except` cego | ✅ 6 calados corrigidos (R-906); ruff `BLE001` + `S110` reprova um novo (R-907). |
-| Suíte 20× em Linux e Windows | ✅ 20 de 20 no Linux e 20 de 20 no Windows (`estabilidade.yml`, run 47503781709, 2026-12-05). |
-| Exe lê diagrama e PDF inteiro | ✗ **em prova.** Fase 27: o segundo pacote existe (`PGN_BUNDLE_DIAGRAM_OCR=1`, 717 MiB) e o smoke `--com-ocr` exige a FEN exata de um diagrama e o JSONL de um PDF de 3 páginas pelo `--worker full-pdf`. Verde numa máquina de desenvolvimento (6 de 6); a prova é a primeira execução verde do job `windows-diagram-ocr`. |
+| Suíte 20× em Linux e Windows | ✅ 20 de 20 no Linux e 20 de 2| Exe lê diagrama e PDF inteiro | ✅ Fase 27: o pacote completo (`PGN_BUNDLE_DIAGRAM_OCR=1`) construído no runner leu a FEN exata de um diagrama e um PDF de 3 páginas pelo `--worker full-pdf` (job `windows-diagram-ocr`, run 47543574892, 2026-12-05). |a prova é a primeira execução verde do job `windows-diagram-ocr`. |
 
 ---
 
