@@ -28,7 +28,9 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 from pgn_live_editor.core.fen_tools import (  # noqa: E402
     DIAGRAM_MARK,
     clear_start_fen,
+    fen_error,
     find_diagram_marks,
+    is_valid_fen,
     normalize_diagram_marks,
     set_start_fen,
 )
@@ -211,6 +213,37 @@ class DiagramMarkTests(unittest.TestCase):
 
     def test_a_pgn_header_is_not_a_diagram(self):
         self.assertEqual([], find_diagram_marks('[Event "Torneio D"]\n[Site "?"]'))
+
+
+class FenValidityTests(unittest.TestCase):
+    """A pergunta "esta FEN e uma posicao" e a razao de nao ser, num lugar so.
+
+    `export_service` repetia o `chess.Board(...)` num `try` proprio porque
+    precisava da razao para a mensagem, e `is_valid_fen` so devolvia sim ou nao:
+    a mesma pergunta respondida em dois lugares, e so um deles aplicava
+    `.strip()`. `fen_error` da a razao, e `is_valid_fen` passa a ser ela.
+    """
+
+    BOA = "8/8/8/4k3/8/8/4P3/4K3 w - - 0 1"
+    TORTA = "8/8/8/4k3/8/8/4P3/4Kl w - - 0 1"
+
+    def test_a_position_has_no_error(self):
+        self.assertIsNone(fen_error(self.BOA))
+
+    def test_a_broken_fen_gives_the_reason(self):
+        razao = fen_error(self.TORTA)
+
+        self.assertIsNotNone(razao)
+        self.assertTrue(razao.strip(), "razao vazia nao serve de mensagem")
+
+    def test_the_two_questions_never_disagree(self):
+        for valor in (self.BOA, self.TORTA, "", "   ", f"  {self.BOA}  ", "lixo"):
+            with self.subTest(fen=valor):
+                self.assertEqual(is_valid_fen(valor), fen_error(valor) is None)
+
+    def test_the_surrounding_spaces_are_ignored_by_both(self):
+        self.assertIsNone(fen_error(f"  {self.BOA}  "))
+        self.assertTrue(is_valid_fen(f"  {self.BOA}  "))
 
 
 class StartFenTests(unittest.TestCase):

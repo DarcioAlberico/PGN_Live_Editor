@@ -68,12 +68,23 @@ def normalize_diagram_marks(text: str) -> OperationResult:
     return OperationResult(edits, f"{len(edits)} marcador(es) de diagrama convertido(s) em {DIAGRAM_MARK}.")
 
 
-def is_valid_fen(value: str) -> bool:
+def fen_error(value: str) -> str | None:
+    """A razao pela qual `value` nao e uma posicao, ou `None` se for uma.
+
+    `is_valid_fen` e esta mesma pergunta sem a razao. Quem monta mensagem precisa
+    da razao, e era por isso que `export_service` repetia o `chess.Board(...)`
+    num `try` proprio: a pergunta "esta FEN e uma posicao" tinha duas respostas
+    no programa, e a de la nao passava pelo `.strip()`.
+    """
     try:
         chess.Board(value.strip())
-    except ValueError:
-        return False
-    return True
+    except ValueError as erro:
+        return str(erro)
+    return None
+
+
+def is_valid_fen(value: str) -> bool:
+    return fen_error(value) is None
 
 
 def start_fen_of(headers: dict[str, str]) -> str:

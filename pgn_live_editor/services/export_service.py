@@ -20,6 +20,7 @@ import chess
 import chess.pgn
 
 from ..core.diagram_text import BlockDiagram, rejected_diagram
+from ..core.fen_tools import fen_error
 from ..core.move_tree import build_move_entries, pgn_line, render_game_html, render_game_pgn
 from ..core.parser import GameAST, MoveNode
 from .durable_io import write_durable_text
@@ -76,10 +77,11 @@ def validate_pgn_headers(headers: dict[str, str], start_fen: str = chess.STARTIN
         problems.append(f'Result inválido: "{result}"')
     fen = headers.get("FEN", "").strip()
     if fen:
-        try:
-            chess.Board(fen)
-        except ValueError as exc:
-            problems.append(f"FEN inválida: {exc}")
+        # A razao vem de `fen_error`: a pergunta "esta FEN e uma posicao" tem uma
+        # resposta so no programa, e antes esta linha era a segunda.
+        erro = fen_error(fen)
+        if erro:
+            problems.append(f"FEN inválida: {erro}")
         if headers.get("SetUp") not in {None, "1"}:
             problems.append('FEN presente exige SetUp "1".')
     elif headers.get("SetUp") == "1" and start_fen == chess.STARTING_FEN:
