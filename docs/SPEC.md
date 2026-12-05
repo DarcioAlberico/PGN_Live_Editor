@@ -394,7 +394,7 @@ Seis regras, cada uma desligável, com prévia e relatório:
 
 | # | Regra | Por quê |
 |---|---|---|
-| 1 | **Rótulos → variantes aninhadas.** O primeiro irmão continua a linha; os demais viram `( … )` **logo depois do primeiro lance dele**, com o rótulo impresso na cabeça da variante (`( {B)} 8.Bh4 … )`) | em PGN a variante é alternativa ao lance imediatamente anterior, não ao último; e o rótulo na cabeça é a forma que o sumário da §4.7 lê, para quem leu `C2)` na página achar `C2)` na árvore |
+| 1 | **Rótulos → variantes aninhadas.** O primeiro irmão continua a linha; os demais viram `( … )` **logo depois do primeiro lance dele**, com o rótulo impresso na cabeça da variante (`( {B)} 8.Bh4 … )`). Desligada, cada parágrafo fica solto — e o rótulo fica com ele, como `{A)}` na frente: a regra decide a estrutura, não se o livro rotulou | em PGN a variante é alternativa ao lance imediatamente anterior, não ao último; e o rótulo na cabeça é a forma que o sumário da §4.7 lê, para quem leu `C2)` na página achar `C2)` na árvore |
 | 2 | **`[ … ; … ]` → variantes irmãs** | é como o livro escreve alternativa embutida; `;` separa irmãs |
 | 3 | **Prosa → `{comentário}`** | sem isto, metade do livro some do PGN exportado |
 | 4 | **Mobiliário de página fora** — `Position after:`, cabeçalho corrente, número de página, `Show/Hide Solution` | não é notação nem comentário |
@@ -557,6 +557,10 @@ da linha, `( {C2)} 10.Nxc6 … )`, que é o que o importador da §3.6 escreve �
 ganha do contado. O contador localiza a linha na árvore do PGN; o livro conta as
 alternativas que **ele** rotulou, e um colchete embutido basta para os dois
 divergirem. As irmãs sem rótulo impresso seguem numeradas por nível.
+
+Com a regra 1 da §3.6 desligada não há variante nenhuma, então não há linha
+aqui: o `{A)}` que o importador deixa no parágrafo guarda o rótulo no texto,
+para quando a estrutura for montada à mão.
 
 *Copiar árvore* dá a mesma estrutura em texto indentado, para conferir ao lado
 da página.

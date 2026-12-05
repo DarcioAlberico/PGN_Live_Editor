@@ -250,6 +250,29 @@ class LabelTests(unittest.TestCase):
         converted = convert_book_text(page).text
         self.assertEqual("9...Nc6 8.Bxf6 Qxf6 10.Nb3 ( {C2)} 10.Nxc6 bxc6 ) b5", converted)
 
+    def test_the_label_survives_as_a_comment_when_it_does_not_become_a_variation(self):
+        """Desligar a regra 1 deixa os paragrafos como o livro os escreveu -- com rotulo.
+
+        O rotulo e a unica coisa com que o leitor acha na arvore a linha que
+        acabou de ler na pagina. Com a opcao desligada ele sumia: a regra 1
+        decide se o paragrafo vira variante, nao se o livro o rotulou.
+        """
+        page = "\n".join(
+            [
+                "7...h6",
+                "A) 8.Be3 Ng4 9.0-0-0",
+                "B) 8.Bh4 Nxe4",
+                "C) 8.Bxf6 Qxf6",
+            ]
+        )
+        report = convert_book_text(page, BookImportOptions(labels_to_variations=False))
+
+        self.assertEqual(
+            "7...h6\n\n{A)} 8.Be3 Ng4 9.0-0-0\n\n{B)} 8.Bh4 Nxe4\n\n{C)} 8.Bxf6 Qxf6",
+            report.text,
+        )
+        self.assertEqual(3, report.stats["labels"])
+
 
 class BookLabelReachesTheSummaryTests(unittest.TestCase):
     """O rotulo impresso tem de chegar ao sumario, da pagina crua (L-09, R-803).

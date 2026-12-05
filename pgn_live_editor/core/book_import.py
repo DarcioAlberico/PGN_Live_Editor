@@ -694,8 +694,12 @@ def _render_sibling(node: _Node) -> str:
     de `tree_walk.branches` comeca em `B`: o livro chama de `A)` a linha que
     continua. Trecho sem rotulo -- a raiz do grupo -- nao escreve comentario.
     """
-    label = f"{{{node.label})}}" if node.label else ""
-    return " ".join(part for part in (label, node.text, _render_group(node.children)) if part)
+    return " ".join(part for part in (_label_comment(node.label), node.text, _render_group(node.children)) if part)
+
+
+def _label_comment(label: str) -> str:
+    """O rotulo do livro na forma que `tree_walk.book_label` le: so ele, com o `)` que o livro escreve (R-803)."""
+    return f"{{{label})}}" if label else ""
 
 
 # ----------------------------------------------------------------------
@@ -762,10 +766,22 @@ def convert_book_text(text: str, options: BookImportOptions | None = None) -> Bo
     if not chunks:
         report.text = ""
     elif not options.labels_to_variations:
-        report.text = "\n\n".join(" ".join(part for part in (chunk.separator, chunk.text) if part) for chunk in chunks)
+        report.text = "\n\n".join(_render_flat(chunk) for chunk in chunks)
     else:
         report.text = _assemble(chunks, options, report)
     return report
+
+
+def _render_flat(chunk: _Chunk) -> str:
+    """O paragrafo sozinho, como o livro o escreveu -- rotulo incluido.
+
+    Desligar a regra 1 diz que o rotulo nao vira variante, nao que o livro nao
+    rotulou nada: `_to_chunks` tira o `A)` da frente do texto para a arvore de
+    rotulos poder le-lo, e sem escreve-lo de volta aqui ele desaparecia do PGN.
+    Volta como comentario, a mesma forma que a regra 1 poe na cabeca da irma --
+    e o rotulo e justamente por onde o leitor acha na arvore a linha da pagina.
+    """
+    return " ".join(part for part in (chunk.separator, _label_comment(chunk.label), chunk.text) if part)
 
 
 def _repair_glyphs(text: str, options: BookImportOptions, report: BookImportReport) -> str:
