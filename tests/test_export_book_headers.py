@@ -28,8 +28,11 @@ def analyze(text: str):
     return analysis.ast, analysis.start_fen
 
 
-def diagram(fen: str, review: str = "rejected") -> str:
-    """O bloco que o OCR de diagramas escreve: uma partida de cabecalho so, sem lances."""
+def diagram(fen: str, review: str = "1") -> str:
+    """O bloco que o OCR de diagramas escreve: uma partida de cabecalho so, sem lances.
+
+    `review` "1" e o diagrama pendente, que leva o FEN lido ao arquivo.
+    """
     return (
         '[Event "PDF Diagram OCR"]\n[Site "livro.pdf - página 10"]\n[Result "*"]\n'
         f'[SetUp "1"]\n[FEN "{fen}"]\n[DiagramOCR "0"]\n[DiagramOCRReview "{review}"]\n'
@@ -44,6 +47,8 @@ def test_a_clean_book_reports_no_header_problem():
 
 
 def test_the_game_whose_fen_python_chess_refuses_is_named():
+    # Diagramas **pendentes**: o rejeitado nao chega ao arquivo (quarentena, Fase 27), e o
+    # que se afere aqui e o cabecalho relatado numa partida que vai ao arquivo.
     games = [analyze(CLEAN), analyze(diagram(TURN_EM)), analyze(diagram(SEVEN_COLUMNS))]
 
     pgn_text, report = build_book_pgn(games)
@@ -71,10 +76,11 @@ def test_a_header_problem_the_reader_never_notices_is_reported():
     assert "cabeçalho" in report.summary()
 
 
-def test_the_audit_report_counts_the_rejected_diagrams_apart():
+def test_the_audit_report_counts_each_unapproved_state_apart():
     _pgn, report = build_pgn(*analyze(CLEAN))
 
-    text = export_audit_text(report, pending_diagrams=2, rejected_diagrams=1, policy="confirmado")
+    text = export_audit_text(report, pending_diagrams=2, rejected_diagrams=1, ignored_diagrams=3, policy="confirmado")
 
     assert "Pendências de diagramas: 2" in text
     assert "Diagramas rejeitados: 1" in text
+    assert "Diagramas ignorados: 3" in text

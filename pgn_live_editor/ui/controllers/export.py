@@ -8,6 +8,7 @@ import chess
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from ...core.diagram_review import pending_only_for_side
+from ...core.diagram_text import rejected_diagram
 from ...core.parser import iter_moves
 from ...services.diagram_generator import render_diagram_svg, write_png, write_svg
 from ...services.durable_io import write_durable_text
@@ -54,6 +55,11 @@ def diagram_preview(records: list[dict]) -> str:
     return ", ".join(f"pág. {record.get('page', '?')}/d.{record.get('diagram', '?')}" for record in records[:8])
 
 
+def exportable(analyses: list[SegmentAnalysis]) -> list[SegmentAnalysis]:
+    """As partidas que vão a arquivo: a do diagrama rejeitado na revisão fica de fora (quarentena)."""
+    return [analysis for analysis in analyses if not rejected_diagram(dict(analysis.ast.headers))]
+
+
 class ExportController(Controller):
     """Cada saida pergunta o que falta conferir antes e grava pelo dialogo comum."""
 
@@ -70,16 +76,22 @@ class ExportController(Controller):
     def _rejected_diagrams(self) -> list[dict]:
         return self._diagrams_reviewed_as("rejected")
 
-    def confirm_diagram_export(self) -> bool:
-        """Avisa dos diagramas que a revisao nao aprovou, contando pendente e rejeitado a parte.
+    def _ignored_diagrams(self) -> list[dict]:
+        return self._diagrams_reviewed_as("ignored")
 
-        Sao duas coisas diferentes: o pendente ninguem olhou, e o rejeitado a pessoa olhou e
-        reprovou -- e o FEN reprovado continua no bloco e sai no PGN, que e o que ela precisa
-        saber para decidir. Antes so o pendente aparecia aqui, e o rejeitado saia calado.
+    def confirm_diagram_export(self) -> bool:
+        """Avisa dos diagramas que a revisao nao aprovou, contando cada decisao a parte.
+
+        Sao tres coisas diferentes, e o que acontece com cada uma no arquivo tambem: o pendente
+        ninguem olhou e o FEN lido vai ao PGN, o ignorado a pessoa tirou da fila sem decidir a
+        posicao e o FEN tambem vai, o rejeitado a pessoa olhou e reprovou e a partida dele fica
+        fora (quarentena). O bloco continua no texto do editor com a decisao escrita nele; o que
+        muda e o arquivo exportado.
         """
         pending = self._pending_diagrams()
         rejected = self._rejected_diagrams()
-        if not pending and not rejected:
+        ignored = self._ignored_diagrams()
+        if not pending and not rejected and not ignored:
             return True
 
         blocks: list[str] = []
@@ -93,13 +105,29 @@ class ExportController(Controller):
         if rejected:
             blocks.append(
                 f"Há {len(rejected)} posição(ões) de diagrama rejeitada(s) na revisão; "
-                f"o FEN lido vai ao PGN como está.\n\n{diagram_preview(rejected)}"
+                f"a partida de cada uma fica fora do PGN exportado.\n\n{diagram_preview(rejected)}"
+            )
+        if ignored:
+            blocks.append(
+                f"Há {len(ignored)} posição(ões) de diagrama ignorada(s) na revisão; "
+                f"o FEN lido vai ao PGN como está.\n\n{diagram_preview(ignored)}"
             )
         blocks.append("Exportar mesmo assim?")
         return confirm_save(self.window, "Diagramas não aprovados", "\n\n".join(blocks))
 
     def export_pgn(self):
         ast = self.editor.reparse_now()
+        # Antes de "não há PGN analisado": o bloco de diagrama nao tem lance, e o motivo de
+        # nao haver arquivo e a rejeicao, nao a falta de lances.
+        if left_out := rejected_diagram(dict(ast.headers)):
+            QMessageBox.information(
+                self.window,
+                "Exportar PGN",
+                f"O diagrama {left_out.label} foi rejeitado na revisão: a posição lida não vai "
+                "ao PGN exportado.\n\nConfira a posição na fila de revisão para exportar esta partida.",
+            )
+            return
+
         if not ast.moves and not ast.result:
             QMessageBox.information(self.window, "Exportar PGN", "Não há PGN analisado para exportar.")
             return
@@ -142,13 +170,16 @@ class ExportController(Controller):
             write_pgn(output_path, pgn_text)
             pending_diagrams = len(self._pending_diagrams())
             rejected_diagrams = len(self._rejected_diagrams())
+            ignored_diagrams = len(self._ignored_diagrams())
+            unapproved = pending_diagrams + rejected_diagrams + ignored_diagrams
             write_durable_text(
                 output_path.with_suffix(output_path.suffix + ".report.txt"),
                 export_audit_text(
                     report,
                     pending_diagrams=pending_diagrams,
                     rejected_diagrams=rejected_diagrams,
-                    policy="exportado após confirmação" if pending_diagrams or rejected_diagrams else "sem pendências",
+                    ignored_diagrams=ignored_diagrams,
+                    policy="exportado após confirmação" if unapproved else "sem pendências",
                 ),
             )
 
@@ -234,6 +265,13 @@ class ExportController(Controller):
             return
 
         pgn_text, report = build_book_pgn(build_games_for_export(analyses))
+        if not pgn_text.strip():
+            # So a quarentena esvazia o arquivo: `analyses_to_export` ja barrou o livro sem
+            # partida. Gravar um PGN em branco por cima de um bom seria perder os dois.
+            QMessageBox.information(
+                self.window, "Exportar livro", f"{report.summary()}\n\nNão sobrou partida para o arquivo."
+            )
+            return
         if not self.confirm_book_report(report):
             return
 
@@ -265,7 +303,7 @@ class ExportController(Controller):
         target_dir = Path(directory)
         written: list[Path] = []
         try:
-            for position, analysis in enumerate(analyses):
+            for position, analysis in enumerate(exportable(analyses)):
                 pgn_text, _game_report = build_pgn(analysis.ast, analysis.start_fen)
                 name = game_file_name(position, analysis.segment.headers, self.session.project.display_name)
                 write_pgn(target_dir / name, pgn_text)
@@ -274,7 +312,8 @@ class ExportController(Controller):
             QMessageBox.critical(self.window, "Exportar partidas", f"Não foi possível gravar os arquivos.\n\n{exc}")
             return
 
-        self.window.report(f"{len(written)} arquivo(s) gravado(s) em {target_dir}", 8000)
+        left_out = f" {len(report.quarantined)} de diagrama rejeitado ficaram fora." if report.quarantined else ""
+        self.window.report(f"{len(written)} arquivo(s) gravado(s) em {target_dir}.{left_out}", 8000)
 
     def export_current_diagram(self):
         chess_panel = self.window.chess_panel

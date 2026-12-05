@@ -5,6 +5,9 @@ com o FEN lido intacto no bloco (`[DiagramOCRReview "rejected"]`), e esse FEN va
 ao PGN exportado: a pessoa disse que a posicao esta errada e a exportacao seguia
 calada. Agora os dois aparecem no aviso, cada um com a sua contagem -- pendente e
 "ninguem olhou", rejeitado e "a pessoa olhou e reprovou".
+
+Desde a Fase 27 o aviso diz tambem o que acontece com cada um no arquivo: o FEN do pendente
+vai ao PGN, a partida do rejeitado fica fora dele (`test_export_rejected_diagram.py`).
 """
 
 from __future__ import annotations
@@ -69,22 +72,39 @@ class UnapprovedDiagramWarningTests(unittest.TestCase):
         # Cancelar o aviso impede a gravacao, como ja impedia com os pendentes.
         save_dialog.assert_not_called()
 
-    def test_pending_and_rejected_are_counted_apart(self):
+    def test_pending_rejected_and_ignored_are_counted_apart(self):
         warned, _save_dialog = self.export_book(
-            [_record(10, "pending"), _record(11, "pending"), _record(13, "rejected")]
+            [_record(10, "pending"), _record(11, "pending"), _record(13, "rejected"), _record(21, "ignored")]
         )
 
         text = warned.call_args.args[2]
         self.assertIn("Há 2 posição(ões) de diagrama ainda pendente(s)", text)
         self.assertIn("Há 1 posição(ões) de diagrama rejeitada(s)", text)
+        self.assertIn("Há 1 posição(ões) de diagrama ignorada(s)", text)
         self.assertIn("pág. 10/d.0, pág. 11/d.0", text)
         self.assertIn("pág. 13/d.0", text)
+        self.assertIn("pág. 21/d.0", text)
 
-    def test_the_reason_the_rejected_fen_matters_is_in_the_warning(self):
-        """O FEN reprovado sai no PGN: e isso que a pessoa precisa saber para decidir."""
-        warned, _save_dialog = self.export_book([_record(13, "rejected")])
+    def test_an_ignored_diagram_alone_is_warned_about(self):
+        """Ignorar tira o diagrama da fila; a exportacao seguia calada sobre ele."""
+        warned, save_dialog = self.export_book([_record(21, "ignored")])
+
+        warned.assert_called_once()
+        self.assertIn("1 posição(ões) de diagrama ignorada(s)", warned.call_args.args[2])
+        # Cancelar o aviso impede a gravacao, como com o pendente e o rejeitado.
+        save_dialog.assert_not_called()
+
+    def test_what_happens_to_the_ignored_diagram_in_the_file_is_in_the_warning(self):
+        """Ignorar e decisao sobre a fila, nao sobre a posicao: o FEN lido continua indo."""
+        warned, _save_dialog = self.export_book([_record(21, "ignored")])
 
         self.assertIn("o FEN lido vai ao PGN como está", warned.call_args.args[2])
+
+    def test_what_happens_to_the_rejected_diagram_in_the_file_is_in_the_warning(self):
+        """A partida do rejeitado fica fora do arquivo: e isso que a pessoa precisa saber para decidir."""
+        warned, _save_dialog = self.export_book([_record(13, "rejected")])
+
+        self.assertIn("a partida de cada uma fica fora do PGN exportado", warned.call_args.args[2])
 
     def test_an_accepted_diagram_warns_about_nothing(self):
         warned, save_dialog = self.export_book([_record(10, "accepted")])

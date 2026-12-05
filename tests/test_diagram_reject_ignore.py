@@ -123,10 +123,21 @@ class RejectAndIgnoreTests(unittest.TestCase):
         self.assertNotIn('[DiagramOCRReview "0"]', block)
 
     def test_the_decision_reaches_the_exported_book_pgn(self):
+        """A rejeicao fica no texto e tira a partida do arquivo (quarentena, Fase 27)."""
         self.decide_in_queue("btn_reject")
 
-        pgn, _report = build_book_pgn(build_games_for_export(self.editor.analyze_whole_book()))
-        self.assertIn('[DiagramOCRReview "rejected"]', pgn)
+        pgn, report = build_book_pgn(build_games_for_export(self.editor.analyze_whole_book()))
+        self.assertNotIn(FEN, pgn)
+        self.assertEqual(["livro.pdf - página 10/d.1"], [left_out.label for left_out in report.quarantined])
+
+    def test_the_ignored_diagram_keeps_its_fen_in_the_exported_book_pgn(self):
+        """Ignorar e decisao da pessoa sobre a fila, nao sobre a posicao: o FEN lido segue indo."""
+        self.decide_in_queue("btn_ignore")
+
+        pgn, report = build_book_pgn(build_games_for_export(self.editor.analyze_whole_book()))
+        self.assertIn('[DiagramOCRReview "ignored"]', pgn)
+        self.assertIn(FEN, pgn)
+        self.assertEqual([], report.quarantined)
 
     def test_the_decision_survives_save_and_reopen(self):
         self.decide_in_queue("btn_reject")

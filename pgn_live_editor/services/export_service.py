@@ -19,6 +19,7 @@ from typing import Literal
 import chess
 import chess.pgn
 
+from ..core.diagram_text import BlockDiagram, rejected_diagram
 from ..core.move_tree import build_move_entries, pgn_line, render_game_html, render_game_pgn
 from ..core.parser import GameAST, MoveNode
 from .durable_io import write_durable_text
@@ -223,16 +224,21 @@ class BookExportReport:
     AST, e nem toca no `Result` nem na coerencia de `SetUp` com `FEN`. Um FEN que o
     python-chess recusa aparece nos dois, com a mensagem crua do leitor la e a nossa aqui.
     """
+    quarantined: list[BlockDiagram] = field(default_factory=list)
+    """Os diagramas rejeitados cujas partidas a quarentena deixou fora do arquivo.
+
+    Nao entra em `ok`: deixar a leitura reprovada fora do PGN e o que a exportacao faz, nao
+    uma divergencia a confirmar. Entra no `summary`, que e onde a pessoa le o que saiu.
+    """
 
     @property
     def ok(self) -> bool:
         return not self.failed_games and not self.header_problems
 
     def summary(self) -> str:
-        if self.ok:
-            return f"{self.games} partida(s) exportada(s), {self.nodes} lances conferidos."
-
         blocks: list[str] = []
+        if self.ok:
+            blocks.append(f"{self.games} partida(s) exportada(s), {self.nodes} lances conferidos.")
         if self.failed_games:
             detail = "\n".join(
                 f"- partida {index + 1}: {report.problems[0] if report.problems else 'divergencia'}"
@@ -242,6 +248,12 @@ class BookExportReport:
         if self.header_problems:
             detail = "\n".join(f"- partida {index + 1}: {problems[0]}" for index, problems in self.header_problems[:8])
             blocks.append(f"{len(self.header_problems)} de {self.games} partida(s) com cabeçalho incoerente:\n{detail}")
+        if self.quarantined:
+            listed = ", ".join(diagram.label for diagram in self.quarantined[:8])
+            blocks.append(
+                f"{len(self.quarantined)} partida(s) de diagrama rejeitado na revisão ficaram "
+                f"fora do arquivo: {listed}."
+            )
         return "\n\n".join(blocks)
 
 
@@ -250,6 +262,7 @@ def export_audit_text(
     *,
     pending_diagrams: int = 0,
     rejected_diagrams: int = 0,
+    ignored_diagrams: int = 0,
     policy: str = "confirmado",
 ) -> str:
     """Gera um laudo humano legível da exportação realizada."""
@@ -261,9 +274,12 @@ def export_audit_text(
         f"Nós relidos: {report.actual_nodes}",
         f"Lances inválidos: {len(report.invalid_moves)}",
         f"Pendências de diagramas: {pending_diagrams}",
-        # O rejeitado conta em separado: o FEN dele saiu neste arquivo mesmo depois de a
-        # pessoa dizer que a posicao esta errada, e e aqui que isso fica escrito.
+        # O rejeitado conta em separado: a partida dele nao vai a PGN exportado nenhum
+        # (quarentena), e o laudo diz quantas leituras a pessoa reprovou no projeto.
         f"Diagramas rejeitados: {rejected_diagrams}",
+        # O ignorado sai da fila sem decidir a posicao, e o FEN lido vai ao arquivo como esta:
+        # a contagem e o que separa "nao confiro isto" de "confiro e esta bom".
+        f"Diagramas ignorados: {ignored_diagrams}",
         f"Política: {policy}",
     ]
     if report.problems:
@@ -272,12 +288,43 @@ def export_audit_text(
     return "\n".join(lines) + "\n"
 
 
-def build_book_pgn(games: Sequence[tuple[GameAST, str]]) -> tuple[str, BookExportReport]:
-    """Um unico PGN com todas as partidas, cada uma conferida por round-trip."""
-    report = BookExportReport(games=len(games))
+def quarantine_rejected(
+    games: Sequence[tuple[GameAST, str]],
+) -> tuple[list[tuple[GameAST, str]], list[BlockDiagram]]:
+    """As partidas que vao ao arquivo, e os diagramas rejeitados cujas partidas ficam fora dele.
+
+    Sai o bloco inteiro, e nao so `[FEN]` e `[SetUp]`. A partida de um diagrama e o que
+    `diagram_text.diagram_header_block` escreve -- as tags de posicao e as do OCR, sem lance
+    nenhum --, e a posicao lida e a unica coisa que ela afirma. Tirar so as tags de posicao
+    deixaria o arquivo afirmando a posicao inicial debaixo de um `[Site]` que diz de que
+    pagina do livro aquilo veio: uma posicao que nunca esteve no livro, e que
+    `validate_pgn_headers` nao reprovaria. Lance digitado embaixo do cabecalho partiu da
+    posicao rejeitada, logo sai com ela -- sem o `[FEN]` ele seria outra partida.
+    """
+    kept: list[tuple[GameAST, str]] = []
+    left_out: list[BlockDiagram] = []
+    for ast, start_fen in games:
+        if diagram := rejected_diagram(dict(ast.headers)):
+            left_out.append(diagram)
+        else:
+            kept.append((ast, start_fen))
+    return kept, left_out
+
+
+def build_book_pgn(
+    games: Sequence[tuple[GameAST, str]], *, policy: ExportPolicy = "quarantine"
+) -> tuple[str, BookExportReport]:
+    """Um unico PGN com todas as partidas, cada uma conferida por round-trip.
+
+    `quarantine` e a politica da exportacao: a partida do diagrama que a revisao rejeitou
+    nao vai ao arquivo, e o laudo a nomeia. As outras politicas levam a posicao reprovada
+    ao arquivo, que era o que a exportacao fazia antes da decisao do dono.
+    """
+    exported, quarantined = quarantine_rejected(games) if policy == "quarantine" else (list(games), [])
+    report = BookExportReport(games=len(exported), quarantined=quarantined)
     texts: list[str] = []
 
-    for index, (ast, start_fen) in enumerate(games):
+    for index, (ast, start_fen) in enumerate(exported):
         pgn_text, game_report = build_pgn(ast, start_fen)
         texts.append(pgn_text.rstrip("\n"))
         report.nodes += game_report.actual_nodes

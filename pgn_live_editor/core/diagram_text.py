@@ -54,6 +54,33 @@ def needs_review(record: Record) -> bool:
     return _review_flag(record) == "1"
 
 
+@dataclass(frozen=True)
+class BlockDiagram:
+    """O diagrama que o cabecalho de uma partida diz ser, pela ancora que o editor escreveu."""
+
+    site: str
+    diagram: str
+
+    @property
+    def label(self) -> str:
+        """Como um laudo nomeia este diagrama: o livro e a pagina, que estao no `Site`, e o numero dele."""
+        return f"{self.site}/d.{self.diagram}"
+
+
+def rejected_diagram(headers: Mapping[str, str]) -> BlockDiagram | None:
+    """O diagrama que a revisao rejeitou e que este cabecalho de partida declara; None se nao e um.
+
+    A decisao e lida do texto, e nao do registro do projeto, porque e o texto que vai ao PGN:
+    `sync_reviewed_blocks` e quem mantem os dois em dia, e o bloco mudado a mao fica como esta
+    com a pessoa avisada ali. Sem `[DiagramOCR]` o cabecalho nao e de um diagrama -- um `[FEN]`
+    posto a mao numa partida qualquer nao tem ancora nenhuma, e nao e disto que se trata.
+    """
+    if headers.get("DiagramOCRReview") != _REVIEW_FLAGS["rejected"]:
+        return None
+    diagram = headers.get("DiagramOCR")
+    return None if diagram is None else BlockDiagram(headers.get("Site", ""), diagram)
+
+
 # Os dois numeros que este modulo escreve, pelos leitores comuns da R-903. O registro e um
 # dicionario plano que viaja em JSON, e nada no caminho garante o tipo de um campo: aqui eles
 # chegavam a `int()` e `float()` crus, e um campo torto levantava ao escrever o bloco -- a
