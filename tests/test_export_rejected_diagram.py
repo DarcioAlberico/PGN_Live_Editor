@@ -46,9 +46,21 @@ SPANISH = "1.e4 e5 2.Nf3 Nc6 3.Bb5"
 LABEL = "livro.pdf - página 10/d.0"
 
 
+#: Uma partida de verdade, com cabecalho e lances -- a que o usuario escreve embaixo do diagrama.
+GAME_UNDER_DIAGRAM = (
+    '[Event "Torneio de Moscou"]\n[White "Smyslov"]\n[Black "Rudakovsky"]\n[Result "1-0"]\n\n1.e4 e5 2.Nf3 Nc6 1-0\n'
+)
+
+
 def analyze(text: str):
     analysis = ParsePipeline(ParseConfig.build(locale="en")).analyze_all(text)[0]
     return analysis.ast, analysis.start_fen
+
+
+def analyze_book(text: str):
+    """Todas as partidas do documento, como a exportacao do livro as recebe."""
+    pipeline = ParsePipeline(ParseConfig.build(locale="en"))
+    return [(analysis.ast, analysis.start_fen) for analysis in pipeline.analyze_all(text)]
 
 
 def diagram(review: str = "rejected", moves: str = "") -> str:
@@ -103,6 +115,22 @@ def test_the_moves_typed_under_a_rejected_diagram_leave_with_it():
     assert [left_out.label for left_out in report.quarantined] == [LABEL]
 
 
+def test_the_game_written_right_under_a_rejected_diagram_still_reaches_the_pgn():
+    """A quarentena tira a partida do diagrama, nao a de baixo dele.
+
+    O bloco de tags embaixo do diagrama e outra partida -- `[Event]` repetido nao cabe num
+    bloco so. Fundidos, o diagrama rejeitado levava a partida legitima consigo, e o laudo
+    dizia que saira uma partida de diagrama: a perda nao aparecia em lugar nenhum.
+    """
+    pgn_text, report = build_book_pgn(analyze_book(diagram() + GAME_UNDER_DIAGRAM))
+
+    assert mainlines(pgn_text) == [["e4", "e5", "Nf3", "Nc6"]]
+    assert FEN not in pgn_text
+    assert "Smyslov" in pgn_text
+    assert [left_out.label for left_out in report.quarantined] == [LABEL]
+    assert report.ok, report.summary()
+
+
 @pytest.mark.parametrize("review", ["1", "0", "ignored", "estado-de-outra-versao"])
 def test_only_the_rejected_diagram_leaves(review):
     """Pendente, aceito, comentado e ignorado seguem levando o FEN lido ao arquivo."""
@@ -140,6 +168,29 @@ class ExportedFileTests(unittest.TestCase):
         written = path.read_text(encoding="utf-8")
         self.assertNotIn(FEN, written)
         self.assertEqual([["e4", "e5", "Nf3", "Nc6", "Bc4"]], mainlines(written))
+
+    def test_the_game_under_the_rejected_diagram_is_in_the_exported_file(self):
+        """O arquivo gravado de verdade: a partida de baixo esta nele, a posicao rejeitada nao.
+
+        E sem caixa nenhuma no caminho. Fundidas, a quarentena levava as duas e a exportacao
+        parava em "Não sobrou partida para o arquivo": o unico aviso que a pessoa recebia de
+        que a partida dela nao foi gravada.
+        """
+        self.window.editor_panel.load_document_text(diagram() + GAME_UNDER_DIAGRAM)
+        path = self.tmp / "livro.pgn"
+        with (
+            mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(path), "")),
+            mock.patch.object(QMessageBox, "warning", return_value=QMessageBox.StandardButton.Cancel) as warning,
+            mock.patch.object(QMessageBox, "information") as information,
+        ):
+            trigger(self.window, "Exportar o livro num arquivo...")
+
+        warning.assert_not_called()
+        information.assert_not_called()
+        written = path.read_text(encoding="utf-8")
+        self.assertNotIn(FEN, written)
+        self.assertIn("Smyslov", written)
+        self.assertEqual([["e4", "e5", "Nf3", "Nc6"]], mainlines(written))
 
     def test_no_file_is_written_for_the_rejected_diagram(self):
         """Uma partida por arquivo: a do diagrama rejeitado nao ganha arquivo nenhum."""

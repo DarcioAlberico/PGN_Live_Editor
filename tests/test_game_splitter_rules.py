@@ -119,6 +119,53 @@ def test_an_event_header_in_the_text_wins_over_the_separator_title():
     assert segments[0].headers["Event"] == "Torneio de Moscou"
 
 
+def test_a_tag_block_right_under_another_one_is_a_second_game():
+    # Duas partidas, e nao uma. O padrao PGN exige nome de tag unico dentro de
+    # um bloco, entao `[Event]` repetido e a partida de baixo comecando.
+    # Fundidas, o dicionario de cabecalhos ficava com o `[Event]` de uma e o
+    # `[FEN]` da outra, e a exportacao decidia pelas duas de uma vez: rejeitar
+    # o diagrama de cima tirava do arquivo a partida de baixo, calada.
+    texto = (
+        '[Event "PDF Diagram OCR"]\n[Site "livro.pdf - pagina 10"]\n[FEN "8/8/8/8/8/8/8/K6k w - - 0 1"]\n'
+        '\n[Event "Torneio"]\n[White "Smyslov"]\n\n1. e4 e5\n'
+    )
+
+    segments = split_games(texto)
+
+    assert len(segments) == 2
+    assert segments[0].headers == {
+        "Event": "PDF Diagram OCR",
+        "Site": "livro.pdf - pagina 10",
+        "FEN": "8/8/8/8/8/8/8/K6k w - - 0 1",
+    }
+    assert segments[1].headers == {"Event": "Torneio", "White": "Smyslov"}
+    assert segments[1].body == "1. e4 e5\n"
+    # Os segmentos continuam ladrilhando o documento.
+    assert (segments[0].start_offset, segments[1].end_offset) == (0, len(texto))
+
+
+def test_two_diagram_blocks_in_a_row_are_two_games():
+    # O editor escreve o comentario `{ Diagrama OCR ... }` entre dois blocos de
+    # diagrama, e e ele que os separava. Apagado o comentario, os dois blocos
+    # ficavam uma partida so e o primeiro `[FEN]` sumia do modelo.
+    def bloco(numero: str, fen: str) -> str:
+        return f'[Event "PDF Diagram OCR"]\n[FEN "{fen}"]\n[DiagramOCR "{numero}"]\n'
+
+    segments = split_games(bloco("0", "8/8/8/8/8/8/8/K6k w - - 0 1") + bloco("1", "8/8/8/8/8/8/8/K6K w - - 0 1"))
+
+    assert [segment.headers["DiagramOCR"] for segment in segments] == ["0", "1"]
+
+
+def test_a_blank_line_inside_one_tag_block_does_not_cut_it_in_two():
+    # Texto de OCR traz linha em branco no meio do bloco de tags. Ela nao parte
+    # a partida: nenhum cabecalho se repete, entao o bloco e um so.
+    segments = split_games('[Event "Torneio"]\n\n[White "Smyslov"]\n\n1. e4\n')
+
+    assert len(segments) == 1
+    assert segments[0].headers == {"Event": "Torneio", "White": "Smyslov"}
+    assert segments[0].body == "1. e4\n"
+
+
 def test_a_separator_after_a_header_block_cuts_and_keeps_the_headers():
     # Cabecalho e conteudo: o separador depois dele abre partida nova. Trata-lo
     # como separador inicial empurraria o conteudo para depois dele e apagaria

@@ -4,9 +4,9 @@ O editor mantem **um** texto bruto e **uma lista** de segmentos. O tabuleiro, o
 preview e o painel de alertas seguem o segmento que contem o cursor; a
 exportacao em lote percorre todos.
 
-Regra de corte: o inicio do documento, toda linha `[Tag "..."]` precedida de
-linha em branco -- desde que a partida corrente ja tenha corpo -- e uma linha
-separadora configuravel. O separador existe porque, em texto recem-colado de
+Regra de corte: o inicio do documento, toda linha `[Tag "..."]` que venha depois
+de movetext ou que repita uma tag do bloco de cabecalhos ainda aberto, e uma
+linha separadora configuravel. O separador existe porque, em texto recem-colado de
 PDF, os cabecalhos ainda nao foram escritos: `=== Partida 2 ===` e a forma mais
 curta de dizer onde uma partida acaba e a outra comeca.
 
@@ -109,6 +109,7 @@ def _boundaries(raw_text: str, separator_pattern: str | None) -> list[_Boundary]
     boundaries = [_Boundary(0, 0, "")]
     saw_body = False
     saw_content = False
+    open_tags: set[str] = set()
 
     for offset, line in _iter_lines(raw_text):
         stripped = line.strip()
@@ -118,18 +119,35 @@ def _boundaries(raw_text: str, separator_pattern: str | None) -> list[_Boundary]
             _cut_at_separator(boundaries, offset, line, saw_content=saw_content)
             saw_body = False
             saw_content = False
+            open_tags = set()
             continue
-        # O corte e "cabecalho depois de movetext", e nao "cabecalho depois de
+        # Um cabecalho corta por dois motivos, e nenhum deles e "veio depois de
         # linha em branco". O padrao PGN exige a linha em branco entre partidas,
         # mas arquivo concatenado a mao e texto de OCR nem sempre a trazem -- e
         # ali, fundir as duas partidas produz lance ilegal, que e pior do que
-        # qualquer corte errado. `saw_body` tambem garante o inverso: uma linha
-        # em branco no meio do bloco de tags nao parte a partida ao meio.
-        if HEADER_LINE_RE.match(stripped) is None:
+        # qualquer corte errado.
+        #
+        # `saw_body`: cabecalho depois de movetext e a partida seguinte.
+        #
+        # `open_tags`: cabecalho que repete uma tag do bloco aberto tambem. O
+        # padrao exige nome de tag unico dentro de um bloco, entao o segundo
+        # `[Event]` nao e deste bloco -- e e assim que um bloco de diagrama com
+        # outro colado embaixo, sem movetext em nenhum dos dois, volta a ser
+        # duas partidas. Fundidos, `extract_pgn_headers` ficava com o `[Event]`
+        # de um e o `[FEN]` do outro, e a quarentena da exportacao tirava do
+        # arquivo, calada, a partida legitima que o diagrama rejeitado levava
+        # consigo. Tag que o bloco ainda nao tem nao corta nada: e por isso que
+        # a linha em branco no meio de um bloco de tags de OCR continua sem
+        # partir a partida ao meio.
+        header = HEADER_LINE_RE.match(stripped)
+        if header is None:
             saw_body = True
-        elif saw_body:
+        elif saw_body or header["tag"] in open_tags:
             boundaries.append(_Boundary(offset, offset, ""))
             saw_body = False
+            open_tags = {header["tag"]}
+        else:
+            open_tags.add(header["tag"])
         # Cabecalho tambem e conteudo, e e por isso que `saw_content` existe
         # separado de `saw_body`: um separador depois de um bloco de tags abre
         # partida nova, em vez de empurrar o conteudo para depois dele e apagar
