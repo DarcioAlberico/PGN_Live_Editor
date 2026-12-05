@@ -38,6 +38,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 21 | Dívida de testes e CI (com 5 correções achadas no caminho) | 6 | ✅ 2026-12-04 (branch `fase-21`) |
 | 22 | Ferramentas do usuário (com 3 correções achadas no caminho) | 7 | ✅ 2026-12-04 (branch `fase-22`) |
 | 23 | Fechar a v3: portões da Definição de pronto (com 4 correções achadas no caminho) | 9 | ✅ 2026-12-04 (branch `fase-23`) |
+| 24 | Dívida aberta da Fase 23 (sem decisão do dono) | 9 commits | ✅ 2026-12-05 (branch `fase-24`) |
 
 ---
 
@@ -590,7 +591,8 @@ mudou (suíte + corpus + mutação no módulo tocado).
 >   do bloco em vez de voltar ao padrão.~~ Tag das sete obrigatórias volta ao padrão (R-902).
 > - ~~`range_status_signal` do painel de PDF já é o status geral do painel; o nome ficou
 >   velho.~~ Virou `status_message_signal` (`04646bc`).
-> - O grupo de faixa (título) aparece como "Coluna N" no diálogo de colunas.
+> - ~~O grupo de faixa (título) aparece como "Coluna N" no diálogo de colunas.~~ Vira
+>   "Faixa N" na Fase 24 (`34ab255`).
 
 Só depois de as fases 14–17 estarem verdes: são melhorias, não proteção.
 
@@ -675,22 +677,81 @@ reprova, e não um relatório que alguém precisa abrir.
 > - **Diagrama "ignorado" na exportação:** não avisa. Ignorar é decisão do usuário, mas o
 >   FEN vai junto do mesmo jeito.
 > - **Rótulos do livro (`A1)`, `A2)`) no importador:** segue da Fase 22.
-> - **`fen_tools.start_fen_of`** volta em silêncio à posição inicial com FEN inválido.
+> - ~~**`fen_tools.start_fen_of`** volta em silêncio à posição inicial com FEN inválido.~~
+>   A queda fica, mas agora o painel diz por quê (`INVALID_FEN`, Fase 24, `8f8eccc`).
 > - **Exe:** embala o `.pt` sem torch, e o do CI não leva o extra `diagram-ocr`, então o
 >   smoke não prova a leitura de diagrama nem a de PDF inteiro (último critério da
 >   Definição de pronto). Dar o extra ao exe custa ~700 MiB.
 > - **Suíte 20× no Linux:** não medida.
-> - `diagram_header_block` não escapa os valores das tags.
-> - Entrada velha nas allowlists de CRAP e de duplicação não é detectada: um par que deixou
->   de existir fica listado.
-> - `nag_table.symbolic_nag_pattern` monta a alternância sem ordenar do mais longo ao mais
->   curto, o defeito que o próprio módulo documenta. Corrigir muda o padrão gerado.
-> - `pdf_io` não tem teste próprio. A conferência de página de `render_pdf_page` e de
->   `detect_diagrams_in_pdf_page` foi provada por script, não pela suíte.
-> - O `README.md` ainda diz que os relatórios de qualidade não bloqueiam.
+> - ~~`diagram_header_block` não escapa os valores das tags.~~ Fase 24 (`85e8d5e`).
+> - ~~Entrada velha nas allowlists de CRAP e de duplicação não é detectada.~~ Fase 24
+>   (`c40a946`).
+> - ~~`nag_table.symbolic_nag_pattern` monta a alternância sem ordenar.~~ Usa `alternation`
+>   na Fase 24 (`e206910`). A frase "corrigir muda o padrão gerado" estava errada: nenhum
+>   glifo simbólico é prefixo de outro, e o padrão saiu igual byte a byte.
+> - ~~`pdf_io` não tem teste próprio.~~ Fase 24 (`6be94ca`), cobertura 93 → 100 %.
+> - ~~O `README.md` ainda diz que os relatórios de qualidade não bloqueiam.~~ Fase 24
+>   (`ad95033`).
 > - A 4ª gravação sobre um `.plez` aberto com avisos tira da cadeia a última cópia legível.
-> - O CI avisa que `actions/checkout@v4`, `upload-artifact@v4` e `setup-uv@v5` usam
->   Node 20, já descontinuado.
+> - ~~O CI avisa que `actions/checkout@v4`, `upload-artifact@v4` e `setup-uv@v5` usam
+>   Node 20, já descontinuado.~~ Fase 24 (`e23a4b1`).
+
+---
+
+## Fase 24 — Dívida aberta da Fase 23 · ~1 dia
+
+**Objetivo:** fechar os abertos da Fase 23 que não pedem decisão do dono. As decisões
+continuam listadas no fim da Fase 23.
+
+> **Concluída em 2026-12-05**, no branch `fase-24`, um commit por defeito:
+> - **Diálogo de colunas** (`34ab255`): o título de largura total era "Coluna 1" e a coluna
+>   da esquerda "Coluna 2". `detect_columns` devolve `PdfGroup(blocks, is_band)`; o
+>   detector decide faixa ou coluna, e o fato viaja com o grupo.
+> - **Bloco de diagrama sem escape** (`85e8d5e`): PDF com aspa no nome gerava um `[Site]`
+>   ilegível. A partida voltava à posição inicial, o duplo clique duplicava o bloco e a
+>   revisão da fila nunca chegava ao texto. Era o último escritor de cabeçalho sem
+>   `escape_tag_value`.
+> - **FEN inválida** (`8f8eccc`): `validate_headers` levanta `INVALID_FEN` como erro no
+>   `[FEN]`. Antes o painel mostrava só alertas falsos nos lances (o primeiro era
+>   `UNRECOGNIZED_MOVE`).
+> - **`symbolic_nag_pattern`** (`e206910`): usa `alternation`, com saída igual byte a byte.
+> - **Allowlist velha** (`c40a946`): os portões de CRAP e de duplicação reprovam a entrada
+>   que não casa nada medido acima do limiar e dizem a linha.
+> - **Node 20** (`e23a4b1`): `checkout@v7`, `upload-artifact@v7`, `setup-uv@v10.4.2`.
+>   O setup-uv vai por tag exata porque não publica mais tag maior.
+> - **README** (`ad95033`): diz quais portões bloqueiam.
+> - **Testes:** `pdf_io` ganhou arquivo próprio (`6be94ca`, cobertura 93 → 100 %, 8 de 8
+>   mutantes mortos); Q-02, Q-04 e Q-06 ganharam teste (`d0038b3`, 12 de 12 mutantes
+>   mortos).
+>
+> Medido:
+> - **Achados CONF com teste:** 75 → 78 de 79 (a conta de "73" da Fase 23 perdia ids
+>   colados em nomes como `test_n03_...` e `N07Tests`, e creditava ao achado S-11 um teste
+>   do OCR de mesma sigla).
+> - **Suíte:** 1 706 → 1 739 testes, verde em cada um dos 9 commits numa worktree
+>   limpa; ruff, `mypy` (Windows e `--platform linux`) limpos; catraca da `ui/` em 127;
+>   portões de CRAP e de duplicação passam (0 entradas velhas).
+>
+> Decisões:
+> - **Teste de OCR se chama `test_chess_diagram_ocr_*.py`:** é o glob que o job
+>   `diagram-ocr` coleta. Fora dele, o teste pula no job `test` (sem extras) e não roda no
+>   outro, em silêncio. Um teste (Q-04) agora compara o glob com os arquivos.
+> - **A queda de `start_fen_of` para a posição inicial fica:** quem analisa precisa de um
+>   tabuleiro. O que faltava era dizer, e o alerta é erro, não aviso, para vir antes dos
+>   alertas de lance que ele explica.
+> - **`INVALID_FEN` mora em `pgn_headers`** até `core/issues.py` poder ser mexido (há
+>   trabalho de outra sessão nele).
+>
+> O que ficou aberto:
+> - O CI com as actions novas ainda não rodou: só o push prova o Node 24.
+> - `book_import._GLYPH_ALT` é a última alternância de glifos montada à mão, e lá a ordem
+>   importa (`!` contra `!!`). Funciona só porque `SEARCHABLE_GLYPHS` já vem ordenada.
+> - `export_service` repete `is_valid_fen` inline.
+> - `issues.MISSING_SETUP` não tem uso (arquivo com trabalho de outra sessão).
+> - A medição achado → teste vive num script fora do repositório
+>   (`medir_conf.py`); a próxima pessoa a refaz do zero.
+> - O CRAP máximo em `core/` é 9,4 contra o teto de 10: pouca folga.
+> - Linha duplicada numa allowlist conta uma vez e não é apontada.
 
 ---
 
@@ -722,7 +783,7 @@ Estado em 2026-12-04, ao fim da Fase 23 (auditado em `2520f23`, refeito depois d
 
 | Critério | Estado |
 |---|---|
-| Achado CONF com teste | ⚠️ 73 de 79 na auditoria. O teste do Q-03 passou a rodar no CI (R-907); os de O-03, O-06 e O-07 seguem fora do job padrão. Os 6 sem teste não foram medidos de novo. |
+| Achado CONF com teste | ✅ 78 de 79 (Fase 24, medido de novo: os ids colados em nome de teste contam, e a série S- do OCR fica separada). O que falta é o Q-01, sem teste por decisão: é um estado do repositório, não um invariante. Os testes de O-03, O-06 e O-07 rodam só no job `diagram-ocr`. |
 | `crapper` em `core/` | ✅ 7 funções ≥ 10 → 0; portão bloqueante no CI, lista de exceções vazia (R-908). |
 | `dryer` ≥ 0,8 | ✅ 29 pares → 22, todos na lista com o porquê; portão bloqueante no CI (R-909). |
 | Mutação ≥ 80 % | ✅ desde as Fases 21–22, medida no CI. |
