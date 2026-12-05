@@ -12,5 +12,7 @@
 # por `#` sao ignoradas.
 #
 # Entrada aqui e divida registrada, nao licenca: escreva o que falta para
-# tira-la. A lista esta vazia de proposito -- hoje nenhuma funcao de core/
-# chega a 10.
+# tira-la. O portao tambem reprova a entrada velha: a linha que nao corresponde
+# a nenhuma funcao medida acima do limite, porque a funcao sumiu, foi renomeada
+# ou ganhou teste. Divida paga sai da lista, e o portao diz qual linha tirar.
+# A lista esta vazia de proposito -- hoje nenhuma funcao de core/ chega a 10.

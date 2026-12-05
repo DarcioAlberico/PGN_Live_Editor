@@ -14,6 +14,9 @@
 # ignoradas.
 #
 # Entrada aqui e divida registrada, nao licenca: escreva o que falta para tira-la.
+# O portao tambem reprova a entrada velha: a linha que nao corresponde a nenhum par
+# medido acima da nota, porque uma das funcoes sumiu, foi renomeada ou a uniao
+# aconteceu. Quem une o par tira a linha, e o portao diz qual linha tirar.
 # Duplicacao de verdade se une, nao se lista -- as familias 1 a 6 da auditoria de
 # 2026-11 sairam assim, de 51 para 22 pares. O que sobrou e de duas especies.
 

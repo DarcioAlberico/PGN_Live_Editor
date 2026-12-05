@@ -8,8 +8,12 @@ renomeada ainda casa. A nota e o `ratio()` do difflib sobre as duas sequencias.
 Funcoes com menos de `--min-tokens` tokens ficam de fora (getters e afins).
 
 Com `--fail`, sai com codigo 1 se algum par passar da nota e nao estiver na
-allowlist de `--allowlist` (portao de CI, R-909). Allowlist malformada sai com 2:
-um portao que nao sabe ler suas excecoes nao e um portao verde.
+allowlist de `--allowlist` (portao de CI, R-909), e tambem se a allowlist tiver
+entrada velha: linha que nao corresponde a nenhum par medido acima da nota,
+porque uma das funcoes sumiu, foi renomeada ou a uniao aconteceu. Sem isso a
+allowlist so cresce, e uma divida ja paga fica listada para sempre. Allowlist
+malformada sai com 2: um portao que nao sabe ler suas excecoes nao e um portao
+verde.
 """
 
 from __future__ import annotations
@@ -108,15 +112,19 @@ def _side(text: str, path: Path, number: int) -> Side:
     return PureWindowsPath(module).as_posix(), function
 
 
-def read_allowlist(path: Path) -> set[PairKey]:
-    """Le `caminho:funcao <-> caminho:funcao  # justificativa`, um par por linha.
+def read_allowlist(path: Path) -> dict[PairKey, int]:
+    """Le `caminho:funcao <-> caminho:funcao  # justificativa`, com a linha de cada par.
 
     A justificativa e obrigatoria: sem ela, uma entrada nao diz por que aquele
     par fica de fora do portao, e a allowlist deixa de ser divida registrada para
     ser so uma lista de nomes. Linha em branco e linha que comeca por `#` (o
     cabecalho do arquivo) passam batidas.
+
+    O valor e o numero da linha, para o portao poder dizer qual linha tirar quando
+    a entrada fica velha. A chave continua sendo o `PairKey`, entao `in` vale como
+    valia no conjunto que isto era, e entrada repetida conta uma vez.
     """
-    allowed: set[PairKey] = set()
+    allowed: dict[PairKey, int] = {}
     for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         entry, _, justification = raw.partition("#")
         if not entry.strip():
@@ -129,7 +137,7 @@ def read_allowlist(path: Path) -> set[PairKey]:
                 f"{path}:{number}: esperado "
                 f"`caminho:funcao {PAIR_SEPARATOR} caminho:funcao  # justificativa`, veio {entry.strip()!r}"
             )
-        allowed.add(pair_key(_side(first, path, number), _side(second, path, number)))
+        allowed[pair_key(_side(first, path, number), _side(second, path, number))] = number
     return allowed
 
 
@@ -183,7 +191,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        allowed = read_allowlist(args.allowlist) if args.allowlist else set()
+        allowed = read_allowlist(args.allowlist) if args.allowlist else {}
     except AllowlistError as error:
         print(error, file=sys.stderr)
         return 2
@@ -191,8 +199,14 @@ def main() -> int:
     found = units(args.root, args.min_tokens)
     pairs = similar_pairs(found, args.min_rank)
     violations = [pair for pair in pairs if pair.key not in allowed]
+    # Entrada velha: nenhum par acima da nota corresponde a ela. Uma das duas funcoes
+    # sumiu, foi renomeada, ou a uniao aconteceu e a semelhanca caiu -- e a excecao nao
+    # expira sozinha, so este portao a tira.
+    measured = {pair.key for pair in pairs}
+    stale = sorted((number, key) for key, number in allowed.items() if key not in measured)
     print(
-        f"{len(found)} funcoes, {len(pairs)} pares com nota >= {args.min_rank:g}, {len(violations)} fora da allowlist"
+        f"{len(found)} funcoes, {len(pairs)} pares com nota >= {args.min_rank:g}, "
+        f"{len(violations)} fora da allowlist, {len(stale)} velhas na allowlist"
     )
     for pair in pairs:
         excused = "  (allowlist)" if pair.key in allowed else ""
@@ -200,7 +214,13 @@ def main() -> int:
             f"{pair.rank:.2f} tok={pair.size:4d}  {pair.first.name} @ {pair.first.location}"
             f"  {PAIR_SEPARATOR}  {pair.second.name} @ {pair.second.location}{excused}"
         )
-    return 1 if args.fail and violations else 0
+    for number, key in stale:
+        entry = f" {PAIR_SEPARATOR} ".join(f"{module}:{function}" for module, function in key)
+        print(
+            f"{args.allowlist}:{number}: entrada velha -- nada medido acima de "
+            f"{args.min_rank:g} corresponde a {entry}; tire a linha"
+        )
+    return 1 if args.fail and (violations or stale) else 0
 
 
 if __name__ == "__main__":

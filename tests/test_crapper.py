@@ -44,7 +44,7 @@ class AllowlistTests(unittest.TestCase):
     def test_an_entry_with_a_justification_is_allowed(self):
         path = self._write("pgn_live_editor/core/modulo.py:funcao  # tabela de 20 casos, R-999\n")
 
-        self.assertEqual({("pgn_live_editor/core/modulo.py", "funcao")}, crapper.read_allowlist(path))
+        self.assertEqual({("pgn_live_editor/core/modulo.py", "funcao"): 1}, crapper.read_allowlist(path))
 
     def test_an_entry_without_a_justification_is_an_error(self):
         path = self._write("pgn_live_editor/core/modulo.py:funcao\n")
@@ -66,7 +66,7 @@ class AllowlistTests(unittest.TestCase):
     def test_the_header_comment_and_blank_lines_are_ignored(self):
         path = self._write("# cabecalho que explica o formato\n\n   \n#\n")
 
-        self.assertEqual(set(), crapper.read_allowlist(path))
+        self.assertEqual({}, crapper.read_allowlist(path))
 
     def test_an_entry_without_a_function_name_is_an_error(self):
         path = self._write("pgn_live_editor/core/modulo.py  # falta o nome da funcao\n")
@@ -81,7 +81,7 @@ class AllowlistTests(unittest.TestCase):
         # e sempre a forma com `/`.
         path = self._write("pgn_live_editor\\core\\modulo.py:funcao  # motivo\n")
 
-        self.assertEqual({("pgn_live_editor/core/modulo.py", "funcao")}, crapper.read_allowlist(path))
+        self.assertEqual({("pgn_live_editor/core/modulo.py", "funcao"): 1}, crapper.read_allowlist(path))
 
     def test_the_repository_allowlist_is_readable(self):
         # O arquivo de verdade: uma linha torta nele quebraria o CI, nao a suite.
@@ -161,6 +161,7 @@ class GateTests(unittest.TestCase):
 
         self.assertEqual(0, code)
         self.assertIn("0 fora da allowlist", out)
+        self.assertIn("0 velhas na allowlist", out, "a entrada que desculpa alguem nao e velha")
         self.assertIn("(allowlist)", out, "a funcao desculpada continua no relatorio")
 
     def test_an_allowlist_entry_for_another_function_does_not_excuse_this_one(self):
@@ -177,6 +178,53 @@ class GateTests(unittest.TestCase):
 
         self.assertEqual(2, code, "allowlist ilegivel nao e portao verde")
         self.assertIn("justificativa", err)
+
+    # A entrada velha: a excecao sobrevive a divida que a justificava. Sem este
+    # portao a allowlist so cresce, e nada mais na suite reprova uma linha que
+    # deixou de corresponder a alguma funcao acima do limite.
+
+    def test_an_entry_that_matches_nothing_measured_fails_the_gate(self):
+        # A funcao saiu do modulo; a linha dela ficaria listada para sempre.
+        (self.root / "ruim.py").unlink()
+        entry = f"{(self.root / 'ruim.py').as_posix()}:ruim  # motivo que ja nao vale"
+
+        code, out, _ = self._run("--fail", "--allowlist", self._allowlist(entry + "\n"))
+
+        self.assertEqual(1, code)
+        self.assertIn("1 velhas na allowlist", out)
+        self.assertIn("allowlist.txt:1:", out, "o portao diz qual linha sobrou")
+        self.assertIn("entrada velha", out)
+
+    def test_an_entry_for_a_function_under_the_threshold_is_stale(self):
+        """O caso sutil: a funcao continua no modulo, o que caiu foi o CRAP dela."""
+        viva = f"{(self.root / 'ruim.py').as_posix()}:ruim  # tabela de 11 casos"
+        paga = f"{(self.root / 'boa.py').as_posix()}:boa  # cc 1, nunca passou do limite"
+
+        code, out, _ = self._run("--fail", "--allowlist", self._allowlist(f"{viva}\n{paga}\n"))
+
+        self.assertEqual(1, code, "a entrada viva nao salva a velha")
+        self.assertIn("0 fora da allowlist", out, "nenhuma funcao desculpada a mais")
+        self.assertIn("1 velhas na allowlist", out)
+        self.assertIn("allowlist.txt:2:", out, "o numero e a linha de verdade, nao uma constante")
+
+    def test_without_fail_a_stale_entry_only_reports(self):
+        (self.root / "ruim.py").unlink()
+        entry = f"{(self.root / 'ruim.py').as_posix()}:ruim  # motivo que ja nao vale"
+
+        code, out, _ = self._run("--allowlist", self._allowlist(entry + "\n"))
+
+        self.assertEqual(0, code, "sem --fail o crapper e relatorio, nao portao")
+        self.assertIn("entrada velha", out)
+
+    def test_the_gate_passes_again_once_the_stale_line_goes(self):
+        (self.root / "ruim.py").unlink()
+        velha = f"{(self.root / 'ruim.py').as_posix()}:ruim  # motivo que ja nao vale"
+        self.assertEqual(1, self._run("--fail", "--allowlist", self._allowlist(velha + "\n"))[0])
+
+        code, out, _ = self._run("--fail", "--allowlist", self._allowlist("# so o cabecalho\n"))
+
+        self.assertEqual(0, code)
+        self.assertIn("0 velhas na allowlist", out)
 
 
 if __name__ == "__main__":

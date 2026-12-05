@@ -45,6 +45,23 @@ def _funcao(nome: str, mensagem: str) -> str:
 COPIA_A = _funcao("soma_a", "alto")
 COPIA_B = _funcao("soma_b", "demais")
 
+#: Funcao de forma diferente, acima do piso de tokens: nao casa com as copias acima.
+OUTRA = (
+    "def outra(mapa, chaves):\n"
+    "    saida = {}\n"
+    "    for chave in chaves:\n"
+    "        valor = mapa.get(chave)\n"
+    "        if valor is None:\n"
+    "            saida[chave] = ''\n"
+    "        elif isinstance(valor, str):\n"
+    "            saida[chave] = valor.strip().lower()\n"
+    "        else:\n"
+    "            saida[chave] = repr(valor)\n"
+    "    while len(saida) > 100:\n"
+    "        saida.popitem()\n"
+    "    return saida\n"
+)
+
 
 class AllowlistTests(unittest.TestCase):
     def setUp(self):
@@ -58,7 +75,7 @@ class AllowlistTests(unittest.TestCase):
     def test_a_pair_with_a_justification_is_allowed(self):
         path = self._write("core/um.py:f <-> core/dois.py:g  # simetria legitima, R-999\n")
 
-        self.assertEqual({(("core/dois.py", "g"), ("core/um.py", "f"))}, dryer.read_allowlist(path))
+        self.assertEqual({(("core/dois.py", "g"), ("core/um.py", "f")): 1}, dryer.read_allowlist(path))
 
     def test_the_two_sides_can_come_in_either_order(self):
         # Quem copia a linha do relatorio nao sabe em que ordem o dryer achou o par.
@@ -72,7 +89,7 @@ class AllowlistTests(unittest.TestCase):
         # O caso real: as duas estrategias `decide` de `orientation.py`.
         path = self._write("core/um.py:decide <-> core/um.py:decide  # duas regras do mesmo protocolo\n")
 
-        self.assertEqual({(("core/um.py", "decide"), ("core/um.py", "decide"))}, dryer.read_allowlist(path))
+        self.assertEqual({(("core/um.py", "decide"), ("core/um.py", "decide")): 1}, dryer.read_allowlist(path))
 
     def test_an_entry_without_a_justification_is_an_error(self):
         path = self._write("core/um.py:f <-> core/dois.py:g\n")
@@ -109,12 +126,12 @@ class AllowlistTests(unittest.TestCase):
     def test_the_header_comment_and_blank_lines_are_ignored(self):
         path = self._write("# cabecalho que explica o formato\n\n   \n#\n")
 
-        self.assertEqual(set(), dryer.read_allowlist(path))
+        self.assertEqual({}, dryer.read_allowlist(path))
 
     def test_a_backslash_path_is_read_as_the_repository_path(self):
         path = self._write("core\\um.py:f <-> core\\dois.py:g  # motivo\n")
 
-        self.assertEqual({(("core/dois.py", "g"), ("core/um.py", "f"))}, dryer.read_allowlist(path))
+        self.assertEqual({(("core/dois.py", "g"), ("core/um.py", "f")): 1}, dryer.read_allowlist(path))
 
     def test_the_repository_allowlist_is_readable(self):
         # O arquivo de verdade: uma linha torta nele quebraria o CI, nao a suite.
@@ -182,6 +199,7 @@ class GateTests(unittest.TestCase):
 
         self.assertEqual(0, code)
         self.assertIn("0 fora da allowlist", out)
+        self.assertIn("0 velhas na allowlist", out, "a entrada que desculpa um par nao e velha")
         self.assertIn("(allowlist)", out, "o par desculpado continua no relatorio")
 
     def test_the_allowlisted_pair_passes_with_the_sides_swapped(self):
@@ -227,6 +245,56 @@ class GateTests(unittest.TestCase):
 
         self.assertEqual(0, code)
         self.assertIn("um.py:4", out, "o par mudou de linha")
+
+    # A entrada velha: a excecao sobrevive a duplicacao que a justificava. Sem
+    # este portao a allowlist so cresce, e nada mais na suite reprova uma linha
+    # que deixou de corresponder a algum par acima da nota.
+
+    def test_an_entry_that_matches_no_measured_pair_fails_the_gate(self):
+        # Um dos dois lados saiu do pacote; a linha ficaria listada para sempre.
+        (self.root / "dois.py").unlink()
+        entry = self._entrada("soma_a", "soma_b", "motivo que ja nao vale")
+
+        code, out, _ = self._run("--fail", "--allowlist", self._allowlist(entry))
+
+        self.assertEqual(1, code)
+        self.assertIn("1 velhas na allowlist", out)
+        self.assertIn("allowlist.txt:1:", out, "o portao diz qual linha sobrou")
+        self.assertIn("entrada velha", out)
+
+    def test_an_entry_for_a_pair_under_the_rank_is_stale(self):
+        """O caso sutil: as duas funcoes continuam no pacote, o que caiu foi a semelhanca."""
+        (self.root / "tres.py").write_text(OUTRA, encoding="utf-8")
+        um = f"{(self.root / 'um.py').as_posix()}:soma_a"
+        tres = f"{(self.root / 'tres.py').as_posix()}:outra"
+        viva = self._entrada("soma_a", "soma_b", "simetria de dominio")
+        paga = f"{um} <-> {tres}  # a uniao aconteceu e a semelhanca caiu\n"
+
+        code, out, _ = self._run("--fail", "--allowlist", self._allowlist(viva + paga))
+
+        self.assertEqual(1, code, "a entrada viva nao salva a velha")
+        self.assertIn("0 fora da allowlist", out, "nenhum par desculpado a mais")
+        self.assertIn("1 velhas na allowlist", out)
+        self.assertIn("allowlist.txt:2:", out, "o numero e a linha de verdade, nao uma constante")
+
+    def test_without_fail_a_stale_entry_only_reports(self):
+        (self.root / "dois.py").unlink()
+        entry = self._entrada("soma_a", "soma_b", "motivo que ja nao vale")
+
+        code, out, _ = self._run("--allowlist", self._allowlist(entry))
+
+        self.assertEqual(0, code, "sem --fail o dryer e relatorio, nao portao")
+        self.assertIn("entrada velha", out)
+
+    def test_the_gate_passes_again_once_the_stale_line_goes(self):
+        (self.root / "dois.py").unlink()
+        velha = self._entrada("soma_a", "soma_b", "motivo que ja nao vale")
+        self.assertEqual(1, self._run("--fail", "--allowlist", self._allowlist(velha))[0])
+
+        code, out, _ = self._run("--fail", "--allowlist", self._allowlist("# so o cabecalho\n"))
+
+        self.assertEqual(0, code)
+        self.assertIn("0 velhas na allowlist", out)
 
 
 if __name__ == "__main__":

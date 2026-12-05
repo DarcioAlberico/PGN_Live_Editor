@@ -11,8 +11,11 @@ dentro do intervalo da funcao, sem as funcoes aninhadas. Funcao de modulo que o
 coverage nunca viu conta como 0 % coberta.
 
 Com `--fail`, sai com codigo 1 se alguma funcao passar do limite e nao estiver na
-allowlist de `--allowlist` (portao de CI, R-908). Allowlist malformada sai com 2:
-um portao que nao sabe ler suas excecoes nao e um portao verde.
+allowlist de `--allowlist` (portao de CI, R-908), e tambem se a allowlist tiver
+entrada velha: linha que nao corresponde a nenhuma funcao medida acima do limite,
+porque a funcao sumiu, foi renomeada ou ganhou teste. Sem isso a allowlist so
+cresce, e uma divida ja paga fica listada para sempre. Allowlist malformada sai
+com 2: um portao que nao sabe ler suas excecoes nao e um portao verde.
 """
 
 from __future__ import annotations
@@ -81,15 +84,19 @@ class AllowlistError(ValueError):
     """Allowlist que o portao nao consegue ler."""
 
 
-def read_allowlist(path: Path) -> set[tuple[str, str]]:
-    """Le `caminho:funcao  # justificativa`, uma por linha.
+def read_allowlist(path: Path) -> dict[tuple[str, str], int]:
+    """Le `caminho:funcao  # justificativa`, uma por linha, com a linha de cada entrada.
 
     A justificativa e obrigatoria: sem ela, uma entrada nao diz por que a funcao
     fica de fora do portao, e a allowlist deixa de ser divida registrada para ser
     so uma lista de nomes. Linha em branco e linha que comeca por `#` (o cabecalho
     do arquivo) passam batidas.
+
+    O valor e o numero da linha, para o portao poder dizer qual linha tirar quando
+    a entrada fica velha. A chave continua sendo `(caminho, funcao)`, entao `in`
+    vale como valia no conjunto que isto era, e entrada repetida conta uma vez.
     """
-    allowed: set[tuple[str, str]] = set()
+    allowed: dict[tuple[str, str], int] = {}
     for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         entry, _, justification = raw.partition("#")
         if not entry.strip():
@@ -101,7 +108,7 @@ def read_allowlist(path: Path) -> set[tuple[str, str]]:
             raise AllowlistError(f"{path}:{number}: esperado `caminho:funcao  # justificativa`, veio {raw.strip()!r}")
         # `PureWindowsPath`: a barra invertida vira `/` em qualquer sistema; `Path` no
         # Linux a deixa como parte do nome, e a entrada nunca casaria.
-        allowed.add((PureWindowsPath(module).as_posix(), function))
+        allowed[PureWindowsPath(module).as_posix(), function] = number
     return allowed
 
 
@@ -146,7 +153,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        allowed = read_allowlist(args.allowlist) if args.allowlist else set()
+        allowed = read_allowlist(args.allowlist) if args.allowlist else {}
     except AllowlistError as error:
         print(error, file=sys.stderr)
         return 2
@@ -154,11 +161,24 @@ def main() -> int:
     rows = crap_rows(args.coverage_json, args.root)
     over = [row for row in rows if row.crap >= args.threshold]
     violations = [row for row in over if (row.path, row.name) not in allowed]
-    print(f"{len(rows)} funcoes, {len(over)} com CRAP >= {args.threshold:g}, {len(violations)} fora da allowlist")
+    # Entrada velha: nenhuma funcao acima do limite corresponde a ela. A funcao sumiu,
+    # foi renomeada ou ganhou teste, e a excecao nao expira sozinha -- so este portao a
+    # tira. Pega tambem entrada de modulo fora de `root`, que o portao nunca mede.
+    measured = {(row.path, row.name) for row in over}
+    stale = sorted((number, key) for key, number in allowed.items() if key not in measured)
+    print(
+        f"{len(rows)} funcoes, {len(over)} com CRAP >= {args.threshold:g}, "
+        f"{len(violations)} fora da allowlist, {len(stale)} velhas na allowlist"
+    )
     for row in over:
         excused = "" if row in violations else "  (allowlist)"
         print(f"{row.crap:8.1f}  cc={row.cc:3d}  cob={row.covered:5.0%}  {row.name:40s} {row.location}{excused}")
-    return 1 if args.fail and violations else 0
+    for number, (module, function) in stale:
+        print(
+            f"{args.allowlist}:{number}: entrada velha -- nada medido acima de "
+            f"{args.threshold:g} corresponde a {module}:{function}; tire a linha"
+        )
+    return 1 if args.fail and (violations or stale) else 0
 
 
 if __name__ == "__main__":
