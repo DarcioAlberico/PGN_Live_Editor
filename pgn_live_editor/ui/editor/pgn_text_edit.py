@@ -9,6 +9,11 @@ class PGNTextEdit(QPlainTextEdit):
 
     Com texto selecionado, digitar o delimitador **envolve a selecao** -- e o
     caminho mais curto do fluxo: selecionar a prosa e apertar `{`.
+
+    O texto do documento sai daqui guardado entre duas edicoes: uma unica volta
+    do laco de eventos pergunta por ele varias vezes -- o guarda da analise que
+    chega, o do livro, o despacho da analise seguinte, o auto-fechamento -- e
+    num livro de 1 MB cada copia custava ~4 ms na thread da interface (R-401).
     """
 
     PAIRS = {"{": "}", "(": ")"}
@@ -20,6 +25,20 @@ class PGNTextEdit(QPlainTextEdit):
         self.renumber_paste: Callable[[str], str] | None = None
         # E a higiene da entrada (R-107): quem sabe avisar e o painel.
         self.clean_text: Callable[[str], str] | None = None
+        self._plain_text: str | None = None
+        # `contentsChange`, e nao `textChanged`: o Qt avisa `textChanged`
+        # tambem quando o realce repinta, e ali nenhum caractere mudou --
+        # jogar a copia fora a cada repintura deixava o cache sempre frio.
+        self.document().contentsChange.connect(self._on_contents_change)
+
+    def _on_contents_change(self, _position: int, characters_removed: int, characters_added: int) -> None:
+        if characters_removed or characters_added:
+            self._plain_text = None
+
+    def toPlainText(self) -> str:
+        if self._plain_text is None:
+            self._plain_text = super().toPlainText()
+        return self._plain_text
 
     def insertFromMimeData(self, source):
         """Colar um trecho de movetext o renumera a partir da posicao do cursor.

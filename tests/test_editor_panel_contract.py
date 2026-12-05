@@ -107,6 +107,44 @@ class LoadingTests(PanelTestCase):
         self.assertEqual([["e4", "e5"]], [self.sans(ast) for ast in parsed])
 
 
+class DocumentTextTests(PanelTestCase):
+    """`document_text()` e sempre o texto que esta na tela.
+
+    O painel guarda a copia do documento entre duas edicoes (num livro de 1 MB
+    cada copia custa ~4 ms na thread da interface), e e esse cache que estes
+    testes cercam: o que for guardado tem de valer.
+    """
+
+    def test_the_text_follows_a_replacement_of_the_same_length(self):
+        self.panel.load_document_text("1. e4 e5")
+        self.assertEqual("1. e4 e5", self.panel.document_text())
+
+        cursor = self.panel.text_edit.textCursor()
+        cursor.setPosition(3)
+        cursor.setPosition(5, cursor.MoveMode.KeepAnchor)
+        cursor.insertText("d4")
+
+        self.assertEqual("1. d4 e5", self.panel.document_text())
+
+    def test_the_text_follows_an_undo(self):
+        self.panel.load_document_text("1. e4 e5", cursor_position=len("1. e4 e5"))
+        self.panel.text_edit.textCursor().insertText(" 2. Nf3")
+        self.assertEqual("1. e4 e5 2. Nf3", self.panel.document_text())
+
+        self.panel.text_edit.undo()
+
+        self.assertEqual("1. e4 e5", self.panel.document_text())
+
+    def test_repainting_the_highlight_does_not_change_the_text(self):
+        """Repintar faz o Qt avisar `textChanged` sem mudar caractere nenhum."""
+        self.panel.load_document_text(BOOK)
+
+        self.panel.set_theme("claro")
+
+        self.assertEqual(BOOK, self.panel.document_text())
+        self.assertEqual(BOOK, self.panel.text_edit.toPlainText())
+
+
 class AnalysisBindingTests(PanelTestCase):
     def test_typing_is_one_edit_per_key_and_the_analysis_follows(self):
         self.panel.load_document_text("1. e4 e5 2. Nf3")
