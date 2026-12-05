@@ -77,7 +77,13 @@ def is_valid_fen(value: str) -> bool:
 
 
 def start_fen_of(headers: dict[str, str]) -> str:
-    """FEN inicial declarado pelos cabecalhos, com queda para a posicao inicial."""
+    """FEN inicial declarado pelos cabecalhos, com queda para a posicao inicial.
+
+    A queda e muda de proposito: quem analisa precisa de um tabuleiro, e nao ha
+    outro para dar. Quem diz que o cabecalho esta torto e `validate_headers`,
+    pelo mesmo `headers` e na mesma passada (`INVALID_FEN`); sem ele, a queda
+    aparecia so como lance acusado de ilegal.
+    """
     fen = (headers.get("FEN") or "").strip()
     return fen if fen and is_valid_fen(fen) else chess.STARTING_FEN
 

@@ -33,6 +33,7 @@ from pgn_live_editor.core.game_splitter import (  # noqa: E402
     find_segment_at,
     split_games,
 )
+from pgn_live_editor.core.issues import sort_issues  # noqa: E402
 from pgn_live_editor.core.text_ops import apply_edits  # noqa: E402
 from pgn_live_editor.services.export_service import (  # noqa: E402
     build_book_pgn,
@@ -48,6 +49,9 @@ from pgn_live_editor.services.parse_worker import (  # noqa: E402
 )
 
 _app = QApplication.instance() or QApplication([])
+
+#: O codigo do alerta como literal, na forma que o alerta de Date usa aqui.
+_INVALID_FEN = "INVALID_FEN"
 
 GAME_ONE = (
     '[Event "Torneio de Moscou"]\n'
@@ -289,6 +293,37 @@ class ParsePipelineTests(unittest.TestCase):
         issue = next(issue for issue in analyses[0].ast.issues if issue.code == "INVALID_DATE")
         self.assertEqual('[Date "1945"]', BOOK[issue.raw_start : issue.raw_end])
         self.assertEqual([], [issue for issue in analyses[1].ast.issues if issue.code == "INVALID_DATE"])
+
+    def test_a_broken_start_fen_is_reported_where_it_is_written(self):
+        """D10: a posicao do fragmento vem do cabecalho, e o cabecalho pode vir torto.
+
+        `start_fen_of` volta a posicao inicial quando a FEN nao e uma posicao, e
+        esse e o unico comportamento possivel -- o programa nao sabe de que
+        diagrama era o estudo. O que faltava era dizer. Sem o alerta o painel
+        enchia de aviso sobre os lances (`Kf6` lido como "provavelmente f6", e
+        `Kf5` como nao reconhecido) e nenhum deles apontava o cabecalho.
+        """
+        broken = BOOK.replace('[FEN "8/8/8/4k3/8/8/4P3/4K3 w - - 0 1"]', '[FEN "lixo"]')
+
+        analysis = self.pipeline.analyze_all(broken)[2]
+
+        issue = next(issue for issue in analysis.ast.issues if issue.code == _INVALID_FEN)
+        self.assertEqual('[FEN "lixo"]', broken[issue.raw_start : issue.raw_end])
+        self.assertIn("lixo", issue.message)
+
+    def test_the_broken_fen_is_the_first_alert_of_the_game(self):
+        """Os avisos falsos sobre os lances sao "erro"; a causa deles tem de vir antes."""
+        broken = BOOK.replace('[FEN "8/8/8/4k3/8/8/4P3/4K3 w - - 0 1"]', '[FEN "lixo"]')
+
+        analysis = self.pipeline.analyze_all(broken)[2]
+
+        self.assertEqual(_INVALID_FEN, sort_issues(analysis.ast.issues)[0].code)
+
+    def test_a_game_whose_start_position_is_sound_gets_no_fen_alert(self):
+        """Nem a FEN boa do estudo nem a ausencia de FEN nas duas partidas."""
+        for index, analysis in enumerate(self.pipeline.analyze_all(BOOK)):
+            with self.subTest(game=index):
+                self.assertEqual([], [issue for issue in analysis.ast.issues if issue.code == _INVALID_FEN])
 
     def test_untouched_games_come_from_the_cache(self):
         first_pass = self.pipeline.analyze_all(BOOK)

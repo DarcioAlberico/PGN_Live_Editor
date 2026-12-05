@@ -19,6 +19,12 @@ _ROSTER_DEFAULTS = dict(STANDARD_PGN_HEADERS) | {"Result": "*"}
 
 VALID_RESULTS = ("1-0", "0-1", "1/2-1/2", "*")
 
+#: Codigo do alerta de FEN que nao e uma posicao. Os outros codigos moram em
+#: `core/issues.py`, com o resto do modelo de alerta; este nasceu junto da unica
+#: regra que o levanta. Leve-o para la na proxima vez que `issues.py` for mexido,
+#: para que a lista de codigos volte a ser uma so.
+INVALID_FEN = "INVALID_FEN"
+
 HEADER_LINE_RE = re.compile(r'^\[(?P<tag>[A-Za-z0-9_]+)\s+"(?P<value>(?:[^"\\]|\\.)*)"\]\s*$')
 
 _PGN_DATE_RE = re.compile(r"^[\d?]{4}\.[\d?]{2}\.[\d?]{2}$")
@@ -89,7 +95,17 @@ def validate_headers(
     region_start: int = 0,
     region_end: int | None = None,
 ) -> list[Issue]:
-    """Alertas sobre cabecalhos que sairiam invalidos no PGN."""
+    """Alertas sobre cabecalhos que sairiam invalidos no PGN.
+
+    `Date` e `Result` sao avisos porque a exportacao os conserta sozinha. A
+    `FEN` nao tem conserto: o programa nao sabe de que diagrama era o estudo, e
+    conferir os lances a partir da posicao inicial acusa de errado todo lance
+    que estava certo. Dai ser erro, e dai vir antes deles na lista do painel.
+    """
+    # `fen_tools` importa deste modulo, entao a volta nao cabe no topo. A
+    # pergunta "esta FEN e uma posicao" tem uma resposta so no programa.
+    from .fen_tools import is_valid_fen
+
     issues: list[Issue] = []
 
     raw_date = headers.get("Date")
@@ -120,6 +136,20 @@ def validate_headers(
                 raw_start=start,
                 raw_end=end,
                 raw_text=raw_result,
+            )
+        )
+
+    raw_fen = headers.get("FEN")
+    if raw_fen is not None and raw_fen.strip() and not is_valid_fen(raw_fen.strip()):
+        start, end = _header_span(raw_text, "FEN", region_start, region_end)
+        issues.append(
+            Issue(
+                severity="error",
+                code=INVALID_FEN,
+                message=f"FEN '{raw_fen}' não é uma posição; os lances serão conferidos a partir da posição inicial.",
+                raw_start=start,
+                raw_end=end,
+                raw_text=raw_fen,
             )
         )
 
