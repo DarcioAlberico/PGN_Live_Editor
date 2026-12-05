@@ -10,6 +10,9 @@
 #
 # Com o Stockfish de `engine/` junto (~100 MB a mais):
 #     $env:PGN_BUNDLE_ENGINE = "1"; uv run pyinstaller packaging/pgn-live-editor.spec --noconfirm
+#
+# Com o leitor de diagramas junto (717 MiB no lugar de 121 MiB, medidos):
+#     $env:PGN_BUNDLE_DIAGRAM_OCR = "1"; uv run pyinstaller packaging/pgn-live-editor.spec --noconfirm
 
 import importlib.util
 import os
@@ -18,6 +21,38 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files
 
 PROJECT_ROOT = Path(SPECPATH).parent
+
+# Dois executaveis, um spec (decisao do dono, 2026-12-05). A variavel nao escolhe o que
+# entra -- quem escolhe e o ambiente que empacota, como ja acontece com o `text-ocr`
+# abaixo. Ela declara **qual dos dois** se esta construindo, e o spec para se o ambiente
+# discordar. Sem essa declaracao os dois jeitos de errar passam calados: um `uv sync` com
+# o extra transforma o exe leve num pacote de 717 MiB que ninguem pesa antes de publicar, e
+# um `uv sync` sem o extra entrega um exe "completo" que abre, deixa o usuario escolher o
+# PDF, e so na leitura diz que falta instalar coisa -- num pacote que existe para ler.
+#
+# As duas paradas nao sao simetricas. Com a variavel em 1 exigem-se os cinco pacotes do
+# extra: faltando um, nao ha leitura. Sem a variavel basta o `torch` estar ausente -- o
+# peso e ele (365 MiB dos 717), e e o unico que ninguem tem instalado por outro
+# motivo. O PyMuPDF sozinho vale o botao "Ordenar colunas" do painel de PDF (U-16), e por
+# isso nao obriga a declarar nada.
+BUNDLE_DIAGRAM_OCR = os.environ.get("PGN_BUNDLE_DIAGRAM_OCR") == "1"
+DIAGRAM_OCR_PACKAGES = ("torch", "torchvision", "cv2", "numpy", "pymupdf")
+
+if BUNDLE_DIAGRAM_OCR:
+    absent = [name for name in DIAGRAM_OCR_PACKAGES if importlib.util.find_spec(name) is None]
+    if absent:
+        raise SystemExit(
+            f"PGN_BUNDLE_DIAGRAM_OCR=1, mas o ambiente que empacota nao tem {', '.join(absent)}: "
+            "o exe sairia sem o leitor de diagramas e a falta so apareceria na mao do usuario. "
+            "Rode `uv sync --frozen --extra dev --extra package --extra diagram-ocr` antes."
+        )
+elif importlib.util.find_spec("torch") is not None:
+    raise SystemExit(
+        "o ambiente que empacota tem o torch, e PGN_BUNDLE_DIAGRAM_OCR nao esta em 1: o exe "
+        "leve sairia com 717 MiB em vez de 121 MiB. Declare PGN_BUNDLE_DIAGRAM_OCR=1 para "
+        "construir o exe com o leitor de diagramas, ou empacote num ambiente sem o extra "
+        "`diagram-ocr` (`uv sync --frozen --extra dev --extra package`)."
+    )
 
 # `substitutions.json` e `header_templates.json` sao lidos em tempo de execucao.
 datas = collect_data_files("pgn_live_editor", includes=["data/*.json"])
