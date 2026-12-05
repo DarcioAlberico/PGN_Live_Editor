@@ -10,6 +10,8 @@ import io
 import json
 import os
 import unittest
+from dataclasses import replace
+from typing import NamedTuple
 from unittest import mock
 
 import _isolation  # noqa: F401
@@ -18,6 +20,8 @@ import chess.pgn
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt6.QtCore import Qt  # noqa: E402
+from PyQt6.QtGui import QFont  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
@@ -45,8 +49,10 @@ from pgn_live_editor.services.parse_worker import (  # noqa: E402
     AsyncParser,
     ParseConfig,
     ParsePipeline,
+    SegmentSummary,
     build_games_for_export,
 )
+from pgn_live_editor.ui.games_panel import GamesPanel  # noqa: E402
 
 _app = QApplication.instance() or QApplication([])
 
@@ -559,3 +565,121 @@ class OtherExportFormatsTests(unittest.TestCase):
             ["1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6", "5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O", "9. h3"],
             lines,
         )
+
+
+class _Row(NamedTuple):
+    """O que uma linha da lista mostra, como o usuario a ve."""
+
+    text: str
+    tool_tip: str
+    checked: bool
+    bold: bool
+    foreground: object
+    index: int
+
+
+def _rows_of(panel: GamesPanel) -> list[_Row]:
+    rows = []
+    for row in range(panel.list_widget.count()):
+        item = panel.list_widget.item(row)
+        rows.append(
+            _Row(
+                text=item.text(),
+                tool_tip=item.toolTip(),
+                checked=item.checkState() == Qt.CheckState.Checked,
+                bold=item.font().weight() == QFont.Weight.Bold,
+                foreground=item.data(Qt.ItemDataRole.ForegroundRole),
+                index=item.data(Qt.ItemDataRole.UserRole),
+            )
+        )
+    return rows
+
+
+class GamesPanelScaleTests(unittest.TestCase):
+    """A lista de partidas de um livro grande (R-401).
+
+    O preenchimento em segundo plano chega em lote: uma unica chegada pode
+    trazer o resumo de milhares de partidas de uma vez, e a lista tem de
+    absorver isso sem travar a volta do laco de eventos em que ela chega.
+    """
+
+    ROWS = 607
+
+    def setUp(self):
+        self.panel = GamesPanel()
+        self.addCleanup(self.panel.deleteLater)
+
+    def _summaries(self, analyzed: bool) -> list[SegmentSummary]:
+        return [
+            SegmentSummary(index=index, title=f"Partida {index + 1}", analyzed=analyzed, move_count=32)
+            for index in range(self.ROWS)
+        ]
+
+    def _rows_with_counts(self) -> int:
+        return sum("32 lances" in self.panel.list_widget.item(row).text() for row in range(self.ROWS))
+
+    def test_every_row_ends_up_showing_its_counts(self):
+        self.panel.set_summaries(self._summaries(analyzed=False))
+        self.panel.set_summaries(self._summaries(analyzed=True))
+
+        QTest.qWait(300)
+
+        self.assertEqual(self.ROWS, self._rows_with_counts())
+
+    def test_the_active_game_stays_selected_while_the_rest_of_the_list_fills_in(self):
+        self.panel.set_summaries(self._summaries(analyzed=False), active_index=self.ROWS - 1)
+
+        self.panel.set_summaries(self._summaries(analyzed=True), active_index=self.ROWS - 1)
+        QTest.qWait(300)
+
+        self.assertEqual(self.ROWS - 1, self.panel.list_widget.currentRow())
+
+    def _walk_through_the_steps(self, panel: GamesPanel) -> list[SegmentSummary]:
+        """Resumos chegando, uma partida concluida, o cursor mudando, um titulo reescrito."""
+        for index, analyzed in enumerate((False, True)):
+            panel.set_summaries(self._summaries(analyzed), active_index=index)
+            panel.set_completed({index, self.ROWS - 1})
+        final = self._summaries(analyzed=True)
+        final[2] = replace(final[2], error_count=3)
+        final[3] = replace(final[3], warning_count=1)
+        final[4] = replace(final[4], title="Partida 5 (renomeada)")
+        panel.set_summaries(final, active_index=1)
+        panel.set_completed({1, self.ROWS - 1})
+        return final
+
+    def test_a_list_painted_step_by_step_shows_what_the_last_step_said(self):
+        """A lista e repintada linha a linha, e so na parte que mudou.
+
+        O risco dessa economia e a tela ficar devendo uma escrita e nunca mais
+        saber. Cada coisa que a linha mostra e conferida aqui depois de uma
+        sequencia de passos que mexe em todas elas.
+        """
+        final = self._walk_through_the_steps(self.panel)
+        QTest.qWait(300)
+
+        rows = _rows_of(self.panel)
+        self.assertEqual("Partida 1  ·  32 lances", rows[0].text)
+        self.assertEqual("Partida 3  ·  32 lances  ·  ✖ 3", rows[2].text)
+        self.assertEqual("Partida 4  ·  32 lances  ·  ⚠ 1", rows[3].text)
+        self.assertEqual("Partida 5 (renomeada)", rows[4].tool_tip, "a dica ficou com o titulo antigo")
+        self.assertEqual([1, self.ROWS - 1], [row.index for row in rows if row.checked], "a marca de concluida")
+        self.assertEqual([1], [row.index for row in rows if row.bold], "o negrito da partida do cursor")
+        colours = {row.index: row.foreground.color().name() for row in rows if row.foreground is not None}
+        self.assertEqual(
+            {1: "#9ce1a5", 2: "#ff8c8c", self.ROWS - 1: "#9ce1a5"}, colours, "erro em vermelho, concluída em verde"
+        )
+        self.assertEqual([summary.title for summary in final], [row.tool_tip for row in rows])
+
+    def test_a_list_painted_step_by_step_looks_like_a_panel_built_from_scratch(self):
+        """Nenhum passo pode deixar uma linha diferente da que um painel novo mostraria."""
+        final = self._walk_through_the_steps(self.panel)
+        QTest.qWait(300)
+
+        fresh = GamesPanel()
+        self.addCleanup(fresh.deleteLater)
+        fresh.set_completed({1, self.ROWS - 1})
+        fresh.set_summaries(final, active_index=1)
+        QTest.qWait(300)
+
+        self.assertEqual(_rows_of(fresh), _rows_of(self.panel))
+        self.assertEqual(fresh.lbl_progress.text(), self.panel.lbl_progress.text())

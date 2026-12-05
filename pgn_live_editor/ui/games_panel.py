@@ -24,6 +24,11 @@ from PyQt6.QtWidgets import (
 
 from ..services.parse_worker import SegmentSummary
 
+#: O que uma linha da lista mostra: o resumo da partida, se ela esta concluida
+#: e se ela e a do cursor. E a unidade do realce incremental -- a linha so e
+#: reescrita quando o seu `RowState` muda, e so na parte que mudou.
+RowState = tuple[SegmentSummary, bool, bool]
+
 
 class GamesPanel(QWidget):
     game_selected_signal = Signal(int)
@@ -39,8 +44,8 @@ class GamesPanel(QWidget):
         self._updating = False
         self._in_row_change = False
         self._rebuild_scheduled = False
-        # O que cada linha mostra agora: (resumo, concluida?, ativa?).
-        self._shown: list[tuple | None] = []
+        # O que cada linha mostra agora.
+        self._shown: list[RowState | None] = []
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 6, 0)
@@ -87,20 +92,36 @@ class GamesPanel(QWidget):
 
     # ------------------------------------------------------------------
 
-    def _paint(self, item: QListWidgetItem, summary: SegmentSummary, completed: bool, active: bool) -> None:
-        item.setText(self._label_for(summary))
-        item.setData(Qt.ItemDataRole.UserRole, summary.index)
-        item.setCheckState(Qt.CheckState.Checked if completed else Qt.CheckState.Unchecked)
-        item.setToolTip(summary.title)
-        font = item.font()
-        font.setWeight(QFont.Weight.Bold if active else QFont.Weight.Normal)
-        item.setFont(font)
-        if summary.error_count:
-            item.setForeground(QColor("#ff8c8c"))
-        elif completed:
-            item.setForeground(QColor("#9ce1a5"))
-        else:
-            item.setData(Qt.ItemDataRole.ForegroundRole, None)
+    def _paint(self, item: QListWidgetItem, state: RowState, before: RowState | None) -> None:
+        """Escreve na linha so o que mudou de `before` para `state`.
+
+        Uma chegada do preenchimento em segundo plano muda o rotulo de milhares
+        de linhas de uma vez, e so o rotulo: reescrever tambem a dica, a marca,
+        a fonte e a cor de cada uma delas custava 26 ms na thread da interface
+        num livro de 2 900 partidas -- a maior parcela da volta mais lenta ao
+        digitar (R-401). Cada escrita aqui depende so do que ela mostra.
+        """
+        summary, completed, active = state
+        previous, was_completed, was_active = before if before is not None else (None, None, None)
+
+        if summary != previous:
+            item.setText(self._label_for(summary))
+            item.setData(Qt.ItemDataRole.UserRole, summary.index)
+        if previous is None or summary.title != previous.title:
+            item.setToolTip(summary.title)
+        if completed != was_completed:
+            item.setCheckState(Qt.CheckState.Checked if completed else Qt.CheckState.Unchecked)
+        if active != was_active:
+            font = item.font()
+            font.setWeight(QFont.Weight.Bold if active else QFont.Weight.Normal)
+            item.setFont(font)
+        if (summary.error_count, completed) != (previous.error_count if previous else None, was_completed):
+            if summary.error_count:
+                item.setForeground(QColor("#ff8c8c"))
+            elif completed:
+                item.setForeground(QColor("#9ce1a5"))
+            else:
+                item.setData(Qt.ItemDataRole.ForegroundRole, None)
 
     def _label_for(self, summary: SegmentSummary) -> str:
         if not summary.analyzed:
@@ -136,11 +157,12 @@ class GamesPanel(QWidget):
             # So as linhas que mudaram: num livro de 4 400 partidas, refazer a
             # lista inteira a cada analise que chegava custava ~0,2 s (R-401).
             for row, summary in enumerate(self.summaries):
-                state = (summary, summary.index in self.completed, summary.index == self.active_index)
-                if self._shown[row] == state:
+                state: RowState = (summary, summary.index in self.completed, summary.index == self.active_index)
+                shown = self._shown[row]
+                if shown == state:
                     continue
                 self._shown[row] = state
-                self._paint(self.list_widget.item(row), *state)
+                self._paint(self.list_widget.item(row), state, shown)
 
             if 0 <= self.active_index < self.list_widget.count():
                 self.list_widget.setCurrentRow(self.active_index)
