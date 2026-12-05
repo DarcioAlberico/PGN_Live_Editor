@@ -1,0 +1,74 @@
+#  Ultimo criterio medivel da Definicao de pronto v3: "suite verde 20 vezes
+#  seguidas (sem intermitencia) em Linux **e** Windows". O job `test` do ci.yml
+#  roda a suite uma vez, e uma passada verde nao prova isso: o programa tem
+#  thread de trabalho, temporizador, trava de recuperacao e gravacao em disco, e
+#  defeito nesses lugares aparece em uma execucao de cada vinte.
+#
+#  Fica **fora** do ci.yml de proposito: sao ~30 min por sistema, e por push
+#  isso custaria mais do que mede. Roda sozinho uma vez por semana (segunda, de
+#  madrugada) e sob pedido, com o numero de execucoes na mao -- `--runs 3` serve
+#  para conferir o proprio workflow sem esperar meia hora.
+#
+#  Reprova de verdade: nao tem `continue-on-error`. Um portao que nao reprova
+#  nao e portao, a mesma razao que levou o CRAP e a duplicacao para o job
+#  `test` na Fase 23.
+name: Intermitencia
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "Quantas execucoes da suite por sistema"
+        required: false
+        default: "20"
+  schedule:
+    # Segunda-feira, 04:00 UTC. A suite nao depende de data nem de hora; o
+    # horario e so para nao disputar runner com o pico do dia.
+    - cron: "0 4 * * 1"
+
+jobs:
+  repeticao:
+    name: Suite repetida em ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      # `fail-fast: false`: intermitencia que aparece so no Windows e o achado
+      # mais provavel, e cancelar o outro sistema apagaria metade da medicao.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      # Versao exata pelo mesmo motivo do ci.yml: desde a v8 o setup-uv nao
+      # publica tag de major, e `@v10` nao existe.
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      # Iguais ao job `test`: sem elas o PyQt6 nao importa nem em `offscreen`.
+      - name: Bibliotecas de sistema do Qt
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0
+
+      # O motor sobe e desce um subprocesso a cada teste de integracao, que e
+      # justamente o tipo de lugar onde intermitencia mora. Sem ele esses testes
+      # se pulam, e a medicao sairia menor do que parece. Mesma receita do job
+      # `test`: o pacote do Ubuntu instala fora do PATH do runner.
+      - name: Motor UCI (Q-03)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq stockfish
+          echo "PGN_LIVE_EDITOR_ENGINE=$(command -v stockfish || echo /usr/games/stockfish)" >> "$GITHUB_ENV"
+
+      - name: Instalar dependencias
+        run: uv sync --frozen --extra dev
+
+      - name: Suite repetida
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run python tools/ci/suite_repeat.py --runs ${{ inputs.runs || 20 }}

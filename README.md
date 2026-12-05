@@ -376,6 +376,28 @@ um reprova a entrada que deixou de corresponder a algo medido. A mutação e os
 orçamentos de desempenho ficam no job `quality`, que publica os relatórios como
 artefato e **não** bloqueia (as metas estão na SPEC v3, §9).
 
+### Intermitência
+
+A Definição de pronto pede a suíte **verde 20 vezes seguidas** em Linux e
+Windows. Uma passada verde não prova isso: o programa tem thread de trabalho,
+temporizador, trava de recuperação e gravação em disco, e defeito nesses
+lugares aparece em uma execução de cada vinte.
+
+```powershell
+uv run python tools/ci/suite_repeat.py            # 20 vezes
+uv run python tools/ci/suite_repeat.py --runs 3   # para experimentar
+```
+
+Sai com código 1 se qualquer execução reprovar, e o relatório separa
+"reprovou sempre" (defeito comum) de "reprovou em algumas" (a intermitência que
+a ferramenta existe para pegar). Ele **não** mede ordem de teste — as execuções
+seguem a ordem determinística do pytest.
+
+No CI é o workflow `Intermitencia`, nos dois sistemas, sob pedido
+(`workflow_dispatch`, com o número de execuções na mão) e uma vez por semana.
+Fica fora do `ci.yml` porque custa ~30 min por sistema, e por push isso custaria
+mais do que mede.
+
 ### Corpus de regressao
 
 `tests/corpus/` guarda páginas de livro em texto bruto com o PGN que cada uma **tem** que
