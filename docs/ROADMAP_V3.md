@@ -43,6 +43,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 26 | A travada ao digitar num livro grande | 3 commits | ✅ 2026-12-05 (branch `fase-26`) |
 | 27 | As quatro decisões do dono: quarentena, aviso do ignorado, rótulos, dois exes | 6 commits | ✅ 2026-12-05 (branch `fase-27`) |
 | 28 | Dívida aberta da Fase 27: partida colada no diagrama, parêntese de prosa, diagnóstico do exe | 7 commits | ✅ 2026-12-05 (branch `fase-28`) |
+| 29 | Dívida aberta da Fase 28: `)` solto, conta de colchetes, regras das allowlists | 4 commits | ✅ 2026-12-06 (branch `fase-29`) |
 
 ---
 
@@ -981,12 +982,64 @@ importador escreve os rótulos do livro, e são dois executáveis.
 >   `windows-diagram-ocr`).~~ Provado no run 47572156348: nenhum nome de DLL repetido com
 >   conteúdo diferente em 168 binários; o smoke passou 6 de 6 e o diagnóstico disse
 >   "disponível".
-> - **`)` sozinho entre dois lances, sem letra ao lado,** ainda sai cru do importador. Contê-
->   lo pede contar o equilíbrio por partida, não por parágrafo: fechado por parágrafo, a
->   página `smyslov_rudakovsky_1945` cai de 18 nós para 9. Há teste fixando o caso.
-> - `[...]` sem lance numerado dentro vira comentário, mas `report.stats["brackets"]` o conta.
+> - ~~**`)` sozinho entre dois lances, sem letra ao lado,** ainda sai cru do importador.~~
+>   Fase 29 (`e7c6661`).
+> - ~~`[...]` sem lance numerado dentro vira comentário, mas `report.stats["brackets"]` o
+>   conta.~~ Fase 29 (`03fccdd`).
 > - O dryer sobre `tools/quality/` acha `main` do crapper e do dryer em 0,83 (fora do portão,
->   que mede só `pgn_live_editor/`).
+>   que mede só `pgn_live_editor/`). Fase 29 (`488728a`) tirou as regras repetidas; o par
+>   segue em 0,83 (veja lá).
+> - Decisões do dono: o artefato de 717 MiB sobe em todo push (`if: always()`); a 4ª gravação
+>   de um `.plez` com avisos tira da cadeia a última cópia legível.
+> - Arquivos com trabalho de outra sessão: espera pelo GIL em `parse_worker`;
+>   `issues.MISSING_SETUP` sem uso.
+
+---
+
+## Fase 29 — Dívida aberta da Fase 28 · ~½ dia
+
+**Objetivo:** fechar os abertos da Fase 28 que não pedem decisão do dono.
+
+> **Concluída em 2026-12-06**, no branch `fase-29`, um commit por defeito:
+> - **Conta de colchetes** (`03fccdd`): o sumário contava cada `[` e `;` antes de
+>   `_settle_parens` devolver à prosa o par sem lance dentro, e prometia variante onde o
+>   PGN tinha comentário (`[D]` em `final_de_torre.txt` contava 1). Agora conta só o grupo
+>   que sobrou notação.
+> - **`)` solto no importador** (`e7c6661`): o `)` que nenhum `(` da partida casa vai para
+>   `{)}`, em vez de chegar ao editor como `UNBALANCED_PAREN`. O equilíbrio é contado na
+>   partida inteira (`_balance_parens`, no fecho de cada partida; sem a regra 1, no
+>   documento), porque a variante impressa pode abrir num parágrafo e fechar dois depois.
+> - **Regras das allowlists** (`488728a`): leitura com saída 2, entrada velha, a linha que a
+>   reprova, resumo e código de saída passam a morar em `tools/quality/allowlists.py`; o
+>   crapper e o dryer usam todas, o conf_tests as três que cabem no formato dele.
+>
+> Medido:
+> - **Importador:** os 20 textos do corpus saem com texto e notas iguais byte a byte; só
+>   `final_de_torre` muda a conta (`brackets` 1 → 0). A página `smyslov_rudakovsky_1945`
+>   segue com 18 nós; fechada por parágrafo cairia para 9 (medido de novo).
+> - **Portões:** 13 invocações dos três (os `--help`, as saídas 2, os portões do CI,
+>   entradas velhas) saem iguais ao HEAD em stdout, stderr e código.
+> - **Suíte:** 1 828 → 1 857 testes, verde em cada um dos 3 commits de código numa worktree
+>   limpa; ruff e `mypy` (Windows e `--platform linux`) limpos; catraca da `ui/` em 127;
+>   portões de CRAP, duplicação e CONF passam.
+>
+> Decisões:
+> - **O par `main` do crapper × dryer fica em 0,83:** a nota do dryer é proporcional, então
+>   tirar código comum dos dois lados não a baixa, e a extração máxima medida dá 0,94. O que
+>   sobra é a sequência de qualquer CLI com allowlist; juntar os dois num CLI com
+>   subcomandos mudaria a invocação, e esconder a sequência atrás de um runner seria
+>   desenhar para a métrica.
+> - **O `{)}` vale só para o `)` que a partida inteira não casa:** fechar por parágrafo
+>   corta a árvore da página que atravessa a quebra de coluna.
+>
+> O que ficou aberto:
+> - **`(` que nunca fecha** ainda sai cru (`UNCLOSED_VARIATION` no editor, nenhum lance
+>   perdido). Decisão do dono: `{(}` diz "nunca foi variante"; fechar no fim da partida diz
+>   "tudo depois é variante". `_balance_parens` já tem o escopo para os dois.
+> - **O dryer mede a função aninhada duas vezes:** ela conta sozinha e dentro da que a
+>   contém, e a mãe que é quase só a filha dá nota alta contra ela (`definitions` × `visit`
+>   em 0,90 no `conf_tests`). O crapper já tira as linhas aninhadas. Corrigir muda a medida
+>   do portão sobre `pgn_live_editor/` e pode deixar entradas velhas no `dry_allowlist.txt`.
 > - Decisões do dono: o artefato de 717 MiB sobe em todo push (`if: always()`); a 4ª gravação
 >   de um `.plez` com avisos tira da cadeia a última cópia legível.
 > - Arquivos com trabalho de outra sessão: espera pelo GIL em `parse_worker`;
