@@ -109,7 +109,7 @@ paths = ["pgn_live_editor/ui"]
 "pgn_live_editor/ui/main_window.py" = 4
 "pgn_live_editor/ui/outline_panel.py" = 5
 "pgn_live_editor/ui/pdf_panel.py" = 4
-"pgn_live_editor/ui/pgn_tree_panel.py" = 8
+"pgn_live_editor/ui/pgn_tree_panel.py" = 7
 
 [tool.coverage.run]
 source = ["pgn_live_editor/core"]

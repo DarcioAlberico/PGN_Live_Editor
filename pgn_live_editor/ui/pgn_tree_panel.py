@@ -254,13 +254,18 @@ class PgnTreePanel(QWidget):
     # ------------------------------------------------------------------
 
     def _iter_items(self) -> Iterator[tuple[QTreeWidgetItem, int]]:
-        def visit(item: QTreeWidgetItem, level: int) -> Iterator[tuple[QTreeWidgetItem, int]]:
-            yield (item, level)
-            for index in range(item.childCount()):
-                yield from visit(item.child(index), level + 1)
+        """Todo item da arvore, com a profundidade dele: os de topo em 0."""
 
-        for index in range(self.tree.topLevelItemCount()):
-            yield from visit(self.tree.topLevelItem(index), 0)
+        def visit(parent: QTreeWidgetItem, level: int) -> Iterator[tuple[QTreeWidgetItem, int]]:
+            for index in range(parent.childCount()):
+                child = parent.child(index)
+                if child is None:  # so fora de 0..childCount-1; nos stubs, `| None`
+                    continue
+                yield (child, level)
+                yield from visit(child, level + 1)
+
+        # A raiz invisivel e a mae dos itens de topo: um laco so serve aos dois.
+        return visit(self.tree.invisibleRootItem(), 0)
 
     def _capture_state(self) -> _TreeState:
         state = _TreeState(scroll=self.tree.verticalScrollBar().value())
