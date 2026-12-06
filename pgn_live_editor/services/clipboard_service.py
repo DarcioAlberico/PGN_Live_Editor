@@ -7,6 +7,7 @@ principal para conferir contra o texto impresso.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import chess
@@ -14,6 +15,7 @@ import chess
 from ..core.move_tree import MoveEntry
 from ..core.parser import GameAST, MoveNode
 from ..core.pgn_headers import render_header_block
+from ..core.tree_walk import move_label
 
 
 @dataclass
@@ -65,50 +67,79 @@ def _as_comment(comment: str) -> str:
     return comment.replace("{", "(").replace("}", ")")
 
 
-def _format_line(start_fen: str, moves: list[MoveNode], include_comments: bool = True) -> str:
-    board = chess.Board(start_fen)
+def _unreadable_move(move: MoveNode) -> str:
+    """O lance que o leitor de PGN nao reconhece, dentro de um comentario.
+
+    E a politica do escritor de PGN (`move_tree._unrecognized_move`), de
+    proposito: numero, SAN e NAGs num bloco so, e a linha segue. Vai como prosa
+    porque um SAN impossivel desalinha a pilha de tabuleiros de quem le o trecho
+    colado, e o alerta do editor ja disse que o lance esta torto.
+
+    Os NAGs entram no bloco mesmo numa copia sem comentarios: `{16. Qz9!}` e um
+    pedaco so do que o livro imprimiu, e um `!` solto fora das chaves seria NAG
+    sem lance antes dele para quem le.
+    """
+    label = " ".join(part for part in (move.number, move.display_san, *move.nags) if part)
+    return f"{{{_as_comment(label)}}}"
+
+
+def _format_line(moves: Sequence[MoveNode], include_comments: bool = True) -> str:
+    """Os lances da linha como o PGN os escreve, sem as variantes.
+
+    Nao ha tabuleiro andando aqui: o numero de cada lance sai do proprio no
+    (`move_label`), que e de onde o escritor de PGN e as outras tres vistas da
+    partida o tiram. Com tabuleiro, um lance que ele nao conseguia jogar
+    encerrava a copia ali mesmo, calada -- a linha principal do gabarito
+    Smyslov-Rudakovsky com um `16. Bxf6` torto saia com 47 dos 86 lances (C1).
+    """
+
+    def between_braces(comments: Sequence[str]) -> list[str]:
+        if not include_comments:
+            return []
+        return [f"{{{_as_comment(comment)}}}" for comment in comments if comment]
+
     parts: list[str] = []
-    previous_was_white = False
+    # O numero volta a ser escrito no primeiro lance do trecho e depois de um
+    # lance que virou comentario: `Bd8` sozinho nao diz onde o trecho comeca nem
+    # onde ele retoma. Mesma regra do escritor de PGN.
+    force_number = True
 
-    for index, move in enumerate(moves):
-        if include_comments:
-            parts.extend(f"{{{_as_comment(comment)}}}" for comment in move.comments_before if comment)
+    for move in moves:
+        before = between_braces(move.comments_before)
+        parts.extend(before)
 
-        if board.turn == chess.WHITE:
-            parts.append(f"{board.fullmove_number}. {move.display_san}")
-            previous_was_white = True
-        elif index == 0 or not previous_was_white:
-            parts.append(f"{board.fullmove_number}... {move.display_san}")
-            previous_was_white = False
+        if move.is_valid:
+            parts.append(move_label(move, force_number=force_number or bool(before)))
+            if include_comments:
+                parts.extend(move.nags)
         else:
-            parts.append(move.display_san)
-            previous_was_white = False
+            parts.append(_unreadable_move(move))
 
-        if include_comments and move.nags:
-            parts.extend(move.nags)
-
-        try:
-            board.push(chess.Move.null() if move.is_null_move else board.parse_san(move.display_san))
-        except ValueError:
-            break
-
-        if include_comments:
-            parts.extend(f"{{{_as_comment(comment)}}}" for comment in move.comments_after if comment)
+        parts.extend(between_braces(move.comments_after))
+        force_number = not move.is_valid
 
     return " ".join(parts)
 
 
-def board_at(entry: MoveEntry, start_fen: str, *, before_move: bool = False) -> chess.Board:
-    """Tabuleiro na posicao do lance selecionado."""
+def board_at(entry: MoveEntry, start_fen: str, *, before_move: bool = False) -> chess.Board | None:
+    """Tabuleiro na posicao do lance selecionado, ou `None` quando nao se sabe qual e.
+
+    A posicao sai de rejogar os lances do caminho, como o painel do tabuleiro a
+    desenha. Depois de um lance que o programa nao conseguiu ler, posicao nao
+    ha: ninguem sabe o que o livro jogou ali. Antes, o replay parava no lance
+    torto e devolvia a posicao de **antes** dele como se fosse a pedida -- a FEN
+    copiada era de outro lance, e o `[FEN]` do trecho exportado abria a partida
+    numa posicao que nunca esteve no livro (C1). Dizer "nao sei" deixa a decisao
+    com quem chama: a copia nao copia nada e a barra de estado conta.
+    """
     board = chess.Board(start_fen)
-    path = entry.path[:-1] if before_move else entry.path
-    for move in path:
+    for move in entry.path[:-1] if before_move else entry.path:
         if not move.is_valid:
-            break
+            return None
         try:
             board.push(chess.Move.null() if move.is_null_move else board.parse_san(move.display_san))
         except ValueError:
-            break
+            return None
     return board
 
 
@@ -120,7 +151,7 @@ def copy_text(
     headers: dict[str, str] | None = None,
 ) -> str:
     if key == "mainline":
-        return _format_line(start_fen, ast.moves, include_comments=False)
+        return _format_line(ast.moves, include_comments=False)
 
     if entry is None:
         return ""
@@ -130,23 +161,27 @@ def copy_text(
         return ""
 
     position = next(index for index, move in enumerate(line) if move is entry.node)
-    line_start_fen = entry.node.parent_fen or start_fen
 
     if key == "variation":
-        base_fen = line[0].parent_fen or start_fen
-        return f"( {_format_line(base_fen, line)} )"
+        return f"( {_format_line(line)} )"
 
     if key == "from_here":
-        return _format_line(line_start_fen, line[position:])
+        return _format_line(line[position:])
 
     if key == "no_comments":
-        return _format_line(line_start_fen, line[position:], include_comments=False)
+        return _format_line(line[position:], include_comments=False)
 
     if key == "fen":
-        return board_at(entry, start_fen).fen()
+        board = board_at(entry, start_fen)
+        return board.fen() if board is not None else ""
 
     if key == "game_from_here":
         board = board_at(entry, start_fen, before_move=True)
+        if board is None:
+            # Sem a posicao de partida nao ha partida: o `[FEN]` e a unica coisa
+            # que diz de onde os lances saem, e um palpite ali sai do arquivo
+            # como se fosse leitura do livro.
+            return ""
         tags = dict(headers or {})
         # Os valores chegam sem escape (`extract_pgn_headers` desfaz o escape ao
         # ler o documento), e um apelido entre aspas e nome de livro comum. Quem
@@ -167,6 +202,6 @@ def copy_text(
                 "FEN": board.fen(),
             }
         )
-        return f"{block}{_format_line(board.fen(), line[position:])} *"
+        return f"{block}{_format_line(line[position:])} *"
 
     return ""
