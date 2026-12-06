@@ -18,6 +18,11 @@ Aqui ha uma regra so, guiada pelos tipos declarados no dataclass de destino:
 - raiz que nao e objeto: todos os padroes + aviso.
 
 Depois de passar por aqui, o resto do programa confia nos tipos.
+
+Nenhum conteudo levanta daqui: `from_payload` so devolve. Numero que nao cabe
+no tipo de destino e campo invalido como qualquer outro -- a conversao nao pode
+sair por cima com `OverflowError`, que nao e `ValueError` e por isso escapava
+de quem pega a fronteira de carga (SPEC_V3 §2.2).
 """
 
 from __future__ import annotations
@@ -110,7 +115,14 @@ def _coerce(value: Any, annotation: Any, dropped: list[Any]) -> Any:
         if isinstance(value, bool):
             raise _Invalid
         if isinstance(value, (int, float)):
-            return float(value)
+            # `OverflowError` para o inteiro que nao cabe num float: um
+            # `saved_at` de 400 digitos no `meta.json` atravessava a fronteira
+            # de carga, e a janela, que pega `ValueError`, nao o via -- o
+            # projeto nao abria e a pessoa levava um traceback (SPEC_V3 §2.2).
+            try:
+                return float(value)
+            except OverflowError as exc:
+                raise _Invalid from exc
         if isinstance(value, str):
             try:
                 return float(value)

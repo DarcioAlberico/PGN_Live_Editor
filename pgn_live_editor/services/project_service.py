@@ -152,9 +152,12 @@ LOST_WITHOUT_PART = {
 
 #: Parte presente que nao da para ler. Em `ValueError` entram os dois estragos
 #: mais comuns, o JSON cortado (`JSONDecodeError`) e os bytes que nao sao UTF-8
-#: (`UnicodeDecodeError`); o resto e o ZIP estragado, de CRC que nao fecha a
-#: fluxo comprimido que acaba no meio.
-UNREADABLE_PART_ERRORS = (ValueError, OSError, EOFError, zlib.error, zipfile.BadZipFile)
+#: (`UnicodeDecodeError`); depois vem o ZIP estragado, de CRC que nao fecha a
+#: fluxo comprimido que acaba no meio. O `RecursionError` e o JSON aninhado
+#: fundo demais: o decodificador desce um nivel de pilha por nivel de lista ou
+#: objeto, e isso escapava da fronteira de carga como defeito do programa em vez
+#: de parte ilegivel (SPEC_V3 §2.2).
+UNREADABLE_PART_ERRORS = (ValueError, OSError, EOFError, zlib.error, zipfile.BadZipFile, RecursionError)
 
 
 def _read_json_payload(archive: zipfile.ZipFile, name: str) -> tuple[object, list[LoadWarning]]:

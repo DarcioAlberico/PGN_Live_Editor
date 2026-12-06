@@ -29,13 +29,22 @@ from pgn_live_editor.services.project_service import (
 )
 from pgn_live_editor.services.schemas import ProjectFormatError, from_payload
 
-BAD_VALUES = [None, [], "x", 5, {}, 1.5, True]
+#: O `10**400` esta aqui porque numero grande nao e caso especial de nada: ele e
+#: inteiro valido para um campo `int` e nao cabe num `float`, e a conversao
+#: levantava `OverflowError` -- que nao e `ValueError` e escapava da fronteira
+#: de carga. Com ele na lista, todo campo de todo esquema ja responde por isso.
+BAD_VALUES = [None, [], "x", 5, {}, 1.5, True, 10**400]
 
 
 def rewrite_member(path: Path, member: str, payload: object) -> None:
+    rewrite_member_text(path, member, json.dumps(payload))
+
+
+def rewrite_member_text(path: Path, member: str, text: str) -> None:
+    """A parte com este texto cru -- JSON que o `json.dumps` nao conseguiria gerar."""
     with zipfile.ZipFile(path) as source:
         contents = {name: source.read(name) for name in source.namelist()}
-    contents[member] = json.dumps(payload).encode()
+    contents[member] = text.encode()
     with zipfile.ZipFile(path, "w") as target:
         for name, data in contents.items():
             target.writestr(name, data)
@@ -125,6 +134,32 @@ class ProjectFileTests(unittest.TestCase):
         project = load_project(self.path)
 
         self.assertIn("cursor_position", [w.field for w in project.load_warnings])
+
+    def test_a_number_too_big_for_a_float_field_is_just_a_bad_field(self):
+        """So `ProjectFormatError` e `LoadWarning` atravessam a carga (SPEC_V3 §2.2).
+
+        Um `saved_at` de 400 digitos levantava `OverflowError`, que nao e
+        `ValueError`: a janela nao o pegava e a pessoa levava um traceback em vez
+        de abrir o projeto.
+        """
+        rewrite_member_text(self.path, "meta.json", '{"version": 3, "saved_at": ' + "9" * 400 + "}")
+
+        project = load_project(self.path)
+
+        self.assertEqual("1. e4 e5", project.raw_text)
+        self.assertEqual(ProjectMeta().saved_at, project.meta.saved_at)
+        self.assertIn("saved_at", [warning.field for warning in project.load_warnings])
+
+    def test_a_part_nested_too_deep_to_decode_is_an_unreadable_part(self):
+        """JSON aninhado fundo demais: o decodificador desce uma pilha por nivel."""
+        depth = 200_000
+        rewrite_member_text(self.path, "state.json", "[" * depth + "]" * depth)
+
+        project = load_project(self.path)
+
+        self.assertEqual("1. e4 e5", project.raw_text)
+        self.assertEqual(ProjectState(), project.state)
+        self.assertIn("state.json", [warning.source for warning in project.load_warnings])
 
     def test_a_newer_format_is_a_format_error(self):
         rewrite_member(self.path, "meta.json", {**self.meta, "version": 99})

@@ -212,7 +212,10 @@ def orphan_snapshots() -> list[RecoverySnapshot]:
 def _read(path: Path) -> RecoverySnapshot | None:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
+        # `RecursionError`: JSON aninhado fundo demais. Sem ele aqui, um
+        # snapshot estragado derrubava a listagem inteira na abertura do
+        # programa e escondia os outros, que estavam bons.
         logger.warning("Snapshot de recuperacao ilegivel: %s", path.name, exc_info=True)
         return None
     if not isinstance(payload, dict):
@@ -242,12 +245,11 @@ def _read(path: Path) -> RecoverySnapshot | None:
     except ProjectFormatError:
         logger.warning("Snapshot %s e de uma versao mais nova", path.name)
         return None
-    saved_at = payload.get("saved_at")
     cursor = payload.get("cursor_position")
     return RecoverySnapshot(
         project=project,
         origin_path=origin_path,
-        saved_at=float(saved_at) if isinstance(saved_at, (int, float)) and not isinstance(saved_at, bool) else 0.0,
+        saved_at=_seconds(payload.get("saved_at")),
         cursor_position=cursor if isinstance(cursor, int) and not isinstance(cursor, bool) else 0,
         snapshot_path=path,
         legacy=path.name == LEGACY_FILE,
@@ -258,6 +260,21 @@ def _read(path: Path) -> RecoverySnapshot | None:
 def _path_field(value: object) -> Path | None:
     """Um caminho gravado no snapshot: vazio, ausente ou de outro tipo e `None`."""
     return Path(value) if isinstance(value, str) and value else None
+
+
+def _seconds(value: object) -> float:
+    """O `saved_at` do snapshot, 0.0 quando nao e numero ou nao cabe num float.
+
+    Um inteiro de 400 digitos aqui levantava `OverflowError` dentro do
+    `orphan_snapshots`, que roda na abertura do programa: um snapshot estragado
+    escondia todos os outros e a oferta de recuperacao nao aparecia.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    try:
+        return float(value)
+    except OverflowError:
+        return 0.0
 
 
 def restore_project(snapshot: RecoverySnapshot) -> Project:

@@ -278,11 +278,47 @@ class RecoveryTests(unittest.TestCase):
 
     def test_malformed_snapshots_are_skipped_not_raised(self):
         for index, payload in enumerate(
-            ["[1, 2]", '{"project": 5}', '{"saved_at": "ontem"}', "nao e json", '{"project": {"raw_text": 7}}']
+            [
+                "[1, 2]",
+                '{"project": 5}',
+                '{"saved_at": "ontem"}',
+                "nao e json",
+                '{"project": {"raw_text": 7}}',
+                '{"project": {"raw_text": "x", "state": ' + "[" * 200_000 + "]" * 200_000 + "}}",
+            ]
         ):
             (recovery_dir() / f"lixo{index}.json").write_text(payload, encoding="utf-8")
 
         self.assertEqual([], orphan_snapshots())
+
+    def test_one_broken_snapshot_does_not_hide_the_others(self):
+        """Isto roda na abertura: um arquivo estragado nao pode esconder a recuperacao.
+
+        O inteiro imenso em `saved_at` levantava `OverflowError` no meio da
+        listagem, e o aninhamento fundo um `RecursionError` -- nenhum dos dois e
+        `ValueError`, entao a lista inteira morria e a oferta nunca aparecia.
+
+        O que sobra depois do conserto segue a regra do R-103: a data imensa
+        volta ao padrao (o snapshot vai para o fim da fila, como o mais antigo) e
+        o texto, que e o trabalho, continua sendo oferecido; o JSON que nem da
+        para decodificar e que sai de vez.
+        """
+        run_instance(WRITE_AND_CRASH, str(save_project(Project(raw_text="x"), self.tmp / "a.plez")), "texto bom")
+        (recovery_dir() / "zz-grande.json").write_text(
+            '{"saved_at": ' + "9" * 400 + ', "project": {"raw_text": "texto de data imensa"}}', encoding="utf-8"
+        )
+        (recovery_dir() / "zz-fundo.json").write_text(
+            '{"saved_at": 1.0, "project": {"raw_text": "texto fundo demais", "state": '
+            + "[" * 200_000
+            + "]" * 200_000
+            + "}}",
+            encoding="utf-8",
+        )
+
+        offered = orphan_snapshots()
+
+        self.assertEqual(["texto bom", "texto de data imensa"], [snapshot.raw_text for snapshot in offered])
+        self.assertEqual(0.0, offered[1].saved_at)
 
     def test_blank_text_is_not_worth_a_snapshot(self):
         run_instance(UNTITLED_AND_CRASH, "{}", "   \n  ")
