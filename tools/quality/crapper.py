@@ -7,8 +7,9 @@ Uso:
 
 A complexidade ciclomatica vem da AST (1 + pontos de decisao, estilo McCabe); a
 cobertura de cada funcao, das linhas executadas/faltantes do JSON do coverage.py
-dentro do intervalo da funcao, sem as funcoes aninhadas. Funcao de modulo que o
-coverage nunca viu conta como 0 % coberta.
+dentro do intervalo da funcao, sem as funcoes aninhadas (a regra de quais linhas
+sao da aninhada mora em `spans.py`, com o dryer). Funcao de modulo que o coverage
+nunca viu conta como 0 % coberta.
 
 Com `--fail`, sai com codigo 1 se alguma funcao passar do limite e nao estiver na
 allowlist de `--allowlist` (portao de CI, R-908), e tambem se a allowlist tiver
@@ -39,6 +40,7 @@ from allowlists import (
     summary,
     verdict,
 )
+from spans import FUNCTIONS, nested_lines
 
 DECISIONS = (
     ast.If,
@@ -51,7 +53,6 @@ DECISIONS = (
     ast.comprehension,
     ast.match_case,
 )
-FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
 def complexity(function: ast.AST) -> int:
@@ -66,14 +67,6 @@ def complexity(function: ast.AST) -> int:
         elif isinstance(node, ast.BoolOp):
             value += len(node.values) - 1
     return value
-
-
-def nested_lines(function: ast.AST) -> set[int]:
-    lines: set[int] = set()
-    for node in ast.walk(function):
-        if node is not function and isinstance(node, FUNCTIONS):
-            lines.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
-    return lines
 
 
 class CrapRow(NamedTuple):

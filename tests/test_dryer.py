@@ -11,6 +11,7 @@ import importlib.util
 import io
 import sys
 import tempfile
+import textwrap
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -67,6 +68,66 @@ OUTRA = (
     "        saida.popitem()\n"
     "    return saida\n"
 )
+
+
+def _ajudante(nome: str) -> str:
+    """Funcao de 69 tokens normalizados, para ser aninhada numa mae ou copiada solta."""
+    return (
+        f"def {nome}(valores, limite):\n"
+        "    total = 0\n"
+        "    vistos = []\n"
+        "    for valor in valores:\n"
+        "        if valor < 0:\n"
+        "            continue\n"
+        "        if valor > limite:\n"
+        "            raise ValueError('alto')\n"
+        "        vistos.append(valor)\n"
+        "        total += valor\n"
+        "    if not vistos:\n"
+        "        return 0, []\n"
+        "    media = total / len(vistos)\n"
+        "    return media, sorted(vistos)\n"
+    )
+
+
+#: Mae feita quase so do ajudante aninhado nela: o `def`, o ajudante e um `return`
+#: de uma linha, 15 tokens proprios. Medindo o ajudante tambem dentro da mae, a
+#: unidade da mae tem 84 tokens e o par `mae <-> ajudante` sai em 0,90.
+MAE_COM_AJUDANTE = (
+    "def mae(valores, limite):\n"
+    + textwrap.indent(_ajudante("ajudante"), "    ")
+    + "    return ajudante(valores, limite)\n"
+)
+#: O mesmo ajudante solto noutro modulo, com outro nome: duplicacao de verdade.
+COPIA_DO_AJUDANTE = _ajudante("copia")
+
+
+def _com_lambdas(nome: str) -> str:
+    """Funcao de 71 tokens, 38 deles nas duas `lambda` -- sem elas sobram 33, abaixo do piso."""
+    return (
+        f"def {nome}(valores, limite):\n"
+        "    alta = lambda valor: valor * 2 + limite if valor > limite else valor - limite\n"
+        "    baixa = lambda valor: (valor + limite) // 2 if valor < limite else valor * limite\n"
+        "    return [alta(valor) if indice % 2 else baixa(valor) for indice, valor in enumerate(valores)]\n"
+    )
+
+
+class _RunsTheDryer:
+    """Roda o `main` do dryer sobre `self.root`, como o CI o roda.
+
+    Mora aqui para os dois casos de portao abaixo nao terem duas copias da mesma
+    chamada -- o arquivo de teste do portao de duplicacao e o ultimo lugar onde
+    uma copia dessas devia estar.
+    """
+
+    root: Path
+
+    def _run(self, *extra: str) -> tuple[int, str, str]:
+        argv = ["dryer.py", str(self.root), "--min-rank", "0.8", *extra]
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("sys.argv", argv), redirect_stdout(out), redirect_stderr(err):
+            code = dryer.main()
+        return code, out.getvalue(), err.getvalue()
 
 
 class AllowlistTests(unittest.TestCase):
@@ -186,7 +247,7 @@ class AllowlistTests(unittest.TestCase):
                     self.assertTrue((REPO_ROOT / module).is_file(), "entrada de modulo que nao existe mais")
 
 
-class GateTests(unittest.TestCase):
+class GateTests(_RunsTheDryer, unittest.TestCase):
     """`--fail` sobre uma arvore de mentira com um par duplicado dentro."""
 
     def setUp(self):
@@ -195,13 +256,6 @@ class GateTests(unittest.TestCase):
         self.root.mkdir()
         (self.root / "um.py").write_text(COPIA_A, encoding="utf-8")
         (self.root / "dois.py").write_text(COPIA_B, encoding="utf-8")
-
-    def _run(self, *extra: str) -> tuple[int, str, str]:
-        argv = ["dryer.py", str(self.root), "--min-rank", "0.8", *extra]
-        out, err = io.StringIO(), io.StringIO()
-        with mock.patch("sys.argv", argv), redirect_stdout(out), redirect_stderr(err):
-            code = dryer.main()
-        return code, out.getvalue(), err.getvalue()
 
     def _allowlist(self, text: str) -> str:
         path = self.directory / "allowlist.txt"
@@ -347,6 +401,62 @@ class GateTests(unittest.TestCase):
 
         self.assertEqual(0, code)
         self.assertIn("0 velhas na allowlist", out)
+
+
+class NestedFunctionTests(_RunsTheDryer, unittest.TestCase):
+    """Cada funcao aninhada conta uma vez, na unidade dela, nunca tambem na mae.
+
+    O medidor rendia a aninhada como unidade propria **e** guardava o corpo dela
+    dentro da unidade da mae, entao toda mae feita quase so do seu ajudante casava
+    com o ajudante -- `definitions <-> visit` de `tools/quality/conf_tests.py` em
+    0,90. Duplicacao que nao existe reprova o portao, e a saida era listar o par
+    na allowlist em lugar de corrigir o medidor.
+    """
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(prefix="dryer-aninhada-"))
+        self.root = self.directory / "pacote"
+        self.root.mkdir()
+
+    def _write(self, nome: str, source: str) -> None:
+        (self.root / nome).write_text(source, encoding="utf-8")
+
+    def test_a_parent_made_mostly_of_its_nested_helper_is_not_a_pair(self):
+        self._write("mae.py", MAE_COM_AJUDANTE)
+
+        code, out, _ = self._run("--fail")
+
+        self.assertEqual(0, code, "a mae nao duplica o ajudante que ela mesma contem")
+        self.assertIn("0 pares com nota >= 0.8", out)
+
+    def test_the_nested_helper_still_pairs_with_a_copy_elsewhere(self):
+        """O outro lado: a aninhada sai da mae, nao da medicao."""
+        self._write("mae.py", MAE_COM_AJUDANTE)
+        self._write("copia.py", COPIA_DO_AJUDANTE)
+
+        code, out, _ = self._run("--fail")
+
+        self.assertEqual(1, code)
+        self.assertIn("1 pares com nota >= 0.8", out)
+        self.assertIn("ajudante @", out)
+        self.assertIn("copia @", out)
+        self.assertNotIn("mae @", out, "a mae nao entra em par nenhum: o corpo medido ali nao e dela")
+
+    def test_a_lambda_stays_in_the_unit_of_the_function_that_holds_it(self):
+        """A `lambda` nao e unidade de ninguem: tirando-a da mae ela sairia da medicao.
+
+        As duas funcoes aqui tem 71 tokens, 38 deles dentro das `lambda`. Se as
+        linhas delas saissem da unidade, sobrariam 33 em cada uma -- abaixo do piso
+        de `--min-tokens` -- e o par de copias nao seria medido por ninguem.
+        """
+        self._write("um.py", _com_lambdas("regras"))
+        self._write("dois.py", _com_lambdas("outras_regras"))
+
+        code, out, _ = self._run("--fail")
+
+        self.assertEqual(1, code)
+        self.assertIn("1 pares com nota >= 0.8", out)
+        self.assertIn("1.00", out, "duas copias com nomes diferentes casam em 1,00")
 
 
 if __name__ == "__main__":

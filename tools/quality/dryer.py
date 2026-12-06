@@ -6,6 +6,8 @@ Uso:
 Nomes viram `N` e literais viram `L` (palavras-chave ficam), entao uma copia
 renomeada ainda casa. A nota e o `ratio()` do difflib sobre as duas sequencias.
 Funcoes com menos de `--min-tokens` tokens ficam de fora (getters e afins).
+Funcao aninhada e medida uma vez, na unidade dela: as linhas dela saem da unidade
+da mae, como no crapper (veja `spans.py`).
 
 Com `--fail`, sai com codigo 1 se algum par passar da nota e nao estiver na
 allowlist de `--allowlist` (portao de CI, R-909), e tambem se a allowlist tiver
@@ -40,6 +42,7 @@ from allowlists import (
     summary,
     verdict,
 )
+from spans import FUNCTIONS, nested_lines
 
 KEYWORDS = {
     "def", "return", "if", "elif", "else", "for", "while", "in", "not", "and", "or", "is",
@@ -145,9 +148,16 @@ def units(root: Path, min_tokens: int) -> list[Unit]:
         source = path.read_text(encoding="utf-8")
         lines = source.splitlines()
         for function in ast.walk(ast.parse(source)):
-            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if not isinstance(function, FUNCTIONS):
                 continue
-            body = textwrap.dedent("\n".join(lines[function.lineno - 1 : function.end_lineno]))
+            # Cada linha do modulo entra em uma unidade so: as das funcoes
+            # aninhadas saem daqui e contam na unidade de cada uma (`spans.py` diz
+            # por que a `lambda` e o `class` aninhado ficam). Medir a aninhada
+            # tambem dentro da mae fazia toda mae feita quase so do seu ajudante
+            # casar com ele -- `definitions <-> visit` de `conf_tests.py` em 0,90.
+            nested = nested_lines(function)
+            numbered = enumerate(lines[function.lineno - 1 : function.end_lineno], start=function.lineno)
+            body = textwrap.dedent("\n".join(line for number, line in numbered if number not in nested))
             try:
                 tokens = normalized_tokens(body)
             except (tokenize.TokenError, IndentationError):
