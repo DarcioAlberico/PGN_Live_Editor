@@ -11,6 +11,16 @@ from ...core.notation_detect import detect_notation_locale
 from ...services.preferences_service import LOCALE_EXAMPLES, LOCALE_NAME, LOCALES
 
 
+def _show_quietly(combo: QComboBox, value: str) -> None:
+    """Poe `value` na caixa sem emitir a troca: e o eco do estado, nao uma escolha."""
+    index = combo.findData(value)
+    if index < 0 or index == combo.currentIndex():
+        return
+    combo.blockSignals(True)
+    combo.setCurrentIndex(index)
+    combo.blockSignals(False)
+
+
 class NotationLocaleBox(QWidget):
     """Idioma do texto a vista, e nao so nas Preferencias.
 
@@ -81,21 +91,11 @@ class NotationLocaleBox(QWidget):
 
     def show_locale(self) -> None:
         """A caixa mostra o idioma em uso, sem disparar a troca de volta."""
-        index = self.combo.findData(self._current_locale())
-        if index < 0 or index == self.combo.currentIndex():
-            return
-        self.combo.blockSignals(True)
-        self.combo.setCurrentIndex(index)
-        self.combo.blockSignals(False)
+        _show_quietly(self.combo, self._current_locale())
 
     def show_main_line_locale(self) -> None:
         """A caixa da linha principal mostra o idioma em uso, sem disparar a troca."""
-        index = self.main_line_combo.findData(self._current_main_line_locale() or "")
-        if index < 0 or index == self.main_line_combo.currentIndex():
-            return
-        self.main_line_combo.blockSignals(True)
-        self.main_line_combo.setCurrentIndex(index)
-        self.main_line_combo.blockSignals(False)
+        _show_quietly(self.main_line_combo, self._current_main_line_locale() or "")
 
     def _on_main_line_changed(self, _index: int) -> None:
         locale = self.main_line_combo.currentData() or ""

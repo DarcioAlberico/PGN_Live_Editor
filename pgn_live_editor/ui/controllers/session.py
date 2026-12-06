@@ -232,18 +232,19 @@ class SessionController(Controller):
 
     def on_notation_locale_changed(self, locale: str) -> None:
         """A caixa do editor trocou o idioma: vale para o documento e vai para o projeto."""
-        if self.project.meta.notation_locale != locale:
-            self.project.meta.notation_locale = locale
-            self.mark_dirty()
-        self.window.report(f"Idioma do texto: {LOCALE_NAME.get(locale, locale)}. Texto reanalisado.", 5000)
+        self._store_locale("notation_locale", locale, "Idioma do texto", LOCALE_NAME.get(locale, locale))
 
     def on_main_line_locale_changed(self, locale: str) -> None:
         """A caixa do editor trocou o idioma da linha principal: vai para o projeto."""
-        if self.project.meta.main_line_locale != locale:
-            self.project.meta.main_line_locale = locale
-            self.mark_dirty()
         name = LOCALE_NAME.get(locale, locale) if locale else "igual ao texto"
-        self.window.report(f"Idioma da linha principal: {name}. Texto reanalisado.", 5000)
+        self._store_locale("main_line_locale", locale, "Idioma da linha principal", name)
+
+    def _store_locale(self, field: str, locale: str, label: str, name: str) -> None:
+        """Grava um dos dois idiomas no projeto (so suja se mudou) e diz o que valeu."""
+        if getattr(self.project.meta, field) != locale:
+            setattr(self.project.meta, field, locale)
+            self.mark_dirty()
+        self.window.report(f"{label}: {name}. Texto reanalisado.", 5000)
 
     # ------------------------------------------------------------------
     # Salvar
