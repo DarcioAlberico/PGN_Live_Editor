@@ -481,18 +481,41 @@ o documento.
 Tudo que o módulo decide sem certeza sai em `report.notes`, separado das
 contagens — é a aplicação direta do princípio 3 da §0.
 
+**Parágrafo que perdeu todos os lances é nota, nunca silêncio.** Um parágrafo
+com cara de notação que sai sem **nenhum** lance vira um comentário só, e era
+isso que o conversor fazia calado: a página em português saía `1.d4 {Cf6 2.c4 e6
+3.Cf3 d5}` e o diálogo dizia "Nenhuma decisão duvidosa.". O mesmo silêncio cobria
+as duas falhas da Fase 34 e cobre a página descritiva de hoje. A nota nomeia o
+parágrafo pelas primeiras palavras, que é o único jeito de achá-lo numa página de
+dezenas deles.
+
+Duas perguntas, nessa ordem. **Sobrou lance?** — número de lance solto,
+parêntese e resultado chegam ao PGN como notação e não são lance nenhum; só um
+*átomo* do tokenizador conta, e a conta é feita fora dos `{}`. **O parágrafo
+prometia lance?** — e quem diz isso é `notation_detect.SIGNALS`, a tabela com que
+o programa já adivinha o idioma da notação, que conhece a descritiva inglesa,
+espanhola e portuguesa (`P-K4`, `P4AD`, `C3BR`) além do SAN de seis idiomas.
+Descontado o que o próprio tokenizador lê como lance, o que sobra é notação que
+**outro** leitor do programa vê ali e este não — uma medida de cegueira, não um
+palpite sobre prosa. Dois sinais bastam. Medido nos parágrafos sem lance das 20
+páginas do corpus: nas 15 algébricas nenhum passa de zero (cabeçalho corrente,
+título, prosa, lance citado na frase), e nas 5 descritivas cada parágrafo de
+lances marca de 2 a 69 — zero falso positivo, com margem para a frase que cita um
+lance de notação antiga. A citação devolvida à prosa não entra: ela sai como
+lance em outro lugar do parágrafo e o sumário já a conta.
+
 **Em aberto: notação descritiva.** O conversor lê só notação algébrica. Uma
 página descritiva (`1 P-K4 P-K4 2 Kt-KB3`, `1. P4R P4AD 2. C3AR`) vai inteira
-para um comentário, e o relatório não diz que isso aconteceu. Medido no corpus:
-5 das 20 páginas são descritivas e perdem **todos** os lances sob o conversor —
+para um comentário — agora com a nota acima dizendo em que parágrafo, o mínimo
+devido enquanto os lances não chegarem. Medido no corpus: 5 das 20 páginas são
+descritivas e perdem **todos** os lances sob o conversor —
 `descritiva_captura_com_xeque_en` (15 → 0), `descritiva_kt_e_xeque_en` (16 → 0),
 `pachman_philidor_1783_en` (94 → 0), `pachman_tactica_diag95_es` (19 → 0),
 `panov_siciliana_es` (13 → 0); 157 lances no total. O resto do programa as lê
 (`descriptive.py` resolve com o tabuleiro na mão), mas aqui elas exigiriam uma
 segunda gramática de token **e** o número de lance sem ponto (`2 Kt-KB3`), que
 nenhuma das etapas de estrutura (`_split_after_ply`, `_line_plies`,
-`_LEADING_NUMBER_RE`) sabe contar. Enquanto não houver, o mínimo devido é a nota
-no relatório: silêncio aqui é o princípio 3 da §0 invertido.
+`_LEADING_NUMBER_RE`) sabe contar.
 
 **Aceite:** a página do capítulo colada crua do PDF produz o **mesmo** conjunto
 de lances, variantes e NAGs do PGN que a editora distribui, e todo o comentário

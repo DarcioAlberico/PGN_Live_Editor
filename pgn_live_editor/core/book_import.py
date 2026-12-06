@@ -51,6 +51,7 @@ from .delimiters import comment_spans, in_comment, structural_chars
 from .fen_tools import DIAGRAM_MARK
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols
 from .normalizer import LiveTextNormalizer, comment_span_end
+from .notation_detect import SIGNALS
 from .patterns import alternation
 from .pgn_headers import HEADER_LINE_RE, VALID_RESULTS
 from .side_to_move import exercise_prompt
@@ -1077,6 +1078,76 @@ def _repair_glyphs(text: str, options: BookImportOptions, report: BookImportRepo
     return text.translate(_STRUCTURAL_GLYPHS)
 
 
+#: Quanto do paragrafo cabe na nota. Uma linha de coluna de livro tem o dobro
+#: disto, e as primeiras palavras bastam para achar o trecho na pagina.
+_NOTE_HEAD_CHARS = 38
+
+
+def _quoted_head(text: str) -> str:
+    """As primeiras palavras do paragrafo, entre aspas: e por elas que o usuario o acha na pagina.
+
+    A reticencia so entra quando ha mesmo texto cortado. Prometer corte onde nao
+    houve manda o usuario procurar o resto de uma frase que acabou ali.
+    """
+    head = text[:_NOTE_HEAD_CHARS].strip()
+    return f"'{head}…'" if len(text) > _NOTE_HEAD_CHARS else f"'{head}'"
+
+
+def _kept_a_move(body: str, locale: str) -> bool:
+    """Sobrou **lance** fora de comentario?
+
+    Numero de lance solto, parentese e resultado chegam ao PGN como notacao e
+    nao sao lance nenhum: a pagina descritiva do corpus sai com `1.`, `2.`, `3.`
+    e todos os lances dentro de um comentario, e contados como notacao eles
+    diriam que nada se perdeu.
+    """
+    return any(_matched_group(match) == "atom" for match in _token_re(locale).finditer(_outside_comments(body)))
+
+
+def _unread_notation(text: str, locale: str) -> int:
+    """Quantos trechos a deteccao de idioma le como notacao e o tokenizador deste conversor nao le.
+
+    `notation_detect.SIGNALS` e a tabela com que o programa adivinha o idioma da
+    notacao, e ela conhece a descritiva inglesa, espanhola e portuguesa (`P-K4`,
+    `P4AD`, `C3BR`) alem do SAN de seis idiomas -- ler a pagina por ela e nao por
+    uma lista nova e o que mantem uma tabela so no programa. Descontar o que
+    `_token_re` ja le como lance e o que torna a conta uma medida de **cegueira**:
+    o que sobra e notacao que outro leitor do programa ve aqui e este nao.
+    """
+    atoms = [match.span() for match in _token_re(locale).finditer(text) if _matched_group(match) == "atom"]
+    found = {match.span() for _locales, pattern in SIGNALS for match in pattern.finditer(text)}
+    return sum(1 for start, end in found if not any(start < stop and begin < end for begin, stop in atoms))
+
+
+#: Quantos sinais de notacao ilegivel bastam para dizer que o paragrafo tinha
+#: lances. Medido nos paragrafos sem lance das 20 paginas do corpus: nas 15
+#: algebricas nenhum passa de zero (cabecalho corrente, titulo, prosa), e nas 5
+#: descritivas cada paragrafo de lances marca 2, 4, 5, 6, 10, 16, 32 ou 69. O
+#: corte em dois nomeia as cinco paginas e ainda deixa margem para a frase que
+#: cita um lance de notacao antiga.
+_LOST_NOTATION_SIGNALS = 2
+
+
+def _note_lost_notation(source: str, body: str, locale: str, report: BookImportReport) -> None:
+    """O paragrafo tinha cara de lances e saiu sem nenhum: isso nao pode sair calado.
+
+    E o modo de errar que esconde o erro. Na Fase 34 a pagina em portugues saia
+    inteira dentro de um comentario -- `1.d4 {Cf6 2.c4 e6 3.Cf3 d5}` -- e o
+    dialogo dizia "Nenhuma decisão duvidosa."; a pagina descritiva ainda sai
+    assim (SPEC 3.6). Sem esta nota o usuario so descobre pela arvore vazia, e
+    e o contrario do principio 3 da secao 0.
+
+    A ordem das duas perguntas tambem e a barata primeiro: quase todo paragrafo
+    guarda lance, e ai a tabela de sinais nem e consultada -- a previa do
+    dialogo reconverte o documento a cada opcao trocada.
+    """
+    if _kept_a_move(body, locale):
+        return
+    if _unread_notation(source, locale) < _LOST_NOTATION_SIGNALS:
+        return
+    report.notes.append(f"{_quoted_head(source)} tem cara de lances, mas nenhum foi reconhecido: virou comentário.")
+
+
 def _convert_paragraph(chunk: _Chunk, options: BookImportOptions, report: BookImportReport) -> None:
     """Colchetes viram variantes e prosa vira comentario, dentro de um paragrafo."""
     brackets = (
@@ -1087,6 +1158,7 @@ def _convert_paragraph(chunk: _Chunk, options: BookImportOptions, report: BookIm
     body = brackets.text
     if options.prose_to_comments:
         body = _wrap_prose(body, report, brackets.openers, options.locale)
+        _note_lost_notation(chunk.text, body, options.locale, report)
     else:
         # Sem a regra 3 nao ha `_settle_parens`, e ninguem devolve parentese
         # nenhum a prosa: todo grupo de colchete chega ao PGN como variante.
@@ -1243,7 +1315,7 @@ class _Spine:
         self.tails.append(rest)
         self.report.stats["regressions"] += 1
         self.report.notes.append(
-            f"'{text[:38].strip()}…' repete o lance {number}: lido como alternativa, não como continuação."
+            f"{_quoted_head(text)} repete o lance {number}: lido como alternativa, não como continuação."
         )
 
     def add_paragraph(self, text: str) -> None:

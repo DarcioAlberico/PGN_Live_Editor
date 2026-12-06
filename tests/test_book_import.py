@@ -9,7 +9,9 @@ existe porque uma pagina de verdade a exigiu.
 from __future__ import annotations
 
 import io
+import json
 import unittest
+from pathlib import Path
 
 import _isolation  # noqa: F401
 import chess.pgn
@@ -398,6 +400,135 @@ class NotationLocaleTests(unittest.TestCase):
     def test_the_default_locale_is_english(self):
         """O corpus e a suíte chamam `convert_book_text(text)` sem opções: o padrão não pode mudar o que eles liam."""
         self.assertEqual("en", BookImportOptions().locale)
+
+
+#: O trecho que distingue a nota de notação destruída das outras do relatório
+#: (hífen remontado, rótulo sem nível acima, regressão lida como alternativa).
+LOST_NOTATION_NOTE = "nenhum foi reconhecido"
+
+#: As páginas do corpus cujos lances o conversor ainda destrói: as cinco de
+#: notação descritiva da SPEC §3.6 ("Em aberto"). A lista é o **contrário** de
+#: uma tolerância: toda outra página converte inteira, e uma nota em qualquer
+#: delas é um falso positivo da regra.
+PAGES_THAT_LOSE_THEIR_MOVES = frozenset(
+    {
+        "descritiva_captura_com_xeque_en",
+        "descritiva_kt_e_xeque_en",
+        "pachman_philidor_1783_en",
+        "pachman_tactica_diag95_es",
+        "panov_siciliana_es",
+    }
+)
+
+
+def lost_notation_notes(report) -> list[str]:
+    return [note for note in report.notes if LOST_NOTATION_NOTE in note]
+
+
+def corpus_pages() -> list[tuple[str, str, str]]:
+    """(nome, texto bruto, idioma) de cada página do corpus de regressão."""
+    pages: list[tuple[str, str, str]] = []
+    corpus = Path(__file__).resolve().parent / "corpus"
+    for source in sorted(corpus.glob("*.txt")):
+        if not source.with_suffix(".expected.pgn").is_file():
+            continue
+        options_file = source.with_suffix(".json")
+        options = json.loads(options_file.read_text(encoding="utf-8")) if options_file.is_file() else {}
+        pages.append((source.stem, source.read_text(encoding="utf-8"), options.get("locale", "pt")))
+    return pages
+
+
+class LostNotationNoteTests(unittest.TestCase):
+    """Parágrafo com cara de lances que sai sem lance nenhum: o relatório diz qual foi.
+
+    O silêncio é o que esconde o defeito. Na Fase 34 a página em português saía
+    inteira dentro de um comentário — `1.d4 {Cf6 2.c4 e6 3.Cf3 d5}` — e o diálogo
+    dizia "Nenhuma decisão duvidosa."; a mesma calada cobria a página descritiva.
+    Nenhum alerta, nenhuma contagem: só a árvore vazia, e o usuário sem saber
+    onde procurar.
+
+    O sinal vem da tabela que o programa já tem, `notation_detect.SIGNALS`,
+    descontado o que o próprio tokenizador do conversor lê como lance: o que
+    sobra é notação que outro leitor do programa vê no parágrafo e este não.
+    """
+
+    def test_a_page_read_in_the_wrong_locale_is_not_lost_in_silence(self):
+        """A caixa de notação diz inglês e a página é portuguesa: nada é lance, e agora o relatório diz."""
+        page = "1.Cf3 Cf6 2.Cc3 Cc6 3.Ae2 Ae7"
+
+        report = convert_book_text(page, BookImportOptions(locale="en"))
+
+        self.assertEqual(f"{{{page}}}", report.text)
+        self.assertEqual(1, len(lost_notation_notes(report)))
+
+    def test_the_note_names_the_paragraph(self):
+        """É a única maneira de achar o trecho: a página tem dezenas de parágrafos e um relatório tem linhas."""
+        page = "A ABERTURA ESPANHOLA\n\n1.Cf3 Cf6 2.Cc3 Cc6 3.Ae2 Ae7 4.Td1 Dc7"
+
+        notes = lost_notation_notes(convert_book_text(page, BookImportOptions(locale="en")))
+
+        self.assertEqual(1, len(notes))
+        self.assertIn("1.Cf3 Cf6 2.Cc3 Cc6", notes[0])
+
+    def test_a_move_number_left_alone_is_not_a_move(self):
+        """`1.` e `2.` chegam ao PGN como notação e não são lance: a página descritiva sai só com eles."""
+        page = "1. P4R P4AD 2. C3AR P3R"
+
+        report = convert_book_text(page, BookImportOptions(locale="es"))
+
+        self.assertEqual(1, len(lost_notation_notes(report)))
+
+    def test_a_page_that_converts_whole_says_nothing(self):
+        """Nota em página que converteu é ruído, e ruído é o que faz o usuário parar de ler o relatório."""
+        pages = {
+            "en": "1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6 5.Nc3 a6 6.Bg5 e6 7.Qd2",
+            "pt": "1.e4 c5 2.Cf3 d6 3.d4 cxd4 4.Cxd4 Cf6 5.Cc3 a6 6.Bg5 e6 7.Dd2",
+            "es": "1.e4 c5 2.Cf3 d6 3.d4 cxd4 4.Cxd4 Cf6 5.Cc3 a6 6.Ag5 e6 7.Dd2",
+            "de": "1.e4 c5 2.Sf3 d6 3.d4 cxd4 4.Sxd4 Sf6 5.Sc3 a6 6.Lg5 e6 7.Dd2",
+        }
+
+        for locale, page in pages.items():
+            with self.subTest(locale=locale):
+                self.assertEqual([], lost_notation_notes(convert_book_text(page, BookImportOptions(locale=locale))))
+
+    def test_prose_says_nothing(self):
+        """Prosa não tem lance para perder, e um parágrafo de prosa é a metade do livro que o `{}` guarda."""
+        prose = [
+            "Cada lance conta nesta abertura, e Chega um momento em que a Dama entra.",
+            "White has the freer play, but Black has the bishop pair and a solid structure.",
+            "A ABERTURA ESPANHOLA",
+            "PARTIDA N.o 13 Defesa Siciliana V. SMYSLOV - I. RUDAKOVSKY",
+        ]
+
+        for paragraph in prose:
+            with self.subTest(paragraph=paragraph[:24]):
+                self.assertEqual([], lost_notation_notes(convert_book_text(paragraph)))
+
+    def test_a_line_cited_in_a_sentence_is_not_a_destroyed_paragraph(self):
+        """A citação volta à prosa de propósito, e o sumário já a conta: a nota aqui seria o alarme errado."""
+        sentences = [
+            "White threatens both Nxe6 and Nd5 in this quiet position of the opening.",
+            "Placing the queen on d2 in the 6.Bg5 Najdorf is much less demanding for Black.",
+        ]
+
+        for sentence in sentences:
+            with self.subTest(sentence=sentence[:24]):
+                self.assertEqual([], lost_notation_notes(convert_book_text(sentence)))
+
+    def test_only_the_descriptive_pages_of_the_corpus_get_the_note(self):
+        """A contagem de falso positivo, rodada em vez de prometida: 15 páginas algébricas, zero notas.
+
+        O texto entra como o usuário o cola, sem `clean_pdf_text`: a remontagem de
+        parágrafo muda quantas notas uma página recebe, nunca se ela recebe
+        alguma (medido nas duas leituras).
+        """
+        noted = {
+            name
+            for name, raw_text, locale in corpus_pages()
+            if lost_notation_notes(convert_book_text(raw_text, BookImportOptions(locale=locale)))
+        }
+
+        self.assertEqual(PAGES_THAT_LOSE_THEIR_MOVES, noted)
 
 
 class TypographicGlyphTests(unittest.TestCase):
