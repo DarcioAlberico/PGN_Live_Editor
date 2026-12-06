@@ -213,11 +213,11 @@ jobs:
       - name: Smoke do executavel, com a prova da leitura
         run: uv run python tools/ci/smoke_exe.py --com-ocr "dist/PGN Live Editor/PGN Live Editor.exe"
 
-      # Retencao curta: a pasta tem 717 MiB medidos, contra os 121 MiB do pacote leve. Sobe
-      # mesmo vermelho, pelo mesmo motivo do job acima -- e com o pacote na mao que se
-      # descobre qual peca o PyInstaller deixou para tras.
+      # So quando o job falha: a pasta tem 717 MiB medidos, contra os 121 MiB do pacote leve,
+      # e verde ninguem a baixa (decisao do dono, Fase 32). Vermelho, e com o pacote na mao
+      # que se descobre qual peca o PyInstaller deixou para tras.
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: failure()
         with:
           name: pgn-live-editor-windows-diagram-ocr
           path: dist/PGN Live Editor/
