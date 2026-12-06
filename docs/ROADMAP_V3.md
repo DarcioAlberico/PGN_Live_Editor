@@ -47,6 +47,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 30 | O dryer mede a função aninhada uma vez só | 3 commits | ✅ 2026-12-06 (branch `fase-30`) |
 | 31 | `(` que a partida não fecha vira comentário | 2 commits | ✅ 2026-12-06 (branch `fase-31`) |
 | 32 | O pacote completo sobe como artefato só quando o job falha | 2 commits | ✅ 2026-12-06 (branch `fase-32`) |
+| 33 | Original fixo do `.plez` que abriu com avisos | 2 commits | ✅ 2026-12-06 (branch `fase-33`) |
 
 ---
 
@@ -705,7 +706,8 @@ reprova, e não um relatório que alguém precisa abrir.
 > - ~~`pdf_io` não tem teste próprio.~~ Fase 24 (`6be94ca`), cobertura 93 → 100 %.
 > - ~~O `README.md` ainda diz que os relatórios de qualidade não bloqueiam.~~ Fase 24
 >   (`ad95033`).
-> - A 4ª gravação sobre um `.plez` aberto com avisos tira da cadeia a última cópia legível.
+> - ~~A 4ª gravação sobre um `.plez` aberto com avisos tira da cadeia a última cópia legível.~~
+>   Fase 33 (`79f8322`): o original fica fixo em `x.plez.original`.
 > - ~~O CI avisa que `actions/checkout@v4`, `upload-artifact@v4` e `setup-uv@v5` usam
 >   Node 20, já descontinuado.~~ Fase 24 (`e23a4b1`).
 
@@ -1129,8 +1131,45 @@ aninhada.
 >   relatórios de qualidade seguem subindo sempre.
 >
 > O que ficou aberto:
-> - Decisão do dono: a 4ª gravação de um `.plez` com avisos tira da cadeia a última cópia
->   legível.
+> - ~~Decisão do dono: a 4ª gravação de um `.plez` com avisos tira da cadeia a última cópia
+>   legível.~~ Fase 33.
+> - O par `main` do crapper × dryer segue em 0,83 em `tools/quality/` (decisão da Fase 29).
+> - Arquivos com trabalho de outra sessão: espera pelo GIL em `parse_worker`;
+>   `issues.MISSING_SETUP` sem uso.
+
+---
+
+## Fase 33 — Original fixo do `.plez` que abriu com avisos · ~½ dia
+
+**Objetivo:** aplicar a decisão do dono: o arquivo que abriu com avisos não sai da cadeia
+de cópias.
+
+> **Concluída em 2026-12-06**, no branch `fase-33`:
+> - **Original fixo** (`79f8322`): `load_project` marca `Project.partial_source` quando o
+>   projeto abre com avisos. A primeira gravação sobre esse mesmo caminho copia o arquivo
+>   para `x.plez.original`, uma vez, fora da rotação de `.bak` e nunca sobrescrito (o de
+>   uma sessão anterior fica). "Salvar como" noutro caminho não cria cópia, porque lá o
+>   original não é sobrescrito. O aviso de abertura diz onde o original fica.
+>
+> Medido:
+> - **Suíte:** 1 863 → 1 869 testes; dos 6 novos, 3 falham sem a mudança e 3 fixam o que
+>   não pode acontecer (pin sobrescrito, pin em projeto limpo, pin no "Salvar como"). Um
+>   deles dirige a janela real: abre, salva e confere os bytes e o texto do aviso. Ruff e
+>   `mypy` limpos; catraca da `ui/` em 126; portões de CRAP, duplicação e CONF passam.
+>
+> Decisões:
+> - **O nome é `x.plez.original`:** fica fora da rotação (`.bak`, `.bak.N`, `.bak.new`) e
+>   não casa com o `*.plez` do diálogo de abrir nem da lista de recentes. `x.original.plez`
+>   ganharia cadeia de backup própria numa gravação.
+> - **Se a cópia falha, a gravação não acontece:** o trabalho do editor continua na janela,
+>   no snapshot de recuperação e cabe noutro caminho por "Salvar como"; o que só existe no
+>   arquivo, não.
+> - **O aviso é dado na abertura, não a cada gravação:** é quando a pessoa descobre que o
+>   arquivo veio estragado.
+>
+> O que ficou aberto:
+> - A barra de status depois de salvar diz só "Projeto salvo em …"; citar o original ali
+>   pediria a `save_project` devolver se fez a cópia.
 > - O par `main` do crapper × dryer segue em 0,83 em `tools/quality/` (decisão da Fase 29).
 > - Arquivos com trabalho de outra sessão: espera pelo GIL em `parse_worker`;
 >   `issues.MISSING_SETUP` sem uso.
