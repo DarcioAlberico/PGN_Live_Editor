@@ -44,6 +44,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 27 | As quatro decisões do dono: quarentena, aviso do ignorado, rótulos, dois exes | 6 commits | ✅ 2026-12-05 (branch `fase-27`) |
 | 28 | Dívida aberta da Fase 27: partida colada no diagrama, parêntese de prosa, diagnóstico do exe | 7 commits | ✅ 2026-12-05 (branch `fase-28`) |
 | 29 | Dívida aberta da Fase 28: `)` solto, conta de colchetes, regras das allowlists | 4 commits | ✅ 2026-12-06 (branch `fase-29`) |
+| 30 | O dryer mede a função aninhada uma vez só | 3 commits | ✅ 2026-12-06 (branch `fase-30`) |
 
 ---
 
@@ -1036,10 +1037,51 @@ importador escreve os rótulos do livro, e são dois executáveis.
 > - **`(` que nunca fecha** ainda sai cru (`UNCLOSED_VARIATION` no editor, nenhum lance
 >   perdido). Decisão do dono: `{(}` diz "nunca foi variante"; fechar no fim da partida diz
 >   "tudo depois é variante". `_balance_parens` já tem o escopo para os dois.
-> - **O dryer mede a função aninhada duas vezes:** ela conta sozinha e dentro da que a
+> - ~~**O dryer mede a função aninhada duas vezes:** ela conta sozinha e dentro da que a
 >   contém, e a mãe que é quase só a filha dá nota alta contra ela (`definitions` × `visit`
 >   em 0,90 no `conf_tests`). O crapper já tira as linhas aninhadas. Corrigir muda a medida
->   do portão sobre `pgn_live_editor/` e pode deixar entradas velhas no `dry_allowlist.txt`.
+>   do portão sobre `pgn_live_editor/` e pode deixar entradas velhas no `dry_allowlist.txt`.~~
+>   Fase 30 (`f90113f`).
+> - Decisões do dono: o artefato de 717 MiB sobe em todo push (`if: always()`); a 4ª gravação
+>   de um `.plez` com avisos tira da cadeia a última cópia legível.
+> - Arquivos com trabalho de outra sessão: espera pelo GIL em `parse_worker`;
+>   `issues.MISSING_SETUP` sem uso.
+
+---
+
+## Fase 30 — O dryer mede a função aninhada uma vez só · ~½ dia
+
+**Objetivo:** o portão de duplicação deixa de contar duas vezes as linhas de uma função
+aninhada.
+
+> **Concluída em 2026-12-06**, no branch `fase-30`:
+> - **Dryer** (`f90113f`): `units` montava a unidade da mãe com o corpo inteiro, inclusive
+>   o das aninhadas, que também saíam como unidade própria. A mãe feita quase só do ajudante
+>   sempre dava par com ele (`definitions` × `visit` em 0,90 no `conf_tests`). Agora o
+>   dryer tira da mãe as linhas das aninhadas, como o crapper já fazia; a regra mora em
+>   `tools/quality/spans.py`, para os dois. Lambda, classe aninhada e decorador ficam na
+>   mãe: não são unidade de ninguém, e tirá-los os deixaria sem medida.
+> - **Árvore** (`b19a9ac`): a medida nova revelou `_iter_items` × `visit` em 0,80 no
+>   `pgn_tree_panel`, a varredura dos itens de topo com a mesma forma da recursão. O
+>   `visit` agora parte da raiz invisível, e um laço só serve aos dois; o filho `None` que
+>   os stubs anunciam é pulado.
+>
+> Medido:
+> - **Linhas medidas duas vezes:** 223 → 0 em `pgn_live_editor/`; 10 → 0 em `tools/quality/`.
+> - **Portão sobre `pgn_live_editor/`:** 22 pares antes e depois, 0 fora da allowlist, 0
+>   velhas; a allowlist não muda. Seis funções caem abaixo de `--min-tokens` sem o corpo
+>   das aninhadas (`flatten_outline`, `iter_variations`, entre outras).
+> - **Crapper:** saída igual byte a byte sobre 1 649 funções depois da mudança de módulo.
+> - **Suíte:** 1 857 → 1 860 testes, verde em cada commit numa worktree limpa; ruff e
+>   `mypy` limpos; catraca da `ui/` 127 → 126; portões de CRAP, duplicação e CONF passam.
+>
+> Decisões:
+> - **O par novo foi unido, não desculpado:** a allowlist é para semelhança de forma entre
+>   assuntos diferentes; aqui a mãe e o ajudante faziam a mesma varredura.
+>
+> O que ficou aberto:
+> - **`(` que nunca fecha** no importador: decisão do dono (veja a Fase 29).
+> - O par `main` do crapper × dryer segue em 0,83 em `tools/quality/` (decisão da Fase 29).
 > - Decisões do dono: o artefato de 717 MiB sobe em todo push (`if: always()`); a 4ª gravação
 >   de um `.plez` com avisos tira da cadeia a última cópia legível.
 > - Arquivos com trabalho de outra sessão: espera pelo GIL em `parse_worker`;
