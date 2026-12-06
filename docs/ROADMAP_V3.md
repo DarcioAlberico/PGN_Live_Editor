@@ -51,6 +51,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 34 | Auditoria nova: importador de livro, gravação do `.plez`, cópia, cabeçalho, relatórios | 14 commits | ✅ 2026-12-06 (branch `fase-34`) |
 | 35 | Notação descritiva no conversor de livro e o aviso de parágrafo perdido | 3 commits | ✅ 2026-12-06 (branch `fase-35`) |
 | 36 | Tabuleiro depois de lance ilegível, numeração das exportações, `fsync` do `.bak.new`, casos raros do conversor | 8 commits | ✅ 2026-12-06 (branch `fase-36`) |
+| 37 | O trabalho parado das outras sessões: diagrama em fonte, converter para algébrica, portões da `fase-24-portoes` | 6 commits | ✅ 2026-12-06 (branch `fase-37`) |
 
 ---
 
@@ -1358,6 +1359,56 @@ das exportações, o `fsync` do `.bak.new` e os dois casos raros do conversor.
 >   resto; comentário migra para a variante; re-ancoramento troca lance perdido; espera pelo
 >   GIL em `parse_worker`; `issues.MISSING_SETUP` sem uso.
 > - O par `main` do crapper × dryer segue em 0,83 (decisão da Fase 29).
+
+---
+
+## Fase 37 — O trabalho parado das outras sessões · ~½ dia
+
+**Objetivo:** pôr no master o que outras sessões deixaram pronto e sem commit — o diagrama
+em fonte de xadrez e o "Converter seleção para algébrica" no checkout principal, e os portões
+do branch `fase-24-portoes` —, revisto e passando por todos os portões, para liberar os
+arquivos que as Fases 34 a 36 não podiam tocar.
+
+> **Concluída em 2026-12-06**, no branch `fase-37`:
+> - **Converter seleção para algébrica** (`49902b6`, Ctrl+Shift+N, menu do botão direito e
+>   Estrutura): cada lance reconhecido do trecho vira SAN, e a vírgula ou o ponto e vírgula
+>   entre dois lances vira espaço. Na revisão: o sinal do autor sumia (`P4R!` virava `e4`), e
+>   trocar só pontuação dizia "0 lance(s) convertido(s)".
+> - **Diagrama em fonte de xadrez** (`84e36c6`): o bloco de dez linhas da família Chess
+>   Merida vira posição inicial antes do primeiro lance e ponto de conferência depois
+>   (`DIAGRAM_CONFIRMED`, `DIAGRAM_MISMATCH`, `DIAGRAM_INVALID`). Na revisão: com CRLF o bloco
+>   não casava nunca (L-17); um segundo diagrama inicial sobrescrevia a posição; `[FEN]`
+>   recusado mais diagrama inicial fazia o painel rejogar da posição errada.
+> - **Portões da `fase-24-portoes`**: intermitência medida por `tools/ci/suite_repeat.py` no
+>   workflow `Intermitencia` (`39889c0`); mutação reprova abaixo de 80 % no workflow noturno
+>   `Mutacao` e sai do job `quality` (`9d279d1`); `fen_tools.fen_error` dá a razão que o
+>   `export_service` repetia num `try` próprio (`a59c9e4`). Os outros quatro commits do branch
+>   refaziam o que o master já tem: a medição achado → teste (`conf_tests.py`, Fase 25), a
+>   linha repetida nas allowlists (`allowlists.py`) e a alternância de glifos (`4a710eb`).
+>
+> Medido:
+> - **Suíte:** 1 989 → 2 052 testes, verde em cada um dos 5 commits numa worktree limpa; ruff e `mypy` limpos; catraca da `ui/` em 126; portões de CRAP, duplicação e CONF passam.
+> - Cada recurso passa sozinho sobre o master em todos os portões (os dois são independentes).
+>
+> Decisões:
+> - **Um commit por recurso, com as correções da revisão dentro:** o código original nunca
+>   esteve num commit, e separá-lo deixaria commits vermelhos no ruff e na catraca.
+>
+> O que ficou aberto — decisões do dono:
+> - **Converter para algébrica:** escreve sempre SAN em inglês (`Cf3` vira `Nf3`), ignorando
+>   o idioma da linha principal; reescreve também o lance resolvido com pouca confiança
+>   (`AUTO_CORRECTED`); o botão direito sem seleção move o cursor para a linha clicada, em
+>   qualquer uso do menu.
+> - **Diagrama em fonte:** `color_mismatches` (casa clara/escura trocada, sinal de bloco
+>   colado torto) é calculado e não vira aviso; dois diagramas seguidos no meio da partida,
+>   o primeiro não espera lances adiante; diagrama `DIAGRAM_INVALID` deixa o `{[#]}` apontando
+>   a posição inicial padrão; o roque é deduzido de rei e torre nas casas de origem.
+>
+> O que ficou aberto — os arquivos agora livres:
+> - `.pgn` com CRLF perde o resultado; BOM destrói o primeiro cabeçalho; `{` sem fechar
+>   engole o resto; comentário migra para a variante; re-ancoramento troca lance perdido;
+>   espera pelo GIL em `parse_worker`; `issues.MISSING_SETUP` sem uso;
+>   `build_games_for_export` sem o índice (contornado no controlador na Fase 36).
 
 ---
 
