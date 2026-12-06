@@ -17,6 +17,7 @@ de erro que custa a tarde toda. Os dois laudos agora citam o numero do painel.
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -151,6 +152,38 @@ class WindowExportNumbersTests(unittest.TestCase):
         self.assertEqual("Conferência do livro", title)
         self.assertIn("- partida 2:", text)
         self.assertNotIn("- partida 1:", text)
+
+    def exported(self, action: str, name: str, document: str = PROSE + SEPARATOR + ITALIAN) -> str:
+        """O que a janela gravou ao clicar `action`, com a prosa na frente da partida.
+
+        A partida nao tem jogador nem `Event`, entao o numero e a unica coisa que a nomeia
+        nas tres saidas -- e e justo nela que o deslocamento aparece.
+        """
+        self.window.editor_panel.load_document_text(document)
+        path = self.directory / name
+        with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(path), "")):
+            trigger(self.window, action)
+        return path.read_text(encoding="utf-8")
+
+    def test_the_html_titles_the_game_by_the_number_the_panel_shows(self):
+        """Antes: "Partida 1", que no painel e o capitulo de prosa."""
+        html = self.exported("Exportar HTML navegável...", "livro.html")
+
+        self.assertIn("<h2>Partida 2</h2>", html)
+        self.assertNotIn("Partida 1", html)
+
+    def test_the_normalized_text_numbers_the_block_by_the_panel(self):
+        """O bloco e para conferir ao lado da pagina impressa, entao o numero tem de ser o do painel."""
+        text = self.exported("Exportar texto normalizado em .txt...", "livro.txt")
+
+        self.assertIn("# 2. Partida", text)
+        self.assertNotIn("# 1.", text)
+
+    def test_the_structural_json_indexes_the_game_as_the_panel_does(self):
+        """O `index` do JSON e por onde uma ferramenta externa casa a partida com o painel."""
+        payload = json.loads(self.exported("Exportar análise em .json...", "livro.json"))
+
+        self.assertEqual([1], [game["index"] for game in payload["games"]])
 
 
 class QualityReportNumbersTests(unittest.TestCase):

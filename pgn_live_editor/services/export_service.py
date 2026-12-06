@@ -385,17 +385,22 @@ def build_book_pgn(
     return ("\n\n".join(texts) + "\n" if texts else "", report)
 
 
-def build_html(games: Sequence[tuple[GameAST, str]]) -> str:
-    """Exporta o livro como página navegável, preservando variantes e NAGs."""
+def build_html(games: Sequence[tuple[GameAST, str]], numbers: Sequence[int] | None = None) -> str:
+    """Exporta o livro como página navegável, preservando variantes e NAGs.
+
+    `numbers` e o numero de painel de cada partida (ver `build_book_pgn`). Ele vira o titulo
+    da partida que nao tem jogador nem `Event` -- e justo nela que o numero e a unica coisa
+    que a nomeia, entao tem de ser o que o painel mostra.
+    """
     sections: list[str] = []
-    for index, (ast, _start_fen) in enumerate(games):
+    for number, (ast, _start_fen) in zip(_game_numbers(len(games), numbers), games, strict=True):
         rendered = render_game_html(ast, build_move_entries(ast))
         body_start = rendered.find("<body>")
         body_end = rendered.rfind("</body>")
         content = rendered[body_start + 6 : body_end] if body_start >= 0 and body_end > body_start else rendered
         headers = dict(ast.headers)
         title = " — ".join(part for part in (headers.get("White"), headers.get("Black")) if part)
-        title = title or headers.get("Event", f"Partida {index + 1}")
+        title = title or headers.get("Event", f"Partida {number + 1}")
         sections.append(f"<article><h2>{escape(title)}</h2>{content}</article>")
 
     return f"""<!doctype html>
@@ -450,19 +455,23 @@ def _move_to_dict(move: MoveNode) -> dict:
     return payload
 
 
-def build_structural_json(games: Sequence[tuple[GameAST, str]]) -> str:
+def build_structural_json(games: Sequence[tuple[GameAST, str]], numbers: Sequence[int] | None = None) -> str:
     """A analise inteira, com spans -- para ferramenta externa (SPEC 5.5).
 
     E a unica saida que **nao** perde nada: o PGN descarta a confianca, o span
     no texto bruto e o que o programa leu antes de corrigir. Quem quiser
     conferir o trabalho com outro programa precisa disto, nao do PGN.
+
+    O `index` de cada partida e o numero de painel dela (ver `build_book_pgn`), contado do
+    zero como o painel conta por dentro: e por ele que a ferramenta externa casa o que leu
+    aqui com a partida que a pessoa tem na tela.
     """
     payload = {
         "format": "pgn-live-editor/structural",
         "version": 1,
         "games": [
             {
-                "index": index,
+                "index": number,
                 "headers": dict(ast.headers),
                 "start_fen": start_fen,
                 "result": ast.result,
@@ -486,25 +495,28 @@ def build_structural_json(games: Sequence[tuple[GameAST, str]]) -> str:
                     for issue in ast.issues
                 ],
             }
-            for index, (ast, start_fen) in enumerate(games)
+            for number, (ast, start_fen) in zip(_game_numbers(len(games), numbers), games, strict=True)
         ],
     }
     return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
 
 
-def build_normalized_text(games: Sequence[tuple[GameAST, str]]) -> str:
+def build_normalized_text(games: Sequence[tuple[GameAST, str]], numbers: Sequence[int] | None = None) -> str:
     """Texto limpo, uma partida por bloco -- para conferir ao lado do livro.
 
     Sem chaves, sem parenteses, sem cabecalho: so numero de lance e lance, com
     quebra a cada quatro lances brancos. E a forma de passar o olho pela partida
     comparando com a pagina impressa, que e como se acha o lance trocado.
+
+    `numbers` e o numero de painel de cada partida (ver `build_book_pgn`): quem confere
+    folheia o painel e o bloco ao mesmo tempo, entao os dois numeros tem de ser o mesmo.
     """
     blocks: list[str] = []
 
-    for index, (ast, _start_fen) in enumerate(games):
+    for number, (ast, _start_fen) in zip(_game_numbers(len(games), numbers), games, strict=True):
         headers = dict(ast.headers)
         title = " - ".join(part for part in (headers.get("White"), headers.get("Black")) if part)
-        header_line = f"# {index + 1}. {title or headers.get('Event', 'Partida')}"
+        header_line = f"# {number + 1}. {title or headers.get('Event', 'Partida')}"
 
         lines: list[str] = [header_line]
         current: list[str] = []

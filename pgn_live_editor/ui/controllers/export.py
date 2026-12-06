@@ -41,15 +41,16 @@ def book_analyses(editor) -> list[SegmentAnalysis]:
 def book_numbers(analyses: list[SegmentAnalysis]) -> list[int]:
     """O numero que o painel de partidas mostra para cada analise, na ordem delas.
 
-    O numero sai de `GameSegment.index`, que e de onde o painel tira o dele. Os laudos do
-    livro contavam a lista que recebiam, e `book_analyses` deixa de fora o segmento sem
+    O numero sai de `GameSegment.index`, que e de onde o painel tira o dele. Toda saida do
+    livro contava a lista que recebia -- o laudo, o titulo do HTML, o bloco do texto
+    normalizado e o `index` do JSON --, e `book_analyses` deixa de fora o segmento sem
     lance, sem resultado e sem cabecalho: um capitulo de prosa no meio do livro empurrava o
     numero de todas as partidas depois dele, e o laudo falava da "partida 5" quando a pessoa
     tinha de conferir a 6 (C3).
 
     Vale para a lista que `book_analyses` devolve: `build_games_for_export` filtra pelo
     mesmo criterio, entao as duas listas tem o mesmo tamanho e a mesma ordem. Se algum dia
-    deixarem de ter, `build_book_pgn` recusa o desalinho em vez de numerar errado calado.
+    deixarem de ter, o `export_service` recusa o desalinho em vez de numerar errado calado.
     """
     return [analysis.segment.index for analysis in analyses]
 
@@ -222,7 +223,11 @@ class ExportController(Controller):
 
     def export_other_format(self, title: str, suffix: str, builder, file_filter: str):
         """Caminho comum das saidas que nao sao PGN (SPEC 5.5)."""
-        games = build_games_for_export(self.editor.analyze_whole_book())
+        # Pelo `book_analyses`, e nao direto pelo `analyze_whole_book`: as partidas que saem
+        # sao as mesmas (`build_games_for_export` filtra pelo mesmo criterio), e e a lista de
+        # analises que ainda tem o numero de painel de cada uma.
+        analyses = book_analyses(self.editor)
+        games = build_games_for_export(analyses)
         if not games:
             QMessageBox.information(self.window, title, NOTHING_TO_EXPORT)
             return
@@ -231,7 +236,7 @@ class ExportController(Controller):
             title,
             f"{self.session.project.display_name}{suffix}",
             file_filter,
-            lambda path: write_durable_text(path, builder(games)),
+            lambda path: write_durable_text(path, builder(games, book_numbers(analyses))),
             suffix=suffix,
         )
         if saved is not None:
@@ -268,7 +273,7 @@ class ExportController(Controller):
             "Exportar HTML navegável",
             f"{self.session.project.display_name}.html",
             "Página HTML (*.html);;Todos os arquivos (*)",
-            lambda path: write_durable_text(path, build_html(build_games_for_export(analyses))),
+            lambda path: write_durable_text(path, build_html(build_games_for_export(analyses), book_numbers(analyses))),
             suffix=".html",
             failure_title="Exportar HTML",
         )
