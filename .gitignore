@@ -25,4 +25,5 @@ mutation.txt
 /pdf/
 /engine/
 *.plez.bak*
+*.plez.original
 performance-report.txt

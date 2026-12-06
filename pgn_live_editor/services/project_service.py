@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import time
 import zipfile
 import zlib
@@ -25,7 +26,7 @@ from pathlib import Path
 
 from ..core.recognition_record import RecognitionRecord, records_from_json
 from ..core.substitutions import LAYER_PROJECT, Dictionary
-from .durable_io import write_durable_text, write_durable_with
+from .durable_io import DurableWriteError, write_durable_text, write_durable_with
 from .schemas import LoadWarning, ProjectFormatError, from_payload
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,14 @@ PROJECT_SUFFIX = ".plez"
 FORMAT_VERSION = 3
 MAX_RECENT_FILES = 10
 MAX_PROJECT_BACKUPS = 3
+
+#: Sufixo do **original fixo**: a copia do `.plez` como ele estava no disco
+#: quando o projeto abriu com avisos (R-103). A rotacao de `.bak` nao serve de
+#: rede para ele, porque guarda so `MAX_PROJECT_BACKUPS` versoes -- na quarta
+#: gravacao o original cairia fora da cadeia e sobrariam apenas copias do que o
+#: programa conseguiu ler. Este nome fica fora da rotacao (`.bak`, `.bak.1`...)
+#: e nao casa com o `*.plez` dos dialogos de abrir nem da lista de recentes.
+PINNED_ORIGINAL_SUFFIX = ".original"
 
 
 #: Sobrescreve o diretorio de dados. Serve a tres coisas, nesta ordem de
@@ -110,6 +119,13 @@ class Project:
     path: Path | None = None
     # O que veio estragado no arquivo e voltou ao padrao (R-103). Nao e gravado.
     load_warnings: list[LoadWarning] = field(default_factory=list, compare=False)
+    # O arquivo de onde este projeto veio quando parte dele nao deu para ler. O
+    # disco ainda tem o que o programa nao leu, entao a primeira gravacao sobre
+    # **este** caminho guarda o original fixo antes de sobrescrever
+    # (`_pin_original`). Fica `None` em projeto novo, em texto importado, em
+    # quem abriu sem aviso nenhum e em "Salvar como" noutro caminho -- la o
+    # original nao e sobrescrito, entao nao ha o que guardar.
+    partial_source: Path | None = field(default=None, compare=False)
 
     @property
     def display_name(self) -> str:
@@ -192,9 +208,48 @@ def validate_project_archive(path: Path) -> list[str]:
     return problems
 
 
+def pinned_original_path(path: Path) -> Path:
+    """`x.plez.original` -- onde fica o original de um `x.plez` que abriu com avisos."""
+    return path.with_name(path.name + PINNED_ORIGINAL_SUFFIX)
+
+
+def _pin_original(project: Project, path: Path) -> None:
+    """Guarda o original fixo antes da primeira gravacao sobre um arquivo lido em parte.
+
+    Sobrescrever um `.plez` que abriu com avisos apaga o que o programa nao
+    conseguiu ler, e o arquivo no disco e a unica copia completa daquilo. A
+    copia vai para um nome proprio, feita **uma vez** e nunca sobrescrita --
+    inclusive a que ficou de uma sessao anterior, que e mais original ainda.
+
+    Nao da para copiar? A gravacao nao acontece. Entre o trabalho que esta no
+    editor (que continua la, no snapshot de recuperacao, e cabe noutro caminho
+    por "Salvar como") e o que so existe dentro deste arquivo, o arquivo pesa
+    mais: perde-lo e definitivo.
+    """
+    if project.partial_source != path or not path.is_file():
+        return
+    pin = pinned_original_path(path)
+    if pin.exists():
+        return
+    try:
+        shutil.copy2(path, pin)
+    except OSError as exc:
+        # Copia que parou no meio e pior que copia nenhuma: ela ficaria ali
+        # parecendo o original, e a gravacao seguinte a aceitaria como tal.
+        pin.unlink(missing_ok=True)
+        raise DurableWriteError(
+            exc.errno,
+            f"Não foi possível guardar o original de {path.name} em {pin.name} ({exc}). "
+            "Nada foi gravado, para não perder o que esse arquivo tem e o programa não leu.",
+            str(path),
+        ) from exc
+    logger.info("Original de %s guardado em %s", path.name, pin)
+
+
 def save_project(project: Project, path: Path) -> Path:
     """Grava o projeto pelo `durable_io`: falhar no meio nunca tira o projeto do disco."""
     path = path.with_suffix(PROJECT_SUFFIX) if not path.suffix else path
+    _pin_original(project, path)
 
     project.meta.version = FORMAT_VERSION
     project.meta.saved_at = time.time()
@@ -242,7 +297,7 @@ def load_project(path: Path) -> Project:
         for name in LOST_WITHOUT_PART:
             payloads[name], part_warnings = _read_json_payload(archive, name)
             unreadable.extend(part_warnings)
-        return project_from_parts(
+        project = project_from_parts(
             raw_text=raw_text,
             meta_payload=payloads["meta.json"],
             state_payload=payloads["state.json"],
@@ -251,6 +306,11 @@ def load_project(path: Path) -> Project:
             path=path,
             warnings=[*text_warnings, *unreadable],
         )
+    if project.load_warnings:
+        # Este arquivo tem no disco o que nao foi lido, e so ele. A gravacao
+        # sobre ele guarda o original fixo antes (ver `_pin_original`).
+        project.partial_source = path
+    return project
 
 
 def project_to_parts(project: Project) -> dict[str, object]:

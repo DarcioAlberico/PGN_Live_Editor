@@ -345,13 +345,136 @@ class UnreadableProjectPartTests(unittest.TestCase):
             load_project(self.path)
 
     def test_the_unreadable_file_survives_the_next_save_in_the_backup_chain(self):
-        """A gravacao seguinte nao apaga a unica copia recuperavel: ela vai para o `.bak`."""
+        """A gravacao seguinte nao apaga a copia recuperavel: ela vai para o `.bak`.
+
+        A cadeia de `.bak` so aguenta as tres gravacoes seguintes; o original
+        fixo e que guarda este arquivo para sempre (`PinnedOriginalTests`).
+        """
         truncate_member(self.path, "state.json")
         unreadable = self.path.read_bytes()
 
         save_project(load_project(self.path), self.path)
 
         self.assertEqual(unreadable, self.path.with_name(self.path.name + ".bak").read_bytes())
+
+
+class PinnedOriginalTests(unittest.TestCase):
+    """Quem abriu com avisos tem o original guardado fixo, fora da rotacao de `.bak`.
+
+    O arquivo no disco e a unica copia completa do que o programa nao conseguiu
+    ler. A rotacao guarda `MAX_PROJECT_BACKUPS` versoes, entao na quarta
+    gravacao o original saia da cadeia e sobravam so copias do que foi lido --
+    o estrago ficava definitivo sem ninguem tocar no arquivo de novo.
+    """
+
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._temp.name)
+        self.addCleanup(self._temp.cleanup)
+
+    def damaged_project(self, name: str = "livro") -> tuple[Path, bytes]:
+        """Um `.plez` com `state.json` cortado no disco, e os bytes dele."""
+        path = save_project(project_with_every_part(), self.tmp / name)
+        truncate_member(path, "state.json")
+        return path, path.read_bytes()
+
+    def pins(self) -> list[Path]:
+        return sorted(self.tmp.glob(f"*{project_service.PINNED_ORIGINAL_SUFFIX}"))
+
+    def test_the_original_bytes_survive_four_saves_over_the_file(self):
+        path, original = self.damaged_project()
+        project = load_project(path)
+
+        for _ in range(4):
+            save_project(project, path)
+
+        pin = project_service.pinned_original_path(path)
+        self.assertEqual(original, pin.read_bytes(), "o original nao ficou guardado")
+        self.assertNotIn(
+            original,
+            [backup.read_bytes() for backup in self.tmp.glob("*.plez.bak*")],
+            "a rotacao de .bak ja empurrou o original para fora da cadeia",
+        )
+
+    def test_a_pin_from_an_earlier_session_is_never_overwritten(self):
+        path, _original = self.damaged_project()
+        pin = project_service.pinned_original_path(path)
+        pin.write_bytes(b"original de uma sessao anterior")
+
+        save_project(load_project(path), path)
+        save_project(load_project(path), path)
+
+        self.assertEqual(b"original de uma sessao anterior", pin.read_bytes())
+        # E a gravacao acontece: o original ja guardado nao a impede.
+        self.assertEqual([], load_project(path).load_warnings)
+
+    def test_a_project_that_opened_without_warnings_leaves_no_pinned_copy(self):
+        path = save_project(project_with_every_part(), self.tmp / "inteiro")
+        project = load_project(path)
+        self.assertEqual([], project.load_warnings)
+
+        for _ in range(5):
+            save_project(project, path)
+
+        self.assertEqual([], self.pins())
+
+    def test_saving_as_to_another_path_leaves_no_pinned_copy(self):
+        """O original nao e sobrescrito, entao nao ha o que guardar -- nem na gravacao seguinte."""
+        path, original = self.damaged_project()
+        project = load_project(path)
+
+        other = save_project(project, self.tmp / "copia")
+        save_project(project, other)
+
+        self.assertEqual([], self.pins())
+        self.assertEqual(original, path.read_bytes(), "o arquivo de origem foi mexido")
+
+    def test_a_save_that_cannot_pin_the_original_writes_nothing(self):
+        """O arquivo pesa mais que a gravacao: o trabalho continua no editor, o original nao.
+
+        A copia que parou no meio tambem nao fica: ela pareceria o original, e a
+        gravacao seguinte a aceitaria como tal e sobrescreveria o arquivo bom.
+        """
+        path, original = self.damaged_project()
+        project = load_project(path)
+        project.raw_text = "texto novo"
+
+        def half_copy(source, target):
+            Path(target).write_bytes(Path(source).read_bytes()[:10])
+            raise OSError(28, "disco cheio")
+
+        with mock.patch("shutil.copy2", side_effect=half_copy), self.assertRaises(OSError):
+            save_project(project, path)
+
+        self.assertEqual(original, path.read_bytes())
+        self.assertEqual([], self.pins())
+        self.assertEqual([], list(self.tmp.glob("*.tmp")))
+
+        save_project(project, path)
+
+        self.assertEqual(original, project_service.pinned_original_path(path).read_bytes())
+        self.assertEqual("texto novo", load_project(path).raw_text)
+
+    def test_the_window_pins_the_original_and_says_where_it_is(self):
+        """Abrir e salvar pela janela: o caminho que a sessao grava e o que foi lido."""
+        from PyQt6.QtWidgets import QApplication, QMessageBox
+        from window_driver import open_project, trigger
+
+        from pgn_live_editor.ui.main_window import MainWindow
+
+        self.app = QApplication.instance() or QApplication([])
+        path, original = self.damaged_project()
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            window = MainWindow()
+        self.addCleanup(window.deleteLater)
+
+        open_project(window, path)
+        avisos = [box for box in window.findChildren(QMessageBox) if "ilegíveis" in box.text()]
+        trigger(window, "Salvar projeto")
+
+        pin = project_service.pinned_original_path(path)
+        self.assertEqual(original, pin.read_bytes())
+        self.assertIn(pin.name, avisos[0].text())
 
 
 class ImportTests(unittest.TestCase):

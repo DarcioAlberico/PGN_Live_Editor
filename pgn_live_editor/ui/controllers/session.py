@@ -14,6 +14,7 @@ from ...services.project_service import (
     Project,
     import_text_file,
     load_project,
+    pinned_original_path,
     remember_recent_file,
     save_project,
 )
@@ -165,6 +166,10 @@ class SessionController(Controller):
 
         Nao modal: o texto ja esta aberto e e o que importa; o aviso so conta o
         que nao veio junto.
+
+        E aqui que a pessoa fica sabendo do original fixo. E o momento certo,
+        porque e quando ela descobre que o arquivo veio estragado, e o unico:
+        salvar sobre o arquivo guarda o original sem perguntar nada.
         """
         for warning in warnings:
             logger.warning("%s: %s", path.name, warning)
@@ -173,7 +178,9 @@ class SessionController(Controller):
         box.setWindowTitle("Projeto aberto com avisos")
         box.setText(
             f"{path.name} abriu com o texto completo, mas {len(warnings)} configuração(ões) "
-            "estavam ilegíveis e voltaram ao padrão. Salvar grava o projeto já corrigido."
+            "estavam ilegíveis e voltaram ao padrão. Salvar grava o projeto já corrigido. O arquivo "
+            "original, com as partes que não deram para ler, fica guardado ao lado, em "
+            f"{pinned_original_path(path).name}, e esse nunca é sobrescrito."
         )
         box.setDetailedText("\n".join(str(warning) for warning in warnings))
         box.setModal(False)

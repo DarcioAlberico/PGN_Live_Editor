@@ -685,6 +685,10 @@ perfil real de quem a roda, e uma preferência gravada num dia derruba um teste
 no outro — só naquela máquina), instalação portátil, e diagnóstico com perfil
 limpo.
 
+- **Gravação durável** com rotação de 3 cópias (`projeto.plez.bak`, `.bak.1`, `.bak.2`).
+  Um projeto que abriu com avisos (parte do arquivo ilegível) tem o arquivo original
+  guardado em `projeto.plez.original` na primeira gravação sobre ele — fora da rotação,
+  nunca sobrescrito (SPEC_V3 §2.2).
 - **Autosave** a cada 30 s e a cada 200 caracteres digitados, em `~/.pgn_live_editor/recovery/`.
 - **Recuperação de sessão** ao abrir após fechamento anormal.
 - *Arquivos recentes*, *Importar PGN existente* (reabre um PGN como texto bruto para continuar editando), *Importar .txt*.

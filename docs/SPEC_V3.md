@@ -106,6 +106,17 @@ crash simulado entre os passos 2 e 3 → reabrir encontra a versão anterior int
 - Migrações explícitas por `version`: `migrate_1_to_2(payload) -> payload`, puras e
   testadas com um arquivo fixo de cada versão em `tests/fixtures/plez/`.
 - Avisos de carga aparecem na barra de status e no log; nunca bloqueiam a abertura.
+- **Original fixo.** Um `.plez` que abriu com `LoadWarning` tem no disco dados que
+  o programa não leu, e é a única cópia completa deles. A primeira gravação sobre
+  **aquele mesmo caminho** copia o arquivo como está para
+  `<nome>.plez.original` antes de escrever: fora da rotação de `.bak` (que só
+  guarda `MAX_PROJECT_BACKUPS = 3` versões, e na quarta gravação empurraria o
+  original para fora da cadeia), fora do `*.plez` dos diálogos de abrir, e nunca
+  sobrescrito — nem por outra sessão, nem pelas gravações seguintes. "Salvar
+  como" noutro caminho não guarda nada, porque não sobrescreve o original.
+  Não dá para copiar → `DurableWriteError` e **nada é gravado**: o trabalho
+  continua no editor e no snapshot de recuperação, o original não teria volta.
+  Quem avisa é o diálogo de avisos de carga, que já nomeia o arquivo.
 
 **Testes:** paramétrico — cada campo de `.plez/meta.json`, `state.json`,
 `preferences.json`, `engine.json`, dicionário e snapshot trocado por `null`, `[]`,
