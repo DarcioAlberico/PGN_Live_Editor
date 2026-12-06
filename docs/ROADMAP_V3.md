@@ -50,6 +50,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 33 | Original fixo do `.plez` que abriu com avisos | 2 commits | ✅ 2026-12-06 (branch `fase-33`) |
 | 34 | Auditoria nova: importador de livro, gravação do `.plez`, cópia, cabeçalho, relatórios | 14 commits | ✅ 2026-12-06 (branch `fase-34`) |
 | 35 | Notação descritiva no conversor de livro e o aviso de parágrafo perdido | 3 commits | ✅ 2026-12-06 (branch `fase-35`) |
+| 36 | Tabuleiro depois de lance ilegível, numeração das exportações, `fsync` do `.bak.new`, casos raros do conversor | 8 commits | ✅ 2026-12-06 (branch `fase-36`) |
 
 ---
 
@@ -1240,12 +1241,13 @@ corrigidos aqui, um commit por defeito, fora dos arquivos com trabalho de outra 
 >   os lances (157).~~ Fase 35 (`62569a4`).
 > - ~~**O conversor não avisa quando um parágrafo com cara de lance não dá notação nenhuma.**~~
 >   Fase 35 (`7ff866a`).
-> - O relatório da exportação ainda desloca o número pelas partidas que `book_analyses`
->   tira (o índice se perde em `parse_worker` e em `ui/controllers/export.py`).
-> - `ui/chess_panel.py::_set_board_from_path` repete a parada no lance ilegível: o tabuleiro
+> - ~~O relatório da exportação ainda desloca o número pelas partidas que `book_analyses`
+>   tira (o índice se perde em `parse_worker` e em `ui/controllers/export.py`).~~
+>   Fase 36 (`f8d1776`, `8b9512e`), pelo controlador.
+> - ~~`ui/chess_panel.py::_set_board_from_path` repete a parada no lance ilegível: o tabuleiro
 >   mostra a posição de antes, calado. `export_games_separately` numera arquivos sem o índice
->   do painel.
-> - `durable_io` não faz `fsync` do `.bak.new`, que a SPEC_V3 §2.1 pede.
+>   do painel.~~ Fase 36 (`e1341c2`, `39724ed`).
+> - ~~`durable_io` não faz `fsync` do `.bak.new`, que a SPEC_V3 §2.1 pede.~~ Fase 36 (`5090ab7`).
 > - Arquivos com trabalho de outra sessão: `.pgn` com CRLF perde o resultado (`$` antes de
 >   `\r\n` no tokenizador); BOM no início destrói o cabeçalho da primeira partida; `{` sem
 >   fechar engole o resto da partida sem aviso; comentário do lance jogado migra para a
@@ -1290,14 +1292,72 @@ que some inteira e o silêncio quando isso acontece.
 >   conversor só precisa não a destruir.
 >
 > O que ficou aberto:
-> - **Regra 6 numa página toda sem ponto** (`1 P-K4 2 Kt-KB3`): `_split_after_ply` e
+> - ~~**Regra 6 numa página toda sem ponto** (`1 P-K4 2 Kt-KB3`): `_split_after_ply` e
 >   `_line_plies` contam lances por `\d+\.`, então a repetição de número não é detectada
->   ali. Nenhuma página do corpus é assim.
-> - **"diagrama 12 P4R"**: o conversor não aplica a guarda `NOT_A_MOVE_NUMBER_BEFORE` do
->   normalizador, e o número depois de "diagrama"/"página" entra no movetext quando cola num
->   lance descritivo.
-> - Os demais abertos da Fase 34 seguem (relatório da exportação, `chess_panel`, `fsync` do
->   `.bak.new`, arquivos com trabalho de outra sessão).
+>   ali.~~ Fase 36 (`02ffdd5`).
+> - ~~**"diagrama 12 P4R"**: o conversor não aplica a guarda `NOT_A_MOVE_NUMBER_BEFORE` do
+>   normalizador.~~ Fase 36 (`59878e0`).
+> - ~~Os demais abertos da Fase 34 seguem (relatório da exportação, `chess_panel`, `fsync` do
+>   `.bak.new`)~~ Fase 36; os arquivos com trabalho de outra sessão seguem.
+
+---
+
+## Fase 36 — Os abertos fora dos arquivos da outra sessão · ~1 dia
+
+**Objetivo:** fechar o que as Fases 34 e 35 deixaram aberto e que não depende dos arquivos
+em que outra sessão trabalha: o tabuleiro calado depois de um lance ilegível, a numeração
+das exportações, o `fsync` do `.bak.new` e os dois casos raros do conversor.
+
+> **Concluída em 2026-12-06**, no branch `fase-36`:
+> - **Regra 6 sem ponto** (`02ffdd5`): numa página toda sem ponto (`1 P-K4 P-K4 2 Kt-KB3`)
+>   o número repetido abre a variante. O número sem ponto só conta quando abre um lance
+>   descritivo, a mesma condição do átomo da Fase 35; "EXERCICIO 47" e "London 1783"
+>   seguem prosa. `_first_move_number` e `_last_move_number` passaram a ler pelo mesmo
+>   caminho, e o par saiu da allowlist do dryer.
+> - **"diagrama 12 P4R"** (`59878e0`): a guarda `NOT_A_MOVE_NUMBER_BEFORE` vem importada do
+>   normalizador, na mesma janela curta. O número vai para a prosa e o lance fica solto,
+>   onde a regra 3 decide; no contador da regra 6 ele não conta.
+> - **Tabuleiro depois de um lance ilegível** (`e1341c2`): o rótulo diz "Lance ilegível
+>   (16. Qz9): o tabuleiro mostra a posição antes dele". Jogar pelo tabuleiro e ancorar a
+>   variante depois do buraco são recusados com o motivo; a variante no lugar do lance
+>   ilegível continua, porque a posição de antes é conhecida. `_replay` substitui
+>   `_fen_after` e o laço copiado.
+> - **Exportar partidas separadas** (`39724ed`): o arquivo leva o número do painel
+>   (`segment.index`), não a posição entre as exportadas.
+> - **Laudo do livro** (`f8d1776`): `build_book_pgn` e `quarantine_rejected` recebem o
+>   número de painel de cada partida; número a menos ou a mais levanta erro em vez de
+>   numerar errado calado.
+> - **`fsync` do `.bak.new`** (`5090ab7`): a cópia é sincronizada antes da troca, como a
+>   SPEC_V3 §2.1 pede. Aberta `r+b`: no Windows o `fsync` de um handle só-leitura falha.
+> - **HTML, texto e JSON** (`8b9512e`): o título "Partida N", o "# N." e o `index` do JSON
+>   também saem pelo número do painel.
+>
+> Medido:
+> - **Corpus:** as 20 páginas saem iguais byte a byte.
+> - **Tempo do conversor:** página SAN de 100 KiB sem diferença medível (+1 ms, dentro do
+>   ruído); a descritiva de 28 KiB 43 → 53 ms, dos quais ~7 ms são a guarda do normalizador
+>   por número. Ainda abaixo dos 64 ms da Fase 34.
+> - **Suíte:** 1 963 → 1 989 testes, verde em cada um dos 7 commits numa worktree limpa; ruff e `mypy` limpos; catraca da `ui/` em 126; portões de CRAP, duplicação e CONF passam.
+>
+> Decisões:
+> - **Selecionar e ver casas legais continua valendo no tabuleiro parado:** só a escrita é
+>   recusada, e a posição de antes do buraco é real.
+> - **O número vem do controlador, ao lado das partidas:** `build_games_for_export` em
+>   `parse_worker` joga fora o segmento, e o arquivo é da outra sessão. Os dois filtros são o
+>   mesmo predicado, e o desalinho levanta erro.
+> - **O `index` do JSON estrutural passou a ser o do documento** (base 0, como antes):
+>   nada no programa lê o formato de volta.
+>
+> O que ficou aberto:
+> - `ui/controllers/book.py`: "FEN inicial pelo tabuleiro" grava a posição de antes do
+>   lance ilegível quando o tabuleiro parou ali. A posição é real, e o aviso está na tela.
+> - Com a regra 3 desligada, `_line_plies` conta palavra de prosa como lance
+>   (`1 P-K4 P-K4 diagrama 2 P4R 2 Kt-KB3` parte depois de "diagrama"). Já era assim.
+> - Arquivos com trabalho de outra sessão: `build_games_for_export` sem o índice; `.pgn`
+>   com CRLF perde o resultado; BOM destrói o primeiro cabeçalho; `{` sem fechar engole o
+>   resto; comentário migra para a variante; re-ancoramento troca lance perdido; espera pelo
+>   GIL em `parse_worker`; `issues.MISSING_SETUP` sem uso.
+> - O par `main` do crapper × dryer segue em 0,83 (decisão da Fase 29).
 
 ---
 
