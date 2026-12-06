@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 
 import chess
 
-from .delimiters import comment_spans, in_comment
+from .delimiters import comment_spans, in_comment, structural_chars
 from .fen_tools import DIAGRAM_MARK
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols
 from .normalizer import comment_span_end
@@ -726,11 +726,11 @@ def _wrap_prose(text: str, report: BookImportReport, bracket_openers: frozenset[
             # Pontuacao solta nao merece um comentario so para ela -- e um
             # parentese sem prosa ao lado passa cru **de proposito**, por mais
             # que `_settle_parens` o tenha dado por prosa: o par dele pode
-            # estar em outro paragrafo, e so o parser do documento casa os
-            # dois. Fechar esta porta corta a arvore da pagina que atravessa
+            # estar em outro paragrafo, e so a partida inteira casa os dois.
+            # Fechar esta porta aqui corta a arvore da pagina que atravessa
             # parenteses por linha em branco (medido: 18 nos -> 9 em
-            # `tests/corpus/smyslov_rudakovsky_1945.txt`). Conter esse tambem
-            # pede equilibrio contado por partida, nao por paragrafo.
+            # `tests/corpus/smyslov_rudakovsky_1945.txt`). Quem nao casa nem na
+            # partida fica com `_balance_parens`, no fim da montagem.
             if body:
                 parts.append(body)
             return
@@ -892,7 +892,10 @@ def convert_book_text(text: str, options: BookImportOptions | None = None) -> Bo
     if not chunks:
         report.text = ""
     elif not options.labels_to_variations:
-        report.text = "\n\n".join(_render_flat(chunk) for chunk in chunks)
+        # Sem a regra 1 nao ha espinha para contar partida; o documento inteiro
+        # e o escopo, que e o maior possivel -- so sobra cru o `)` que nao casa
+        # com parentese nenhum em lugar nenhum.
+        report.text = _balance_parens("\n\n".join(_render_flat(chunk) for chunk in chunks))
     else:
         report.text = _assemble(chunks, options, report)
     return report
@@ -1009,6 +1012,36 @@ def _assemble(chunks: list[_Chunk], options: BookImportOptions, report: BookImpo
     return spine.finish()
 
 
+def _balance_parens(movetext: str) -> str:
+    """O `)` que a partida inteira nao casa volta para um comentario.
+
+    Parentese sem prosa ao lado sai cru de `_wrap_prose` **de proposito**,
+    porque o par dele pode estar em outro paragrafo: a pagina impressa quebra a
+    variante na virada da coluna, e `( 3.Bb5+ Bd7` fica num paragrafo e
+    `4.Bxd7+ Qxd7 )` no de baixo. Fechado por paragrafo, nenhuma das metades
+    fecha e as duas viram comentario -- a arvore da pagina cai pela metade
+    (medido: 18 nos -> 9 em `tests/corpus/smyslov_rudakovsky_1945.txt`).
+
+    A partida e o escopo em que a conta fecha, e e aqui que ela existe. O `)`
+    que fecha abaixo de zero **nela** nao casa com parentese nenhum, nao
+    delimita variante nenhuma, e cru chegava ao editor como arvore quebrada
+    (`UNBALANCED_PAREN`). Como toda prosa, vai para `{}` (regra 3).
+    """
+    loose: list[int] = []
+    depth = 0
+    for index, char in structural_chars(movetext, "()"):
+        if char == "(":
+            depth += 1
+        elif depth:
+            depth -= 1
+        else:
+            loose.append(index)
+
+    for index in reversed(loose):
+        movetext = f"{movetext[:index]}{{)}}{movetext[index + 1 :]}"
+    return movetext
+
+
 @dataclass
 class _Spine:
     """O documento em montagem: as partidas prontas e os trechos da partida aberta."""
@@ -1071,7 +1104,7 @@ class _Spine:
         while len(self.open_levels) > 1:
             self._close_level()
         if self.pieces:
-            self.documents.append(" ".join(self.pieces))
+            self.documents.append(_balance_parens(" ".join(self.pieces)))
             self.pieces = []
         self.open_levels = [None]
 

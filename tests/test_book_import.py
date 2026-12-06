@@ -429,21 +429,42 @@ class ProseParenthesisTests(unittest.TestCase):
         self.assertEqual("8.Bh4 {the trap (see the diagram below.} 8...Nxe4", converted)
 
     def test_a_variation_split_across_two_paragraphs_still_closes(self):
-        """Parentese sozinho entre dois lances passa cru, e e o que salva esta pagina.
+        """Parentese sozinho entre dois lances passa cru pelo paragrafo, e e o que salva esta pagina.
 
         A linha em branco separa os paragrafos e `_wrap_prose` ve um por vez:
         nenhuma das metades fecha, e `_settle_parens` da as duas por prosa. Mas
-        um parentese sem prosa ao lado sai cru, e o parser do documento inteiro
-        casa os dois. Conter esse tambem -- poe-lo num comentario, como manda a
-        regra 3 -- cortaria a arvore pela metade: 18 nós viram 9 em
-        `tests/corpus/smyslov_rudakovsky_1945.txt`. Para fechar essa porta sem
-        perder a variante, o equilíbrio tem de ser contado por partida.
+        um parentese sem prosa ao lado sai cru do paragrafo, e `_balance_parens`
+        casa os dois na partida. Conter o parentese ja no paragrafo -- poe-lo num
+        comentario, como manda a regra 3 -- cortaria a arvore pela metade: 18 nós
+        viram 9 em `tests/corpus/smyslov_rudakovsky_1945.txt`.
         """
         page = "\n".join(["1.e4 c5 2.Nf3 d6 (3.Bb5+ Bd7", "", "4.Bxd7+ Qxd7)", "", "3.d4 cxd4"])
         converted = convert_book_text(page).text
 
         self.assertIn("( 3.Bb5+ Bd7 4.Bxd7+ Qxd7 )", converted)
         self.assertEqual([], [issue for issue in parse(converted).issues if issue.severity == "error"])
+        self.assertEqual([], [issue.code for issue in parse(converted).issues if "PAREN" in issue.code])
+
+    def test_a_parenthesis_the_game_never_opened_goes_into_a_comment(self):
+        """`)` sozinho entre dois lances saía cru e quebrava a árvore do editor.
+
+        É o outro lado do teste acima. Dentro do parágrafo os dois casos são o
+        mesmo: `_settle_parens` devolve o parêntese à prosa e, sem prosa ao
+        lado, ele passa cru. Quem os separa é a partida -- lá o `)` da variante
+        partida acha o `(` do parágrafo de cima, e este não acha nada.
+        """
+        converted = convert_book_text("1.e4 c5 2.Nf3 ) d6 3.d4 cxd4").text
+
+        self.assertEqual("1.e4 c5 2.Nf3 {)} d6 3.d4 cxd4", converted)
+        self.assertEqual([], [issue.code for issue in parse(converted).issues if "PAREN" in issue.code])
+        self.assertEqual([], [issue for issue in parse(converted).issues if issue.severity == "error"])
+
+    def test_the_loose_parenthesis_is_contained_without_rule_1_too(self):
+        """Com `labels_to_variations=False` não há espinha, e o documento é o escopo."""
+        options = BookImportOptions(labels_to_variations=False)
+        converted = convert_book_text("1.e4 c5 2.Nf3 ) d6 3.d4 cxd4", options).text
+
+        self.assertEqual("1.e4 c5 2.Nf3 {)} d6 3.d4 cxd4", converted)
         self.assertEqual([], [issue.code for issue in parse(converted).issues if "PAREN" in issue.code])
 
 

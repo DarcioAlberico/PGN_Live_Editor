@@ -429,6 +429,15 @@ par, e não por caractere, é o que mantém o resto equilibrado: de cada par, ou
 os dois são notação, ou nenhum é. Errar para o lado da variante fechava a irmã
 no meio da frase e deixava um `)` solto no PGN — árvore quebrada no editor.
 
+**Equilíbrio contado por partida.** Dentro do parágrafo, o parêntese devolvido à
+prosa que não tem prosa ao lado passa **cru** de propósito: a página impressa
+quebra a variante na virada da coluna, e o par dele está no parágrafo de baixo
+— contido já ali, a árvore cai pela metade (medido: 18 nós → 9 na página
+`smyslov_rudakovsky_1945` do corpus). O escopo em que a conta fecha é a
+**partida**: o `)` que fecha abaixo de zero nela não casa com parêntese nenhum,
+não delimita variante nenhuma, e vai para `{}` como toda prosa (regra 3). Com a
+regra 1 desligada não há espinha que separe partidas, e o escopo é o documento.
+
 Tudo que o módulo decide sem certeza sai em `report.notes`, separado das
 contagens — é a aplicação direta do princípio 3 da §0.
 
