@@ -35,7 +35,7 @@ from ..core.move_tree import (
     render_game_html,
     resolve_selection_key,
 )
-from ..core.parser import GameAST
+from ..core.parser import GameAST, MoveNode
 from ..services.clipboard_service import COPY_FORMATS, copy_text
 from .board_input import BoardAction, Deselect, Illegal, Play, Select, legal_targets, movable_piece, press, release
 from .board_view import InteractiveBoardView
@@ -64,6 +64,11 @@ class ChessPanel(QWidget):
         self.current_entry_index = -1
         self.current_selection_key: SelectionKey | None = None
         self.current_last_move = None
+        # O lance em que o replay do caminho parou, quando parou. Depois de um
+        # lance que o programa nao leu ninguem sabe o que o livro jogou, e o
+        # tabuleiro mostra a posicao de **antes** dele: so quem sabe disso pode
+        # dizer ao usuario que a posicao nao e a do lance selecionado (C1).
+        self.unreadable_move: MoveNode | None = None
         self.board = chess.Board()
         self.board_flipped = False
         # Setas e casas coloridas do lance atual (SPEC 4.4).
@@ -256,12 +261,16 @@ class ChessPanel(QWidget):
         pertencem ao lance que estava selecionado, e manter qualquer uma delas
         deixa seta de um lance apontando para outra posicao. Quem chama diz
         depois o que vai na barra de estado.
+
+        A posicao vem de fora e e conhecida, entao nao ha lance ilegivel
+        pendente: o aviso de que o tabuleiro parou antes de um deles sai junto.
         """
         self.current_entry_index = -1
         self.current_selection_key = None
         self.selected_square = None
         self.input_mode = None
         self.input_origin_label = None
+        self.unreadable_move = None
         self.annotations = VisualAnnotations([], [])
         self.board.set_fen(fen)
         self.render_board(None)
@@ -306,23 +315,46 @@ class ChessPanel(QWidget):
             f"{self.board.fullmove_number}..." if self.board.turn == chess.BLACK else f"{self.board.fullmove_number}."
         )
 
-    def _entry_label(self, entry: MoveEntry) -> str:
-        label_parts = []
-        if entry.node.number:
-            label_parts.append(entry.node.number)
-        elif entry.node.parent_fen:
-            parent_board = chess.Board(entry.node.parent_fen)
+    def _printed_move(self, node: MoveNode) -> str:
+        """O lance como a pagina o imprime: `16. Bxf6`, `16... Bd8`, ou so a SAN.
+
+        O numero vem do texto quando ele o traz. Quando nao, a posicao de antes
+        do lance diz se e lance de pretas, e so ai ele ganha o `16...`.
+        """
+        number = node.number or ""
+        if not number and node.parent_fen:
+            parent_board = chess.Board(node.parent_fen)
             if parent_board.turn == chess.BLACK:
-                label_parts.append(f"{parent_board.fullmove_number}...")
-        label_parts.append(entry.node.display_san)
-        if not entry.node.is_valid:
-            label_parts.append("[INVALID]")
-        return " ".join(label_parts)
+                number = f"{parent_board.fullmove_number}..."
+        return f"{number} {node.display_san}".strip()
+
+    def _move_label(self, node: MoveNode) -> str:
+        label = self._printed_move(node)
+        return label if node.is_valid else f"{label} [INVALID]"
+
+    def _unreadable_label(self, node: MoveNode) -> str:
+        """`Lance ilegível (16. Qz9)`; quem chama completa a frase com o que isso impede.
+
+        Sem o `[INVALID]` de `_move_label`: a frase inteira ja diz que o lance
+        nao foi lido, e repetir isso dentro dos parenteses so atrapalha quem le
+        dali o lance que tem de procurar na pagina.
+        """
+        return f"Lance ilegível ({self._printed_move(node)})"
 
     def _current_position_label(self, entry: MoveEntry) -> str:
-        return f"após {self._entry_label(entry)}"
+        return f"após {self._move_label(entry.node)}"
 
     def _restore_status_label(self):
+        if self.unreadable_move is not None:
+            # Antes de qualquer outro rotulo: de que lance e a posicao desenhada
+            # importa mais do que qual lance esta selecionado, e os outros
+            # rotulos todos -- o do lance, a vez de jogar da variante --
+            # afirmariam que o tabuleiro esta onde ele nao esta (C1).
+            self.lbl_status.setText(
+                f"{self._unreadable_label(self.unreadable_move)}: o tabuleiro mostra a posição antes dele"
+            )
+            return
+
         if self.input_mode == "variation":
             origin = self.input_origin_label or "lance atual"
             self.lbl_status.setText(f"Variante de {origin} | {self._turn_marker()}")
@@ -337,24 +369,26 @@ class ChessPanel(QWidget):
             self.lbl_status.setText("Start Position")
             return
 
-        self.lbl_status.setText(self._entry_label(current_entry))
+        self.lbl_status.setText(self._move_label(current_entry.node))
 
-    def _fen_after(self, path) -> str:
-        """A posicao ao fim de `path`, partindo de `start_fen`.
+    def _replay(self, path) -> tuple[chess.Board, chess.Move | None, MoveNode | None]:
+        """Rejoga `path` desde `start_fen`: (tabuleiro, ultimo lance, lance em que parou).
 
-        Para no primeiro lance invalido ou ilegal e devolve a posicao ate ali: o
-        construtor de variantes ancora onde o texto ainda e jogavel, e nao numa
-        posicao inventada depois do erro.
+        Para no primeiro lance invalido ou ilegal e devolve **esse lance**: ali o
+        tabuleiro deixou de acompanhar o texto, e dali em diante nao ha posicao
+        nenhuma a oferecer -- ninguem sabe o que o livro jogou. Caminho lido
+        inteiro devolve `None` no lugar do lance.
         """
         board = chess.Board(self.start_fen)
+        last_move = None
         for move in path:
             if not move.is_valid:
-                break
+                return board, last_move, move
             try:
-                board.push_san(move.display_san)
+                last_move = board.push_san(move.display_san)
             except ValueError:
-                break
-        return board.fen()
+                return board, last_move, move
+        return board, last_move, None
 
     def _anchor_variant_builder_to_current(self):
         current_entry = self._current_entry()
@@ -362,8 +396,7 @@ class ChessPanel(QWidget):
             self.variant_builder.set_anchor(self.start_fen, "posição inicial")
             return
 
-        anchor = self._fen_after(current_entry.path)
-        self.variant_builder.set_anchor(anchor, self._current_position_label(current_entry))
+        self._set_variant_anchor(current_entry.path, self._current_position_label(current_entry))
 
     def _anchor_variant_builder_to_previous(self):
         current_entry = self._current_entry()
@@ -371,19 +404,30 @@ class ChessPanel(QWidget):
             self.variant_builder.set_anchor(self.start_fen, "posição inicial")
             return
 
-        anchor = self._fen_after(current_entry.path[:-1])
-        self.variant_builder.set_anchor(anchor, f"antes de {self._entry_label(current_entry)}")
+        self._set_variant_anchor(current_entry.path[:-1], f"antes de {self._move_label(current_entry.node)}")
+
+    def _set_variant_anchor(self, path, label: str):
+        """Ancora o construtor na posicao ao fim de `path`, ou diz por que nao ha onde.
+
+        Antes o replay parava no lance torto e a posicao de **antes** dele ia
+        como se fosse a pedida: a variante montada ali saia escrita como
+        alternativa de um lance que nunca esteve naquela posicao (C1). A posicao
+        antes do lance ilegivel continua valendo -- e dela que se corrige o
+        livro --, e so a de depois e que nao existe.
+        """
+        board, _last_move, unreadable = self._replay(path)
+        if unreadable is not None:
+            self.lbl_status.setText(
+                f"{self._unreadable_label(unreadable)}: não se sabe a posição para ancorar a variante"
+            )
+            return
+
+        self.variant_builder.set_anchor(board.fen(), label)
 
     def _set_board_from_path(self, path) -> chess.Move | None:
-        self.board.set_fen(self.start_fen)
-        last_move = None
-        for move in path:
-            if not move.is_valid:
-                break
-            try:
-                last_move = self.board.push_san(move.display_san)
-            except ValueError:
-                break
+        board, last_move, unreadable = self._replay(path)
+        self.board = board
+        self.unreadable_move = unreadable
         self.selected_square = None
         self.render_board(last_move)
         return last_move
@@ -395,15 +439,11 @@ class ChessPanel(QWidget):
         if restored_entry:
             self._apply_entry(restored_entry, focus_editor=False)
         else:
-            self.current_entry_index = -1
-            self.current_selection_key = None
-            self.board.set_fen(self.start_fen)
-            self.selected_square = None
-            self.render_board(None)
-            self._restore_status_label()
-            self._refresh_preview()
-            self._update_controls()
-            self.current_move_span_signal.emit(-1, -1)
+            # Sem lance para voltar a selecionar, o que sobra e a posicao
+            # inicial sem selecao nenhuma -- que e `_reset_board_position` por
+            # inteiro. Em copia, cada estado novo do painel (o aviso de lance
+            # ilegivel inclusive) precisava ser lembrado nos dois lugares.
+            self._reset_board_position()
 
     def _begin_variation_input_mode(self) -> bool:
         current_entry = self._current_entry()
@@ -412,7 +452,7 @@ class ChessPanel(QWidget):
             return False
 
         self.input_mode = "variation"
-        self.input_origin_label = self._entry_label(current_entry)
+        self.input_origin_label = self._move_label(current_entry.node)
         self._set_board_from_path(current_entry.path[:-1])
         self._restore_status_label()
         return True
@@ -544,6 +584,15 @@ class ChessPanel(QWidget):
             case Deselect():
                 self._select_square(None)
                 self._restore_status_label()
+            case Play() if self.unreadable_move is not None:
+                # O tabuleiro nao esta na posicao do lance selecionado, e o
+                # texto escreve o lance digitado logo depois dele: o que o
+                # usuario jogasse aqui entraria no livro como continuacao de um
+                # lance que ninguem leu, em outra posicao (C1). Selecionar e ver
+                # as casas legais da posicao conhecida continua valendo.
+                self.lbl_status.setText(
+                    f"{self._unreadable_label(self.unreadable_move)}: corrija-o antes de jogar pelo tabuleiro"
+                )
             case Play(moves):
                 move = self._resolve_candidate_move(moves, force_queen)
                 if move is not None:
