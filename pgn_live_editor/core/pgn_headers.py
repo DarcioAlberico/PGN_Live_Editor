@@ -25,7 +25,24 @@ VALID_RESULTS = ("1-0", "0-1", "1/2-1/2", "*")
 #: para que a lista de codigos volte a ser uma so.
 INVALID_FEN = "INVALID_FEN"
 
-HEADER_LINE_RE = re.compile(r'^\[(?P<tag>[A-Za-z0-9_]+)\s+"(?P<value>(?:[^"\\]|\\.)*)"\]\s*$')
+#: Codigo do aviso de valor de tag que nao esta escapado como o padrao manda.
+#: Mora aqui pelo mesmo motivo que `INVALID_FEN`: nasceu junto da regra que o
+#: levanta, e vai para `core/issues.py` na proxima vez que aquele arquivo abrir.
+UNESCAPED_TAG_VALUE = "UNESCAPED_TAG_VALUE"
+
+#: Linha de cabecalho, lida como todo leitor de PGN a le: o valor vai ate a
+#: **ultima** aspa da linha. Aspa ou contrabarra sem escape dentro do valor e
+#: PGN malformado -- o padrao exige `\"` e `\\`, e e assim que este programa
+#: escreve (`escape_tag_value`) --, mas livro de OCR, arquivo editado a mao e
+#: arquivo de outro programa trazem o valor cru. Recusar a linha era pior do que
+#: le-la: a tag morria, e `game_splitter`, vendo movetext onde havia cabecalho,
+#: partia a partida em duas na primeira tag seguinte (C2). `validate_headers`
+#: avisa do valor torto; o `python-chess` le igual a isto, e calado.
+HEADER_LINE_RE = re.compile(r'^\[(?P<tag>[A-Za-z0-9_]+)\s+"(?P<value>.*)"\]\s*$')
+
+#: A mesma linha exigida como o padrao a escreve. E o unico lugar que separa
+#: "esta escapado" de "deu para ler", e so o aviso precisa dessa diferenca.
+_ESCAPED_HEADER_LINE_RE = re.compile(r'^\[[A-Za-z0-9_]+\s+"(?:[^"\\]|\\.)*"\]\s*$')
 
 _PGN_DATE_RE = re.compile(r"^[\d?]{4}\.[\d?]{2}\.[\d?]{2}$")
 _YEAR_ONLY_RE = re.compile(r"^(\d{4})$")
@@ -89,6 +106,44 @@ def _header_span(raw_text: str, tag: str, region_start: int = 0, region_end: int
     return (match.start(), match.end()) if match else (region_start, region_start)
 
 
+def _unescaped_tag_issues(raw_text: str, region_start: int, region_end: int | None) -> list[Issue]:
+    """Um aviso por linha do bloco cujo valor nao esta escapado como o padrao exige.
+
+    O valor foi lido ate a ultima aspa da linha (`HEADER_LINE_RE`), que e o que
+    o resto do mundo faz com ele. O aviso existe porque esse valor nao volta
+    igual de todo leitor: quem parte no primeiro `"` fica com um pedaco dele e
+    perde as tags escritas abaixo. Gravar pelo dialogo de cabecalhos conserta a
+    linha, porque quem escreve escapa (`escape_tag_value`).
+    """
+    region_end = len(raw_text) if region_end is None else region_end
+    chunk = raw_text[region_start:region_end]
+    _headers, _body, consumed = extract_pgn_headers(chunk)
+
+    issues: list[Issue] = []
+    offset = region_start
+    for line in chunk[:consumed].splitlines(keepends=True):
+        stripped = line.strip()
+        match = HEADER_LINE_RE.match(stripped)
+        if match and not _ESCAPED_HEADER_LINE_RE.match(stripped):
+            start = offset + line.index(stripped)
+            issues.append(
+                Issue(
+                    severity="warning",
+                    code=UNESCAPED_TAG_VALUE,
+                    message=(
+                        f"O valor de [{match.group('tag')}] tem aspa ou contrabarra sem escape; "
+                        'foi lido até a última aspa da linha. O padrão PGN pede \\" e \\\\, '
+                        "e é assim que a exportação o grava."
+                    ),
+                    raw_start=start,
+                    raw_end=start + len(stripped),
+                    raw_text=stripped,
+                )
+            )
+        offset += len(line)
+    return issues
+
+
 def validate_headers(
     headers: dict[str, str],
     raw_text: str = "",
@@ -101,12 +156,16 @@ def validate_headers(
     `FEN` nao tem conserto: o programa nao sabe de que diagrama era o estudo, e
     conferir os lances a partir da posicao inicial acusa de errado todo lance
     que estava certo. Dai ser erro, e dai vir antes deles na lista do painel.
+
+    O valor de tag sem escape tambem e aviso, e sai do texto bruto e nao de
+    `headers`: depois de lido, o valor torto e um valor como outro qualquer --
+    quem sabe que ele estava torto e a linha de onde ele veio.
     """
     # `fen_tools` importa deste modulo, entao a volta nao cabe no topo. A
     # pergunta "esta FEN e uma posicao" tem uma resposta so no programa.
     from .fen_tools import is_valid_fen
 
-    issues: list[Issue] = []
+    issues: list[Issue] = _unescaped_tag_issues(raw_text, region_start, region_end)
 
     raw_date = headers.get("Date")
     if raw_date is not None:
