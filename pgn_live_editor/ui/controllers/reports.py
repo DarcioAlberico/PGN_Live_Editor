@@ -38,7 +38,15 @@ class ReportsController(Controller):
             self.window.report(saved.format(path=path), 8000)
 
     def _quality_findings(self):
-        return validate_book((index, analysis.ast) for index, analysis in enumerate(book_analyses(self.editor)))
+        """Os achados do livro, cada um com o numero que o painel de partidas mostra.
+
+        O numero sai de `GameSegment.index`, que e de onde o painel tira o dele.
+        Numerando a lista filtrada, um capitulo de prosa sem lance nenhum -- que
+        `book_analyses` deixa de fora, e que laudo nenhum cita -- empurrava o
+        numero de todas as partidas depois dele: o laudo falava da "Partida 7" e
+        a pessoa ia conferir a 8 (C3).
+        """
+        return validate_book((analysis.segment.index, analysis.ast) for analysis in book_analyses(self.editor))
 
     def show_quality_report(self):
         findings = self._quality_findings()

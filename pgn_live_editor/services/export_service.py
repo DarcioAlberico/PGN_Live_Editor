@@ -217,8 +217,17 @@ class BookExportReport:
     games: int = 0
     nodes: int = 0
     failed_games: list[tuple[int, RoundTripReport]] = field(default_factory=list)
+    """As partidas que nao conferem, pelo indice delas **na lista recebida**.
+
+    E a lista que entrou, nao a que saiu: a quarentena tira partidas do meio, e numerando a
+    lista que sai o laudo chamava de "partida 1" a partida que o painel mostra como 2 (C3).
+    O painel numera por `GameSegment.index`, entao os dois numeros batem enquanto quem chama
+    entregar todos os segmentos do documento, na ordem. Hoje `ui/controllers/export.py` filtra
+    os segmentos sem lance, sem resultado e sem cabecalho antes de chamar: um capitulo de
+    prosa no meio do livro ainda desloca o que os laudos daqui citam.
+    """
     header_problems: list[tuple[int, list[str]]] = field(default_factory=list)
-    """Os problemas de `validate_pgn_headers` de cada partida que os tem, pelo indice dela.
+    """Os problemas de `validate_pgn_headers` de cada partida que os tem, pelo mesmo indice.
 
     Separado de `failed_games` porque e outra coisa: o round-trip compara o PGN gerado com a
     AST, e nem toca no `Result` nem na coerencia de `SetUp` com `FEN`. Um FEN que o
@@ -290,8 +299,12 @@ def export_audit_text(
 
 def quarantine_rejected(
     games: Sequence[tuple[GameAST, str]],
-) -> tuple[list[tuple[GameAST, str]], list[BlockDiagram]]:
-    """As partidas que vao ao arquivo, e os diagramas rejeitados cujas partidas ficam fora dele.
+) -> tuple[list[tuple[int, GameAST, str]], list[BlockDiagram]]:
+    """As partidas que vao ao arquivo, com o indice que tinham aqui, e os diagramas rejeitados.
+
+    O indice acompanha a partida porque e por ele que o laudo a cita, e a lista que sai tem
+    buracos onde a quarentena agiu (ver `BookExportReport.failed_games`). O diagrama rejeitado
+    leva a partida dele fora do arquivo.
 
     Sai o bloco inteiro, e nao so `[FEN]` e `[SetUp]`. A partida de um diagrama e o que
     `diagram_text.diagram_header_block` escreve -- as tags de posicao e as do OCR, sem lance
@@ -301,13 +314,13 @@ def quarantine_rejected(
     `validate_pgn_headers` nao reprovaria. Lance digitado embaixo do cabecalho partiu da
     posicao rejeitada, logo sai com ela -- sem o `[FEN]` ele seria outra partida.
     """
-    kept: list[tuple[GameAST, str]] = []
+    kept: list[tuple[int, GameAST, str]] = []
     left_out: list[BlockDiagram] = []
-    for ast, start_fen in games:
+    for index, (ast, start_fen) in enumerate(games):
         if diagram := rejected_diagram(dict(ast.headers)):
             left_out.append(diagram)
         else:
-            kept.append((ast, start_fen))
+            kept.append((index, ast, start_fen))
     return kept, left_out
 
 
@@ -320,11 +333,16 @@ def build_book_pgn(
     nao vai ao arquivo, e o laudo a nomeia. As outras politicas levam a posicao reprovada
     ao arquivo, que era o que a exportacao fazia antes da decisao do dono.
     """
-    exported, quarantined = quarantine_rejected(games) if policy == "quarantine" else (list(games), [])
+    quarantined: list[BlockDiagram] = []
+    if policy == "quarantine":
+        exported, quarantined = quarantine_rejected(games)
+    else:
+        # As outras politicas levam tudo ao arquivo, cada partida com o mesmo indice.
+        exported = [(index, ast, start_fen) for index, (ast, start_fen) in enumerate(games)]
     report = BookExportReport(games=len(exported), quarantined=quarantined)
     texts: list[str] = []
 
-    for index, (ast, start_fen) in enumerate(exported):
+    for index, ast, start_fen in exported:
         pgn_text, game_report = build_pgn(ast, start_fen)
         texts.append(pgn_text.rstrip("\n"))
         report.nodes += game_report.actual_nodes

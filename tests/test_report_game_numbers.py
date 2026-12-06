@@ -1,0 +1,142 @@
+"""C3: o numero que um laudo cita tem de ser o numero que o painel mostra.
+
+O painel de partidas numera por `GameSegment.index`: a partida 7 do livro e a
+setima do documento, prosa e diagrama incluidos. Os dois laudos numeravam a
+lista **filtrada** que cada um recebia:
+
+* o laudo do livro contava a lista que sai da quarentena, e a quarentena tira
+  do meio a partida do diagrama rejeitado: "partida 1" era a que o painel
+  mostra como 2;
+* o laudo de qualidade contava a lista de `book_analyses`, que deixa de fora o
+  segmento sem lance, sem resultado e sem cabecalho -- um capitulo de prosa no
+  meio do livro empurrava o numero de todas as partidas depois dele.
+
+Em livro de 40 partidas, conferir o alerta da "partida 7" na partida 8 e o tipo
+de erro que custa a tarde toda. Os dois laudos agora citam o numero do painel.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import _isolation  # noqa: F401
+from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from window_driver import trigger
+
+from pgn_live_editor.services.export_service import build_book_pgn, quarantine_rejected
+from pgn_live_editor.services.parse_worker import ParseConfig, ParsePipeline
+from pgn_live_editor.ui.main_window import MainWindow
+
+_app = QApplication.instance() or QApplication([])
+
+#: Linha separadora sem titulo: ela parte o documento sem nomear a partida, que
+#: e o que deixa um capitulo de prosa sem cabecalho nenhum.
+SEPARATOR = "=====\n"
+
+ITALIAN = "1. e4 e5 2. Nf3 Nc6 3. Bc4 1-0\n"
+#: `Qz9` nao e lance: e o que faz o round-trip da partida reprovar.
+BROKEN = '[White "Smyslov"]\n[Black "Rudakovsky"]\n\n1. e4 e5 2. Qz9 Nf6 1-0\n'
+PROSE = "só prosa de capítulo aqui, nenhum lance.\n"
+
+REJECTED_DIAGRAM = (
+    '[Event "PDF Diagram OCR"]\n'
+    '[Site "livro.pdf - página 10"]\n'
+    '[SetUp "1"]\n'
+    '[FEN "8/8/5N2/8/7p/8/8/5K1k w - - 0 1"]\n'
+    '[DiagramOCR "0"]\n'
+    '[DiagramOCRReview "rejected"]\n'
+    "\n"
+)
+
+
+def analyses(text: str):
+    return ParsePipeline(ParseConfig.build(locale="en")).analyze_all(text)
+
+
+def games(text: str) -> list[tuple]:
+    """As partidas como a exportacao do livro as recebe, na ordem do documento."""
+    return [(analysis.ast, analysis.start_fen) for analysis in analyses(text)]
+
+
+class BookReportNumbersTests(unittest.TestCase):
+    """O laudo do livro, contra o indice que a partida tem na lista recebida."""
+
+    def test_the_quarantined_game_does_not_shift_the_games_after_it(self):
+        document = REJECTED_DIAGRAM + SEPARATOR + BROKEN
+        panel = {analysis.segment.index: analysis.segment.title for analysis in analyses(document)}
+
+        _pgn, report = build_book_pgn(games(document))
+
+        # O painel mostra o diagrama como 1 e a partida torta como 2.
+        self.assertEqual(2, len(panel))
+        self.assertIn("Smyslov", panel[1])
+        # Antes: `[(0, ...)]`, e o laudo dizia "partida 1".
+        self.assertEqual([1], [index for index, _game_report in report.failed_games])
+        self.assertIn("- partida 2:", report.summary())
+
+    def test_a_header_problem_is_reported_under_the_same_number(self):
+        bad_result = '[White "A"]\n[Black "B"]\n[Result "1:0"]\n\n1. e4 1-0\n'
+        document = REJECTED_DIAGRAM + SEPARATOR + bad_result
+
+        _pgn, report = build_book_pgn(games(document))
+
+        self.assertEqual([1], [index for index, _problems in report.header_problems])
+        self.assertIn("- partida 2:", report.summary())
+
+    def test_the_index_follows_the_game_out_of_the_quarantine(self):
+        document = ITALIAN + SEPARATOR + REJECTED_DIAGRAM + SEPARATOR + BROKEN
+
+        kept, left_out = quarantine_rejected(games(document))
+
+        self.assertEqual(1, len(left_out))
+        self.assertEqual([0, 2], [index for index, _ast, _fen in kept])
+
+    def test_without_the_quarantine_the_numbers_are_the_positions_received(self):
+        document = ITALIAN + SEPARATOR + BROKEN
+
+        _pgn, report = build_book_pgn(games(document), policy="confirm_pending")
+
+        self.assertEqual([1], [index for index, _game_report in report.failed_games])
+        self.assertIn("- partida 2:", report.summary())
+
+
+class QualityReportNumbersTests(unittest.TestCase):
+    """O laudo de qualidade gravado pela janela, com um capitulo de prosa no caminho."""
+
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp.cleanup)
+        self.directory = Path(self._temp.name)
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            self.window = MainWindow()
+        self.addCleanup(self.window.deleteLater)
+
+    def saved_report(self, document: str) -> str:
+        self.window.editor_panel.load_document_text(document)
+        path = self.directory / "qualidade.txt"
+        with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(path), "")):
+            trigger(self.window, "Salvar relatório de qualidade...")
+        return path.read_text(encoding="utf-8")
+
+    def test_a_prose_chapter_does_not_shift_the_game_numbers(self):
+        document = PROSE + SEPARATOR + BROKEN
+
+        report = self.saved_report(document)
+
+        panel = [analysis.segment.title for analysis in analyses(document)]
+        self.assertEqual(2, len(panel), panel)
+        # Antes: "Partida 1", porque a prosa saia da lista antes da contagem.
+        self.assertIn("Partida 2", report)
+        self.assertNotIn("Partida 1", report)
+
+    def test_the_first_game_of_a_clean_book_is_still_partida_1(self):
+        report = self.saved_report(BROKEN)
+
+        self.assertIn("Partida 1", report)
+
+
+if __name__ == "__main__":
+    unittest.main()
