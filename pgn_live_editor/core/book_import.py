@@ -1013,7 +1013,7 @@ def _assemble(chunks: list[_Chunk], options: BookImportOptions, report: BookImpo
 
 
 def _balance_parens(movetext: str) -> str:
-    """O `)` que a partida inteira nao casa volta para um comentario.
+    """O parentese que a partida inteira nao casa volta para um comentario.
 
     Parentese sem prosa ao lado sai cru de `_wrap_prose` **de proposito**,
     porque o par dele pode estar em outro paragrafo: a pagina impressa quebra a
@@ -1026,19 +1026,24 @@ def _balance_parens(movetext: str) -> str:
     que fecha abaixo de zero **nela** nao casa com parentese nenhum, nao
     delimita variante nenhuma, e cru chegava ao editor como arvore quebrada
     (`UNBALANCED_PAREN`). Como toda prosa, vai para `{}` (regra 3).
+
+    O `(` que a partida termina sem fechar vai pelo mesmo caminho, `{(}`: o livro
+    nao disse onde a variante acaba, e fecha-la no fim da partida diria que tudo
+    depois dela e variante. Como comentario, os lances seguem na linha em que a
+    pagina os imprimiu (decisao do dono, Fase 31).
     """
     loose: list[int] = []
-    depth = 0
+    opened: list[int] = []
     for index, char in structural_chars(movetext, "()"):
         if char == "(":
-            depth += 1
-        elif depth:
-            depth -= 1
+            opened.append(index)
+        elif opened:
+            opened.pop()
         else:
             loose.append(index)
 
-    for index in reversed(loose):
-        movetext = f"{movetext[:index]}{{)}}{movetext[index + 1 :]}"
+    for index in sorted(loose + opened, reverse=True):
+        movetext = f"{movetext[:index]}{{{movetext[index]}}}{movetext[index + 1 :]}"
     return movetext
 
 

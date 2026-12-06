@@ -467,6 +467,29 @@ class ProseParenthesisTests(unittest.TestCase):
         self.assertEqual("1.e4 c5 2.Nf3 {)} d6 3.d4 cxd4", converted)
         self.assertEqual([], [issue.code for issue in parse(converted).issues if "PAREN" in issue.code])
 
+    def test_a_variation_the_game_never_closes_goes_into_a_comment(self):
+        """`(` que a partida termina sem fechar vira `{(}`, e os lances ficam na linha.
+
+        Fechar no fim da partida diria que tudo depois do `(` e variante; o livro
+        nao disse isso, e o editor mostrava `UNCLOSED_VARIATION` como erro.
+        """
+        converted = convert_book_text("1.e4 c5 ( 2.Nf3 d6").text
+
+        self.assertEqual("1.e4 c5 {(} 2.Nf3 d6", converted)
+        self.assertEqual([], [issue for issue in parse(converted).issues if issue.severity == "error"])
+
+    def test_the_unclosed_variation_is_contained_without_rule_1_too(self):
+        options = BookImportOptions(labels_to_variations=False)
+        converted = convert_book_text("1.e4 c5 ( 2.Nf3 d6", options).text
+
+        self.assertEqual("1.e4 c5 {(} 2.Nf3 d6", converted)
+
+    def test_a_closed_variation_keeps_its_parentheses(self):
+        """So o parentese sem par muda: a variante fechada fica, o `)` e o `(` soltos viram comentario."""
+        converted = convert_book_text("1.e4 c5 ( 1...e5 ) 2.Nf3 ) 2...d6 ( 3.d4").text
+
+        self.assertEqual("1.e4 c5 ( 1...e5 ) 2.Nf3 {)} 2...d6 {(} 3.d4", converted)
+
 
 class ProseTests(unittest.TestCase):
     def test_prose_becomes_a_comment_instead_of_disappearing(self):
