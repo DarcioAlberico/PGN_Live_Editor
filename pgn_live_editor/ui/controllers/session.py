@@ -277,6 +277,7 @@ class SessionController(Controller):
         self.project.meta.main_line_locale = self.editor.main_line_locale
         self.project.state.cursor_position = self.editor.cursor_position()
 
+        pinning = self.project.partial_source is not None
         try:
             saved_path = save_project(self.project, path)
         except Exception as exc:  # noqa: BLE001 - segunda linha de defesa (R-107)
@@ -294,7 +295,11 @@ class SessionController(Controller):
         self.recovery.clear()
         self._remember(saved_path)
         self.update_window_title()
-        self.window.report(f"Projeto salvo em {saved_path}", 5000)
+        message = f"Projeto salvo em {saved_path}"
+        if pinning and self.project.partial_source is None:
+            # Esta gravacao guardou o original fixo: e a hora de dizer onde.
+            message += f"; o original ficou em {pinned_original_path(saved_path).name}"
+        self.window.report(message, 5000)
         return True
 
     def _remember(self, path: Path) -> None:

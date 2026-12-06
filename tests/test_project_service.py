@@ -475,6 +475,31 @@ class PinnedOriginalTests(unittest.TestCase):
         pin = project_service.pinned_original_path(path)
         self.assertEqual(original, pin.read_bytes())
         self.assertIn(pin.name, avisos[0].text())
+        self.assertIn(pin.name, window.statusBar().currentMessage())
+
+    def test_only_the_save_that_pins_says_so_in_the_status_bar(self):
+        """A barra cita o original na gravacao que o guardou; nas seguintes, nao."""
+        from PyQt6.QtWidgets import QApplication, QMessageBox
+        from window_driver import open_project, trigger
+
+        from pgn_live_editor.ui.main_window import MainWindow
+
+        self.app = QApplication.instance() or QApplication([])
+        path, _original = self.damaged_project()
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            window = MainWindow()
+        self.addCleanup(window.deleteLater)
+        pin_name = project_service.pinned_original_path(path).name
+
+        open_project(window, path)
+        trigger(window, "Salvar projeto")
+        first = window.statusBar().currentMessage()
+        trigger(window, "Salvar projeto")
+        second = window.statusBar().currentMessage()
+
+        self.assertIn(pin_name, first)
+        self.assertIn("Projeto salvo em", second)
+        self.assertNotIn(pin_name, second)
 
 
 class ImportTests(unittest.TestCase):

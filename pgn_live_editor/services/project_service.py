@@ -125,9 +125,10 @@ class Project:
     # O arquivo de onde este projeto veio quando parte dele nao deu para ler. O
     # disco ainda tem o que o programa nao leu, entao a primeira gravacao sobre
     # **este** caminho guarda o original fixo antes de sobrescrever
-    # (`_pin_original`). Fica `None` em projeto novo, em texto importado, em
-    # quem abriu sem aviso nenhum e em "Salvar como" noutro caminho -- la o
-    # original nao e sobrescrito, entao nao ha o que guardar.
+    # (`_pin_original`), e o campo volta a `None`. E `None` desde o comeco em
+    # projeto novo, em texto importado e em quem abriu sem aviso nenhum; o
+    # "Salvar como" noutro caminho nao o toca, porque la o original nao e
+    # sobrescrito.
     partial_source: Path | None = field(default=None, compare=False)
 
     @property
@@ -233,6 +234,7 @@ def _pin_original(project: Project, path: Path) -> None:
         return
     pin = pinned_original_path(path)
     if pin.exists():
+        project.partial_source = None
         return
     try:
         shutil.copy2(path, pin)
@@ -246,6 +248,9 @@ def _pin_original(project: Project, path: Path) -> None:
             "Nada foi gravado, para não perder o que esse arquivo tem e o programa não leu.",
             str(path),
         ) from exc
+    # O original esta a salvo: daqui em diante o arquivo e so mais um projeto,
+    # e quem gravou sabe, pelo campo vazio, que esta gravacao o guardou.
+    project.partial_source = None
     logger.info("Original de %s guardado em %s", path.name, pin)
 
 
