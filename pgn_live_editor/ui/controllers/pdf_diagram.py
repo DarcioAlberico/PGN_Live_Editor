@@ -142,7 +142,7 @@ class PdfDiagramController(Controller):
 
     def convert_from_pdf(self, text: str):
         """A pagina do PDF ja convertida, com a previa antes de entrar."""
-        dialog = BookImportDialog(text, self.window)
+        dialog = BookImportDialog(text, self.window, notation_locale=self.editor.notation_locale)
         if dialog.exec() != BookImportDialog.DialogCode.Accepted:
             return
 

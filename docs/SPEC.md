@@ -390,6 +390,29 @@ E o mesmo trecho em PGN é:
   10...b5 11.f4 Qd8 ) 8...Ng4 ( 8...b5 9.f3 ) 9.0-0-0 Nxe3 10.Qxe3 Nc6
 ```
 
+**O idioma da notação é entrada do conversor.** `Cf6` é lance numa página
+portuguesa e palavra numa inglesa, e nenhuma das seis regras abaixo decide isso:
+quem decide é a classe de letras de peça, montada por idioma a partir de
+`LOCALE_PIECE_MAPS` (`candidates.py`) — a mesma tabela do resolvedor, lida aqui
+só para saber **quais letras existem**, nunca para traduzir uma (traduzir antes
+de analisar é o que a Fase 2 desfez). As inglesas entram sempre. O idioma vem da
+caixa de notação do editor, por `BookImportOptions.locale`, e o padrão é `en`.
+Escrita à mão como `[KQRBN]`, a classe fazia `1.d4 Cf6 2.c4 e6 3.Cf3 d5` sair
+`1.d4 {Cf6 2.c4 e6 3.Cf3 d5}` — a página inteira em comentário, com o relatório
+dizendo "Nenhuma decisão duvidosa.". Medido no corpus: 16 das 20 páginas perdiam
+lances sob o conversor; com o idioma, as 15 algébricas batem com o gabarito.
+
+**Glifos de tipógrafo antes da estrutura.** `7…h6`, `O−O` com o menos U+2212 e
+`♘f3` em figurinha são resolvidos antes de qualquer decisão de estrutura, pelas
+tabelas do `LiveTextNormalizer` — o editor já os desfazia, mas depois, e o
+conversor decidia a estrutura sobre o texto cru. A ordem é parte da regra: os
+símbolos da fonte do livro primeiro, a remontagem de hífen depois, os glifos no
+fim, porque a tabela de glifos **apaga** o hífen condicional e o
+`double­edged` do livro perderia o hífen em vez de recuperá-lo. O resultado
+(`1-0`, `0-1`, `1/2-1/2`, `*`) também não é palavra: lido como prosa, ele
+fechava uma frase em volta dos dois últimos lances da partida, que iam para
+dentro do comentário.
+
 Seis regras, cada uma desligável, com prévia e relatório:
 
 | # | Regra | Por quê |
@@ -445,9 +468,10 @@ no meio da frase e deixava um `)` solto no PGN — árvore quebrada no editor.
 **Equilíbrio contado por partida.** Dentro do parágrafo, o parêntese devolvido à
 prosa que não tem prosa ao lado passa **cru** de propósito: a página impressa
 quebra a variante na virada da coluna, e o par dele está no parágrafo de baixo
-— contido já ali, a árvore cai pela metade (medido: 18 nós → 9 na página
-`smyslov_rudakovsky_1945` do corpus). O escopo em que a conta fecha é a
-**partida**: o `)` que fecha abaixo de zero nela não casa com parêntese nenhum,
+— contido já ali, a árvore cai quase ao meio (medido na página
+`smyslov_rudakovsky_1945` do corpus, lida no idioma dela: 81 nós → 33). O escopo
+em que a conta fecha é a **partida**: o `)` que fecha abaixo de zero nela não
+casa com parêntese nenhum,
 não delimita variante nenhuma, e vai para `{}` como toda prosa (regra 3). O `(`
 que a partida termina sem fechar vai pelo mesmo caminho, `{(}`: o livro não disse
 onde a variante acaba, e fechá-la no fim da partida diria que tudo depois dela é
@@ -456,6 +480,19 @@ o documento.
 
 Tudo que o módulo decide sem certeza sai em `report.notes`, separado das
 contagens — é a aplicação direta do princípio 3 da §0.
+
+**Em aberto: notação descritiva.** O conversor lê só notação algébrica. Uma
+página descritiva (`1 P-K4 P-K4 2 Kt-KB3`, `1. P4R P4AD 2. C3AR`) vai inteira
+para um comentário, e o relatório não diz que isso aconteceu. Medido no corpus:
+5 das 20 páginas são descritivas e perdem **todos** os lances sob o conversor —
+`descritiva_captura_com_xeque_en` (15 → 0), `descritiva_kt_e_xeque_en` (16 → 0),
+`pachman_philidor_1783_en` (94 → 0), `pachman_tactica_diag95_es` (19 → 0),
+`panov_siciliana_es` (13 → 0); 157 lances no total. O resto do programa as lê
+(`descriptive.py` resolve com o tabuleiro na mão), mas aqui elas exigiriam uma
+segunda gramática de token **e** o número de lance sem ponto (`2 Kt-KB3`), que
+nenhuma das etapas de estrutura (`_split_after_ply`, `_line_plies`,
+`_LEADING_NUMBER_RE`) sabe contar. Enquanto não houver, o mínimo devido é a nota
+no relatório: silêncio aqui é o princípio 3 da §0 invertido.
 
 **Aceite:** a página do capítulo colada crua do PDF produz o **mesmo** conjunto
 de lances, variantes e NAGs do PGN que a editora distribui, e todo o comentário

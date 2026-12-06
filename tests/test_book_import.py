@@ -339,6 +339,120 @@ class BookLabelReachesTheSummaryTests(unittest.TestCase):
         self.assertEqual(["B"], [line.label for line in flatten_outline(build_outline(ast)) if line.label])
 
 
+class NotationLocaleTests(unittest.TestCase):
+    """`Cf6` só é lance onde `C` é letra de peça.
+
+    A classe de letras do conversor era `[KQRBN]` escrita à mão, e nada no
+    programa dizia isso ao usuário: a página em português saía inteira dentro de
+    um comentário e o relatório dizia "Nenhuma decisão duvidosa.". O resto do
+    programa (normalizador, resolvedor de candidatos, descritiva) já lia pt, es,
+    de e fr; só o conversor não.
+    """
+
+    def test_a_portuguese_page_keeps_its_moves(self):
+        """`C` cavalo, `B` bispo, `D` dama -- o bispo português é `B`, não o `A` de alfil."""
+        page = "1.e4 c5 2.Cf3 d6 3.d4 cxd4 4.Cxd4 Cf6 5.Cc3 a6 6.Bg5 e6 7.Dd2"
+
+        self.assertEqual(page, convert_book_text(page, BookImportOptions(locale="pt")).text)
+
+    def test_the_portuguese_rook_and_king_keep_their_moves(self):
+        """`T` torre e `R` rei: `R` também é a torre inglesa, e o conflito é do resolvedor, não daqui.
+
+        Aqui só se pergunta se a letra existe. Sem `T` no conjunto, a página de
+        final de torre (`tests/corpus/final_de_torre.txt`) perdia dez lances.
+        """
+        page = "1.Tc4 1. ...Ta1 2.Rc7 Tc1 3.Rb6 Tb1+ 4.Rc6 Tc1"
+
+        self.assertEqual(page, convert_book_text(page, BookImportOptions(locale="pt")).text)
+
+    def test_a_spanish_page_keeps_its_moves(self):
+        page = "1.e4 c5 2.Cf3 d6 3.d4 cxd4 4.Cxd4 Cf6 5.Cc3 a6 6.Ag5 e6 7.Dd2"
+
+        self.assertEqual(page, convert_book_text(page, BookImportOptions(locale="es")).text)
+
+    def test_a_german_page_keeps_its_moves(self):
+        page = "1.e4 c5 2.Sf3 d6 3.d4 cxd4 4.Sxd4 Sf6 5.Sc3 a6 6.Lg5 e6 7.Dd2"
+
+        self.assertEqual(page, convert_book_text(page, BookImportOptions(locale="de")).text)
+
+    def test_the_english_letters_are_read_in_every_locale(self):
+        """Livro em português com notação inglesa é comum, e o SAN inglês é o que o PGN exporta."""
+        page = "1.d4 Nf6 2.c4 e6 3.Nf3 d5"
+
+        for locale in ("en", "pt", "es", "de", "fr"):
+            with self.subTest(locale=locale):
+                self.assertEqual(page, convert_book_text(page, BookImportOptions(locale=locale)).text)
+
+    def test_a_letter_of_another_language_is_not_a_move(self):
+        """`Sf6` é cavalo em alemão e palavra em português: a classe é por idioma, não a união de todas."""
+        report = convert_book_text("1.d4 Sf6 2.c4", BookImportOptions(locale="pt"))
+
+        self.assertEqual("1.d4 {Sf6} 2.c4", report.text)
+
+    def test_an_unknown_locale_falls_back_to_the_english_letters(self):
+        """Mesmo recuo de `candidates._piece_map`: idioma que a tabela não conhece lê só o SAN inglês."""
+        page = "1.d4 Nf6 2.c4 e6"
+
+        self.assertEqual(page, convert_book_text(page, BookImportOptions(locale="tlh")).text)
+
+    def test_the_default_locale_is_english(self):
+        """O corpus e a suíte chamam `convert_book_text(text)` sem opções: o padrão não pode mudar o que eles liam."""
+        self.assertEqual("en", BookImportOptions().locale)
+
+
+class TypographicGlyphTests(unittest.TestCase):
+    """Glifos que o editor resolve depois, mas que a estrutura precisa ver antes dela."""
+
+    def test_a_typographic_ellipsis_is_a_black_move_number(self):
+        """`7…h6` é como o extrator de PDF entrega `7...h6`."""
+        self.assertEqual("7.Qd2 7...h6 8.Be3", convert_book_text("7.Qd2 7…h6 8.Be3").text)
+
+    def test_a_loose_ellipsis_after_the_move_number_is_a_black_move(self):
+        """`1. ...Ta1` é como os livros brasileiros imprimem o lance das pretas."""
+        converted = convert_book_text("1.Tc4 1. ...Ta1 2.Rc7", BookImportOptions(locale="pt")).text
+
+        self.assertEqual("1.Tc4 1. ...Ta1 2.Rc7", converted)
+
+    def test_castling_with_a_typographic_minus_is_castling(self):
+        """U+2212 no lugar do hífen: o livro imprime `O−O` e o roque não é lance nenhum."""
+        self.assertEqual("5.O-O Be7 6.Re1", convert_book_text("5.O−O Be7 6.Re1").text)
+
+    def test_a_figurine_is_a_piece_letter(self):
+        self.assertEqual("1.d4 Nf6 2.c4 e6 3.Nf3", convert_book_text("1.d4 ♘f6 2.c4 e6 3.♘f3").text)
+
+    def test_a_broken_hyphen_is_still_rebuilt_before_the_glyphs_erase_it(self):
+        """`_STRUCTURAL_GLYPHS` **apaga** o hífen condicional; remontá-lo tem de vir antes.
+
+        Trocada a ordem, o `double­edged` do livro perdia o hífen em vez de
+        recuperá-lo -- e nada na saída diria qual das duas coisas aconteceu.
+        """
+        report = convert_book_text("8.Be3 a double­edged move 8...Ng4")
+
+        self.assertEqual("8.Be3 {a double-edged move} 8...Ng4", report.text)
+        self.assertEqual(["1 hífen(s) quebrado(s) pelo extrator de PDF remontado(s)."], report.notes)
+
+
+class GameResultTests(unittest.TestCase):
+    def test_the_result_does_not_close_a_sentence_around_the_last_moves(self):
+        """`1/2-1/2` lido como palavra fazia dos dois últimos lances uma citação.
+
+        Prosa de um lado, "palavra" do outro, e até dois lances assim voltam ao
+        comentário (`_demote_citations`). Os dois últimos lances da partida
+        desapareciam dentro da frase que a precedia.
+        """
+        page = "5.O-O Be7 As brancas ainda nao decidiram o plano... 6.Te1 b5 1/2-1/2"
+
+        converted = convert_book_text(page, BookImportOptions(locale="pt")).text
+
+        self.assertEqual("5.O-O Be7 {As brancas ainda nao decidiram o plano...} 6.Te1 b5 1/2-1/2", converted)
+
+    def test_every_pgn_result_is_read_as_a_result(self):
+        for result in ("1-0", "0-1", "1/2-1/2", "*"):
+            with self.subTest(result=result):
+                page = f"2.Nf3 a comment here 3.d4 cxd4 {result}"
+                self.assertEqual(f"2.Nf3 {{a comment here}} 3.d4 cxd4 {result}", convert_book_text(page).text)
+
+
 class BracketTests(unittest.TestCase):
     def test_a_bracket_becomes_a_variation(self):
         converted = convert_book_text("11.Nce2 Qb6 [11...Nxe4? 12.Qxb4!] 12.e5").text
@@ -514,8 +628,8 @@ class ProseParenthesisTests(unittest.TestCase):
         nenhuma das metades fecha, e `_settle_parens` da as duas por prosa. Mas
         um parentese sem prosa ao lado sai cru do paragrafo, e `_balance_parens`
         casa os dois na partida. Conter o parentese ja no paragrafo -- poe-lo num
-        comentario, como manda a regra 3 -- cortaria a arvore pela metade: 18 nós
-        viram 9 em `tests/corpus/smyslov_rudakovsky_1945.txt`.
+        comentario, como manda a regra 3 -- cortaria a arvore quase ao meio: 81 nós
+        viram 33 em `tests/corpus/smyslov_rudakovsky_1945.txt`, lida no idioma dela.
         """
         page = "\n".join(["1.e4 c5 2.Nf3 d6 (3.Bb5+ Bd7", "", "4.Bxd7+ Qxd7)", "", "3.d4 cxd4"])
         converted = convert_book_text(page).text

@@ -208,7 +208,7 @@ class EditCommands(Controller):
             self.window.report("Não há texto para converter.")
             return
 
-        dialog = BookImportDialog(source, self.window)
+        dialog = BookImportDialog(source, self.window, notation_locale=self.editor.notation_locale)
         if dialog.exec() != BookImportDialog.DialogCode.Accepted:
             return
 

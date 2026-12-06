@@ -42,15 +42,17 @@ import re
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import chess
 
+from .candidates import ENGLISH_PIECE_LETTERS, LOCALE_PIECE_MAPS
 from .delimiters import comment_spans, in_comment, structural_chars
 from .fen_tools import DIAGRAM_MARK
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols
-from .normalizer import comment_span_end
+from .normalizer import LiveTextNormalizer, comment_span_end
 from .patterns import alternation
-from .pgn_headers import HEADER_LINE_RE
+from .pgn_headers import HEADER_LINE_RE, VALID_RESULTS
 from .side_to_move import exercise_prompt
 
 # ----------------------------------------------------------------------
@@ -65,21 +67,11 @@ from .side_to_move import exercise_prompt
 #: tabela -- um glifo novo de duas letras entraria so num dos dois lugares.
 _NAG_ALT = rf"(?:\$\d+|{alternation(SEARCHABLE_GLYPHS)})"
 
-_SAN_ALT = (
-    r"[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[KQRBN])?[+#]?"
-    r"|[O0]-[O0]-[O0][+#]?"
-    r"|[O0]-[O0][+#]?"
-)
-
-# Um "atomo" e um lance com o numero opcional grudado e as anotacoes que o
-# seguem: `10.Nb3?!`, `8...Nxe4!∓`, `O-O`. As bordas `(?<![\w-])`/`(?![\w-])`
-# sao o que impede `d4-square` e `Nothing` de virarem lance.
-_ATOM = rf"(?<![\w-])(?:(?P<num>\d{{1,3}}\s*\.{{1,3}})\s*)?(?P<san>{_SAN_ALT})(?P<nags>(?:{_NAG_ALT})*)(?![\w-])"
 
 #: Como um colchete **protegido** abre: `[Event "`, `[%cal`, `[#]`. Nenhum dos
 #: tres e variante embutida nem prosa -- os tres passam crus, e e por isso que a
 #: mesma definicao serve a tres leituras: `_verbatim_end` (o colchete nao vira
-#: parentese), `_TOKEN_RE` (o colchete nao vira comentario) e `_split_regions`
+#: parentese), `_token_re` (o colchete nao vira comentario) e `_split_regions`
 #: (a linha de cabecalho nao entra em paragrafo nenhum).
 _PROTECTED_OPENER = r"\[\s*(?:%|#\]|[A-Z][A-Za-z]*\s+\")"
 _PROTECTED_BRACKET_RE = re.compile(f"^{_PROTECTED_OPENER}")
@@ -88,16 +80,74 @@ _PROTECTED_BRACKET_RE = re.compile(f"^{_PROTECTED_OPENER}")
 #: fim do paragrafo, em vez de devolve-lo a prosa.
 _PROTECTED_BRACKET = rf"{_PROTECTED_OPENER}[^\]]*\]?"
 
-_TOKEN_RE = re.compile(
-    r"(?P<brace>\{[^}]*\})"
-    rf"|(?P<protected>{_PROTECTED_BRACKET})"
-    r"|(?P<paren>[()])"
-    rf"|(?P<atom>{_ATOM})"
-    r"|(?P<number>(?<![\w.])\d{1,3}\s*\.{1,3}(?![\w.]))"
-    rf"|(?P<nag>{_NAG_ALT})"
-    r"|(?P<space>\s+)"
-    r"|(?P<other>[^\s(){}]+)"
-)
+#: O resultado da partida. Ele nao e prosa: lido como palavra, o `1/2-1/2` no fim
+#: da pagina fechava uma frase em volta dos ultimos lances -- `o plano... 6.Te1
+#: b5 1/2-1/2` tem prosa de um lado e "palavra" do outro, e dois lances cercados
+#: de prosa sao uma citacao (veja `_demote_citations`). Os dois ultimos lances da
+#: partida iam para dentro do comentario. A tabela e a de `pgn_headers`.
+_RESULT = rf"(?<![\w./-])(?:{alternation(VALID_RESULTS)})(?![\w/-])"
+#: Numero de lance, com a reticencia **solta** que os livros brasileiros usam
+#: para o lance das pretas: `1. ...Ta1`. O espaco entre os pontos e a corrida sem
+#: limite sao os do `MOVE_NUMBER_PATTERN` do normalizador, e pela mesma razao que
+#: esta escrita la: contado ate tres, o quarto ponto de `1. ...` sobra. Com o
+#: `\.{1,3}` de antes, `...Ta1` casava inteiro em `other` e o lance chegava ao PGN
+#: como prosa -- `1. {Ta1}`, dez lances a menos na pagina do exercicio.
+_MOVE_NUMBER = r"\d{1,3}\s*\.(?:\s*\.)*"
+
+
+def _piece_letters(locale: str) -> str:
+    """As letras de peca do idioma, prontas para um `[...]` de `re`.
+
+    Vem de `LOCALE_PIECE_MAPS`, a tabela que o resolvedor de candidatos ja usa --
+    aqui so se pergunta **quais letras existem**, nunca o que elas viram.
+    Traduzir `C`->`N` neste ponto desfaria a inversao da Fase 2 (veja
+    `candidates.py`): o paragrafo ainda tem prosa, e trocar letra as cegas fazia
+    `Cada` virar `Nada`.
+
+    As inglesas entram sempre, como ja entram no normalizador: livro em
+    portugues com notacao inglesa e comum, e o SAN ingles e o que o PGN exporta.
+    Idioma que a tabela nao conhece cai so nelas -- o mesmo recuo de
+    `candidates._piece_map`.
+    """
+    return "".join(sorted(ENGLISH_PIECE_LETTERS | set(LOCALE_PIECE_MAPS.get(locale, {}))))
+
+
+# Com teto: o idioma tambem vem do arquivo de projeto, que e JSON editavel, e um
+# cache sem limite cresceria com cada valor estranho que aparecesse ali. Seis
+# idiomas existem; dezesseis e folga de sobra.
+@lru_cache(maxsize=16)
+def _token_re(locale: str) -> re.Pattern[str]:
+    """O tokenizador do idioma: `Cf6` so e lance onde `C` e letra de peca.
+
+    A classe de letras vinha escrita a mao, `[KQRBN]`, e por isso `1.d4 Cf6
+    2.c4 e6 3.Cf3 d5` saia `1.d4 {Cf6 2.c4 e6 3.Cf3 d5}` -- a pagina em prosa, e
+    o relatorio dizendo "Nenhuma decisão duvidosa.". Monta-la por idioma e o que
+    faz o conversor ver a notacao que o resto do programa (normalizador,
+    resolvedor, descritiva) ja via. Em cache porque a previa do dialogo reconverte
+    o documento a cada tecla.
+    """
+    pieces = _piece_letters(locale)
+    san_alt = (
+        rf"[{pieces}]?[a-h]?[1-8]?x?[a-h][1-8](?:=[{pieces}])?[+#]?"
+        r"|[O0]-[O0]-[O0][+#]?"
+        r"|[O0]-[O0][+#]?"
+    )
+    # Um "atomo" e um lance com o numero opcional grudado e as anotacoes que o
+    # seguem: `10.Nb3?!`, `8...Nxe4!∓`, `O-O`. As bordas `(?<![\w-])`/`(?![\w-])`
+    # sao o que impede `d4-square` e `Nothing` de virarem lance.
+    atom = rf"(?<![\w-])(?:(?P<num>{_MOVE_NUMBER})\s*)?(?P<san>{san_alt})(?P<nags>(?:{_NAG_ALT})*)(?![\w-])"
+    return re.compile(
+        r"(?P<brace>\{[^}]*\})"
+        rf"|(?P<protected>{_PROTECTED_BRACKET})"
+        r"|(?P<paren>[()])"
+        rf"|(?P<result>{_RESULT})"
+        rf"|(?P<atom>{atom})"
+        rf"|(?P<number>(?<![\w.]){_MOVE_NUMBER}(?![\w.]))"
+        rf"|(?P<nag>{_NAG_ALT})"
+        r"|(?P<space>\s+)"
+        r"|(?P<other>[^\s(){}]+)"
+    )
+
 
 #: Rotulo de variante da Thinkers/Quality/Everyman: `A)`, `C2)`, `B1.2)`.
 LABEL_RE = re.compile(r"^([A-Z]\d*(?:\.\d+)*)\)\s+")
@@ -121,12 +171,34 @@ _FURNITURE_LINES = frozenset(
 #: `double￾edged` do Najdorf era `double-edged` na pagina impressa.
 _BROKEN_HYPHEN_RE = re.compile(r"(?<=\w)[￾�­](?=\w)")
 
+#: Glifos que o editor resolve depois, mas que a analise **estrutural** precisa
+#: ver resolvidos antes dela: `7…h6` so e lance das pretas se as reticencias
+#: forem tres pontos, `O−O` com o menos de tipografo (U+2212) so e roque se for
+#: hifen, e `♘f3` so e lance se a figurinha for `N`. As duas tabelas sao as do
+#: `LiveTextNormalizer`, para nao nascer aqui uma segunda lista de glifos do
+#: mesmo programa. O `…` nao esta em nenhuma delas porque la quem o desfaz e o
+#: NFKC -- que aqui destruiria os simbolos do livro (`²`, `¹`) que
+#: `map_book_symbols` acabou de ler (veja `nag_table`).
+_STRUCTURAL_GLYPHS = str.maketrans(
+    {"…": "..."} | LiveTextNormalizer.PIECE_GLYPHS | LiveTextNormalizer.UNICODE_REPLACEMENTS
+)
+
 DIAGRAM_REMOVE = "remove"
 DIAGRAM_COMMENT = "comment"
 
 
 @dataclass
 class BookImportOptions:
+    #: O idioma da notacao da pagina (`pt`, `es`, `de`, ...): e ele que diz se
+    #: `Cf6` e lance ou palavra. Vem da caixa de idioma do editor, pelo dialogo.
+    #:
+    #: Fica aqui, e nao num parametro de `convert_book_text`, porque
+    #: `action_convert_book_text(options)` reconverte a partir **so** das opcoes
+    #: quando nao recebe a previa pronta: um idioma por fora do objeto sumiria
+    #: calado nesse caminho, que e justamente o que esta fase veio corrigir. E o
+    #: padrao `en` mantem toda chamada sem opcoes -- o corpus e a suite -- lendo
+    #: exatamente o que lia.
+    locale: str = "en"
     map_symbols: bool = True
     repair_broken_hyphens: bool = True
     strip_furniture: bool = True
@@ -473,10 +545,10 @@ class _Tok:
     start: int = 0
 
 
-#: A ordem importa: e a mesma da alternancia de `_TOKEN_RE`. `lastgroup` nao
+#: A ordem importa: e a mesma da alternancia de `_token_re`. `lastgroup` nao
 #: serve aqui porque `atom` tem grupos nomeados dentro dele e o `re` devolve
 #: o mais interno que casou, nao o da alternativa.
-_TOKEN_GROUPS = ("brace", "protected", "paren", "atom", "number", "nag", "space", "other")
+_TOKEN_GROUPS = ("brace", "protected", "paren", "result", "atom", "number", "nag", "space", "other")
 
 
 def _matched_group(match: re.Match) -> str:
@@ -493,7 +565,7 @@ def _token_kind(match: re.Match) -> str:
         return ""
     if group == "protected":
         return "verbatim"
-    if group in {"brace", "paren", "number"}:
+    if group in {"brace", "paren", "number", "result"}:
         return "notation"
     if group == "atom":
         # Numero de lance grudado nao deixa duvida; lance solto ainda pode ser
@@ -502,9 +574,9 @@ def _token_kind(match: re.Match) -> str:
     return "nag" if group == "nag" else "prose"
 
 
-def _classify(text: str) -> list[_Tok]:
+def _classify(text: str, locale: str) -> list[_Tok]:
     tokens: list[_Tok] = []
-    for match in _TOKEN_RE.finditer(text):
+    for match in _token_re(locale).finditer(text):
         kind = _token_kind(match)
         if kind:
             tokens.append(_Tok(kind, match.group(0), match.start()))
@@ -514,7 +586,7 @@ def _classify(text: str) -> list[_Tok]:
 def _settle_parens(tokens: list[_Tok]) -> None:
     """Parentese de prosa volta a ser prosa; so o par que delimita uma linha fica notacao.
 
-    O `(` da frase e o `(` da variante sao o mesmo caractere, entao `_TOKEN_RE`
+    O `(` da frase e o `(` da variante sao o mesmo caractere, entao `_token_re`
     nao tem como separa-los -- e nenhuma regra sobre um parentese **sozinho**
     separa. Quem decide e o **par**, por duas condicoes.
 
@@ -728,9 +800,9 @@ def _surviving_brackets(tokens: list[_Tok], openers: frozenset[int]) -> int:
     return sum(1 for token in tokens if token.kind == "notation" and token.start in openers)
 
 
-def _wrap_prose(text: str, report: BookImportReport, bracket_openers: frozenset[int]) -> str:
+def _wrap_prose(text: str, report: BookImportReport, bracket_openers: frozenset[int], locale: str) -> str:
     """Envolve em `{}` todo trecho que nao e notacao."""
-    tokens = _classify(text)
+    tokens = _classify(text, locale)
     _settle_parens(tokens)
     report.stats["brackets"] += _surviving_brackets(tokens, bracket_openers)
     _promote_adjacent_moves(tokens)
@@ -750,8 +822,9 @@ def _wrap_prose(text: str, report: BookImportReport, bracket_openers: frozenset[
             # que `_settle_parens` o tenha dado por prosa: o par dele pode
             # estar em outro paragrafo, e so a partida inteira casa os dois.
             # Fechar esta porta aqui corta a arvore da pagina que atravessa
-            # parenteses por linha em branco (medido: 18 nos -> 9 em
-            # `tests/corpus/smyslov_rudakovsky_1945.txt`). Quem nao casa nem na
+            # parenteses por linha em branco (medido em
+            # `tests/corpus/smyslov_rudakovsky_1945.txt`, no idioma dela: 81 nos
+            # -> 33). Quem nao casa nem na
             # partida fica com `_balance_parens`, no fim da montagem.
             if body:
                 parts.append(body)
@@ -798,34 +871,34 @@ class _Node:
     children: list[_Node] = field(default_factory=list)
 
 
-def _first_move_split(text: str) -> tuple[str, str]:
+def _first_move_split(text: str, locale: str) -> tuple[str, str]:
     """Separa o primeiro lance do resto.
 
     Em PGN a variante e alternativa ao lance **anterior** a ela, entao as
     irmas de um grupo tem de entrar logo depois do primeiro lance da linha
     que continua -- e nao no fim dela.
     """
-    for match in _TOKEN_RE.finditer(text):
+    for match in _token_re(locale).finditer(text):
         if _matched_group(match) == "atom":
             return text[: match.end()].strip(), text[match.end() :].strip()
     return text.strip(), ""
 
 
-def _render_group(children: list[_Node]) -> str:
+def _render_group(children: list[_Node], locale: str) -> str:
     if not children:
         return ""
 
     first, *siblings = children
-    head, tail = _first_move_split(first.text)
+    head, tail = _first_move_split(first.text, locale)
 
     parts = [head]
-    parts.extend(f"( {_render_sibling(sibling)} )" for sibling in siblings)
+    parts.extend(f"( {_render_sibling(sibling, locale)} )" for sibling in siblings)
     parts.append(tail)
-    parts.append(_render_group(first.children))
+    parts.append(_render_group(first.children, locale))
     return " ".join(part for part in parts if part)
 
 
-def _render_sibling(node: _Node) -> str:
+def _render_sibling(node: _Node, locale: str) -> str:
     """A irma do grupo, com o rotulo que o livro lhe deu na cabeca da linha.
 
     O rotulo e a unica coisa com que o leitor acha na arvore a linha que acabou
@@ -842,7 +915,9 @@ def _render_sibling(node: _Node) -> str:
     de `tree_walk.branches` comeca em `B`: o livro chama de `A)` a linha que
     continua. Trecho sem rotulo -- a raiz do grupo -- nao escreve comentario.
     """
-    return " ".join(part for part in (_label_comment(node.label), node.text, _render_group(node.children)) if part)
+    return " ".join(
+        part for part in (_label_comment(node.label), node.text, _render_group(node.children, locale)) if part
+    )
 
 
 def _label_comment(label: str) -> str:
@@ -982,7 +1057,14 @@ def _render_flat(chunk: _Chunk) -> str:
 
 
 def _repair_glyphs(text: str, options: BookImportOptions, report: BookImportReport) -> str:
-    """Simbolos da fonte do livro e hifens que o extrator de PDF quebrou."""
+    """Simbolos da fonte do livro, hifens que o extrator de PDF quebrou, glifos de tipografo.
+
+    A ordem e a unica que funciona. `map_book_symbols` primeiro, no texto como a
+    pagina o trouxe (`nag_table`). Depois a remontagem de hifene, porque
+    `_STRUCTURAL_GLYPHS` **apaga** o hifen condicional (U+00AD) e o
+    `double­edged` do livro perderia o hifen em vez de recupera-lo. Os
+    glifos no fim, antes de qualquer decisao de estrutura.
+    """
     if options.map_symbols:
         # Soma, nao atribui: um documento com cabecalhos no meio tem mais de um
         # trecho a converter, e a contagem e do documento.
@@ -992,7 +1074,7 @@ def _repair_glyphs(text: str, options: BookImportOptions, report: BookImportRepo
         text, repaired = _BROKEN_HYPHEN_RE.subn("-", text)
         if repaired:
             report.notes.append(f"{repaired} hífen(s) quebrado(s) pelo extrator de PDF remontado(s).")
-    return text
+    return text.translate(_STRUCTURAL_GLYPHS)
 
 
 def _convert_paragraph(chunk: _Chunk, options: BookImportOptions, report: BookImportReport) -> None:
@@ -1004,7 +1086,7 @@ def _convert_paragraph(chunk: _Chunk, options: BookImportOptions, report: BookIm
     )
     body = brackets.text
     if options.prose_to_comments:
-        body = _wrap_prose(body, report, brackets.openers)
+        body = _wrap_prose(body, report, brackets.openers, options.locale)
     else:
         # Sem a regra 3 nao ha `_settle_parens`, e ninguem devolve parentese
         # nenhum a prosa: todo grupo de colchete chega ao PGN como variante.
@@ -1015,7 +1097,8 @@ def _convert_paragraph(chunk: _Chunk, options: BookImportOptions, report: BookIm
 
 
 _NUMBERED_TOKEN_RE = re.compile(r"^(\d+)\.(\.\.)?(.*)$")
-_NOT_A_MOVE_TOKEN_RE = re.compile(r"^(?:\$\d+|[!?]{1,2}|1-0|0-1|1/2-1/2|\*|[^\w].*)$")
+#: Mesma tabela de resultados de `_RESULT`, e pelo mesmo motivo: resultado nao e lance.
+_NOT_A_MOVE_TOKEN_RE = re.compile(rf"^(?:\$\d+|[!?]{{1,2}}|{alternation(VALID_RESULTS)}|[^\w].*)$")
 
 
 def _split_after_ply(text: str, number: int, is_black: bool) -> tuple[str, str] | None:
@@ -1078,7 +1161,7 @@ def _assemble(chunks: list[_Chunk], options: BookImportOptions, report: BookImpo
         # O grupo de rotulos que segue o paragrafo. Rotulo sem paragrafo dono
         # antes: a pagina colada comecou no meio de um grupo, ou num separador.
         # Vale como linha solta, no nivel corrente.
-        index, rendered, tail = _consume_label_group(chunks, index, report)
+        index, rendered, tail = _consume_label_group(chunks, index, report, options.locale)
         spine.add_group(rendered, tail)
     return spine.finish()
 
@@ -1091,7 +1174,8 @@ def _balance_parens(movetext: str) -> str:
     variante na virada da coluna, e `( 3.Bb5+ Bd7` fica num paragrafo e
     `4.Bxd7+ Qxd7 )` no de baixo. Fechado por paragrafo, nenhuma das metades
     fecha e as duas viram comentario -- a arvore da pagina cai pela metade
-    (medido: 18 nos -> 9 em `tests/corpus/smyslov_rudakovsky_1945.txt`).
+    (medido em `tests/corpus/smyslov_rudakovsky_1945.txt`, no idioma dela: 81
+    nos -> 33).
 
     A partida e o escopo em que a conta fecha, e e aqui que ela existe. O `)`
     que fecha abaixo de zero **nela** nao casa com parentese nenhum, nao
@@ -1207,7 +1291,7 @@ def _group_tail_number(children: list[_Node]) -> tuple[int, bool] | None:
 
 
 def _consume_label_group(
-    chunks: list[_Chunk], start: int, report: BookImportReport
+    chunks: list[_Chunk], start: int, report: BookImportReport, locale: str
 ) -> tuple[int, str, tuple[int, bool] | None]:
     """Le a sequencia de rotulos que comeca em `chunks[start]` e a rende de uma vez.
 
@@ -1246,7 +1330,7 @@ def _consume_label_group(
     if not root.children:
         return index, "", None
 
-    return index, _render_group(root.children), _group_tail_number(root.children)
+    return index, _render_group(root.children, locale), _group_tail_number(root.children)
 
 
 def _parent_of(label: str, by_label: dict[str, _Node], root: _Node, report: BookImportReport) -> _Node:
