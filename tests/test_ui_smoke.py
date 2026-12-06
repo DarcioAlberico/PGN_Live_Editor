@@ -173,6 +173,15 @@ class EditorGestureTests(unittest.TestCase):
 
         self.assertEqual("1.e4 e5 2.Nf3 {recurso tatico fortissimo} 3.Bb5", self.panel.document_text())
 
+    def test_convert_to_algebraic_without_a_selection_takes_the_line_of_the_cursor(self):
+        text = "1.e4 e5 2.Nf3 Nc6\n\n3. B5C, C3BR\n"
+        self.panel.load_document_text(text)
+        self._place(text.index("C3BR"))
+
+        self.panel.action_convert_to_algebraic()
+
+        self.assertEqual("1.e4 e5 2.Nf3 Nc6\n\n3. Bb5 Nf6\n", self.panel.document_text())
+
     def test_renumber_gesture_repairs_the_whole_document(self):
         self.panel.load_document_text("1.e4 e5 7.Nf3 Nc6 3.Bb5 (9.Bc4 d6)")
 

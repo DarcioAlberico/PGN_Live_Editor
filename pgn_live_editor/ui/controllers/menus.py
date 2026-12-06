@@ -102,6 +102,14 @@ class Menus(Controller):
             ("Parágrafo vira comentário", "Ctrl+Shift+C", editor.action_paragraph_to_comment),
         ):
             add(structure_menu, label, shortcut, lambda _checked=False, a=action: edits.run(a))
+        # Tambem no botao direito do editor: o gesto parte de um trecho marcado ali.
+        to_algebraic = add(
+            structure_menu,
+            "Converter seleção para algébrica",
+            "Ctrl+Shift+N",
+            lambda: edits.run(editor.action_convert_to_algebraic),
+        )
+        editor.text_edit.context_actions.append(to_algebraic)
         add(structure_menu, "Editar comentário do lance atual", "Ctrl+Alt+E", lambda: edits.apply(edits.comment_edit))
         structure_menu.addSeparator()
         add(structure_menu, "Colar comentário antes do lance", "Ctrl+Alt+A", lambda: edits.paste_comment(before=True))

@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from itertools import pairwise
 
 import chess
 
 from .annotations import VisualAnnotations, apply_annotations, format_annotations
+from .candidates import ANNOTATION_SUFFIX_RE
 from .delimiters import (  # noqa: F401 - reexportados: e daqui que o resto do programa os importa
     RESULT_TAIL_RE,
     BalanceProblem,
@@ -242,6 +244,78 @@ def wrap_as_variation(text: str, start: int, end: int, ast: GameAST) -> Operatio
         select_start=start,
         select_end=start + len(replacement),
     )
+
+
+#: O que separa dois lances na descritiva do livro: `P4R, PXP; 5. CXP`. So
+#: vira espaco quando o intervalo e **so** isso -- prosa entre os lances fica.
+_DESCRIPTIVE_GAP_RE = re.compile(r"[ \t]*[,;][ \t]*")
+
+
+def convert_to_algebraic(text: str, start: int, end: int, ast: GameAST) -> OperationResult:
+    """Ctrl+Shift+N -- os lances do trecho passam a ser escritos em algebrica (SAN).
+
+    Serve para a descritiva dos comentarios (`4. P4R, PXP; 5. CXP` vira
+    `4. e4 dxe4 5. Nxe4`): o parser ja resolveu cada lance na posicao certa,
+    entao o gesto so troca o texto escrito pelo SAN que a analise encontrou. A
+    virgula e o ponto e virgula entre dois lances viram espaco; a prosa em volta
+    fica como esta. Lance que a analise nao entendeu fica intocado e e contado.
+    """
+    start, end = _trim_selection(text, start, end)
+    if start >= end:
+        return OperationResult([], "Selecione os lances que devem virar notação algébrica.")
+
+    moves = sorted(moves_in_span(ast, start, end), key=lambda move: move.san_start_index)
+    if not moves:
+        return OperationResult([], "Nenhum lance reconhecido no trecho selecionado.")
+
+    edits, converted, unresolved = _moves_as_algebraic(text, moves)
+    edits.extend(_separators_as_space(text, moves))
+    return _algebraic_result(edits, start, end, converted, unresolved)
+
+
+def _moves_as_algebraic(text: str, moves: list[MoveNode]) -> tuple[list[TextEdit], int, int]:
+    """Um `TextEdit` por lance que muda de escrita, com quantos mudaram e quantos nao deu."""
+    edits: list[TextEdit] = []
+    converted = unresolved = 0
+    for move in moves:
+        if not move.is_valid or move.is_null_move:
+            unresolved += 1
+            continue
+        written = text[move.san_start_index : move.san_end_index]
+        # `P4R!` e `Cf3!` chegam ao parser como um token so, e o SAN resolvido
+        # sai sem o sinal: reescrever o lance sem devolve-lo apagava a
+        # avaliacao do autor, que e do lance (R-202).
+        annotation = ANNOTATION_SUFFIX_RE.search(written)
+        algebraic = move.display_san + (annotation.group() if annotation else "")
+        if written != algebraic:
+            edits.append(TextEdit(move.san_start_index, move.san_end_index, algebraic))
+            converted += 1
+    return edits, converted, unresolved
+
+
+def _separators_as_space(text: str, moves: list[MoveNode]) -> list[TextEdit]:
+    """`P4R, PXP; 5. CXP` vira `P4R PXP 5. CXP`: entre dois lances, a pontuacao e deles."""
+    return [
+        TextEdit(previous.nag_end, following.start_index, " ")
+        for previous, following in pairwise(moves)
+        if previous.nag_end < following.start_index
+        and _DESCRIPTIVE_GAP_RE.fullmatch(text, previous.nag_end, following.start_index)
+    ]
+
+
+def _algebraic_result(edits: list[TextEdit], start: int, end: int, converted: int, unresolved: int) -> OperationResult:
+    skipped = f" {unresolved} lance(s) não reconhecido(s) ficaram como estavam." if unresolved else ""
+    if not edits:
+        return OperationResult([], f"O trecho já está em notação algébrica.{skipped}")
+
+    done = (
+        f"{converted} lance(s) convertido(s) para notação algébrica."
+        if converted
+        else "Pontuação entre os lances trocada por espaço."
+    )
+    edits.sort(key=lambda edit: edit.start, reverse=True)
+    new_end = end + sum(len(edit.replacement) - (edit.end - edit.start) for edit in edits)
+    return OperationResult(edits, f"{done}{skipped}", select_start=start, select_end=new_end)
 
 
 def _opening_number(inner_moves: list[MoveNode], start: int) -> str:

@@ -13,6 +13,7 @@ from pgn_live_editor.core.paste_cleanup import CleanupOptions, clean_pdf_text
 from pgn_live_editor.core.text_ops import (
     apply_edits,
     check_balance,
+    convert_to_algebraic,
     insert_comment,
     move_variation,
     paragraph_to_comment,
@@ -40,6 +41,91 @@ def move_named(ast, san: str):
 def run(text: str, operation) -> str:
     result = operation(text, parse(text))
     return apply_edits(text, result.edits) if result.ok else text
+
+
+SMYSLOV_26 = (
+    "1. d4 d5 2. c4 e6 3. Nc3 c6 4. Nf3\n\n"
+    "(A linha de gambito 4. P4R, PXP; 5. CXP, B5C+; 6. B2D, DXP; 7. BXB, DXC+; 8. B2R "
+    "conduz a jogo aberto, em que as brancas ficam com forte ataque pelo peão.)\n\n"
+    "4. ... Nf6 5. Bg5 dxc4\n"
+)
+
+
+class ConvertToAlgebraicTests(unittest.TestCase):
+    """Ctrl+Shift+N: a descritiva do comentario vira SAN, a prosa fica."""
+
+    def convert(self, text: str, start: int, end: int) -> str:
+        result = convert_to_algebraic(text, start, end, parse(text))
+        return apply_edits(text, result.edits) if result.ok else text
+
+    def test_descriptive_line_in_a_comment_becomes_san(self):
+        start = SMYSLOV_26.index("4. P4R")
+        end = SMYSLOV_26.index(" conduz")
+
+        converted = self.convert(SMYSLOV_26, start, end)
+
+        self.assertIn(
+            "(A linha de gambito 4. e4 dxe4 5. Nxe4 Bb4+ 6. Bd2 Qxd4 7. Bxb4 Qxe4+ 8. Be2 conduz a jogo aberto,",
+            converted,
+        )
+        self.assertTrue(converted.endswith("4. ... Nf6 5. Bg5 dxc4\n"))
+
+    def test_selection_is_kept_over_the_converted_text(self):
+        start = SMYSLOV_26.index("4. P4R")
+        end = SMYSLOV_26.index(" conduz")
+        result = convert_to_algebraic(SMYSLOV_26, start, end, parse(SMYSLOV_26))
+
+        converted = apply_edits(SMYSLOV_26, result.edits)
+
+        self.assertEqual(
+            "4. e4 dxe4 5. Nxe4 Bb4+ 6. Bd2 Qxd4 7. Bxb4 Qxe4+ 8. Be2",
+            converted[result.select_start : result.select_end],
+        )
+
+    def test_prose_commas_are_not_touched(self):
+        start = SMYSLOV_26.index("(A linha")
+        end = SMYSLOV_26.index("peão.)") + len("peão.)")
+
+        converted = self.convert(SMYSLOV_26, start, end)
+
+        self.assertIn("conduz a jogo aberto, em que", converted)
+
+    def test_a_converted_rook_stays_a_rook_when_read_again(self):
+        """A conversao grava SAN ingles; a descritiva que sobra no texto nao o torna portugues."""
+        text = "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 (4. T1BR d6 5. c3) (4. C3BD d6) 4... d6"
+        start = text.index("(4. T1BR")
+        end = text.index(")", start) + 1
+
+        converted = self.convert(text, start, end)
+
+        self.assertIn("(4. Rf1 d6 5. c3)", converted)
+        variations = [variation for move in parse(converted).moves for variation in move.variations]
+        self.assertEqual(
+            [["Rf1", "d6", "c3"], ["Nc3", "d6"]], [[move.display_san for move in line] for line in variations]
+        )
+
+    def test_the_evaluation_sign_the_author_wrote_survives_the_conversion(self):
+        """O `!` vem grudado no lance descritivo, e o SAN resolvido sai sem ele (R-202)."""
+        text = "1. e4 e5 2. Nf3 (2. C3BD!, C3BR; 3. P4D?!) 2... Nc6\n"
+        start = text.index("2. C3BD")
+        end = text.index(")")
+
+        converted = self.convert(text, start, end)
+
+        self.assertIn("(2. Nc3! Nf6 3. d4?!)", converted)
+
+    def test_punctuation_between_moves_is_not_counted_as_a_conversion(self):
+        text = "1. e4, e5; 2. Nf3\n"
+        result = convert_to_algebraic(text, 0, len(text), parse(text))
+
+        self.assertEqual("1. e4 e5 2. Nf3\n", apply_edits(text, result.edits))
+        self.assertEqual("Pontuação entre os lances trocada por espaço.", result.message)
+
+    def test_algebraic_text_is_left_alone(self):
+        text = "1. e4 e5 2. Nf3 Nc6\n"
+        result = convert_to_algebraic(text, 0, len(text), parse(text))
+
+        self.assertFalse(result.ok)
 
 
 class WrapAsCommentTests(unittest.TestCase):

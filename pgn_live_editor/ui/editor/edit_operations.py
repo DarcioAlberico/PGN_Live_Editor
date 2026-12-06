@@ -8,6 +8,7 @@ guarda estado.
 """
 
 import re
+from typing import TYPE_CHECKING, cast
 
 import chess
 from PyQt6.QtGui import QGuiApplication, QTextCursor
@@ -24,6 +25,7 @@ from ...core.text_ops import (
     OperationResult,
     TextEdit,
     check_balance,
+    convert_to_algebraic,
     insert_comment,
     paragraph_to_comment,
     renumber_document,
@@ -31,6 +33,9 @@ from ...core.text_ops import (
     wrap_as_comment,
     wrap_as_variation,
 )
+
+if TYPE_CHECKING:
+    from ..editor_panel import EditorPanel
 
 
 class EditOperations:
@@ -207,6 +212,21 @@ class EditOperations:
         self.ensure_current_analysis()
         start, end = self._selection()
         return self.apply_operation(wrap_as_variation(self.document_text(), start, end, self.current_ast))
+
+    def action_convert_to_algebraic(self) -> str:
+        """A selecao -- ou, sem selecao, a linha do cursor -- passa para algebrica."""
+        # Esta parte e sempre o painel inteiro (R-602), e so aqui isso esta
+        # dito em tipo: a catraca da `ui/` nao aceita erro novo (R-703), e todo
+        # `self.<api do painel>` e um. Os gestos antigos ainda nao dizem.
+        panel = cast("EditorPanel", self)
+        panel.ensure_current_analysis()
+        cursor = panel.text_edit.textCursor()
+        if cursor.hasSelection():
+            start, end = cursor.selectionStart(), cursor.selectionEnd()
+        else:
+            block = cursor.block()
+            start, end = block.position(), block.position() + block.length() - 1
+        return panel.apply_operation(convert_to_algebraic(panel.document_text(), start, end, panel.current_ast))
 
     def action_unwrap(self) -> str:
         return self.apply_operation(unwrap_at(self.document_text(), self.cursor_position()))

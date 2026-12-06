@@ -1,6 +1,6 @@
 from collections.abc import Callable
 
-from PyQt6.QtGui import QTextCursor
+from PyQt6.QtGui import QAction, QTextCursor
 from PyQt6.QtWidgets import QPlainTextEdit
 
 
@@ -30,6 +30,8 @@ class PGNTextEdit(QPlainTextEdit):
         # tambem quando o realce repinta, e ali nenhum caractere mudou --
         # jogar a copia fora a cada repintura deixava o cache sempre frio.
         self.document().contentsChange.connect(self._on_contents_change)
+        # Acoes da janela que tambem aparecem no botao direito, no topo do menu.
+        self.context_actions: list[QAction] = []
 
     def _on_contents_change(self, _position: int, characters_removed: int, characters_added: int) -> None:
         if characters_removed or characters_added:
@@ -39,6 +41,21 @@ class PGNTextEdit(QPlainTextEdit):
         if self._plain_text is None:
             self._plain_text = super().toPlainText()
         return self._plain_text
+
+    def contextMenuEvent(self, event):
+        # Sem selecao, o botao direito leva o cursor ao ponto clicado: o gesto
+        # vale para a linha que se apontou, e nao para onde o cursor tinha ficado.
+        if not self.textCursor().hasSelection():
+            self.setTextCursor(self.cursorForPosition(event.pos()))
+        menu = self.createStandardContextMenu(event.pos())
+        standard = menu.actions()
+        if self.context_actions and standard:
+            menu.insertActions(standard[0], self.context_actions)
+            menu.insertSeparator(standard[0])
+        elif self.context_actions:
+            menu.addActions(self.context_actions)
+        menu.exec(event.globalPos())
+        menu.deleteLater()
 
     def insertFromMimeData(self, source):
         """Colar um trecho de movetext o renumera a partir da posicao do cursor.
