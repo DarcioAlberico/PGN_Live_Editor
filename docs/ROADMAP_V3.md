@@ -45,6 +45,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 28 | Dívida aberta da Fase 27: partida colada no diagrama, parêntese de prosa, diagnóstico do exe | 7 commits | ✅ 2026-12-05 (branch `fase-28`) |
 | 29 | Dívida aberta da Fase 28: `)` solto, conta de colchetes, regras das allowlists | 4 commits | ✅ 2026-12-06 (branch `fase-29`) |
 | 30 | O dryer mede a função aninhada uma vez só | 3 commits | ✅ 2026-12-06 (branch `fase-30`) |
+| 31 | `(` que a partida não fecha vira comentário | 2 commits | ✅ 2026-12-06 (branch `fase-31`) |
 
 ---
 
@@ -1034,9 +1035,8 @@ importador escreve os rótulos do livro, e são dois executáveis.
 >   corta a árvore da página que atravessa a quebra de coluna.
 >
 > O que ficou aberto:
-> - **`(` que nunca fecha** ainda sai cru (`UNCLOSED_VARIATION` no editor, nenhum lance
->   perdido). Decisão do dono: `{(}` diz "nunca foi variante"; fechar no fim da partida diz
->   "tudo depois é variante". `_balance_parens` já tem o escopo para os dois.
+> - ~~**`(` que nunca fecha** ainda sai cru (`UNCLOSED_VARIATION` no editor, nenhum lance
+>   perdido).~~ Fase 31 (`7a06369`): o dono escolheu `{(}`.
 > - ~~**O dryer mede a função aninhada duas vezes:** ela conta sozinha e dentro da que a
 >   contém, e a mãe que é quase só a filha dá nota alta contra ela (`definitions` × `visit`
 >   em 0,90 no `conf_tests`). O crapper já tira as linhas aninhadas. Corrigir muda a medida
@@ -1080,7 +1080,35 @@ aninhada.
 >   assuntos diferentes; aqui a mãe e o ajudante faziam a mesma varredura.
 >
 > O que ficou aberto:
-> - **`(` que nunca fecha** no importador: decisão do dono (veja a Fase 29).
+> - ~~**`(` que nunca fecha** no importador: decisão do dono (veja a Fase 29).~~ Fase 31.
+> - O par `main` do crapper × dryer segue em 0,83 em `tools/quality/` (decisão da Fase 29).
+> - Decisões do dono: o artefato de 717 MiB sobe em todo push (`if: always()`); a 4ª gravação
+>   de um `.plez` com avisos tira da cadeia a última cópia legível.
+> - Arquivos com trabalho de outra sessão: espera pelo GIL em `parse_worker`;
+>   `issues.MISSING_SETUP` sem uso.
+
+---
+
+## Fase 31 — `(` que a partida não fecha vira comentário · ~1 hora
+
+**Objetivo:** aplicar a decisão do dono sobre o `(` sem fechamento no importador.
+
+> **Concluída em 2026-12-06**, no branch `fase-31`:
+> - **`(` sem fechamento** (`7a06369`): saía cru e o editor mostrava `UNCLOSED_VARIATION`.
+>   `_balance_parens` agora guarda cada `(` aberto e, no fim da partida (ou do documento,
+>   sem a regra 1), põe em `{(}` os que sobraram, como já fazia com o `)` sem par.
+>
+> Medido:
+> - **Corpus:** os 20 textos, com e sem a regra 1 (40 conversões), saem iguais byte a byte.
+> - **Suíte:** 1 860 → 1 863 testes; os 3 novos falham sem a mudança. Ruff e `mypy`
+>   limpos; catraca da `ui/` em 126; portões de CRAP, duplicação e CONF passam.
+>
+> Decisões:
+> - **`{(}`, não fechar no fim** (dono): o livro não disse onde a variante acaba; fechá-la
+>   no fim da partida diria que tudo depois dela é variante. Como comentário, os lances
+>   seguem na linha em que a página os imprimiu.
+>
+> O que ficou aberto:
 > - O par `main` do crapper × dryer segue em 0,83 em `tools/quality/` (decisão da Fase 29).
 > - Decisões do dono: o artefato de 717 MiB sobe em todo push (`if: always()`); a 4ª gravação
 >   de um `.plez` com avisos tira da cadeia a última cópia legível.
