@@ -361,7 +361,9 @@ class MainLineLocaleTests(unittest.TestCase):
             ["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "Rf1", "d6", "Rg1"], [move.display_san for move in ast.moves]
         )
         variations = [variation for move in ast.moves for variation in move.variations]
-        self.assertEqual([["Nc3", "Nf6", "Kf1"]], [[move.display_san for move in variation] for variation in variations])
+        self.assertEqual(
+            [["Nc3", "Nf6", "Kf1"]], [[move.display_san for move in variation] for variation in variations]
+        )
 
     def test_a_portuguese_main_line_in_an_english_text(self):
         text = "1. e4 e5 2. Cf3 Cc6 3. Bc4 Bc5 4. Rf1 (4. Rf1) d6"
