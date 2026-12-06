@@ -22,7 +22,7 @@ import shutil
 import time
 import zipfile
 import zlib
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import BinaryIO
 
@@ -380,13 +380,20 @@ def load_project(path: Path) -> Project:
 
 def project_to_parts(project: Project) -> dict[str, object]:
     """As cinco partes de um projeto, como JSON. O `.plez` e o snapshot de recuperacao gravam isto."""
+    records = project.state.recognition_records
     return {
         "meta": asdict(project.meta),
         "raw_text": project.raw_text,
         "headers": dict(project.header_template),
         "dictionary": {"entries": project.dictionary.to_list()},
-        "state": asdict(project.state)
-        | {"recognition_records": [record.to_json() for record in project.state.recognition_records]},
+        # Os registros saem daqui por `to_json`, nao pelo `asdict`. Sem o
+        # `replace` que os tira da frente, o `asdict` descia em cada um deles e
+        # no `RecordSource` de dentro -- num livro de 76 mil registros, 152 mil
+        # dicionarios construidos para serem jogados fora na linha seguinte, a
+        # cada autosave. O `replace` nao copia o resto: so monta outro
+        # `ProjectState` apontando para as mesmas listas.
+        "state": asdict(replace(project.state, recognition_records=[]))
+        | {"recognition_records": [record.to_json() for record in records]},
     }
 
 

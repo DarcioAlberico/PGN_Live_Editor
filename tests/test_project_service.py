@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
 import zipfile
+from dataclasses import asdict
 from pathlib import Path
 from unittest import mock
 
 import _isolation  # noqa: F401
 
 from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance
+from pgn_live_editor.core.recognition_record import RecognitionRecord, RecordSource, ReviewAction
 from pgn_live_editor.core.substitutions import SCOPE_PREFIX, Dictionary, Substitution
 from pgn_live_editor.services import project_service
 from pgn_live_editor.services.diagram_ocr import DiagramRecognition
@@ -87,6 +90,46 @@ class ProjectRoundTripTests(unittest.TestCase):
         self.assertEqual(1, len(reopened.state.diagram_records))
         self.assertEqual(12, reopened.state.diagram_records[0]["page"])
         self.assertEqual("pending", reopened.state.diagram_records[0]["review"])
+
+    def test_the_saved_state_is_the_same_bytes_the_old_whole_asdict_produced(self):
+        """A conta que autorizou tirar os registros do `asdict` do autosave.
+
+        O `asdict` descia em cada registro tipado e no `RecordSource` de dentro,
+        e a linha seguinte jogava tudo fora e gravava o `to_json`. Tirar os
+        registros da frente nao muda **um byte** do que vai para o disco, e esta
+        comparacao e o que prova isso -- ela passa antes e depois, de proposito.
+        """
+        project = Project(raw_text="1. e4", state=ProjectState(cursor_position=9, completed_games=[1]))
+        project.state.recognition_records = [
+            RecognitionRecord(
+                source_id=f"t{index}",
+                raw_text="Cf3",
+                normalized_text="Nf3",
+                interpretation="MOVE_CANDIDATE",
+                confidence="low",
+                source=RecordSource(start=index, end=index + 3, document_sha256="ab" * 32, page=index),
+                action=ReviewAction.ACCEPTED,
+                decision="Nf3",
+                candidates=("Nf3", "Nf6"),
+                game=index,
+                decided_at=1.7e9 + index,
+            )
+            for index in range(3)
+        ]
+        whole_asdict = asdict(project.state) | {
+            "recognition_records": [record.to_json() for record in project.state.recognition_records]
+        }
+
+        state = project_service.project_to_parts(project)["state"]
+
+        self.assertEqual(whole_asdict, state)
+        self.assertEqual(
+            json.dumps(whole_asdict, ensure_ascii=False, indent=2),
+            json.dumps(state, ensure_ascii=False, indent=2),
+            "o texto gravado em state.json mudou",
+        )
+        reopened = load_project(save_project(project, self.tmp / "registros"))
+        self.assertEqual(project.state.recognition_records, reopened.state.recognition_records)
 
     def test_the_diagram_provenance_survives_the_project_file(self):
         """R-504: o `.plez` guarda a proveniencia inteira, e a leitura volta igual."""
