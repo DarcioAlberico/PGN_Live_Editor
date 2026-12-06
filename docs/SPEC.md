@@ -401,6 +401,19 @@ Seis regras, cada uma desligável, com prévia e relatório:
 | 5 | **`□ 1.?` / `■ 1...?` abre partida** com separador e cabeçalho | são 176 exercícios num volume; sem isto seriam uma partida só |
 | 6 | **Repetição de número de lance = alternativa** — `8.0-0-0` seguido de `8.f4!?` não é o nono lance | é como o livro marca uma linha lateral sem rótulo |
 
+**Linha de cabeçalho passa crua.** Uma linha `[Tag "valor"]` — a que
+`game_splitter` e `extract_pgn_headers` leem — não é prosa nem variante
+embutida: ela sai como entrou, na própria linha, e nenhuma das seis regras a
+toca. Não é um caso de laboratório: a exportação do próprio editor, qualquer
+`.pgn` e **todo** bloco de diagrama que o leitor de PDF escreve chegam aqui com
+cabeçalhos. Convertidos como prosa eles saíam `{[Event "..."]}`, e o estrago não
+era só de texto: sem `[FEN]`+`[SetUp]` a partida volta à posição inicial e o
+lance seguinte reancora em **outro** lance legal (`Rc4` virava `c4`, calado);
+sem a linha, `game_splitter` não vê a fronteira e duas partidas viram uma; e sem
+o par (`Site`, `DiagramOCR`), `diagram_text.sync_reviewed_blocks` não acha mais
+o bloco que gerou, e a revisão do diagrama não chega ao texto. `[%cal …]` e `[#]`
+soltos no parágrafo seguem a mesma regra, agora também fora de `{}`.
+
 **Remontagem de parágrafo.** As linhas vêm quebradas pela largura da coluna
 impressa, e a quebra carrega significado: `7...Be7` sozinho numa linha é um
 lance da linha principal, enquanto uma linha de 98 caracteres continua na

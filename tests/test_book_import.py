@@ -20,6 +20,8 @@ from pgn_live_editor.core.book_import import (
     join_wrapped_lines,
     label_lineage,
 )
+from pgn_live_editor.core.diagram_text import diagram_block
+from pgn_live_editor.core.game_splitter import split_games
 from pgn_live_editor.core.move_tree import render_game_movetext
 from pgn_live_editor.core.nag_table import (
     NAG_BY_CODE,
@@ -347,9 +349,17 @@ class BracketTests(unittest.TestCase):
         self.assertEqual("15.Bh6 g6 ( 15...Nh5? 16.exd5 ) ( 15...Ne8? 16.Rxe8 ) 16.Bxf8", converted)
 
     def test_pgn_headers_and_drawing_commands_are_not_brackets(self):
+        """`assertIn` passava com `{[Event "Teste"]}`: o texto estava la, o cabecalho nao."""
         source = '[Event "Teste"]\n1.e4 {[%cal Ge2e4]} c5'
-        self.assertIn('[Event "Teste"]', convert_book_text(source).text)
-        self.assertIn("[%cal Ge2e4]", convert_book_text(source).text)
+
+        self.assertEqual('[Event "Teste"]\n1.e4 {[%cal Ge2e4]} c5', convert_book_text(source).text)
+
+    def test_a_drawing_command_outside_a_comment_is_not_prose(self):
+        """`[%cal Ge4]` cru no meio da frase: ele e comando, nao assunto dela."""
+        self.assertEqual(
+            "1.e4 [%cal Ge2e4] c5",
+            convert_book_text("1.e4 [%cal Ge2e4] c5").text,
+        )
 
     def test_the_count_is_of_the_brackets_that_became_variations(self):
         """O sumario conta variante, nao `[`."""
@@ -370,6 +380,75 @@ class BracketTests(unittest.TestCase):
         self.assertEqual("16.Nbd4 {The knight (on b3) was badly placed.} 16...Qb6", report.text)
         self.assertEqual(0, report.stats["brackets"])
         self.assertNotIn("colchetes", report.summary())
+
+
+class PgnHeaderTests(unittest.TestCase):
+    """Converter um documento que **ja** tem cabecalhos nao pode destrui-los.
+
+    E o caso mais facil de cair: a exportacao do proprio editor, um `.pgn`
+    qualquer e todo bloco de diagrama que o leitor de PDF escreve chegam aqui com
+    linhas `[Tag "valor"]`. Elas iam para a remontagem de paragrafo como prosa e
+    saiam como `{[Event "..."]}` -- cada um dos tres casos abaixo e um estrago
+    diferente do mesmo token perdido.
+    """
+
+    def test_two_games_with_headers_stay_two_games(self):
+        """Sem a linha de cabecalho, `game_splitter` nao ve a fronteira e as duas viram uma."""
+        document = (
+            '[Event "Hastings 1895"]\n[White "Steinitz"]\n[Result "1-0"]\n\n'
+            "1. e4 e5 2. Nf3 Nc6 1-0\n\n"
+            '[Event "Zurich 1953"]\n[White "Smyslov"]\n[Result "1/2-1/2"]\n\n'
+            "1. d4 Nf6 2. c4 e6 1/2-1/2\n"
+        )
+
+        segments = split_games(convert_book_text(document).text)
+
+        self.assertEqual(["Hastings 1895", "Zurich 1953"], [segment.headers["Event"] for segment in segments])
+        self.assertEqual(["Steinitz", "Smyslov"], [segment.headers["White"] for segment in segments])
+        self.assertEqual(["1. e4 e5 2. Nf3 Nc6 1-0", "1. d4 Nf6 2. c4 e6 1/2-1/2"], [s.body.strip() for s in segments])
+
+    def test_an_exercise_keeps_the_position_its_fen_sets(self):
+        """`[FEN]` perdido nao e so texto a menos: o lance seguinte reancora em outro lance legal.
+
+        Na posicao do exercicio `Rc4` e a torre de c1 para c4. Sem o `[FEN]` a
+        partida volta a comecar da posicao inicial, onde `Rc4` nao existe -- e o
+        editor ficava com o peao, `c4`, sem dizer nada.
+        """
+        exercise = (
+            '[Event "Exercicio 47"]\n[SetUp "1"]\n[FEN "1K6/1P6/8/8/8/8/r7/2R3k1 w - - 0 1"]\n\n1.Rc4 Ra1 2.Rb4 Rc1 *\n'
+        )
+
+        segment = split_games(convert_book_text(exercise).text)[0]
+
+        self.assertEqual("1K6/1P6/8/8/8/8/r7/2R3k1 w - - 0 1", segment.headers["FEN"])
+        self.assertEqual("1", segment.headers["SetUp"])
+        self.assertEqual(["c1c4", "a2a1", "c4b4", "a1c1"], self._uci(segment.headers["FEN"], segment.body))
+
+    def test_an_ocr_diagram_block_survives_the_conversion(self):
+        """O bloco que o leitor de PDF escreveu passa byte a byte -- e por ele que a revisao o reencontra.
+
+        `diagram_text.sync_reviewed_blocks` acha o bloco pelo par (`Site`,
+        `DiagramOCR`) e pelo comentario da linha de cima. Qualquer um dos dois
+        reescrito, e a decisao da fila de revisao nao chega mais ao texto.
+        """
+        block = diagram_block(
+            {
+                "diagram": "0",
+                "fen": "1K6/1P6/8/8/8/8/r7/2R3k1 w - - 0 1",
+                "pdf": "Livro.pdf",
+                "page": 7,
+                "confidence": 0.95,
+                "problems": [],
+            }
+        )
+
+        self.assertEqual(block.strip(), convert_book_text(block).text)
+
+    @staticmethod
+    def _uci(fen: str, movetext: str) -> list[str]:
+        game = chess.pgn.read_game(io.StringIO(f'[SetUp "1"]\n[FEN "{fen}"]\n\n{movetext}'))
+        assert game is not None
+        return [move.uci() for move in game.mainline_moves()]
 
 
 class ProseParenthesisTests(unittest.TestCase):

@@ -50,6 +50,7 @@ from .fen_tools import DIAGRAM_MARK
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols
 from .normalizer import comment_span_end
 from .patterns import alternation
+from .pgn_headers import HEADER_LINE_RE
 from .side_to_move import exercise_prompt
 
 # ----------------------------------------------------------------------
@@ -75,8 +76,21 @@ _SAN_ALT = (
 # sao o que impede `d4-square` e `Nothing` de virarem lance.
 _ATOM = rf"(?<![\w-])(?:(?P<num>\d{{1,3}}\s*\.{{1,3}})\s*)?(?P<san>{_SAN_ALT})(?P<nags>(?:{_NAG_ALT})*)(?![\w-])"
 
+#: Como um colchete **protegido** abre: `[Event "`, `[%cal`, `[#]`. Nenhum dos
+#: tres e variante embutida nem prosa -- os tres passam crus, e e por isso que a
+#: mesma definicao serve a tres leituras: `_verbatim_end` (o colchete nao vira
+#: parentese), `_TOKEN_RE` (o colchete nao vira comentario) e `_split_regions`
+#: (a linha de cabecalho nao entra em paragrafo nenhum).
+_PROTECTED_OPENER = r"\[\s*(?:%|#\]|[A-Z][A-Za-z]*\s+\")"
+_PROTECTED_BRACKET_RE = re.compile(f"^{_PROTECTED_OPENER}")
+#: O colchete protegido inteiro, do `[` ao `]` -- a forma de token. O `]?` final
+#: le o colchete que o livro nao fechou do mesmo modo que `_verbatim_end`: ate o
+#: fim do paragrafo, em vez de devolve-lo a prosa.
+_PROTECTED_BRACKET = rf"{_PROTECTED_OPENER}[^\]]*\]?"
+
 _TOKEN_RE = re.compile(
     r"(?P<brace>\{[^}]*\})"
+    rf"|(?P<protected>{_PROTECTED_BRACKET})"
     r"|(?P<paren>[()])"
     rf"|(?P<atom>{_ATOM})"
     r"|(?P<number>(?<![\w.])\d{1,3}\s*\.{1,3}(?![\w.]))"
@@ -106,12 +120,6 @@ _FURNITURE_LINES = frozenset(
 #: Restos de hifenizacao que o extrator de PDF nao soube decodificar. O
 #: `double￾edged` do Najdorf era `double-edged` na pagina impressa.
 _BROKEN_HYPHEN_RE = re.compile(r"(?<=\w)[￾�­](?=\w)")
-
-#: `[Event "..."]`, `[%cal ...]` e o marcador de diagrama `{[#]}` nao sao
-#: variantes embutidas. Sem esta excecao, converter um documento que ja tem
-#: cabecalhos os destruiria.
-_PROTECTED_BRACKET_RE = re.compile(r"^\[\s*(?:%|#\]|[A-Z][A-Za-z]*\s+\")")
-
 
 DIAGRAM_REMOVE = "remove"
 DIAGRAM_COMMENT = "comment"
@@ -453,7 +461,12 @@ def _verbatim_end(text: str, start: int) -> int:
 
 @dataclass
 class _Tok:
-    kind: str  # 'notation' | 'san' | 'nag' | 'prose'
+    #: `verbatim` e o unico que nenhuma etapa seguinte reclassifica: `[Event
+    #: "..."]` e `[%cal Ge4]` tem de sair como entraram, e um deles dado por
+    #: `notation` ainda cairia na regra de citacao -- um `[%cal]` entre duas
+    #: palavras conta como lance solto, e lance solto no meio de frase volta a
+    #: prosa, de volta ao `{}` que este token existe para evitar.
+    kind: str  # 'notation' | 'san' | 'nag' | 'prose' | 'verbatim'
     text: str
     #: Onde o token comeca no paragrafo -- e por onde a contagem de colchetes
     #: reencontra o `(` que `_brackets_to_parens` escreveu.
@@ -463,7 +476,7 @@ class _Tok:
 #: A ordem importa: e a mesma da alternancia de `_TOKEN_RE`. `lastgroup` nao
 #: serve aqui porque `atom` tem grupos nomeados dentro dele e o `re` devolve
 #: o mais interno que casou, nao o da alternativa.
-_TOKEN_GROUPS = ("brace", "paren", "atom", "number", "nag", "space", "other")
+_TOKEN_GROUPS = ("brace", "protected", "paren", "atom", "number", "nag", "space", "other")
 
 
 def _matched_group(match: re.Match) -> str:
@@ -474,10 +487,12 @@ def _matched_group(match: re.Match) -> str:
 
 
 def _token_kind(match: re.Match) -> str:
-    """O papel do token: `notation`, `san`, `nag` ou `prose` -- vazio para o espaco, que nao vira token."""
+    """O papel do token: `notation`, `san`, `nag`, `prose` ou `verbatim` -- vazio para o espaco, que nao vira token."""
     group = _matched_group(match)
     if group == "space":
         return ""
+    if group == "protected":
+        return "verbatim"
     if group in {"brace", "paren", "number"}:
         return "notation"
     if group == "atom":
@@ -575,11 +590,18 @@ def _settle_nags(tokens: list[_Tok]) -> None:
             token.kind = previous if previous in {"notation", "prose"} else "prose"
 
 
+#: Os tokens ao lado dos quais um lance solto e lance. O colchete protegido
+#: ancora como notacao, por mais que nenhuma etapa o reclassifique: `1.e4 [%cal
+#: Ge2e4] c5` tem o comando **dentro** da linha, e sem isto o `c5` do outro lado
+#: dele perdia a vizinhanca e saia num comentario so para ele.
+_ANCHORS = frozenset({"notation", "verbatim"})
+
+
 def _touches_notation(tokens: list[_Tok], index: int) -> bool:
-    """O vizinho de um dos lados, pulando os NAGs, e notacao?"""
+    """O vizinho de um dos lados, pulando os NAGs, ancora o lance?"""
     before = next((tokens[i] for i in range(index - 1, -1, -1) if tokens[i].kind != "nag"), None)
     after = next((tokens[i] for i in range(index + 1, len(tokens)) if tokens[i].kind != "nag"), None)
-    return (before is not None and before.kind == "notation") or (after is not None and after.kind == "notation")
+    return (before is not None and before.kind in _ANCHORS) or (after is not None and after.kind in _ANCHORS)
 
 
 #: Ate quantos lances seguidos, cercados de prosa dos dois lados, ainda sao
@@ -881,24 +903,70 @@ def _continues(previous: tuple[int, bool] | None, candidate: tuple[int, bool] | 
 # ----------------------------------------------------------------------
 
 
+@dataclass
+class _Region:
+    """Um trecho de linhas inteiras, e o que fazer com ele: converter, ou copiar cru."""
+
+    lines: list[str]
+    verbatim: bool
+
+    @property
+    def text(self) -> str:
+        return "\n".join(self.lines)
+
+
+def _split_regions(text: str) -> list[_Region]:
+    """Separa as linhas `[Tag "valor"]` do resto; cada uma delas passa crua, na sua propria linha.
+
+    Converter um documento que **ja** tem cabecalhos -- a exportacao do proprio
+    editor, um `.pgn` qualquer, todo bloco de diagrama que o leitor de PDF
+    escreve -- destruia os cabecalhos: eles entravam na remontagem de paragrafo
+    como prosa e saiam como `{[Event "..."]}`. O estrago nao era so de texto. Sem
+    `[FEN]` e `[SetUp]` a partida volta a comecar da posicao inicial, e o lance
+    seguinte reancora em **outro** lance legal (`Rc4` virava `c4`); sem a linha
+    de cabecalho, `game_splitter` nao ve a fronteira e duas partidas viram uma; e
+    sem o par (`Site`, `DiagramOCR`), `diagram_text.sync_reviewed_blocks` nao
+    acha mais o bloco que ele mesmo gerou, e a revisao do diagrama nao chega ao
+    texto.
+    """
+    regions: list[_Region] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        # Exatamente a linha que `game_splitter` e `extract_pgn_headers` leem --
+        # quem decide o que e cabecalho e quem o consome (R-806).
+        verbatim = HEADER_LINE_RE.match(stripped) is not None
+        if not regions or regions[-1].verbatim != verbatim:
+            regions.append(_Region([], verbatim))
+        regions[-1].lines.append(stripped if verbatim else line)
+    return regions
+
+
 def convert_book_text(text: str, options: BookImportOptions | None = None) -> BookImportReport:
     """Converte o texto de um livro no movetext que o editor analisa."""
     options = options or BookImportOptions()
     report = BookImportReport(text=text)
+    pieces = [
+        region.text if region.verbatim else _convert_region(region.text, options, report)
+        for region in _split_regions(text)
+    ]
+    report.text = "\n".join(piece for piece in pieces if piece)
+    return report
+
+
+def _convert_region(text: str, options: BookImportOptions, report: BookImportReport) -> str:
+    """O movetext de um trecho sem linha de cabecalho dentro."""
     chunks = _to_chunks(_strip_lines(_repair_glyphs(text, options, report), options, report))
     for chunk in chunks:
         _convert_paragraph(chunk, options, report)
 
     if not chunks:
-        report.text = ""
-    elif not options.labels_to_variations:
+        return ""
+    if not options.labels_to_variations:
         # Sem a regra 1 nao ha espinha para contar partida; o documento inteiro
         # e o escopo, que e o maior possivel -- so sobra cru o `)` que nao casa
         # com parentese nenhum em lugar nenhum.
-        report.text = _balance_parens("\n\n".join(_render_flat(chunk) for chunk in chunks))
-    else:
-        report.text = _assemble(chunks, options, report)
-    return report
+        return _balance_parens("\n\n".join(_render_flat(chunk) for chunk in chunks))
+    return _assemble(chunks, options, report)
 
 
 def _render_flat(chunk: _Chunk) -> str:
@@ -916,7 +984,10 @@ def _render_flat(chunk: _Chunk) -> str:
 def _repair_glyphs(text: str, options: BookImportOptions, report: BookImportReport) -> str:
     """Simbolos da fonte do livro e hifens que o extrator de PDF quebrou."""
     if options.map_symbols:
-        text, report.stats["symbols"] = map_book_symbols(text)
+        # Soma, nao atribui: um documento com cabecalhos no meio tem mais de um
+        # trecho a converter, e a contagem e do documento.
+        text, mapped = map_book_symbols(text)
+        report.stats["symbols"] += mapped
     if options.repair_broken_hyphens:
         text, repaired = _BROKEN_HYPHEN_RE.subn("-", text)
         if repaired:
