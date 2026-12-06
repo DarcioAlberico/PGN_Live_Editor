@@ -303,9 +303,15 @@ class ExportController(Controller):
         target_dir = Path(directory)
         written: list[Path] = []
         try:
-            for position, analysis in enumerate(exportable(analyses)):
+            for analysis in exportable(analyses):
                 pgn_text, _game_report = build_pgn(analysis.ast, analysis.start_fen)
-                name = game_file_name(position, analysis.segment.headers, self.session.project.display_name)
+                # O numero do arquivo e o da partida no painel (`GameSegment.index`), e nao a
+                # posicao dela nesta lista. A quarentena tira a partida do diagrama rejeitado do
+                # meio, e numerando a lista que sobra o `03_` era a partida que o painel mostra
+                # como 4: a pessoa abria o arquivo errado para conferir (C3).
+                name = game_file_name(
+                    analysis.segment.index, analysis.segment.headers, self.session.project.display_name
+                )
                 write_pgn(target_dir / name, pgn_text)
                 written.append(target_dir / name)
         except OSError as exc:

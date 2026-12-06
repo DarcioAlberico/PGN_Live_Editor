@@ -40,6 +40,8 @@ ITALIAN = "1. e4 e5 2. Nf3 Nc6 3. Bc4 1-0\n"
 #: `Qz9` nao e lance: e o que faz o round-trip da partida reprovar.
 BROKEN = '[White "Smyslov"]\n[Black "Rudakovsky"]\n\n1. e4 e5 2. Qz9 Nf6 1-0\n'
 PROSE = "só prosa de capítulo aqui, nenhum lance.\n"
+#: Partida limpa, com os jogadores no cabecalho -- e deles que sai o nome do arquivo.
+SMYSLOV = '[White "Smyslov"]\n[Black "Rudakovsky"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n'
 
 REJECTED_DIAGRAM = (
     '[Event "PDF Diagram OCR"]\n'
@@ -101,6 +103,37 @@ class BookReportNumbersTests(unittest.TestCase):
 
         self.assertEqual([1], [index for index, _game_report in report.failed_games])
         self.assertIn("- partida 2:", report.summary())
+
+
+class WindowExportNumbersTests(unittest.TestCase):
+    """As saidas do livro dirigidas pela janela, com uma partida fora da conta.
+
+    Duas coisas tiram partida do meio da lista antes de a exportacao numerar: a quarentena
+    do diagrama rejeitado e o filtro de `book_analyses`, que deixa de fora o segmento sem
+    lance, sem resultado e sem cabecalho. O nome do arquivo e o laudo citam o numero do
+    painel, nao a posicao na lista que sobrou.
+    """
+
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp.cleanup)
+        self.directory = Path(self._temp.name)
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            self.window = MainWindow()
+        self.addCleanup(self.window.deleteLater)
+
+    def test_each_file_is_named_after_the_number_the_panel_shows(self):
+        """Antes: `01_Smyslov-Rudakovsky.pgn` para a partida que o painel mostra como 2.
+
+        A quarentena tirou a partida do diagrama rejeitado, e o nome do arquivo contava a
+        lista que sobrou. Num livro de 40 partidas, o `03_` era a 4 do painel.
+        """
+        self.window.editor_panel.load_document_text(REJECTED_DIAGRAM + SEPARATOR + SMYSLOV)
+
+        with mock.patch.object(QFileDialog, "getExistingDirectory", return_value=str(self.directory)):
+            trigger(self.window, "Exportar uma partida por arquivo...")
+
+        self.assertEqual(["02_Smyslov-Rudakovsky.pgn"], sorted(path.name for path in self.directory.glob("*.pgn")))
 
 
 class QualityReportNumbersTests(unittest.TestCase):
