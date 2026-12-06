@@ -977,9 +977,10 @@ importador escreve os rótulos do livro, e são dois executáveis.
 >   no orçamento de desempenho, marcado `slow` e fora do coverage.
 >
 > O que ficou aberto:
-> - **O exe completo com o portão de DLL e a linha "disponível"** só o CI prova (job
->   `windows-diagram-ocr`); aqui provou-se o portão contra o pacote leve construído e a
->   linha num venv com o extra.
+> - ~~**O exe completo com o portão de DLL e a linha "disponível"** só o CI prova (job
+>   `windows-diagram-ocr`).~~ Provado no run 47572156348: nenhum nome de DLL repetido com
+>   conteúdo diferente em 168 binários; o smoke passou 6 de 6 e o diagnóstico disse
+>   "disponível".
 > - **`)` sozinho entre dois lances, sem letra ao lado,** ainda sai cru do importador. Contê-
 >   lo pede contar o equilíbrio por partida, não por parágrafo: fechado por parágrafo, a
 >   página `smyslov_rudakovsky_1945` cai de 18 nós para 9. Há teste fixando o caso.
