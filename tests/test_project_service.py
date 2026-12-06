@@ -15,6 +15,7 @@ from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance
 from pgn_live_editor.core.substitutions import SCOPE_PREFIX, Dictionary, Substitution
 from pgn_live_editor.services import project_service
 from pgn_live_editor.services.diagram_ocr import DiagramRecognition
+from pgn_live_editor.services.durable_io import DurableWriteError
 from pgn_live_editor.services.project_service import (
     PROJECT_SUFFIX,
     Project,
@@ -518,28 +519,71 @@ class PinnedOriginalTests(unittest.TestCase):
     def test_a_save_that_cannot_pin_the_original_writes_nothing(self):
         """O arquivo pesa mais que a gravacao: o trabalho continua no editor, o original nao.
 
-        A copia que parou no meio tambem nao fica: ela pareceria o original, e a
-        gravacao seguinte a aceitaria como tal e sobrescreveria o arquivo bom.
+        A copia que parou no meio tambem nao fica, e nao chega a existir nem
+        **durante** a copia: ela pareceria o original, e a gravacao seguinte a
+        aceitaria como tal e sobrescreveria o arquivo bom.
         """
         path, original = self.damaged_project()
         project = load_project(path)
         project.raw_text = "texto novo"
+        pin = project_service.pinned_original_path(path)
+        seen_mid_copy = []
 
-        def half_copy(source, target):
-            Path(target).write_bytes(Path(source).read_bytes()[:10])
+        def half_copy(source, target, *_args, **_kwargs):
+            target.write(source.read(10))
+            seen_mid_copy.append(pin.exists())
             raise OSError(28, "disco cheio")
 
-        with mock.patch("shutil.copy2", side_effect=half_copy), self.assertRaises(OSError):
+        def half_copy_by_name(source, target, *_args, **_kwargs):
+            """O jeito antigo de copiar, que escrevia direto no nome do original."""
+            Path(target).write_bytes(Path(source).read_bytes()[:10])
+            seen_mid_copy.append(pin.exists())
+            raise OSError(28, "disco cheio")
+
+        with (
+            mock.patch("shutil.copyfileobj", side_effect=half_copy),
+            mock.patch("shutil.copy2", side_effect=half_copy_by_name),
+            self.assertRaises(OSError),
+        ):
             save_project(project, path)
 
+        self.assertEqual([False], seen_mid_copy, "a copia pela metade estava no nome do original")
         self.assertEqual(original, path.read_bytes())
         self.assertEqual([], self.pins())
         self.assertEqual([], list(self.tmp.glob("*.tmp")))
 
         save_project(project, path)
 
-        self.assertEqual(original, project_service.pinned_original_path(path).read_bytes())
+        self.assertEqual(original, pin.read_bytes())
         self.assertEqual("texto novo", load_project(path).raw_text)
+
+    def test_a_pin_of_zero_bytes_refuses_the_save_instead_of_passing_for_the_original(self):
+        """Zero byte nao e copia de nada, e o programa nao apaga o que nao foi ele que pos ali."""
+        path, original = self.damaged_project()
+        project = load_project(path)
+        project.raw_text = "texto novo"
+        pin = project_service.pinned_original_path(path)
+        pin.write_bytes(b"")
+
+        with self.assertRaises(DurableWriteError) as raised:
+            save_project(project, path)
+
+        self.assertIn(pin.name, str(raised.exception))
+        self.assertEqual(original, path.read_bytes(), "o arquivo foi sobrescrito")
+        self.assertEqual(b"", pin.read_bytes(), "o programa mexeu no que estava ali")
+        self.assertEqual(path, project.partial_source, "o projeto esqueceu que ainda falta guardar o original")
+
+    def test_a_folder_in_the_place_of_the_pin_refuses_the_save(self):
+        path, original = self.damaged_project()
+        project = load_project(path)
+        pin = project_service.pinned_original_path(path)
+        pin.mkdir()
+
+        with self.assertRaises(DurableWriteError):
+            save_project(project, path)
+
+        self.assertEqual(original, path.read_bytes())
+        self.assertTrue(pin.is_dir())
 
     def test_the_window_pins_the_original_and_says_where_it_is(self):
         """Abrir e salvar pela janela: o caminho que a sessao grava e o que foi lido."""

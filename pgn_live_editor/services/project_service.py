@@ -14,6 +14,7 @@ Formato `.plez` (ZIP):
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -23,6 +24,7 @@ import zipfile
 import zlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import BinaryIO
 
 from ..core.recognition_record import RecognitionRecord, records_from_json
 from ..core.substitutions import LAYER_PROJECT, Dictionary
@@ -232,6 +234,27 @@ def pinned_original_path(path: Path) -> Path:
     return path.with_name(path.name + PINNED_ORIGINAL_SUFFIX)
 
 
+def _usable_pin(pin: Path) -> bool:
+    """O original fixo que ja esta no disco vale como original?
+
+    So duas coisas o desqualificam, e nenhuma delas julga o **conteudo**: nao
+    ser arquivo comum (uma pasta com esse nome) e ter zero byte. O programa nao
+    tem como saber se um `.plez` cortado foi cortado -- ele abre com avisos de
+    proposito --, entao a garantia de copia inteira vem de o pin ser gravado de
+    uma vez (`write_durable_with`), nao de uma conferencia depois.
+    """
+    try:
+        return pin.is_file() and pin.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _copy_bytes(source: Path, stream: BinaryIO) -> None:
+    """Copia `source` para `stream` em pedacos: um livro inteiro nao cabe na memoria de graca."""
+    with source.open("rb") as handle:
+        shutil.copyfileobj(handle, stream)
+
+
 def _pin_original(project: Project, path: Path) -> None:
     """Guarda o original fixo antes da primeira gravacao sobre um arquivo lido em parte.
 
@@ -240,23 +263,39 @@ def _pin_original(project: Project, path: Path) -> None:
     copia vai para um nome proprio, feita **uma vez** e nunca sobrescrita --
     inclusive a que ficou de uma sessao anterior, que e mais original ainda.
 
+    A copia passa pelo `durable_io`: temporario, `fsync`, troca. Um `copy2` nao
+    e atomico, e uma queda de energia no meio dele deixava no lugar do original
+    um arquivo cortado -- que a gravacao seguinte aceitava como original, e dai
+    o arquivo bom caia da cadeia de `.bak` e nao sobrava copia nenhuma.
+
     Nao da para copiar? A gravacao nao acontece. Entre o trabalho que esta no
     editor (que continua la, no snapshot de recuperacao, e cabe noutro caminho
     por "Salvar como") e o que so existe dentro deste arquivo, o arquivo pesa
-    mais: perde-lo e definitivo.
+    mais: perde-lo e definitivo. Pela mesma razao, um nome de original ocupado
+    por algo que nao e arquivo com conteudo (pasta, arquivo de zero byte)
+    **recusa** a gravacao: o programa nao sabe o que e aquilo, e apagar ou
+    escrever por cima do que ele nao escreveu seria apagar o que a pessoa pos
+    ali. Quem decide e ela, tirando aquilo do caminho.
     """
     if project.partial_source != path or not path.is_file():
         return
     pin = pinned_original_path(path)
     if pin.exists():
+        if not _usable_pin(pin):
+            raise DurableWriteError(
+                errno.EEXIST,
+                f"Já existe {pin.name} ao lado do projeto, e não é um arquivo com conteúdo "
+                "(está vazio ou é uma pasta). Nada foi gravado: é esse nome que guarda a única "
+                "cópia completa do que este arquivo tem e o programa não leu, e o programa não "
+                "apaga nem escreve por cima do que não foi ele que pôs ali. Tire-o do caminho e "
+                'salve de novo, ou use "Salvar como" noutro arquivo.',
+                str(path),
+            )
         project.partial_source = None
         return
     try:
-        shutil.copy2(path, pin)
+        write_durable_with(pin, lambda stream: _copy_bytes(path, stream), backups=0)
     except OSError as exc:
-        # Copia que parou no meio e pior que copia nenhuma: ela ficaria ali
-        # parecendo o original, e a gravacao seguinte a aceitaria como tal.
-        pin.unlink(missing_ok=True)
         raise DurableWriteError(
             exc.errno,
             f"Não foi possível guardar o original de {path.name} em {pin.name} ({exc}). "
