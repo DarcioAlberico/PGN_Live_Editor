@@ -48,6 +48,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 31 | `(` que a partida não fecha vira comentário | 2 commits | ✅ 2026-12-06 (branch `fase-31`) |
 | 32 | O pacote completo sobe como artefato só quando o job falha | 2 commits | ✅ 2026-12-06 (branch `fase-32`) |
 | 33 | Original fixo do `.plez` que abriu com avisos | 2 commits | ✅ 2026-12-06 (branch `fase-33`) |
+| 34 | Auditoria nova: importador de livro, gravação do `.plez`, cópia, cabeçalho, relatórios | 14 commits | ✅ 2026-12-06 (branch `fase-34`) |
 
 ---
 
@@ -1168,11 +1169,88 @@ de cópias.
 >   arquivo veio estragado.
 >
 > O que ficou aberto:
-> - A barra de status depois de salvar diz só "Projeto salvo em …"; citar o original ali
->   pediria a `save_project` devolver se fez a cópia.
+> - ~~A barra de status depois de salvar diz só "Projeto salvo em …"; citar o original ali
+>   pediria a `save_project` devolver se fez a cópia.~~ Fase 34 (`66c3e73`).
 > - O par `main` do crapper × dryer segue em 0,83 em `tools/quality/` (decisão da Fase 29).
 > - Arquivos com trabalho de outra sessão: espera pelo GIL em `parse_worker`;
 >   `issues.MISSING_SETUP` sem uso.
+
+---
+
+## Fase 34 — Auditoria nova: o que o usuário perde sem saber · ~1 dia
+
+**Objetivo:** uma auditoria só de leitura procurou defeitos que o usuário encontra (saída
+errada, perda de dados, travamento), cada um com reprodução rodada. Doze foram provados e
+corrigidos aqui, um commit por defeito, fora dos arquivos com trabalho de outra sessão.
+
+> **Concluída em 2026-12-06**, no branch `fase-34`:
+> - **Importador de livro (Ctrl+Shift+L):**
+>   - **Linha de tag** (`4fb8f3b`): o conversor punha `[Tag "valor"]` em comentário. Duas
+>     partidas viravam uma, o `[FEN]` deixava de valer (`Rc4` virava `c4`) e os blocos de
+>     diagrama do OCR ficavam órfãos. Linhas de tag agora passam intactas, em linha própria.
+>   - **Idioma** (`4ad3628`): as letras de peça eram fixas em inglês, e páginas em
+>     português, espanhol e alemão perdiam quase todos os lances com o diálogo dizendo
+>     "Nenhuma decisão duvidosa". O conversor lê no idioma do editor, e também reticência
+>     tipográfica, `O−O` com sinal de menos, figurinos, `1/2-1/2` e `1. ...Ta1`.
+> - **Gravação e abertura do `.plez`:**
+>   - **Somente leitura** (`41a733f`): o `.bak.new` herdava a marca e travava toda gravação
+>     seguinte, mesmo depois de tirá-la do projeto; o erro original se perdia.
+>   - **Nome com ponto** (`86182b8`): "Yusupov vol.2" ia ao disco sem `.plez`, escondido do
+>     diálogo de abrir.
+>   - **Original fixo** (`f366d34`): agora gravado atômico; um original vazio ou uma pasta no
+>     lugar recusa a gravação em vez de passar por original.
+>   - **Recuperação** (`09bb880`): o projeto recuperado depois de uma queda ainda guarda o
+>     original fixo.
+>   - **Fronteira de carga** (`b42bddf`): número enorme e JSON aninhado demais não impedem a
+>     abertura nem escondem os outros snapshots de recuperação.
+>   - **Autosave** (`2640ddd`): deixou de recriar e jogar fora todos os registros.
+>   - **Barra de status** (`66c3e73`): a gravação que guarda o original diz onde ele ficou.
+> - **Cópia, cabeçalho e relatórios:**
+>   - **Copiar linha principal** (`995b48c`): parava no primeiro lance ilegível; agora o põe
+>     entre chaves e segue, como o PGN exportado.
+>   - **Aspa sem escape** (`c619b6f`): `[White "Smyslov "o Mago""]` partia a partida em duas
+>     na exportação; agora é lido e avisado (`UNESCAPED_TAG_VALUE`).
+>   - **Número da partida** (`ffdd93c`): os relatórios numeram como o painel.
+> - **Formato** (`1f8f798`): o CI estava vermelho desde `c04ede1` por uma linha longa em
+>   `tests/test_regressions.py`.
+>
+> Medido:
+> - **Importador:** as 15 páginas algébricas do corpus ficam iguais ao gabarito (smyslov
+>   13 → 57 lances, `capitulo_duas_partidas` 18 → 81); as 3 páginas `en` com `book_import`
+>   ficam iguais byte a byte.
+> - **Autosave com 76 mil registros:** 787 → 383 ms, com o `state.json` igual byte a byte.
+> - **Cópia:** todos os formatos de cópia de todos os lances do corpus (2 765) comparados
+>   antes e depois; só mudam os que o conserto muda.
+> - **Suíte:** 1 875 → 1 942 testes, verde em cada um dos 13 commits numa worktree limpa;
+>   ruff e `mypy` limpos; catraca da `ui/` em 126; portões de CRAP, duplicação e CONF passam.
+>
+> Decisões:
+> - **O idioma vai em `BookImportOptions`**, não num parâmetro: a reconversão sem prévia lê só
+>   as opções, e um idioma fora delas sumiria nesse caminho.
+> - **Original fixo inválido recusa a gravação:** o que está naquele nome é do usuário, e
+>   apagar ou sobrescrever não cabe ao programa. Um original truncado pela versão antiga,
+>   porém, ainda é aceito: conferir o conteúdo contrariaria "o que está lá nunca é julgado".
+> - **Projeto antigo sem extensão** é regravado como `<nome>.plez`, e o arquivo velho fica.
+> - **`board_at` devolve `None` depois de um lance ilegível:** não há posição certa para
+>   dar, e a do parser não bate com o tabuleiro na tela.
+>
+> O que ficou aberto:
+> - **Notação descritiva no importador:** as 5 páginas descritivas do corpus perdem todos
+>   os lances (157). Pede outra gramática de token e número de lance sem ponto.
+> - **O conversor não avisa quando um parágrafo com cara de lance não dá notação nenhuma:**
+>   foi esse silêncio que escondeu os dois defeitos do importador.
+> - O relatório da exportação ainda desloca o número pelas partidas que `book_analyses`
+>   tira (o índice se perde em `parse_worker` e em `ui/controllers/export.py`).
+> - `ui/chess_panel.py::_set_board_from_path` repete a parada no lance ilegível: o tabuleiro
+>   mostra a posição de antes, calado. `export_games_separately` numera arquivos sem o índice
+>   do painel.
+> - `durable_io` não faz `fsync` do `.bak.new`, que a SPEC_V3 §2.1 pede.
+> - Arquivos com trabalho de outra sessão: `.pgn` com CRLF perde o resultado (`$` antes de
+>   `\r\n` no tokenizador); BOM no início destrói o cabeçalho da primeira partida; `{` sem
+>   fechar engole o resto da partida sem aviso; comentário do lance jogado migra para a
+>   variante; o re-ancoramento do parser troca um lance perdido por outro legal sem avisar;
+>   espera pelo GIL em `parse_worker`; `issues.MISSING_SETUP` sem uso.
+> - O par `main` do crapper × dryer segue em 0,83 em `tools/quality/` (decisão da Fase 29).
 
 ---
 
