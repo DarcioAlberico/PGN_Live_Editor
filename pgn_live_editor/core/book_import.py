@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -161,17 +161,52 @@ def _reads_as_descriptive(token: str) -> bool:
 _DESCRIPTIVE_MOVE_RE = re.compile(rf"{_DESCRIPTIVE_HAS_A_SQUARE}({_DESCRIPTIVE_CORE}{_DESCRIPTIVE_TAIL})(?![\w-])")
 
 
-def _opens_a_descriptive_move(text: str) -> bool:
-    """`text` comeca por lance descritivo?
+def _opens_a_descriptive_move(text: str, position: int) -> bool:
+    """Comeca em `position` um lance descritivo?
 
     E a condicao que contem o numero **sem ponto** -- a mesma do atomo, com o
     regex delimitando e `descriptive.py` decidindo. Sem ela, o `47` de
     "EXERCICIO 47 - Brancas jogam" seria numero de lance e partiria a frase em
     duas; com ela, o `2` de `2 Kt-KB3` e numero de lance onde o livro ingles
     antigo nao escreve ponto.
+
+    A posicao vem por parametro em vez de o chamador fatiar o texto: numa pagina
+    descritiva cada numero perguntaria pelo resto do paragrafo, e copia-lo
+    duzentas vezes e o caminho quadratico que o normalizador ja evitou (N-01).
     """
-    match = _DESCRIPTIVE_MOVE_RE.match(text)
+    match = _DESCRIPTIVE_MOVE_RE.match(text, position)
     return match is not None and _reads_as_descriptive(match.group(1))
+
+
+#: A tabela do normalizador, e a janela em que ela vale: palavra depois da qual o
+#: numero nao e de lance (`diagrama 12`, `página 7`). Importada, nao copiada --
+#: pela mesma razao que `_STRUCTURAL_GLYPHS` e `_SPACED_CAPTURE_RE` vem de la:
+#: uma lista so no programa, e os dois leitores do mesmo numero concordando.
+_NOT_A_MOVE_NUMBER_BEFORE = LiveTextNormalizer.NOT_A_MOVE_NUMBER_BEFORE
+_NOT_A_MOVE_NUMBER_WINDOW = LiveTextNormalizer.NOT_A_MOVE_NUMBER_WINDOW
+
+
+def _guarded_number(text: str, start: int) -> bool:
+    """A palavra antes do numero que comeca em `start` diz que ele nao e de lance?
+
+    So a vizinhanca imediata decide, pela mesma razao que esta escrita no
+    normalizador: procurar no prefixo inteiro custa o texto inteiro por numero e
+    deixa um livro em descritiva quadratico (N-01). `search(texto, inicio, fim)`
+    mantem o `$` da tabela no fim da janela e o lookbehind vendo antes dela.
+    """
+    return _NOT_A_MOVE_NUMBER_BEFORE.search(text, max(0, start - _NOT_A_MOVE_NUMBER_WINDOW), start) is not None
+
+
+def _undotted_move_number(text: str, start: int, move_start: int) -> bool:
+    """O numero sem ponto que comeca em `start` e numero de **lance**?
+
+    Duas condicoes, e as duas sao de outro leitor do mesmo programa: o lance
+    adiante contem o numero (o atomo de `_token_re`), e a palavra antes dele nao
+    o nega (a guarda do normalizador). Sem a primeira, "EXERCICIO 47" parte a
+    frase; sem a segunda, `diagrama 2 P4R` repete o lance 2 e abre uma variante
+    que o livro nao escreveu.
+    """
+    return _opens_a_descriptive_move(text, move_start) and not _guarded_number(text, start)
 
 
 # Com teto: o idioma tambem vem do arquivo de projeto, que e JSON editavel, e um
@@ -659,11 +694,41 @@ def _token_kind(match: re.Match) -> str:
     return "nag" if group == "nag" else "prose"
 
 
+def _split_at_guarded_number(match: re.Match) -> list[_Tok]:
+    """O atomo partido em numero de prosa + lance solto; vazio quando o numero dele e de lance mesmo.
+
+    `diagrama 12 P4R` tem lance -- `P4R` --, mas nao tem numero de lance: o `12`
+    e o do diagrama, e e a guarda do normalizador que o diz. Inteiro, o atomo
+    chegava ao movetext como `12 P4R` e o diagrama virava o lance 12 da partida.
+    Partido, o numero volta a prosa e o lance fica solto, que e exatamente onde a
+    regra 3 decide por vizinhanca -- a guarda nega o numero, nao o lance.
+
+    So o numero **sem ponto** passa por aqui, como no normalizador: o do atomo
+    algebrico sempre tem ponto, e `12. P4R` nao e o que a pagina escreve depois
+    de "diagrama".
+    """
+    number = match.group("dnum")
+    if number is None or "." in number or not _is_a_move(match):
+        return []
+    text, start = match.string, match.start("dnum")
+    if not _guarded_number(text, start):
+        return []
+    return [
+        _Tok("prose", number, start),
+        _Tok("san", text[match.start("dsan") : match.end()], match.start("dsan")),
+    ]
+
+
 def _classify(text: str, locale: str) -> list[_Tok]:
     tokens: list[_Tok] = []
     for match in _token_re(locale).finditer(text):
         kind = _token_kind(match)
-        if kind:
+        if not kind:
+            continue
+        split = _split_at_guarded_number(match)
+        if split:
+            tokens += split
+        else:
             tokens.append(_Tok(kind, match.group(0), match.start()))
     return tokens
 
@@ -1094,27 +1159,39 @@ def _numbered_ply(match: re.Match) -> tuple[int, bool] | None:
     ponto.
     """
     dots = match.group(2)
-    if dots is None and not _opens_a_descriptive_move(match.string[match.end() :]):
+    if dots is None and not _undotted_move_number(match.string, match.start(), match.end()):
         return None
     return int(match.group(1)), dots is None or dots.count(".") == 1
 
 
-def _move_numbers(text: str) -> Iterator[tuple[int, bool]]:
-    """Cada numero de lance da linha do **proprio** trecho, na ordem da pagina."""
-    for match in _LEADING_NUMBER_RE.finditer(_own_line(text)):
+def _candidate_numbers(text: str) -> list[re.Match[str]]:
+    """Os numeros da linha do **proprio** trecho, ainda sem conferir qual deles e de lance."""
+    return list(_LEADING_NUMBER_RE.finditer(_own_line(text)))
+
+
+def _first_counted(matches: Iterable[re.Match[str]]) -> tuple[int, bool] | None:
+    """O primeiro numero que conta, na ordem em que os casamentos vierem.
+
+    Conferir um numero sem ponto custa uma busca na tabela do normalizador, e numa
+    pagina descritiva **todo** numero e sem ponto: parar no primeiro que vale, em
+    vez de conferir a linha inteira e pegar uma ponta, e o que mantem o tempo da
+    pagina de 27 KiB onde a Fase 35 o deixou.
+    """
+    for match in matches:
         ply = _numbered_ply(match)
         if ply is not None:
-            yield ply
+            return ply
+    return None
 
 
 def _first_move_number(text: str) -> tuple[int, bool] | None:
     """`(numero, e_das_brancas)` do primeiro lance numerado do trecho."""
-    return next(_move_numbers(text), None)
+    return _first_counted(_candidate_numbers(text))
 
 
 def _last_move_number(text: str) -> tuple[int, bool] | None:
-    numbers = list(_move_numbers(text))
-    return numbers[-1] if numbers else None
+    """O mesmo pela outra ponta: o ultimo lance numerado do trecho."""
+    return _first_counted(reversed(_candidate_numbers(text)))
 
 
 def _continues(previous: tuple[int, bool] | None, candidate: tuple[int, bool] | None) -> bool:
@@ -1388,23 +1465,29 @@ def _split_after_ply(text: str, number: int, is_black: bool) -> tuple[str, str] 
     return None
 
 
-def _following_token(tokens: list[re.Match[str]], position: int) -> str:
-    """O texto do token seguinte, ou vazio no fim do trecho."""
-    return tokens[position + 1].group() if position + 1 < len(tokens) else ""
+def _next_token_start(tokens: list[re.Match[str]], position: int) -> int:
+    """Onde comeca o token seguinte; o fim do texto quando `position` e o ultimo."""
+    if position + 1 < len(tokens):
+        return tokens[position + 1].start()
+    return len(tokens[position].string)
 
 
-def _ply_opened_by(token: str, following: str) -> tuple[int, str] | None:
-    """O meio-lance que o numero de lance na frente de `token` abre, e o que sobra do token depois dele.
+def _ply_opened_by(match: re.Match[str], following: int) -> tuple[int, str] | None:
+    """O meio-lance que o numero de lance na frente do token abre, e o que sobra do token depois dele.
 
-    None quando `token` nao comeca por numero de lance. O numero sem ponto e um
-    token sozinho e o lance dele e o `following`, entao o resto volta vazio: quem
-    conta aquele lance e a volta seguinte do laco, como conta qualquer lance sem
-    numero na frente.
+    None quando o token nao comeca por numero de lance. O numero sem ponto e um
+    token sozinho e o lance dele e o que comeca em `following`, entao o resto
+    volta vazio: quem conta aquele lance e a volta seguinte do laco, como conta
+    qualquer lance sem numero na frente.
     """
+    token = match.group()
     numbered = _NUMBERED_TOKEN_RE.match(token)
     if numbered:
         return 2 * (int(numbered.group(1)) - 1) + int(bool(numbered.group(2))), numbered.group(3)
-    if _UNDOTTED_TOKEN_RE.match(token) and _opens_a_descriptive_move(following):
+    # Sem a guarda de `diagrama 12` que `_numbered_ply` consulta: aqui o texto e
+    # o movetext que o paragrafo ja virou, e nele a palavra antes do numero esta
+    # dentro de um `{}` que `_line_plies` nem le.
+    if _UNDOTTED_TOKEN_RE.match(token) and _opens_a_descriptive_move(match.string, following):
         return 2 * (int(token) - 1), ""
     return None
 
@@ -1422,7 +1505,7 @@ def _line_plies(text: str, tokens: list[re.Match[str]]) -> Iterator[tuple[int, i
         if depth or opened:
             depth = max(0, depth + opened - closed)
             continue
-        numbered = _ply_opened_by(token, _following_token(tokens, position))
+        numbered = _ply_opened_by(match, _next_token_start(tokens, position))
         if numbered is not None:
             next_ply, token = numbered
         if next_ply is None or not token or _NOT_A_MOVE_TOKEN_RE.match(token):

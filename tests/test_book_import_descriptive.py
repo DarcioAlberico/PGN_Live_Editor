@@ -112,6 +112,39 @@ class UndottedRuleSixTests(unittest.TestCase):
         self.assertEqual("4 Kt-B3 Kt-B3 5 P-Q4 ( 5 KtxP KtxKt ) PxP 6 KtxP B-K2", report.text)
 
 
+class DiagramNumberTests(unittest.TestCase):
+    """`diagrama 12 P4R`: o número é do diagrama, não do lance.
+
+    A guarda é a `NOT_A_MOVE_NUMBER_BEFORE` do normalizador, que faz esta leitura
+    depois, no editor; o conversor a aplicava ao contrário e calado — o `12` saía
+    grudado no lance descritivo, e o diagrama virava o lance 12 da partida. A tabela
+    de palavras vem de lá: uma lista só no programa.
+    """
+
+    def test_the_number_after_a_diagram_word_is_not_a_move_number(self):
+        for page in ("diagrama 12 P4R", "Veja o diagrama 12 P4R e pense.", "página 7 C3AR"):
+            with self.subTest(page=page):
+                self.assertEqual(f"{{{page}}}", converted(page, "pt"))
+
+    def test_the_move_survives_the_guard_when_the_line_anchors_it(self):
+        """A guarda nega o número, não o lance: solto, `P4R` volta a ser o que a vizinhança disser (regra 3)."""
+        page = "Veja o diagrama 12 P4R P4AD 2. C3AR"
+
+        self.assertEqual("{Veja o diagrama 12} P4R P4AD 2. C3AR", converted(page, "pt"))
+
+    def test_a_number_after_a_diagram_word_does_not_open_a_variation(self):
+        """A regra 6 lê o mesmo número: sem a guarda, `diagrama 2` repetia o lance 2 e abria uma variante.
+
+        Com a regra 3 desligada a prosa não vira comentário, e é o único caminho em que a
+        espinha vê a palavra e o número lado a lado.
+        """
+        page = "1 P-K4 P-K4 2 Kt-KB3 Kt-QB3\ndiagrama 2 P4R"
+        report = convert_book_text(page, BookImportOptions(locale="en", prose_to_comments=False))
+
+        self.assertEqual(0, report.stats["regressions"])
+        self.assertEqual("1 P-K4 P-K4 2 Kt-KB3 Kt-QB3 diagrama 2 P4R", report.text)
+
+
 class IberianDescriptiveTests(unittest.TestCase):
     """`P4R`, `C3AR`, `TD1C`: o livro espanhol e o português, com a fileira antes da coluna."""
 
