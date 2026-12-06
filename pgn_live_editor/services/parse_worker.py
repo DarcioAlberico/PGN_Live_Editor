@@ -363,6 +363,15 @@ class ParsePipeline:
             ast = self.parser.parse(tokens, start_fen=start_fen)
             metrics.update(moves=sum(1 for _ in iter_moves(ast.moves)), issues=len(ast.issues))
         ast.headers = list(segment.headers.items())
+        if ast.start_fen:
+            # A posicao veio do diagrama no texto: o PGN exportado precisa do
+            # `[FEN]` (o `SetUp` sai derivado dele) e o tabuleiro parte dela.
+            # O `[FEN]` que o cabecalho traga aqui e um que o leitor recusou
+            # (com um legivel, o parser confere o diagrama em vez de partir
+            # dele): ele sai, ou o PGN levaria duas posicoes iniciais.
+            start_fen = ast.start_fen
+            ast.headers = [(tag, value) for tag, value in ast.headers if tag != "FEN"]
+            ast.headers.append(("FEN", start_fen))
         ast.issues.extend(validate_headers(segment.headers, raw_text, segment.content_offset, segment.end_offset))
 
         return self._store(key, SegmentAnalysis(segment=segment, ast=ast, start_fen=start_fen))

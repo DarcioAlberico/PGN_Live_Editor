@@ -113,6 +113,9 @@ class PGNTokenizer:
                         tokens.append(token)
                     break
 
+        if normalized is not None and normalized.diagrams:
+            tokens = _with_diagrams(tokens, normalized)
+
         self._mark_notation_context(tokens)
         return tokens
 
@@ -162,6 +165,20 @@ class PGNTokenizer:
                     _neighbour_type(tokens, index, -1) in NOTATION_NEIGHBOURS
                     or _neighbour_type(tokens, index, 1) in NOTATION_NEIGHBOURS
                 )
+
+
+def _with_diagrams(tokens: list[Token], normalized: NormalizedText) -> list[Token]:
+    """Encaixa um token `DIAGRAM` por diagrama de fonte, na ordem do texto bruto.
+
+    O valor e a parte das pecas da FEN; o intervalo e o do bloco no texto bruto.
+    """
+    diagram_tokens = [
+        Token(type="DIAGRAM", value=diagram.placement, start_index=diagram.start, end_index=diagram.end)
+        for diagram in normalized.diagrams
+    ]
+    merged = tokens + diagram_tokens
+    merged.sort(key=lambda token: token.start_index)
+    return merged
 
 
 _SEPARATORS = {",", ";"}

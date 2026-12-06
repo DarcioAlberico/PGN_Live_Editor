@@ -116,3 +116,14 @@ UNCLOSED_VARIATION = "UNCLOSED_VARIATION"
 EMPTY_VARIATION = "EMPTY_VARIATION"
 # Trecho so de prosa: fica no texto bruto, mas nao ha lance para levar ao PGN.
 PROSE_WITHOUT_MOVES = "PROSE_WITHOUT_MOVES"
+
+# Diagrama em fonte de xadrez colado no texto (core/font_diagram.py).
+# Antes do primeiro lance: virou a posicao inicial da partida.
+DIAGRAM_START = "DIAGRAM_START"
+# No meio da partida: o tabuleiro neste ponto e o do diagrama.
+DIAGRAM_CONFIRMED = "DIAGRAM_CONFIRMED"
+# O tabuleiro neste ponto nao e o do diagrama: lance errado antes daqui, prosa
+# lida como lance, ou o proprio diagrama errado.
+DIAGRAM_MISMATCH = "DIAGRAM_MISMATCH"
+# O diagrama nao forma uma posicao jogavel (sem rei, rei em xeque fora da vez...).
+DIAGRAM_INVALID = "DIAGRAM_INVALID"

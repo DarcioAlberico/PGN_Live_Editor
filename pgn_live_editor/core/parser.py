@@ -21,6 +21,7 @@ from .candidates import (
     CandidateResolver,
     as_dictionary,
 )
+from .font_diagram import placement_differences, start_fen_from_placement
 from .issues import (
     ACTION_ACCEPT,
     ACTION_IGNORE,
@@ -31,6 +32,10 @@ from .issues import (
     CITATION_COLLECTED,
     CITED_MOVE,
     DANGLING_NAG,
+    DIAGRAM_CONFIRMED,
+    DIAGRAM_INVALID,
+    DIAGRAM_MISMATCH,
+    DIAGRAM_START,
     EMPTY_VARIATION,
     INVALID_CHARACTER,
     MOVE_NUMBER_MISMATCH,
@@ -204,6 +209,10 @@ class GameAST:
         self.result: str | None = None
         self.headers: list[tuple[str, str]] = []
         self.issues: list[Issue] = []
+        #: Posicao inicial lida de um diagrama antes do primeiro lance, quando
+        #: o cabecalho nao trazia `FEN`. `None`: a partida parte de onde o
+        #: chamador mandou.
+        self.start_fen: str | None = None
 
 
 def iter_moves(moves: list[MoveNode]) -> Iterable[MoveNode]:
@@ -297,6 +306,8 @@ class _ParseState:
     index: int = 0
     pending: list[str] = field(default_factory=list)
     floor: int = 0
+    #: O mesmo que `floor`, para `pending` (antes do primeiro lance da linha).
+    pending_floor: int = 0
     number: Token | None = None
     stack: list[Frame] = field(default_factory=list)
 
@@ -304,12 +315,26 @@ class _ParseState:
         if self.moves:
             _append_comment(self.moves[-1].comments_after, value, token_type, self.floor)
         else:
-            _append_comment(self.pending, value, token_type)
+            _append_comment(self.pending, value, token_type, self.pending_floor)
+
+    def add_mark(self, value: str) -> tuple[list[str], int]:
+        """Comentario que fica sozinho: a prosa seguinte nao se cola nele.
+
+        Devolve a lista e a posicao onde entrou, para poder muda-lo de lugar.
+        """
+        target = self.moves[-1].comments_after if self.moves else self.pending
+        target.append(value)
+        if self.moves:
+            self.floor = len(target)
+        else:
+            self.pending_floor = len(target)
+        return target, len(target) - 1
 
     def add_move(self, node: MoveNode) -> None:
         if self.pending:
             node.comments_before.extend(self.pending)
             self.pending = []
+        self.pending_floor = 0
         self.moves.append(node)
         self.number = None
         self.floor = 0
@@ -318,6 +343,7 @@ class _ParseState:
         self.stack.append(frame)
         self.moves = frame.variation
         self.pending = pending
+        self.pending_floor = 0
         self.floor = 0
         self.number = None
 
@@ -325,11 +351,35 @@ class _ParseState:
         frame = self.stack.pop()
         self.moves = frame.moves
         self.pending = frame.pending
+        self.pending_floor = 0
         self.number = frame.number
         # Depois do `)`, prosa nova nao se cola no que veio antes dele. A linha
         # de fora sempre tem lance: sem lance, a variante nem abre.
         self.floor = len(self.moves[-1].comments_after)
         return frame
+
+
+#: O texto do comentario `{[#]}` (fen_tools.DIAGRAM_MARK sem as chaves).
+DIAGRAM_MARK_TEXT = "[#]"
+
+#: Quantos meio-lances adiante um diagrama ainda pode estar no texto. O livro
+#: costuma imprimi-lo ao lado do lance que leva a ele, e a extracao da pagina o
+#: poe antes do paragrafo desses lances (partida 28: o diagrama de 27...Kh7 vem
+#: depois de 24...Ne6).
+DIAGRAM_LOOKAHEAD_PLIES = 10
+
+
+@dataclass
+class _PendingDiagram:
+    """Diagrama que nao conferiu onde esta; espera o proximo lance da mesma linha."""
+
+    token: Token
+    line: list[MoveNode]
+    length: int
+    moment: str
+    differences: list[str]
+    #: Onde o `[#]` entrou: muda de lugar se o diagrama conferir adiante.
+    mark: tuple[list[str], int]
 
 
 #: Casa algebrica (`f3`, `xd5`): o que separa `Cf3` (algebrica) de `C3BR`
@@ -676,7 +726,8 @@ class TolerantParser:
         """Onde a citacao que comeca em `start_index` termina (exclusivo)."""
         for index in range(start_index, len(tokens)):
             token = tokens[index]
-            if token.type in {"VARIANT_CLOSE", "RESULT"}:
+            # O diagrama tambem fecha: ele e da partida, nao da linha citada.
+            if token.type in {"VARIANT_CLOSE", "RESULT", "DIAGRAM"}:
                 return index
             if index > start_index and token.type == "MOVE_NUMBER" and self._resumes_game(active_list, tokens, index):
                 return index
@@ -1173,6 +1224,8 @@ class TolerantParser:
         self._fen_after_cache = {}
         self.validator.forget_parsed_moves()
         self.validator.set_board_fen(start_fen)
+        self._start_fen = start_fen
+        self._pending_diagram: _PendingDiagram | None = None
         self.ast = GameAST()
         self.issues = []
         self._desynchronized = False
@@ -1187,7 +1240,10 @@ class TolerantParser:
             handler = self._HANDLERS.get(token.type)
             resume_at = handler(self, state, token) if handler else None
             state.index = state.index + 1 if resume_at is None else resume_at
+            if self._pending_diagram is not None and token.type != "DIAGRAM":
+                self._settle_pending_diagram(state, final=False)
 
+        self._settle_pending_diagram(state, final=True)
         self._flag_unclosed_variations(state.stack)
         self._flag_prose_without_moves(tokens)
         self._finish_comments(self.ast.moves)
@@ -1292,6 +1348,148 @@ class TolerantParser:
             )
         state.add_comment(token.value.strip("{}").strip(), "COMMENT")
 
+    def _read_diagram(self, state: _ParseState, token: Token) -> None:
+        """Diagrama de fonte: posicao inicial antes do primeiro lance, conferencia depois.
+
+        Fica no PGN como `{[#]}`, o marcador que todo programa le como "mostrar
+        o tabuleiro aqui".
+        """
+        self._settle_pending_diagram(state, final=True)  # dois diagramas seguidos: o anterior decide agora
+        mark = state.add_mark(DIAGRAM_MARK_TEXT)
+        placement = token.value
+        at_start = not state.stack and not self.ast.moves
+        if at_start and self._start_fen == chess.STARTING_FEN and placement != chess.STARTING_BOARD_FEN:
+            self._start_from_diagram(state, token)
+            return
+
+        actual = self.validator.board.board_fen()
+        if actual == placement:
+            where = self._diagram_moment(state)
+            self._add_issue("info", DIAGRAM_CONFIRMED, f"Diagrama confere com a posição {where}.", token)
+            return
+
+        # O livro imprime o diagrama ao lado do lance que leva a ele, e a
+        # extracao da pagina as vezes o poe **antes** desse lance no texto
+        # (partida 25: o diagrama de 12.Qg4 vem logo depois de 11...fxe6).
+        # A decisao espera o proximo lance desta mesma linha.
+        differences = placement_differences(placement, actual)
+        self._pending_diagram = _PendingDiagram(
+            token, state.moves, len(state.moves), self._diagram_moment(state), differences, mark
+        )
+
+    def _settle_pending_diagram(self, state: _ParseState, *, final: bool) -> None:
+        """O diagrama que esperava um lance: confere agora, espera mais, ou vira aviso."""
+        pending = self._pending_diagram
+        if pending is None:
+            return
+        confirmed = state.moves is pending.line and self._diagram_matches_now(state, pending)
+        if not confirmed and not final and self._diagram_may_wait(state, pending):
+            return
+
+        self._pending_diagram = None
+        if confirmed:
+            self._move_diagram_mark(state, pending.mark)
+            self._confirm_diagram_ahead(state, pending)
+        else:
+            self._warn_diagram_mismatch(pending)
+
+    def _diagram_matches_now(self, state: _ParseState, pending: _PendingDiagram) -> bool:
+        """O tabuleiro de agora e o do diagrama, e ele andou desde que o diagrama entrou."""
+        return len(state.moves) > pending.length and self.validator.board.board_fen() == pending.token.value
+
+    def _diagram_may_wait(self, state: _ParseState, pending: _PendingDiagram) -> bool:
+        """Ainda ha lance na linha do diagrama que pode conferir com ele."""
+        if state.moves is not pending.line:
+            # Uma variante abriu; a linha do diagrama continua depois dela.
+            return any(frame.moves is pending.line for frame in state.stack)
+        return len(state.moves) - pending.length < DIAGRAM_LOOKAHEAD_PLIES
+
+    def _confirm_diagram_ahead(self, state: _ParseState, pending: _PendingDiagram) -> None:
+        played = len(state.moves) - pending.length
+        self._add_issue(
+            "info",
+            DIAGRAM_CONFIRMED,
+            f"Diagrama confere com a posição {self._diagram_moment(state)} "
+            f"(no texto ele aparece {played} meio-lance(s) antes).",
+            pending.token,
+        )
+
+    def _warn_diagram_mismatch(self, pending: _PendingDiagram) -> None:
+        differences = pending.differences
+        shown = "; ".join(differences[:6]) + (f"; e mais {len(differences) - 6}" if len(differences) > 6 else "")
+        self._add_issue(
+            "warning",
+            DIAGRAM_MISMATCH,
+            f"O diagrama não confere com a posição {pending.moment} "
+            f"({len(differences)} casa(s)): {shown}. Confira os lances até aqui -- prosa lida como lance "
+            "também desloca a partida -- ou o próprio diagrama.",
+            pending.token,
+        )
+
+    @staticmethod
+    def _move_diagram_mark(state: _ParseState, mark: tuple[list[str], int]) -> None:
+        """Leva o `[#]` para depois do lance cuja posicao o diagrama mostra.
+
+        No PGN, `{[#]}` e "mostre o tabuleiro aqui"; deixado onde o texto o
+        trouxe, o programa de xadrez mostraria a posicao de lances antes.
+        """
+        target, index = mark
+        if index < len(target) and target[index] == DIAGRAM_MARK_TEXT:
+            del target[index]
+        elif DIAGRAM_MARK_TEXT in target:
+            target.remove(DIAGRAM_MARK_TEXT)
+        else:
+            return  # foi parar dentro de uma variante; fica onde esta
+        state.add_mark(DIAGRAM_MARK_TEXT)
+
+    def _start_from_diagram(self, state: _ParseState, token: Token) -> None:
+        number = self._first_move_number_after(state.tokens, state.index)
+        white_to_move, fullmove = (True, 1) if number is None else (not number[1], number[0])
+        fen = start_fen_from_placement(token.value, white_to_move, fullmove)
+        board = chess.Board(fen)
+        if not board.is_valid():
+            self._add_issue(
+                "warning",
+                DIAGRAM_INVALID,
+                "O diagrama não é uma posição jogável (falta rei, ou o rei de quem não joga está em xeque); "
+                "a partida continua da posição inicial.",
+                token,
+            )
+            return
+        self.validator.set_board_fen(fen)
+        self.ast.start_fen = fen
+        # A partida passa a comecar aqui: um segundo diagrama antes do primeiro
+        # lance e conferencia desta posicao, e nao outra posicao inicial.
+        self._start_fen = fen
+        side = "brancas" if white_to_move else "pretas"
+        origin = "" if number is not None else " (nenhum número de lance depois dele; supondo brancas no lance 1)"
+        self._add_issue(
+            "info",
+            DIAGRAM_START,
+            f"Posição inicial lida do diagrama: jogam as {side}, lance {fullmove}{origin}.",
+            token,
+        )
+
+    def _first_move_number_after(self, tokens: list[Token], index: int) -> tuple[int, bool] | None:
+        """O numero do primeiro lance depois do diagrama: diz de quem e a vez."""
+        for token in itertools.islice(tokens, index + 1, None):
+            if token.type == "MOVE_NUMBER":
+                return self._parse_move_number_value(token.value)
+            if token.type in {"SAN_MOVE", "DIAGRAM"}:
+                return None
+        return None
+
+    def _diagram_moment(self, state: _ParseState) -> str:
+        if not state.moves:
+            return "inicial" if not state.stack else "do início da variante"
+        board = self.validator.board
+        move = state.moves[-1]
+        if board.turn == chess.WHITE:
+            label = f"{board.fullmove_number - 1}...{move.display_san}"
+        else:
+            label = f"{board.fullmove_number}.{move.display_san}"
+        return f"depois de {label}"
+
     def _read_nag(self, state: _ParseState, token: Token) -> None:
         if state.moves:
             last = state.moves[-1]
@@ -1350,6 +1548,7 @@ class TolerantParser:
         "SAN_MOVE": _read_move,
         "MOVE_CANDIDATE": _read_candidate,
         "NULL_MOVE": _read_null_move,
+        "DIAGRAM": _read_diagram,
     }
 
     def _absorb_empty_variation(

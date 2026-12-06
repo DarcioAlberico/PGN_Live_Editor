@@ -20,6 +20,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .font_diagram import FontDiagram, mask_font_diagrams
 from .nag_table import BOOK_SYMBOL_ALIASES, BOOK_SYMBOL_PATTERN
 
 # Onde um comentario termina -- regra unica, usada aqui e no tokenizador.
@@ -82,6 +83,9 @@ class NormalizedText:
 
     text: str
     raw_spans: list[tuple[int, int]]
+    #: Diagramas em fonte de xadrez tirados do texto (no lugar deles ficaram
+    #: espacos); posicoes no texto bruto. O tokenizador os devolve como token.
+    diagrams: tuple[FontDiagram, ...] = ()
 
     def raw_span_for(self, start: int, end: int) -> tuple[int, int]:
         if start >= end or start < 0 or end > len(self.raw_spans):
@@ -358,6 +362,14 @@ class LiveTextNormalizer:
         return f"{number}... " if dots >= 2 else f"{number}. "
 
     def normalize_with_mapping(self, raw_text: str, base_offset: int = 0) -> NormalizedText:
+        # O diagrama sai antes de tudo: nenhuma passada abaixo pode ler `(((`
+        # como variante nem `!` como avaliacao dentro dele.
+        raw_text, diagrams = mask_font_diagrams(raw_text, base_offset)
+        normalized = self._normalize_masked(raw_text, base_offset)
+        normalized.diagrams = diagrams
+        return normalized
+
+    def _normalize_masked(self, raw_text: str, base_offset: int) -> NormalizedText:
         raw_spans = list(
             zip(
                 range(base_offset, base_offset + len(raw_text)),

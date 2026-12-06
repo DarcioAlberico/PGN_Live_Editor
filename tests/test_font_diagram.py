@@ -1,0 +1,244 @@
+"""Diagrama em fonte de xadrez colado como texto (core/font_diagram.py).
+
+Os textos aqui sao montados pelo proprio teste a partir de um tabuleiro do
+python-chess, no formato que o livro digital copia: `!\"\"\"\"\"\"\"\"#`, oito linhas
+`$...%`, `/(((((((()` e a linha "Analisar no Lichess".
+"""
+
+from __future__ import annotations
+
+import re
+import unittest
+
+import _isolation  # noqa: F401
+import chess
+
+from pgn_live_editor.core.font_diagram import find_font_diagrams, mask_font_diagrams, start_fen_from_placement
+from pgn_live_editor.core.issues import (
+    DANGLING_NAG,
+    DIAGRAM_CONFIRMED,
+    DIAGRAM_INVALID,
+    DIAGRAM_MISMATCH,
+    DIAGRAM_START,
+    ORPHAN_VARIATION,
+    UNBALANCED_PAREN,
+)
+from pgn_live_editor.core.normalizer import LiveTextNormalizer
+from pgn_live_editor.core.parser import TolerantParser, iter_moves
+from pgn_live_editor.core.tokenizer import PGNTokenizer
+from pgn_live_editor.services.export_service import build_pgn
+from pgn_live_editor.services.parse_worker import ParseConfig, ParsePipeline
+
+_WHITE = {"P": "p", "N": "n", "B": "b", "R": "r", "Q": "q", "K": "k"}
+_BLACK = {"p": "o", "n": "m", "b": "v", "r": "t", "q": "w", "k": "l"}
+
+
+def font_diagram(board: chess.BaseBoard, button: bool = True) -> str:
+    """O inverso do decodificador: o tabuleiro escrito na fonte de diagrama."""
+    rows = ['!""""""""#']
+    for rank in range(7, -1, -1):
+        cells = ""
+        for file_index in range(8):
+            light = (file_index + rank) % 2 == 1
+            piece = board.piece_at(chess.square(file_index, rank))
+            if piece is None:
+                cells += " " if light else "+"
+                continue
+            symbol = piece.symbol()
+            letter = _WHITE[symbol] if piece.color == chess.WHITE else _BLACK[symbol]
+            cells += letter if light else letter.upper()
+        rows.append(f"${cells}%")
+    rows.append("/(((((((()")
+    if button:
+        rows.append("Analisar no Lichess")
+    return "\n".join(rows)
+
+
+def board_after(sans: str, fen: str = chess.STARTING_FEN) -> chess.Board:
+    board = chess.Board(fen)
+    for san in sans.split():
+        board.push_san(san)
+    return board
+
+
+def parse(text: str, start_fen: str = chess.STARTING_FEN):
+    normalized = LiveTextNormalizer(locale="pt").normalize_with_mapping(text)
+    return TolerantParser(locale="pt").parse(PGNTokenizer().tokenize(normalized), start_fen=start_fen)
+
+
+def codes(ast) -> list[str]:
+    return [issue.code for issue in ast.issues]
+
+
+ENDGAME_FEN = "8/p5kp/1p1p2p1/2pP4/2P1b1P1/P1P4P/8/4KB2 b - - 0 42"
+
+
+def endgame_text() -> str:
+    """A pagina da partida 29: titulo, diagrama, comentario e os lances dali em diante."""
+    return (
+        "Partida 29\n\n"
+        + font_diagram(chess.Board(ENDGAME_FEN))
+        + "\n\n{Neste final de bispos as negras têm vantagem.}\n\n42. ... g5! 43. Kf2 Kf6 44. Ke3 Ke5"
+    )
+
+
+class DecodeTests(unittest.TestCase):
+    def test_decodes_the_book_font(self):
+        board = board_after("d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 e4 b5 e5 Nd5 a4 Be6")
+        found = find_font_diagrams("Texto antes.\n\n" + font_diagram(board) + "\n\n8. axb5")
+
+        self.assertEqual(1, len(found))
+        self.assertEqual(board.board_fen(), found[0].placement)
+        self.assertEqual((), found[0].color_mismatches)
+
+    def test_block_includes_the_lichess_button_and_tolerates_no_button(self):
+        text = font_diagram(chess.Board(), button=True)
+        self.assertEqual(len(text), find_font_diagrams(text)[0].end)
+        bare = font_diagram(chess.Board(), button=False)
+        self.assertEqual(len(bare), find_font_diagrams(bare)[0].end)
+
+    def test_masking_keeps_offsets_and_lines(self):
+        text = "1. e4\n" + font_diagram(chess.Board()) + "\n1... e5"
+        masked, diagrams = mask_font_diagrams(text, base_offset=100)
+
+        self.assertEqual(len(text), len(masked))
+        self.assertEqual(text.count("\n"), masked.count("\n"))
+        self.assertNotIn("(", masked)
+        self.assertEqual(100 + text.index("!"), diagrams[0].start)
+
+    def test_ordinary_text_is_not_a_diagram(self):
+        self.assertEqual([], find_font_diagrams('Ele disse "!" e (( saiu ))\n$abc%'))
+
+    def test_the_block_is_found_with_windows_line_endings(self):
+        """L-17: a pagina copiada no Windows chega em CRLF, e o bloco e o mesmo."""
+        board = board_after("d4 d5 c4")
+        text = ("1. d4 d5 2. c4\n\n" + font_diagram(board) + "\n\n2... e6").replace("\n", "\r\n")
+
+        found = find_font_diagrams(text)
+
+        self.assertEqual(1, len(found))
+        self.assertEqual(board.board_fen(), found[0].placement)
+        self.assertNotIn("(", mask_font_diagrams(text)[0])
+
+    def test_castling_only_where_king_and_rook_are_home(self):
+        fen = start_fen_from_placement("r3k3/8/8/8/8/8/8/4K2R", white_to_move=True, fullmove=20)
+        self.assertEqual("r3k3/8/8/8/8/8/8/4K2R w Kq - 0 20", fen)
+
+
+class StartPositionTests(unittest.TestCase):
+    def test_diagram_before_first_move_is_the_start_position(self):
+        ast = parse(endgame_text())
+
+        self.assertEqual(ENDGAME_FEN, ast.start_fen)
+        self.assertEqual(["g5", "Kf2", "Kf6", "Ke3", "Ke5"], [move.display_san for move in ast.moves])
+        self.assertTrue(all(move.is_valid for move in ast.moves))
+        self.assertIn(DIAGRAM_START, codes(ast))
+
+    def test_diagram_glyphs_no_longer_raise_false_alerts(self):
+        found = codes(parse(endgame_text()))
+        for noise in (ORPHAN_VARIATION, UNBALANCED_PAREN, DANGLING_NAG):
+            self.assertNotIn(noise, found)
+
+    def test_white_to_move_from_the_number(self):
+        board = chess.Board("1b6/p3k2p/1pn1p1p1/2p5/2P1KP2/1PN3P1/P2B3P/8 w - - 0 33")
+        ast = parse(font_diagram(board) + "\n\n33. Nd1 Bd6 34. Nf2")
+        self.assertEqual(board.fen(), ast.start_fen)
+        self.assertEqual(3, len(ast.moves))
+
+    def test_header_fen_wins_and_the_diagram_is_only_checked(self):
+        board = chess.Board(ENDGAME_FEN)
+        ast = parse(font_diagram(board) + "\n\n42. ... g5", start_fen=ENDGAME_FEN)
+        self.assertIsNone(ast.start_fen)
+        self.assertIn(DIAGRAM_CONFIRMED, codes(ast))
+
+    def test_the_second_diagram_before_the_first_move_is_checked_not_the_start(self):
+        """So o primeiro diz de onde a partida parte; o seguinte confere essa posicao."""
+        other = board_after("e4 e5")
+        ast = parse(font_diagram(chess.Board(ENDGAME_FEN)) + "\n\n" + font_diagram(other) + "\n\n42. ... g5")
+
+        self.assertEqual(chess.Board(ENDGAME_FEN).board_fen(), chess.Board(ast.start_fen).board_fen())
+        self.assertEqual([DIAGRAM_START, DIAGRAM_MISMATCH], [code for code in codes(ast) if code.startswith("DIAGRAM")])
+
+    def test_a_fen_header_the_reader_refused_gives_way_to_the_diagram(self):
+        """Com um `[FEN]` ilegivel a analise parte do diagrama, e o PGN leva uma posicao so."""
+        text = '[FEN "isto não e um fen"]\n\n' + endgame_text()
+        analysis = ParsePipeline(ParseConfig(locale="pt")).analyze_all(text)[0]
+
+        self.assertEqual(ENDGAME_FEN, analysis.start_fen)
+        self.assertEqual([ENDGAME_FEN], [value for tag, value in analysis.ast.headers if tag == "FEN"])
+        pgn, report = build_pgn(analysis.ast, analysis.start_fen)
+        self.assertTrue(report.ok, report.problems)
+        self.assertEqual(1, pgn.count("[FEN "))
+
+    def test_unplayable_diagram_keeps_the_start(self):
+        ast = parse(font_diagram(chess.BaseBoard("8/8/8/8/8/8/8/4K3")) + "\n\n1. e4")
+        self.assertIsNone(ast.start_fen)
+        self.assertIn(DIAGRAM_INVALID, codes(ast))
+
+    def test_pipeline_exports_fen_and_setup(self):
+        analysis = ParsePipeline(ParseConfig(locale="pt")).analyze_all(endgame_text())[0]
+
+        self.assertEqual(ENDGAME_FEN, analysis.start_fen)
+        pgn, report = build_pgn(analysis.ast, analysis.start_fen)
+        self.assertTrue(report.ok, report.problems)
+        self.assertIn(f'[FEN "{ENDGAME_FEN}"]', pgn)
+        self.assertIn('[SetUp "1"]', pgn)
+        self.assertLess(pgn.index("{[#]}"), pgn.index("42... g5"))
+
+
+class CheckpointTests(unittest.TestCase):
+    OPENING = "1. d4 d5 2. c4 c6 3. Nf3 Nf6 4. Nc3 dxc4 5. e4 b5 6. e5 Nd5"
+
+    def test_diagram_matching_the_game_is_confirmed(self):
+        board = board_after("d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 e4 b5 e5 Nd5")
+        ast = parse(self.OPENING + "\n\n" + font_diagram(board) + "\n\n7. a4 Be6")
+
+        confirmed = [issue for issue in ast.issues if issue.code == DIAGRAM_CONFIRMED]
+        self.assertEqual(1, len(confirmed))
+        self.assertIn("6...Nd5", confirmed[0].message)
+        self.assertEqual(["[#]"], ast.moves[11].comments_after)
+        self.assertEqual(14, len(ast.moves))
+
+    def test_diagram_printed_before_its_moves_is_confirmed_ahead_and_the_mark_moves(self):
+        board = board_after("d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 e4 b5 e5 Nd5 a4 Be6")
+        ast = parse(self.OPENING + "\n\n" + font_diagram(board) + "\n\n{Texto.} 7. a4 Be6 8. axb5")
+
+        confirmed = [issue for issue in ast.issues if issue.code == DIAGRAM_CONFIRMED]
+        self.assertEqual(1, len(confirmed))
+        self.assertIn("7...Be6", confirmed[0].message)
+        self.assertNotIn("[#]", ast.moves[11].comments_after)
+        self.assertEqual(["[#]"], ast.moves[13].comments_after)
+        pgn, report = build_pgn(ast)
+        self.assertTrue(report.ok, report.problems)
+        self.assertIn("7. a4 Be6 {[#]} 8. axb5", pgn)
+
+    def test_diagram_that_never_matches_is_a_warning_with_the_squares(self):
+        board = board_after("d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 e4 b5 e5 Nd5")
+        board.remove_piece_at(chess.A7)
+        ast = parse(self.OPENING + "\n\n" + font_diagram(board) + "\n\n7. a4 Be6")
+
+        mismatch = [issue for issue in ast.issues if issue.code == DIAGRAM_MISMATCH]
+        self.assertEqual(1, len(mismatch))
+        self.assertIn("a7: diagrama vazia, partida peão preto", mismatch[0].message)
+        self.assertIn("depois de 6...Nd5", mismatch[0].message)
+
+    def test_prose_read_as_moves_shows_up_as_a_mismatch(self):
+        board = board_after("e4 e5 Nf3 Nc6")
+        # A prosa sem chaves com lance em descritiva entra na linha principal.
+        text = "1. e4 e5 2. Nf3\n\nAqui 2. ... C3BR e possivel.\n\n2. ... Nc6\n\n" + font_diagram(board) + "\n\n3. Bb5"
+        ast = parse(text)
+        self.assertIn(DIAGRAM_MISMATCH, codes(ast))
+
+    def test_a_citation_stops_at_the_diagram(self):
+        board = board_after("e4 e5 Nf3 Nc6")
+        text = "1. e4 e5 2. Nf3 Nc6 (Compare 1. d4 d5)\n\n" + font_diagram(board) + "\n\n3. Bb5 a6"
+        ast = parse(text)
+
+        self.assertIn(DIAGRAM_CONFIRMED, codes(ast))
+        self.assertEqual(6, len(ast.moves))
+        joined = " ".join(str(c) for move in iter_moves(ast.moves) for c in move.comments_after)
+        self.assertNotRegex(joined, re.escape(board.board_fen()))
+
+
+if __name__ == "__main__":
+    unittest.main()
