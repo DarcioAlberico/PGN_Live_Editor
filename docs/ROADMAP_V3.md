@@ -46,6 +46,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 29 | Dívida aberta da Fase 28: `)` solto, conta de colchetes, regras das allowlists | 4 commits | ✅ 2026-12-06 (branch `fase-29`) |
 | 30 | O dryer mede a função aninhada uma vez só | 3 commits | ✅ 2026-12-06 (branch `fase-30`) |
 | 31 | `(` que a partida não fecha vira comentário | 2 commits | ✅ 2026-12-06 (branch `fase-31`) |
+| 32 | O pacote completo sobe como artefato só quando o job falha | 2 commits | ✅ 2026-12-06 (branch `fase-32`) |
 
 ---
 
@@ -918,8 +919,8 @@ importador escreve os rótulos do livro, e são dois executáveis.
 > - ~~**A prova do critério é o CI.**~~ Provado no push da Fase 27 (run 47543574892): o
 >   job `windows-diagram-ocr` construiu o pacote (718 MiB, 9 arquivos do runtime vindos
 >   do `System32` do runner) e o smoke `--com-ocr` passou 6 de 6.
-> - **O artefato de 717 MiB sobe em todo push** (`if: always()`). `if: failure()` cortaria
->   o custo e ainda daria o pacote quando é preciso.
+> - ~~**O artefato de 717 MiB sobe em todo push** (`if: always()`).~~ Fase 32: só quando
+>   o job falha.
 > - ~~O `--diagnostico` não diz se o exe tem o leitor.~~ Fase 28 (`7822a21`).
 > - ~~Nada no spec reprova duas versões do mesmo nome de DLL no pacote.~~ Fase 28
 >   (`ffd0f5e`).
@@ -1112,6 +1113,25 @@ aninhada.
 > - O par `main` do crapper × dryer segue em 0,83 em `tools/quality/` (decisão da Fase 29).
 > - Decisões do dono: o artefato de 717 MiB sobe em todo push (`if: always()`); a 4ª gravação
 >   de um `.plez` com avisos tira da cadeia a última cópia legível.
+> - Arquivos com trabalho de outra sessão: espera pelo GIL em `parse_worker`;
+>   `issues.MISSING_SETUP` sem uso.
+
+---
+
+## Fase 32 — O pacote completo sobe só quando o job falha · ~15 min
+
+**Objetivo:** aplicar a decisão do dono sobre o artefato de 717 MiB.
+
+> **Concluída em 2026-12-06**, no branch `fase-32`:
+> - **Upload do pacote completo** (`9476c66`): o job `windows-diagram-ocr` passa de
+>   `if: always()` para `if: failure()`. Verde, ninguém baixa a pasta; vermelho, é com ela
+>   na mão que se acha a peça que o PyInstaller deixou para trás. O pacote leve e os
+>   relatórios de qualidade seguem subindo sempre.
+>
+> O que ficou aberto:
+> - Decisão do dono: a 4ª gravação de um `.plez` com avisos tira da cadeia a última cópia
+>   legível.
+> - O par `main` do crapper × dryer segue em 0,83 em `tools/quality/` (decisão da Fase 29).
 > - Arquivos com trabalho de outra sessão: espera pelo GIL em `parse_worker`;
 >   `issues.MISSING_SETUP` sem uso.
 
