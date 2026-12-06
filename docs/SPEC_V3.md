@@ -76,13 +76,20 @@ Algoritmo, nesta ordem:
 
 1. Gravar em `path.with_name(f".{path.name}.{uuid4().hex}.tmp")` (mesmo diretório,
    mesmo volume), `flush()`, `os.fsync()`.
-2. Se `path` existe: **copiar** `path` → `path.bak.new` e `fsync`.
+2. Se `path` existe: **copiar** `path` → `path.bak.new` e `fsync`. Só o
+   conteúdo: o `.bak.new` **NÃO DEVE** herdar o modo do arquivo de origem — um
+   `.plez` somente-leitura deixava um `.bak.new` somente-leitura, que nenhuma
+   gravação seguinte conseguia sobrescrever nem apagar, e o projeto ficava
+   insalvável para sempre. Um `.bak.new` deixado por uma gravação interrompida é
+   apagado aqui: ele é área de estágio, não backup prometido, e **NÃO DEVE**
+   impedir a gravação nem entrar na rotação do passo 4.
 3. `os.replace(tmp, path)`, com até 5 tentativas espaçadas de 100 ms em
    `PermissionError` (antivírus, indexador, OneDrive).
 4. Só então rotacionar: `.bak.(n-1)` → `.bak.n` … `.bak.new` → `.bak`.
 5. Em qualquer falha: apagar `tmp` e `.bak.new`; `path` e os `.bak` existentes
    **NÃO DEVEM** ter mudado; levantar `DurableWriteError(OSError)` com o caminho e
-   a causa.
+   a causa. A limpeza **NÃO DEVE** levantar: o erro dela tomaria o lugar do erro
+   que a trouxe, e o chamador perderia o `DurableWriteError` com o caminho.
 
 Usuários obrigatórios: projeto, export PGN/JSON/TXT/HTML, dicionário global,
 `engine.json`, preferências, snapshot de recuperação, recentes.

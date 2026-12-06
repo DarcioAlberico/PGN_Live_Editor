@@ -9,6 +9,7 @@ tinha sido descartado pela rotacao.
 from __future__ import annotations
 
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -104,6 +105,58 @@ class DurableWriteTests(unittest.TestCase):
 
         self.assertEqual(first, self.path.read_bytes())
         self.assertEqual(["livro.plez"], [p.name for p in self.directory.iterdir()])
+
+    def test_a_read_only_file_can_be_saved_again_once_the_user_clears_the_flag(self):
+        """Um `.plez` so-leitura tornava o projeto insalvavel **para sempre**.
+
+        O `copy2` levava o bit so-leitura para o `.bak.new`; dali em diante
+        nenhuma copia conseguia sobrescreve-lo, e a limpeza do `except` nem
+        apaga-lo (o `unlink` do Windows recusa arquivo so-leitura) -- o
+        `PermissionError` dela ainda tomava o lugar do erro original, entao o
+        chamador nao recebia nem o `DurableWriteError` com o caminho.
+        """
+        write_durable_text(self.path, "versao 1", backups=3)
+        self.path.chmod(stat.S_IREAD)
+        self.addCleanup(self.path.chmod, stat.S_IWRITE | stat.S_IREAD)
+
+        try:
+            write_durable_text(self.path, "versao 2", backups=3)
+        except OSError as exc:
+            # No Windows o `os.replace` nao passa por cima de arquivo
+            # so-leitura. Falhar e legitimo; o que nao e, e falhar sem dizer
+            # qual arquivo nem deixar o disco como estava.
+            self.assertIsInstance(exc, DurableWriteError)
+            self.assertIn("livro.plez", str(exc))
+            self.assertEqual({"livro.plez": "versao 1"}, self.files())
+
+        self.path.chmod(stat.S_IWRITE | stat.S_IREAD)
+        write_durable_text(self.path, "versao 3", backups=3)
+
+        self.assertEqual("versao 3", self.path.read_text(encoding="utf-8"))
+
+    def test_a_staged_copy_left_by_an_interrupted_save_does_not_block_the_next_one(self):
+        """Sobra de um crash entre os passos 2 e 3, so-leitura como o `copy2` a fazia."""
+        write_durable_text(self.path, "versao 1", backups=3)
+        leftover = self.path.with_name(self.path.name + ".bak.new")
+        leftover.write_text("sobra de um crash", encoding="utf-8")
+        leftover.chmod(stat.S_IREAD)
+
+        write_durable_text(self.path, "versao 2", backups=3)
+
+        self.assertEqual({"livro.plez": "versao 2", "livro.plez.bak": "versao 1"}, self.files())
+
+    def test_a_staged_copy_left_behind_does_not_crash_a_save_without_backups(self):
+        """A rotacao olhava a sobra no disco: sem cadeia de backups, `IndexError`.
+
+        E depois de o destino ja ter sido trocado -- a gravacao tinha dado
+        certo, e o chamador recebia um defeito em vez do caminho gravado.
+        """
+        write_durable_text(self.path, "versao 1", backups=0)
+        self.path.with_name(self.path.name + ".bak.new").write_text("sobra", encoding="utf-8")
+
+        write_durable_text(self.path, "versao 2", backups=0)
+
+        self.assertEqual("versao 2", self.path.read_text(encoding="utf-8"))
 
     def test_text_is_utf8_with_unix_newlines(self):
         write_durable_text(self.path, "Sem título\nlinha 2\n")
