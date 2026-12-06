@@ -22,14 +22,24 @@ from __future__ import annotations
 import argparse
 import ast
 import io
-import sys
 import textwrap
 import tokenize
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import NamedTuple
 
-from allowlists import AllowlistError, Line, collect, function_key
+from allowlists import (
+    AllowlistError,  # noqa: F401 - re-export: `read_allowlist` a levanta, e o teste do portao a pega por aqui
+    Line,
+    add_gate_arguments,
+    collect,
+    function_key,
+    read_or_complain,
+    report_stale,
+    stale_entries,
+    summary,
+    verdict,
+)
 
 KEYWORDS = {
     "def", "return", "if", "elif", "else", "for", "while", "in", "not", "and", "or", "is",
@@ -124,6 +134,11 @@ def _entry(line: Line) -> tuple[PairKey, int]:
     return pair_key(function_key(first, line), function_key(second, line)), line.number
 
 
+def _describe(key: PairKey) -> str:
+    """A chave de volta na forma da allowlist, para o relatorio de entrada velha."""
+    return f" {PAIR_SEPARATOR} ".join(f"{module}:{function}" for module, function in key)
+
+
 def units(root: Path, min_tokens: int) -> list[Unit]:
     found = []
     for path in sorted(root.rglob("*.py")):
@@ -164,19 +179,16 @@ def main() -> int:
     parser.add_argument("root", type=Path)
     parser.add_argument("--min-rank", type=float, default=0.8)
     parser.add_argument("--min-tokens", type=int, default=40)
-    parser.add_argument("--fail", action="store_true", help="codigo 1 se houver par fora da allowlist")
-    parser.add_argument(
-        "--allowlist",
-        type=Path,
-        help=f"arquivo com os pares que podem passar da nota (`caminho:funcao {PAIR_SEPARATOR} caminho:funcao"
+    add_gate_arguments(
+        parser,
+        fail="codigo 1 se houver par fora da allowlist",
+        allowlist=f"arquivo com os pares que podem passar da nota (`caminho:funcao {PAIR_SEPARATOR} caminho:funcao"
         "  # justificativa`)",
     )
     args = parser.parse_args()
 
-    try:
-        allowed = read_allowlist(args.allowlist) if args.allowlist else {}
-    except AllowlistError as error:
-        print(error, file=sys.stderr)
+    allowed = read_or_complain(args.allowlist, read_allowlist)
+    if allowed is None:
         return 2
 
     found = units(args.root, args.min_tokens)
@@ -185,25 +197,16 @@ def main() -> int:
     # Entrada velha: nenhum par acima da nota corresponde a ela. Uma das duas funcoes
     # sumiu, foi renomeada, ou a uniao aconteceu e a semelhanca caiu -- e a excecao nao
     # expira sozinha, so este portao a tira.
-    measured = {pair.key for pair in pairs}
-    stale = sorted((number, key) for key, number in allowed.items() if key not in measured)
-    print(
-        f"{len(found)} funcoes, {len(pairs)} pares com nota >= {args.min_rank:g}, "
-        f"{len(violations)} fora da allowlist, {len(stale)} velhas na allowlist"
-    )
+    stale = stale_entries(allowed, {pair.key for pair in pairs})
+    print(summary(f"{len(found)} funcoes, {len(pairs)} pares com nota >= {args.min_rank:g}", violations, stale))
     for pair in pairs:
         excused = "  (allowlist)" if pair.key in allowed else ""
         print(
             f"{pair.rank:.2f} tok={pair.size:4d}  {pair.first.name} @ {pair.first.location}"
             f"  {PAIR_SEPARATOR}  {pair.second.name} @ {pair.second.location}{excused}"
         )
-    for number, key in stale:
-        entry = f" {PAIR_SEPARATOR} ".join(f"{module}:{function}" for module, function in key)
-        print(
-            f"{args.allowlist}:{number}: entrada velha -- nada medido acima de "
-            f"{args.min_rank:g} corresponde a {entry}; tire a linha"
-        )
-    return 1 if args.fail and (violations or stale) else 0
+    report_stale(args.allowlist, args.min_rank, stale, _describe)
+    return verdict(args.fail, violations, stale)
 
 
 if __name__ == "__main__":

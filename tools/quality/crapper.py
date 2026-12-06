@@ -24,11 +24,21 @@ from __future__ import annotations
 import argparse
 import ast
 import json
-import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from allowlists import AllowlistError, Line, collect, function_key
+from allowlists import (
+    AllowlistError,  # noqa: F401 - re-export: `read_allowlist` a levanta, e o teste do portao a pega por aqui
+    Line,
+    add_gate_arguments,
+    collect,
+    function_key,
+    read_or_complain,
+    report_stale,
+    stale_entries,
+    summary,
+    verdict,
+)
 
 DECISIONS = (
     ast.If,
@@ -98,6 +108,12 @@ def _entry(line: Line) -> tuple[tuple[str, str], int]:
     return function_key(line.entry, line), line.number
 
 
+def _describe(key: tuple[str, str]) -> str:
+    """A chave de volta na forma da allowlist, para o relatorio de entrada velha."""
+    module, function = key
+    return f"{module}:{function}"
+
+
 def crap_rows(coverage_json: Path, root: Path) -> list[CrapRow]:
     coverage = json.loads(coverage_json.read_text(encoding="utf-8"))
     files = {Path(name).as_posix().lower(): data for name, data in coverage["files"].items()}
@@ -130,18 +146,15 @@ def main() -> int:
     parser.add_argument("coverage_json", type=Path)
     parser.add_argument("root", type=Path)
     parser.add_argument("--threshold", type=float, default=10.0)
-    parser.add_argument("--fail", action="store_true", help="codigo 1 se alguma funcao passar do limite")
-    parser.add_argument(
-        "--allowlist",
-        type=Path,
-        help="arquivo com as funcoes que podem passar do limite (`caminho:funcao  # justificativa`)",
+    add_gate_arguments(
+        parser,
+        fail="codigo 1 se alguma funcao passar do limite",
+        allowlist="arquivo com as funcoes que podem passar do limite (`caminho:funcao  # justificativa`)",
     )
     args = parser.parse_args()
 
-    try:
-        allowed = read_allowlist(args.allowlist) if args.allowlist else {}
-    except AllowlistError as error:
-        print(error, file=sys.stderr)
+    allowed = read_or_complain(args.allowlist, read_allowlist)
+    if allowed is None:
         return 2
 
     rows = crap_rows(args.coverage_json, args.root)
@@ -150,21 +163,13 @@ def main() -> int:
     # Entrada velha: nenhuma funcao acima do limite corresponde a ela. A funcao sumiu,
     # foi renomeada ou ganhou teste, e a excecao nao expira sozinha -- so este portao a
     # tira. Pega tambem entrada de modulo fora de `root`, que o portao nunca mede.
-    measured = {(row.path, row.name) for row in over}
-    stale = sorted((number, key) for key, number in allowed.items() if key not in measured)
-    print(
-        f"{len(rows)} funcoes, {len(over)} com CRAP >= {args.threshold:g}, "
-        f"{len(violations)} fora da allowlist, {len(stale)} velhas na allowlist"
-    )
+    stale = stale_entries(allowed, {(row.path, row.name) for row in over})
+    print(summary(f"{len(rows)} funcoes, {len(over)} com CRAP >= {args.threshold:g}", violations, stale))
     for row in over:
         excused = "" if row in violations else "  (allowlist)"
         print(f"{row.crap:8.1f}  cc={row.cc:3d}  cob={row.covered:5.0%}  {row.name:40s} {row.location}{excused}")
-    for number, (module, function) in stale:
-        print(
-            f"{args.allowlist}:{number}: entrada velha -- nada medido acima de "
-            f"{args.threshold:g} corresponde a {module}:{function}; tire a linha"
-        )
-    return 1 if args.fail and (violations or stale) else 0
+    report_stale(args.allowlist, args.threshold, stale, _describe)
+    return verdict(args.fail, violations, stale)
 
 
 if __name__ == "__main__":

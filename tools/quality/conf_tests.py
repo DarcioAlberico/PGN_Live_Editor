@@ -42,7 +42,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from allowlists import AllowlistError, Line, collect
+from allowlists import (
+    AllowlistError,  # noqa: F401 - re-export: `read_allowlist` a levanta, e o teste do portao a pega por aqui
+    Line,
+    collect,
+    read_or_complain,
+    stale_line,
+    verdict,
+)
 
 AUDIT = Path("docs") / "AUDITORIA_2026-11.md"
 
@@ -299,10 +306,8 @@ def main() -> int:
     parser.add_argument("--fail", action="store_true", help="codigo 1 se algum achado CONF ficar sem teste")
     args = parser.parse_args()
 
-    try:
-        allowed = read_allowlist(args.allowlist) if args.allowlist else {}
-    except AllowlistError as error:
-        print(error, file=sys.stderr)
+    allowed = read_or_complain(args.allowlist, read_allowlist)
+    if allowed is None:
         return 2
 
     audit = args.root / AUDIT
@@ -342,8 +347,8 @@ def main() -> int:
         print(f"  {found.ident:<5} {found.severity:<22} {found.proof}{note}{excused}")
 
     for line, reason in stale:
-        print(f"{args.allowlist}:{line}: entrada velha -- {reason}")
-    return 1 if args.fail and (violations or stale) else 0
+        print(stale_line(args.allowlist, line, reason))
+    return verdict(args.fail, violations, stale)
 
 
 if __name__ == "__main__":
