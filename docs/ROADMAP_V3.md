@@ -49,6 +49,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 32 | O pacote completo sobe como artefato só quando o job falha | 2 commits | ✅ 2026-12-06 (branch `fase-32`) |
 | 33 | Original fixo do `.plez` que abriu com avisos | 2 commits | ✅ 2026-12-06 (branch `fase-33`) |
 | 34 | Auditoria nova: importador de livro, gravação do `.plez`, cópia, cabeçalho, relatórios | 14 commits | ✅ 2026-12-06 (branch `fase-34`) |
+| 35 | Notação descritiva no conversor de livro e o aviso de parágrafo perdido | 3 commits | ✅ 2026-12-06 (branch `fase-35`) |
 
 ---
 
@@ -1235,10 +1236,10 @@ corrigidos aqui, um commit por defeito, fora dos arquivos com trabalho de outra 
 >   dar, e a do parser não bate com o tabuleiro na tela.
 >
 > O que ficou aberto:
-> - **Notação descritiva no importador:** as 5 páginas descritivas do corpus perdem todos
->   os lances (157). Pede outra gramática de token e número de lance sem ponto.
-> - **O conversor não avisa quando um parágrafo com cara de lance não dá notação nenhuma:**
->   foi esse silêncio que escondeu os dois defeitos do importador.
+> - ~~**Notação descritiva no importador:** as 5 páginas descritivas do corpus perdem todos
+>   os lances (157).~~ Fase 35 (`62569a4`).
+> - ~~**O conversor não avisa quando um parágrafo com cara de lance não dá notação nenhuma.**~~
+>   Fase 35 (`7ff866a`).
 > - O relatório da exportação ainda desloca o número pelas partidas que `book_analyses`
 >   tira (o índice se perde em `parse_worker` e em `ui/controllers/export.py`).
 > - `ui/chess_panel.py::_set_board_from_path` repete a parada no lance ilegível: o tabuleiro
@@ -1251,6 +1252,52 @@ corrigidos aqui, um commit por defeito, fora dos arquivos com trabalho de outra 
 >   variante; o re-ancoramento do parser troca um lance perdido por outro legal sem avisar;
 >   espera pelo GIL em `parse_worker`; `issues.MISSING_SETUP` sem uso.
 > - O par `main` do crapper × dryer segue em 0,83 em `tools/quality/` (decisão da Fase 29).
+
+---
+
+## Fase 35 — Notação descritiva no conversor de livro · ~½ dia
+
+**Objetivo:** fechar os dois abertos do importador que a Fase 34 deixou: a página descritiva
+que some inteira e o silêncio quando isso acontece.
+
+> **Concluída em 2026-12-06**, no branch `fase-35`:
+> - **Aviso de parágrafo perdido** (`7ff866a`): se nenhum lance sobra de um parágrafo e
+>   dois ou mais sinais de notação dele (`notation_detect.SIGNALS`) ficaram sem leitura, o
+>   relatório da prévia nomeia o parágrafo pelas primeiras palavras.
+> - **Descritiva** (`62569a4`): `P-K4`, `Kt-KB3`, `PxP ch`, `P4R`, `C3AR` passam a ser
+>   notação. Um átomo novo só delimita a palavra; quem decide se é lance é
+>   `descriptive.parse_descriptive`, nas três famílias, como o resolvedor. O número sem
+>   ponto só vale grudado no lance, para "EXERCICIO 47" não partir a frase. Vírgula e ponto e
+>   vírgula ibéricos, `P x P` do extrator e a reticência solta das pretas também.
+>
+> Medido:
+> - **Corpus:** as 20 páginas, convertidas no idioma de cada uma e lidas pela cadeia de
+>   `test_corpus`, dão a linha principal e os nós do gabarito. As 5 descritivas iam a zero
+>   (Pachman 94 lances); as 15 algébricas e as 3 com `book_import` saem iguais byte a byte.
+> - **Aviso:** sinais não lidos dão 0 em cada página algébrica e 2 a 69 nas descritivas
+>   antes da mudança; limiares 1, 2 e 3 dão zero falso positivo. Depois dela, zero avisos
+>   nas 20 páginas.
+> - **Tempo:** página de 100 KiB em SAN 53 → 67 ms; a descritiva de 27 KiB 64 → 42 ms. A
+>   prévia reconverte a cada opção trocada, não a cada tecla.
+> - **Suíte:** 1 942 → 1 963 testes, verde em cada commit numa worktree limpa; ruff e `mypy`
+>   limpos; catraca da `ui/` em 126; portões de CRAP, duplicação e CONF passam (o código de
+>   saída de cada um, agora lido de verdade pela verificação).
+>
+> Decisões:
+> - **Nada de segunda gramática nem de número sem ponto solto:** o átomo descritivo só
+>   delimita, e a tabela de `descriptive.py` decide. O número sem ponto mora dentro do átomo.
+> - **O conversor não traduz descritiva para SAN:** o normalizador do editor já a lê, e o
+>   conversor só precisa não a destruir.
+>
+> O que ficou aberto:
+> - **Regra 6 numa página toda sem ponto** (`1 P-K4 2 Kt-KB3`): `_split_after_ply` e
+>   `_line_plies` contam lances por `\d+\.`, então a repetição de número não é detectada
+>   ali. Nenhuma página do corpus é assim.
+> - **"diagrama 12 P4R"**: o conversor não aplica a guarda `NOT_A_MOVE_NUMBER_BEFORE` do
+>   normalizador, e o número depois de "diagrama"/"página" entra no movetext quando cola num
+>   lance descritivo.
+> - Os demais abertos da Fase 34 seguem (relatório da exportação, `chess_panel`, `fsync` do
+>   `.bak.new`, arquivos com trabalho de outra sessão).
 
 ---
 
