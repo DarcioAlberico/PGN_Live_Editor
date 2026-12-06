@@ -82,6 +82,36 @@ class EnglishDescriptiveTests(unittest.TestCase):
         )
 
 
+class UndottedRuleSixTests(unittest.TestCase):
+    """A regra 6 — número repetido é alternativa — numa página escrita toda sem ponto.
+
+    `_first_move_number`, `_last_move_number` e `_line_plies` contavam lance por `\\d+\\.`,
+    então numa página que numera `1 P-K4 2 Kt-KB3` nenhum dos três via número nenhum: a
+    repetição não era detectada e o parágrafo seguinte continuava a linha como se fosse o
+    lance de depois. Nenhuma das vinte páginas do corpus é assim; o lado negativo da regra
+    (número solto na prosa) é o que as vinte medem, byte a byte.
+    """
+
+    def test_a_repeated_undotted_move_number_opens_a_variation(self):
+        """`3 B-QKt5` depois de `3 B-B4` não é o lance 4 — é outro terceiro."""
+        page = "1 P-K4 P-K4 2 Kt-KB3 Kt-QB3 3 B-B4 Kt-B3\n3 B-QKt5 P-Q3 4 P-Q4"
+        report = convert_book_text(page, BookImportOptions(locale="en"))
+
+        self.assertEqual("1 P-K4 P-K4 2 Kt-KB3 Kt-QB3 3 B-B4 ( 3 B-QKt5 P-Q3 4 P-Q4 ) Kt-B3", report.text)
+        self.assertEqual(1, report.stats["regressions"])
+
+    def test_the_variation_comes_right_after_the_move_it_repeats(self):
+        """O `(` entra depois do lance 5 das brancas, e os lances de depois dele voltam atrás do `)`.
+
+        É `_split_after_ply` contando meio-lance por meio-lance sem um ponto na página: errado
+        por um, a variante sairia dentro do lance anterior ou depois da linha inteira.
+        """
+        page = "4 Kt-B3 Kt-B3 5 P-Q4 PxP 6 KtxP B-K2\n5 KtxP KtxKt"
+        report = convert_book_text(page, BookImportOptions(locale="en"))
+
+        self.assertEqual("4 Kt-B3 Kt-B3 5 P-Q4 ( 5 KtxP KtxKt ) PxP 6 KtxP B-K2", report.text)
+
+
 class IberianDescriptiveTests(unittest.TestCase):
     """`P4R`, `C3AR`, `TD1C`: o livro espanhol e o português, com a fileira antes da coluna."""
 

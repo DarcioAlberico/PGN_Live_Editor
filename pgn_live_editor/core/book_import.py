@@ -155,6 +155,25 @@ def _reads_as_descriptive(token: str) -> bool:
     return any(parse_descriptive(token, LANGUAGES[code]) is not None for code in FALLBACK_ORDER)
 
 
+#: O lance descritivo sozinho, do jeito que o atomo de `_token_re` o delimita --
+#: para quem precisa olhar **so** o que vem adiante de um numero sem ponto. Vem
+#: dos mesmos tres pedacos, e nao de uma segunda escrita deles.
+_DESCRIPTIVE_MOVE_RE = re.compile(rf"{_DESCRIPTIVE_HAS_A_SQUARE}({_DESCRIPTIVE_CORE}{_DESCRIPTIVE_TAIL})(?![\w-])")
+
+
+def _opens_a_descriptive_move(text: str) -> bool:
+    """`text` comeca por lance descritivo?
+
+    E a condicao que contem o numero **sem ponto** -- a mesma do atomo, com o
+    regex delimitando e `descriptive.py` decidindo. Sem ela, o `47` de
+    "EXERCICIO 47 - Brancas jogam" seria numero de lance e partiria a frase em
+    duas; com ela, o `2` de `2 Kt-KB3` e numero de lance onde o livro ingles
+    antigo nao escreve ponto.
+    """
+    match = _DESCRIPTIVE_MOVE_RE.match(text)
+    return match is not None and _reads_as_descriptive(match.group(1))
+
+
 # Com teto: o idioma tambem vem do arquivo de projeto, que e JSON editavel, e um
 # cache sem limite cresceria com cada valor estranho que aparecesse ali. Seis
 # idiomas existem; dezesseis e folga de sobra.
@@ -1029,7 +1048,12 @@ def _label_comment(label: str) -> str:
 #: posicao -- seis lances ilegiveis na pagina de Panov. A corrida e a mesma do
 #: `_MOVE_NUMBER` daqui e a do `MOVE_NUMBER_PATTERN` do normalizador: tres
 #: leitores do mesmo numero, uma forma so.
-_LEADING_NUMBER_RE = re.compile(r"(?<![\w.])(\d{1,3})\s*((?:\.\s*)+)")
+#: A segunda alternativa e o numero **sem ponto** do livro ingles antigo (`2
+#: Kt-KB3`). Sem ela, numa pagina escrita toda assim a espinha nao via numero
+#: nenhum e a regra 6 nao existia ali: o paragrafo que repete o lance 3
+#: continuava a linha como se fosse o 4. Ela so pre-filtra pela maiuscula com
+#: que todo lance descritivo comeca; quem contem o numero e `_numbered_ply`.
+_LEADING_NUMBER_RE = re.compile(r"(?<![\w.])(\d{1,3})(?:\s*((?:\.\s*)+)|[ \t]+(?=[A-Z]))")
 _BRACE_SPAN_RE = re.compile(r"\{[^}]*\}")
 
 
@@ -1061,20 +1085,36 @@ def _own_line(text: str) -> str:
     return "".join(kept)
 
 
+def _numbered_ply(match: re.Match) -> tuple[int, bool] | None:
+    """`(numero, e_das_brancas)` do numero que `match` leu, ou None quando ele nao e de lance.
+
+    O numero sem ponto vale so grudado no lance, e a pagina que o escreve assim
+    poe os dois meios-lances depois dele -- `2 Kt-KB3 Kt-QB3` --, de modo que ele
+    e sempre o das brancas: a reticencia do lance das pretas e de quem escreve
+    ponto.
+    """
+    dots = match.group(2)
+    if dots is None and not _opens_a_descriptive_move(match.string[match.end() :]):
+        return None
+    return int(match.group(1)), dots is None or dots.count(".") == 1
+
+
+def _move_numbers(text: str) -> Iterator[tuple[int, bool]]:
+    """Cada numero de lance da linha do **proprio** trecho, na ordem da pagina."""
+    for match in _LEADING_NUMBER_RE.finditer(_own_line(text)):
+        ply = _numbered_ply(match)
+        if ply is not None:
+            yield ply
+
+
 def _first_move_number(text: str) -> tuple[int, bool] | None:
     """`(numero, e_das_brancas)` do primeiro lance numerado do trecho."""
-    match = _LEADING_NUMBER_RE.search(_own_line(text))
-    if not match:
-        return None
-    return int(match.group(1)), match.group(2).count(".") == 1
+    return next(_move_numbers(text), None)
 
 
 def _last_move_number(text: str) -> tuple[int, bool] | None:
-    matches = list(_LEADING_NUMBER_RE.finditer(_own_line(text)))
-    if not matches:
-        return None
-    last = matches[-1]
-    return int(last.group(1)), last.group(2).count(".") == 1
+    numbers = list(_move_numbers(text))
+    return numbers[-1] if numbers else None
 
 
 def _continues(previous: tuple[int, bool] | None, candidate: tuple[int, bool] | None) -> bool:
@@ -1320,6 +1360,11 @@ def _convert_paragraph(chunk: _Chunk, options: BookImportOptions, report: BookIm
 
 
 _NUMBERED_TOKEN_RE = re.compile(r"^(\d+)\.(\.\.)?(.*)$")
+#: O numero de lance **sem ponto**, que na pagina e um token sozinho: `2 Kt-KB3`.
+#: A corrida de tres digitos e a de `_MOVE_NUMBER`, para o ano de `London 1783`
+#: ficar de fora -- aqui ela importa duas vezes, porque um token de quatro
+#: digitos nao tem o espaco que o `(?<![\w.])` do `_LEADING_NUMBER_RE` consulta.
+_UNDOTTED_TOKEN_RE = re.compile(r"^\d{1,3}$")
 #: Mesma tabela de resultados de `_RESULT`, e pelo mesmo motivo: resultado nao e lance.
 _NOT_A_MOVE_TOKEN_RE = re.compile(rf"^(?:\$\d+|[!?]{{1,2}}|{alternation(VALID_RESULTS)}|[^\w].*)$")
 
@@ -1343,6 +1388,27 @@ def _split_after_ply(text: str, number: int, is_black: bool) -> tuple[str, str] 
     return None
 
 
+def _following_token(tokens: list[re.Match[str]], position: int) -> str:
+    """O texto do token seguinte, ou vazio no fim do trecho."""
+    return tokens[position + 1].group() if position + 1 < len(tokens) else ""
+
+
+def _ply_opened_by(token: str, following: str) -> tuple[int, str] | None:
+    """O meio-lance que o numero de lance na frente de `token` abre, e o que sobra do token depois dele.
+
+    None quando `token` nao comeca por numero de lance. O numero sem ponto e um
+    token sozinho e o lance dele e o `following`, entao o resto volta vazio: quem
+    conta aquele lance e a volta seguinte do laco, como conta qualquer lance sem
+    numero na frente.
+    """
+    numbered = _NUMBERED_TOKEN_RE.match(token)
+    if numbered:
+        return 2 * (int(numbered.group(1)) - 1) + int(bool(numbered.group(2))), numbered.group(3)
+    if _UNDOTTED_TOKEN_RE.match(token) and _opens_a_descriptive_move(following):
+        return 2 * (int(token) - 1), ""
+    return None
+
+
 def _line_plies(text: str, tokens: list[re.Match[str]]) -> Iterator[tuple[int, int]]:
     """(meio-lance, indice em `tokens`) de cada lance da linha do paragrafo, contado pelos numeros dela."""
     spans = comment_spans(text)
@@ -1356,10 +1422,9 @@ def _line_plies(text: str, tokens: list[re.Match[str]]) -> Iterator[tuple[int, i
         if depth or opened:
             depth = max(0, depth + opened - closed)
             continue
-        numbered = _NUMBERED_TOKEN_RE.match(token)
-        if numbered:
-            next_ply = 2 * (int(numbered.group(1)) - 1) + int(bool(numbered.group(2)))
-            token = numbered.group(3)
+        numbered = _ply_opened_by(token, _following_token(tokens, position))
+        if numbered is not None:
+            next_ply, token = numbered
         if next_ply is None or not token or _NOT_A_MOVE_TOKEN_RE.match(token):
             continue
         yield next_ply, position
