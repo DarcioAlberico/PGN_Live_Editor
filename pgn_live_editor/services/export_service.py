@@ -217,17 +217,16 @@ class BookExportReport:
     games: int = 0
     nodes: int = 0
     failed_games: list[tuple[int, RoundTripReport]] = field(default_factory=list)
-    """As partidas que nao conferem, pelo indice delas **na lista recebida**.
+    """As partidas que nao conferem, pelo numero de cada uma (ver `numbers` de `build_book_pgn`).
 
-    E a lista que entrou, nao a que saiu: a quarentena tira partidas do meio, e numerando a
+    Nao e a posicao na lista que **sai**: a quarentena tira partidas do meio, e numerando a
     lista que sai o laudo chamava de "partida 1" a partida que o painel mostra como 2 (C3).
-    O painel numera por `GameSegment.index`, entao os dois numeros batem enquanto quem chama
-    entregar todos os segmentos do documento, na ordem. Hoje `ui/controllers/export.py` filtra
-    os segmentos sem lance, sem resultado e sem cabecalho antes de chamar: um capitulo de
-    prosa no meio do livro ainda desloca o que os laudos daqui citam.
+    O painel numera por `GameSegment.index`, e e esse numero que quem chama entrega em
+    `numbers` -- sem ele, a posicao na lista recebida serve de numero, e qualquer partida que
+    o chamador tenha filtrado antes (um capitulo de prosa, por exemplo) desloca o resto.
     """
     header_problems: list[tuple[int, list[str]]] = field(default_factory=list)
-    """Os problemas de `validate_pgn_headers` de cada partida que os tem, pelo mesmo indice.
+    """Os problemas de `validate_pgn_headers` de cada partida que os tem, pelo mesmo numero.
 
     Separado de `failed_games` porque e outra coisa: o round-trip compara o PGN gerado com a
     AST, e nem toca no `Result` nem na coerencia de `SetUp` com `FEN`. Um FEN que o
@@ -250,12 +249,14 @@ class BookExportReport:
             blocks.append(f"{self.games} partida(s) exportada(s), {self.nodes} lances conferidos.")
         if self.failed_games:
             detail = "\n".join(
-                f"- partida {index + 1}: {report.problems[0] if report.problems else 'divergencia'}"
-                for index, report in self.failed_games[:8]
+                f"- partida {number + 1}: {report.problems[0] if report.problems else 'divergencia'}"
+                for number, report in self.failed_games[:8]
             )
             blocks.append(f"{len(self.failed_games)} de {self.games} partida(s) não conferem:\n{detail}")
         if self.header_problems:
-            detail = "\n".join(f"- partida {index + 1}: {problems[0]}" for index, problems in self.header_problems[:8])
+            detail = "\n".join(
+                f"- partida {number + 1}: {problems[0]}" for number, problems in self.header_problems[:8]
+            )
             blocks.append(f"{len(self.header_problems)} de {self.games} partida(s) com cabeçalho incoerente:\n{detail}")
         if self.quarantined:
             listed = ", ".join(diagram.label for diagram in self.quarantined[:8])
@@ -297,12 +298,28 @@ def export_audit_text(
     return "\n".join(lines) + "\n"
 
 
+def _game_numbers(count: int, numbers: Sequence[int] | None) -> list[int]:
+    """O numero de cada uma das `count` partidas: o que quem chama entregou, ou a posicao.
+
+    Sem `numbers`, a posicao serve de numero, que e o certo quando a lista tem todas as
+    partidas do documento na ordem. Entregar numeros a menos ou a mais nao e uma lista a
+    numerar de outro jeito, e um desalinho: numerar o que sobrou daria laudo errado em
+    silencio, que e justo o defeito (C3).
+    """
+    if numbers is None:
+        return list(range(count))
+    if len(numbers) != count:
+        raise ValueError(f"{len(numbers)} numero(s) de partida para {count} partida(s)")
+    return list(numbers)
+
+
 def quarantine_rejected(
     games: Sequence[tuple[GameAST, str]],
+    numbers: Sequence[int] | None = None,
 ) -> tuple[list[tuple[int, GameAST, str]], list[BlockDiagram]]:
-    """As partidas que vao ao arquivo, com o indice que tinham aqui, e os diagramas rejeitados.
+    """As partidas que vao ao arquivo, com o numero de cada uma, e os diagramas rejeitados.
 
-    O indice acompanha a partida porque e por ele que o laudo a cita, e a lista que sai tem
+    O numero acompanha a partida porque e por ele que o laudo a cita, e a lista que sai tem
     buracos onde a quarentena agiu (ver `BookExportReport.failed_games`). O diagrama rejeitado
     leva a partida dele fora do arquivo.
 
@@ -316,43 +333,53 @@ def quarantine_rejected(
     """
     kept: list[tuple[int, GameAST, str]] = []
     left_out: list[BlockDiagram] = []
-    for index, (ast, start_fen) in enumerate(games):
+    for number, (ast, start_fen) in zip(_game_numbers(len(games), numbers), games, strict=True):
         if diagram := rejected_diagram(dict(ast.headers)):
             left_out.append(diagram)
         else:
-            kept.append((index, ast, start_fen))
+            kept.append((number, ast, start_fen))
     return kept, left_out
 
 
 def build_book_pgn(
-    games: Sequence[tuple[GameAST, str]], *, policy: ExportPolicy = "quarantine"
+    games: Sequence[tuple[GameAST, str]],
+    *,
+    policy: ExportPolicy = "quarantine",
+    numbers: Sequence[int] | None = None,
 ) -> tuple[str, BookExportReport]:
     """Um unico PGN com todas as partidas, cada uma conferida por round-trip.
 
     `quarantine` e a politica da exportacao: a partida do diagrama que a revisao rejeitou
     nao vai ao arquivo, e o laudo a nomeia. As outras politicas levam a posicao reprovada
     ao arquivo, que era o que a exportacao fazia antes da decisao do dono.
+
+    `numbers` e o numero de painel de cada partida de `games`, na mesma ordem: quem chamou
+    filtrou a lista antes (`book_analyses` deixa de fora o capitulo de prosa) e so ele sabe
+    que numero cada partida tem no documento. Sem ele vale a posicao na lista recebida.
     """
     quarantined: list[BlockDiagram] = []
     if policy == "quarantine":
-        exported, quarantined = quarantine_rejected(games)
+        exported, quarantined = quarantine_rejected(games, numbers)
     else:
-        # As outras politicas levam tudo ao arquivo, cada partida com o mesmo indice.
-        exported = [(index, ast, start_fen) for index, (ast, start_fen) in enumerate(games)]
+        # As outras politicas levam tudo ao arquivo, cada partida com o mesmo numero.
+        exported = [
+            (number, ast, start_fen)
+            for number, (ast, start_fen) in zip(_game_numbers(len(games), numbers), games, strict=True)
+        ]
     report = BookExportReport(games=len(exported), quarantined=quarantined)
     texts: list[str] = []
 
-    for index, ast, start_fen in exported:
+    for number, ast, start_fen in exported:
         pgn_text, game_report = build_pgn(ast, start_fen)
         texts.append(pgn_text.rstrip("\n"))
         report.nodes += game_report.actual_nodes
         if not game_report.ok:
-            report.failed_games.append((index, game_report))
+            report.failed_games.append((number, game_report))
         # Relatar, nao impedir: a partida de cabecalho incoerente vai para o arquivo como
         # esta. Um FEN que o python-chess recusa nao e dado que a exportacao possa consertar
         # sozinha -- quem conserta e quem le o livro.
         if header_problems := validate_pgn_headers(dict(ast.headers), start_fen):
-            report.header_problems.append((index, header_problems))
+            report.header_problems.append((number, header_problems))
 
     # Duas quebras entre partidas: e o separador que o padrao PGN exige.
     return ("\n\n".join(texts) + "\n" if texts else "", report)

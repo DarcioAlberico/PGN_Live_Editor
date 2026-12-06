@@ -135,6 +135,23 @@ class WindowExportNumbersTests(unittest.TestCase):
 
         self.assertEqual(["02_Smyslov-Rudakovsky.pgn"], sorted(path.name for path in self.directory.glob("*.pgn")))
 
+    def test_the_book_report_cites_the_number_the_panel_shows(self):
+        """Antes: "- partida 1:", que no painel e o capitulo de prosa.
+
+        O filtro de `book_analyses` tira a prosa antes de a exportacao contar, e a caixa de
+        conferencia do livro numerava a lista filtrada.
+        """
+        self.window.editor_panel.load_document_text(PROSE + SEPARATOR + BROKEN)
+
+        with mock.patch.object(QMessageBox, "warning", return_value=QMessageBox.StandardButton.Cancel) as warning:
+            trigger(self.window, "Exportar o livro num arquivo...")
+
+        self.assertEqual(1, warning.call_count)
+        title, text = warning.call_args.args[1:3]
+        self.assertEqual("Conferência do livro", title)
+        self.assertIn("- partida 2:", text)
+        self.assertNotIn("- partida 1:", text)
+
 
 class QualityReportNumbersTests(unittest.TestCase):
     """O laudo de qualidade gravado pela janela, com um capitulo de prosa no caminho."""
