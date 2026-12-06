@@ -395,7 +395,7 @@ Seis regras, cada uma desligável, com prévia e relatório:
 | # | Regra | Por quê |
 |---|---|---|
 | 1 | **Rótulos → variantes aninhadas.** O primeiro irmão continua a linha; os demais viram `( … )` **logo depois do primeiro lance dele**, com o rótulo impresso na cabeça da variante (`( {B)} 8.Bh4 … )`). Desligada, cada parágrafo fica solto — e o rótulo fica com ele, como `{A)}` na frente: a regra decide a estrutura, não se o livro rotulou | em PGN a variante é alternativa ao lance imediatamente anterior, não ao último; e o rótulo na cabeça é a forma que o sumário da §4.7 lê, para quem leu `C2)` na página achar `C2)` na árvore |
-| 2 | **`[ … ; … ]` → variantes irmãs** | é como o livro escreve alternativa embutida; `;` separa irmãs |
+| 2 | **`[ … ; … ]` → variantes irmãs.** O relatório conta os grupos que **viraram** variante, não os `[` da página: `[D]` e `[on b3]` não têm lance dentro e caem na regra 3 | é como o livro escreve alternativa embutida; `;` separa irmãs; e um número que promete variante onde o PGN tem comentário é pior que número nenhum |
 | 3 | **Prosa → `{comentário}`** | sem isto, metade do livro some do PGN exportado |
 | 4 | **Mobiliário de página fora** — `Position after:`, cabeçalho corrente, número de página, `Show/Hide Solution` | não é notação nem comentário |
 | 5 | **`□ 1.?` / `■ 1...?` abre partida** com separador e cabeçalho | são 176 exercícios num volume; sem isto seriam uma partida só |

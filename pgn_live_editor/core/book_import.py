@@ -368,7 +368,21 @@ def _to_chunks(lines: list[str]) -> list[_Chunk]:
 # ----------------------------------------------------------------------
 
 
-def _brackets_to_parens(text: str, report: BookImportReport) -> str:
+@dataclass(frozen=True)
+class _Brackets:
+    """O paragrafo com os colchetes virados parenteses, e onde ficou cada `(` novo.
+
+    As posicoes sao o que liga o colchete ao veredito de `_settle_parens`, que
+    so corre depois: quem conta a estatistica e o grupo que **sobrou** variante,
+    nao o `[` que a pagina escreveu.
+    """
+
+    text: str
+    #: Posicao, em `text`, de cada `(` que esta etapa escreveu.
+    openers: frozenset[int]
+
+
+def _brackets_to_parens(text: str, report: BookImportReport) -> _Brackets:
     """`[A; B]` -> `( A ) ( B )`, sem tocar em `[Event "..."]`, `[%cal]` nem em comentario.
 
     O colchete protegido e o comentario sao copiados **inteiros**: antes o `[`
@@ -376,6 +390,7 @@ def _brackets_to_parens(text: str, report: BookImportReport) -> str:
     variante no meio, e colchetes dentro de `{...}` viravam variante (L-16).
     """
     out: list[str] = []
+    openers: list[int] = []
     depth = 0
     index = 0
 
@@ -390,7 +405,7 @@ def _brackets_to_parens(text: str, report: BookImportReport) -> str:
         index = start + 1
         if char == "[":
             depth += 1
-            report.stats["brackets"] += 1
+            openers.append(len(out))
             out.append("(")
         elif char == "]" and depth > 0:
             depth -= 1
@@ -398,8 +413,9 @@ def _brackets_to_parens(text: str, report: BookImportReport) -> str:
         elif char == ";" and depth > 0:
             # Dentro de colchete, `;` separa linhas irmas -- fecha uma e
             # abre a proxima, no mesmo ponto de ancoragem.
-            out.append(") (")
-            report.stats["brackets"] += 1
+            out.append(") ")
+            openers.append(len(out))
+            out.append("(")
         else:
             out.append(char)
     out.append(text[index:])
@@ -408,7 +424,17 @@ def _brackets_to_parens(text: str, report: BookImportReport) -> str:
         report.notes.append(f"{depth} colchete(s) sem fechamento; foram fechados no fim do parágrafo.")
         out.append(")" * depth)
 
-    return "".join(out)
+    return _Brackets("".join(out), _piece_starts(out, openers))
+
+
+def _piece_starts(pieces: list[str], wanted: list[int]) -> frozenset[int]:
+    """Onde comeca, no texto que `pieces` junta, cada peca cujo indice esta em `wanted`."""
+    starts: list[int] = []
+    position = 0
+    for piece in pieces:
+        starts.append(position)
+        position += len(piece)
+    return frozenset(starts[index] for index in wanted)
 
 
 #: O que `_brackets_to_parens` precisa olhar; o resto do texto e copiado como esta.
@@ -429,6 +455,9 @@ def _verbatim_end(text: str, start: int) -> int:
 class _Tok:
     kind: str  # 'notation' | 'san' | 'nag' | 'prose'
     text: str
+    #: Onde o token comeca no paragrafo -- e por onde a contagem de colchetes
+    #: reencontra o `(` que `_brackets_to_parens` escreveu.
+    start: int = 0
 
 
 #: A ordem importa: e a mesma da alternancia de `_TOKEN_RE`. `lastgroup` nao
@@ -444,24 +473,26 @@ def _matched_group(match: re.Match) -> str:
     return "other"
 
 
+def _token_kind(match: re.Match) -> str:
+    """O papel do token: `notation`, `san`, `nag` ou `prose` -- vazio para o espaco, que nao vira token."""
+    group = _matched_group(match)
+    if group == "space":
+        return ""
+    if group in {"brace", "paren", "number"}:
+        return "notation"
+    if group == "atom":
+        # Numero de lance grudado nao deixa duvida; lance solto ainda pode ser
+        # uma casa citada na prosa ("thanks to the e5 weakness").
+        return "notation" if match.group("num") else "san"
+    return "nag" if group == "nag" else "prose"
+
+
 def _classify(text: str) -> list[_Tok]:
     tokens: list[_Tok] = []
     for match in _TOKEN_RE.finditer(text):
-        kind = _matched_group(match)
-        value = match.group(0)
-
-        if kind == "space":
-            continue
-        if kind in {"brace", "paren", "number"}:
-            tokens.append(_Tok("notation", value))
-        elif kind == "atom":
-            # Numero de lance grudado nao deixa duvida; lance solto ainda
-            # pode ser uma casa citada na prosa ("thanks to the e5 weakness").
-            tokens.append(_Tok("notation" if match.group("num") else "san", value))
-        elif kind == "nag":
-            tokens.append(_Tok("nag", value))
-        else:
-            tokens.append(_Tok("prose", value))
+        kind = _token_kind(match)
+        if kind:
+            tokens.append(_Tok(kind, match.group(0), match.start()))
     return tokens
 
 
@@ -665,10 +696,21 @@ def _tidy_prose(body: str) -> str:
     return re.sub(r"\s{2,}", " ", body).strip()
 
 
-def _wrap_prose(text: str, report: BookImportReport) -> str:
+def _surviving_brackets(tokens: list[_Tok], openers: frozenset[int]) -> int:
+    """Quantos `[...]` do paragrafo `_settle_parens` deixou virar variante de verdade.
+
+    `The knight [on b3] was badly placed` nao tem lance dentro, e o par inteiro
+    volta a prosa: contar o `[` era prometer no sumario uma variante que o PGN
+    nao tem. Chamar depois de `_settle_parens` e o que faz a conta valer.
+    """
+    return sum(1 for token in tokens if token.kind == "notation" and token.start in openers)
+
+
+def _wrap_prose(text: str, report: BookImportReport, bracket_openers: frozenset[int]) -> str:
     """Envolve em `{}` todo trecho que nao e notacao."""
     tokens = _classify(text)
     _settle_parens(tokens)
+    report.stats["brackets"] += _surviving_brackets(tokens, bracket_openers)
     _promote_adjacent_moves(tokens)
     _demote_citations(tokens, report)
 
@@ -881,11 +923,18 @@ def _repair_glyphs(text: str, options: BookImportOptions, report: BookImportRepo
 
 def _convert_paragraph(chunk: _Chunk, options: BookImportOptions, report: BookImportReport) -> None:
     """Colchetes viram variantes e prosa vira comentario, dentro de um paragrafo."""
-    body = chunk.text
-    if options.brackets_to_variations:
-        body = _brackets_to_parens(body, report)
+    brackets = (
+        _brackets_to_parens(chunk.text, report)
+        if options.brackets_to_variations
+        else _Brackets(chunk.text, frozenset())
+    )
+    body = brackets.text
     if options.prose_to_comments:
-        body = _wrap_prose(body, report)
+        body = _wrap_prose(body, report, brackets.openers)
+    else:
+        # Sem a regra 3 nao ha `_settle_parens`, e ninguem devolve parentese
+        # nenhum a prosa: todo grupo de colchete chega ao PGN como variante.
+        report.stats["brackets"] += len(brackets.openers)
     chunk.text = re.sub(r"\s{2,}", " ", body).strip()
     if chunk.label:
         report.stats["labels"] += 1

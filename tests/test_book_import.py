@@ -351,6 +351,26 @@ class BracketTests(unittest.TestCase):
         self.assertIn('[Event "Teste"]', convert_book_text(source).text)
         self.assertIn("[%cal Ge2e4]", convert_book_text(source).text)
 
+    def test_the_count_is_of_the_brackets_that_became_variations(self):
+        """O sumario conta variante, nao `[`."""
+        self.assertEqual(1, convert_book_text("11.Nce2 Qb6 [11...Nxe4? 12.Qxb4!] 12.e5").stats["brackets"])
+        self.assertEqual(
+            2, convert_book_text("15.Bh6 g6 [15...Nh5? 16.exd5; 15...Ne8? 16.Rxe8] 16.Bxf8").stats["brackets"]
+        )
+
+    def test_a_bracket_without_a_move_inside_is_not_counted(self):
+        """`[on b3]` nao tem lance dentro: `_settle_parens` o devolve a prosa.
+
+        Contar o `[` prometia no sumario uma variante que o PGN exportado nao
+        tem -- e o relatorio e o unico lugar onde quem cola a pagina confere o
+        que o conversor fez.
+        """
+        report = convert_book_text("16.Nbd4 The knight [on b3] was badly placed. 16...Qb6")
+
+        self.assertEqual("16.Nbd4 {The knight (on b3) was badly placed.} 16...Qb6", report.text)
+        self.assertEqual(0, report.stats["brackets"])
+        self.assertNotIn("colchetes", report.summary())
+
 
 class ProseParenthesisTests(unittest.TestCase):
     """Parentese de prosa nao e parentese de variante.
