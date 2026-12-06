@@ -48,6 +48,7 @@ import chess
 
 from .candidates import ENGLISH_PIECE_LETTERS, LOCALE_PIECE_MAPS
 from .delimiters import comment_spans, in_comment, structural_chars
+from .descriptive import FALLBACK_ORDER, LANGUAGES, parse_descriptive
 from .fen_tools import DIAGRAM_MARK
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols
 from .normalizer import LiveTextNormalizer, comment_span_end
@@ -113,6 +114,47 @@ def _piece_letters(locale: str) -> str:
     return "".join(sorted(ENGLISH_PIECE_LETTERS | set(LOCALE_PIECE_MAPS.get(locale, {}))))
 
 
+#: O miolo de um lance descritivo, como a pagina o escreve: `P-K4`, `Kt-KB3`,
+#: `PxP`, `QPxB`, `P4R`, `C3AR`, `TD1C`, `C/4D-5C`, `P-K8=Q`, `R-B7+`. Comeca por
+#: letra de peca em **maiuscula** e segue pelo alfabeto da descritiva. A
+#: maiuscula nao e estilo: ela e a unica coisa que separa `D4D` (dama, descritiva
+#: portuguesa) de `d4` (SAN), e e a mesma exigencia de
+#: `descriptive._written_like_descriptive` (L-01). As minusculas toleradas sao as
+#: tres que a notacao usa: o `x` da captura, o `t` do `Kt` ingles anterior a 1950
+#: e o sufixo do fim (abaixo).
+#: A origem entre parenteses (`C(4D)5C`, `T(1A)1D`, `N(Q2)-B3`) entra fechada,
+#: nunca como parentese solto: assim ela fica **dentro** do lance em vez de abrir
+#: uma variante no meio dele, e o `)` de um rotulo citado na prosa (`the line in
+#: C) above`) continua sendo o parentese que `_settle_parens` julga.
+#: `descriptive.prepare_token` ja le esta forma sem a ajuda do normalizador.
+_DESCRIPTIVE_CORE = r"(?:Kt|[A-Z])(?:Kt|[A-Z0-9]|\([A-Z0-9]{1,4}\)|[x×/=+#-])*"
+#: O sufixo que o livro cola no lance em minusculas: `Q-B3ch`, `PxPe.p.`,
+#: `BxPdis.ch`, `Q-R7mate`. Tem de comecar por letra: assim o ponto que fecha a
+#: frase (`10. C7A+.`) fica de fora do lance, onde um PGN nao o aceitaria.
+_DESCRIPTIVE_TAIL = r"(?:[a-z][a-z.]{0,5})?"
+#: Sem digito nem captura nao ha lance descritivo nenhum, e e esta guarda que faz
+#: palavra de prosa em maiuscula (`SMYSLOV`, `THE`, `RESUMO`) nem chegar ao grupo
+#: `desc`: ela cai no `other` de sempre, com o mesmo pedaco de texto que sempre
+#: teve. E o que mantem a pagina algebrica igual byte a byte.
+_DESCRIPTIVE_HAS_A_SQUARE = r"(?=[A-Za-z0-9x×/=+#()-]*[\dx×])"
+
+
+@lru_cache(maxsize=4096)
+def _reads_as_descriptive(token: str) -> bool:
+    """O token e lance descritivo para o `descriptive.py` -- a autoridade do programa, nao uma segunda gramatica.
+
+    O regex acima so **delimita** o token; quem diz se ele e lance e a mesma
+    tabela que o resolvedor usa com o tabuleiro na mao, nas tres familias que ela
+    conhece (`FALLBACK_ORDER`). Em todas, e nao so na do idioma do editor, porque
+    o resolvedor tambem le as tres: um livro espanhol aberto com a caixa em
+    portugues tem de continuar legivel (`descriptive_candidates`).
+
+    Em cache porque a previa do dialogo reconverte o documento a cada opcao
+    trocada, e uma pagina repete `PxP` e `P-K4` dezenas de vezes.
+    """
+    return any(parse_descriptive(token, LANGUAGES[code]) is not None for code in FALLBACK_ORDER)
+
+
 # Com teto: o idioma tambem vem do arquivo de projeto, que e JSON editavel, e um
 # cache sem limite cresceria com cada valor estranho que aparecesse ali. Seis
 # idiomas existem; dezesseis e folga de sobra.
@@ -125,7 +167,7 @@ def _token_re(locale: str) -> re.Pattern[str]:
     o relatorio dizendo "Nenhuma decisão duvidosa.". Monta-la por idioma e o que
     faz o conversor ver a notacao que o resto do programa (normalizador,
     resolvedor, descritiva) ja via. Em cache porque a previa do dialogo reconverte
-    o documento a cada tecla.
+    o documento a cada opcao trocada.
     """
     pieces = _piece_letters(locale)
     san_alt = (
@@ -137,12 +179,24 @@ def _token_re(locale: str) -> re.Pattern[str]:
     # seguem: `10.Nb3?!`, `8...Nxe4!∓`, `O-O`. As bordas `(?<![\w-])`/`(?![\w-])`
     # sao o que impede `d4-square` e `Nothing` de virarem lance.
     atom = rf"(?<![\w-])(?:(?P<num>{_MOVE_NUMBER})\s*)?(?P<san>{san_alt})(?P<nags>(?:{_NAG_ALT})*)(?![\w-])"
+    # O atomo descritivo, com a mesma forma: numero opcional, lance, anotacoes.
+    # O numero **sem ponto** vive so aqui -- `2 Kt-KB3` e o que o livro ingles
+    # antigo escreve --, e o que o contem e o lance adiante: sozinho, `47` de
+    # "EXERCICIO 47 - Brancas jogam" voltaria a ser numero de lance e partiria a
+    # frase em duas (e a mesma condicao do `UNDOTTED_MOVE_NUMBER_PATTERN` do
+    # normalizador, que vale depois, no editor). Vem antes do grupo `number`
+    # justamente para que `1 P-K4` saia um atomo so, e nao numero + palavra.
+    descriptive = (
+        rf"(?<![\w-])(?:(?P<dnum>{_MOVE_NUMBER}|\d{{1,3}})\s*)?{_DESCRIPTIVE_HAS_A_SQUARE}"
+        rf"(?P<dsan>{_DESCRIPTIVE_CORE}{_DESCRIPTIVE_TAIL})(?P<dnags>(?:{_NAG_ALT})*)(?![\w-])"
+    )
     return re.compile(
         r"(?P<brace>\{[^}]*\})"
         rf"|(?P<protected>{_PROTECTED_BRACKET})"
         r"|(?P<paren>[()])"
         rf"|(?P<result>{_RESULT})"
         rf"|(?P<atom>{atom})"
+        rf"|(?P<desc>{descriptive})"
         rf"|(?P<number>(?<![\w.]){_MOVE_NUMBER}(?![\w.]))"
         rf"|(?P<nag>{_NAG_ALT})"
         r"|(?P<space>\s+)"
@@ -549,7 +603,7 @@ class _Tok:
 #: A ordem importa: e a mesma da alternancia de `_token_re`. `lastgroup` nao
 #: serve aqui porque `atom` tem grupos nomeados dentro dele e o `re` devolve
 #: o mais interno que casou, nao o da alternativa.
-_TOKEN_GROUPS = ("brace", "protected", "paren", "result", "atom", "number", "nag", "space", "other")
+_TOKEN_GROUPS = ("brace", "protected", "paren", "result", "atom", "desc", "number", "nag", "space", "other")
 
 
 def _matched_group(match: re.Match) -> str:
@@ -557,6 +611,12 @@ def _matched_group(match: re.Match) -> str:
         if match.group(name) is not None:
             return name
     return "other"
+
+
+def _is_a_move(match: re.Match) -> bool:
+    """O casamento e um **lance** -- algebrico ou descritivo -- e nao numero solto, parentese, resultado ou palavra."""
+    group = _matched_group(match)
+    return group == "atom" or (group == "desc" and _reads_as_descriptive(match.group("dsan")))
 
 
 def _token_kind(match: re.Match) -> str:
@@ -568,10 +628,15 @@ def _token_kind(match: re.Match) -> str:
         return "verbatim"
     if group in {"brace", "paren", "number", "result"}:
         return "notation"
-    if group == "atom":
+    if group in {"atom", "desc"}:
+        if not _is_a_move(match):
+            # Palavra que tinha forma de lance descritivo e a tabela recusou
+            # (`N.o`, `P-K9`): volta a prosa, com o mesmo texto que o grupo
+            # `other` lhe daria.
+            return "prose"
         # Numero de lance grudado nao deixa duvida; lance solto ainda pode ser
         # uma casa citada na prosa ("thanks to the e5 weakness").
-        return "notation" if match.group("num") else "san"
+        return "notation" if match.group("num" if group == "atom" else "dnum") else "san"
     return "nag" if group == "nag" else "prose"
 
 
@@ -669,11 +734,25 @@ def _settle_nags(tokens: list[_Tok]) -> None:
 #: dele perdia a vizinhanca e saia num comentario so para ele.
 _ANCHORS = frozenset({"notation", "verbatim"})
 
+#: A pontuacao com que o livro iberico separa os dois lances do par: `1. C3C!,
+#: DxP; 2. T7AD, TD1C`. Entre lances ela nao e vizinha de ninguem -- contada como
+#: prosa, ela deixava o lance das pretas sem nenhum vizinho de notacao e ele
+#: saia num comentario so para ele, metade da pagina de Pachman. O parentese
+#: fica de fora de proposito: `the knight (on b3) was badly placed` tem o `)`
+#: colado na casa citada, e pular o parentese ali daria a `b3` a vizinhanca da
+#: linha de verdade que vem depois dele.
+_MOVE_SEPARATORS = frozenset(",;")
+
+
+def _not_a_neighbour(token: _Tok) -> bool:
+    """O token nao conta como vizinho: NAG colado no lance, ou a pontuacao entre dois lances."""
+    return token.kind == "nag" or (token.kind == "prose" and token.text in _MOVE_SEPARATORS)
+
 
 def _touches_notation(tokens: list[_Tok], index: int) -> bool:
-    """O vizinho de um dos lados, pulando os NAGs, ancora o lance?"""
-    before = next((tokens[i] for i in range(index - 1, -1, -1) if tokens[i].kind != "nag"), None)
-    after = next((tokens[i] for i in range(index + 1, len(tokens)) if tokens[i].kind != "nag"), None)
+    """O vizinho de um dos lados, pulando NAG e pontuacao de separacao, ancora o lance?"""
+    before = next((tokens[i] for i in range(index - 1, -1, -1) if not _not_a_neighbour(tokens[i])), None)
+    after = next((tokens[i] for i in range(index + 1, len(tokens)) if not _not_a_neighbour(tokens[i])), None)
     return (before is not None and before.kind in _ANCHORS) or (after is not None and after.kind in _ANCHORS)
 
 
@@ -743,8 +822,14 @@ def _is_citation(tokens: list[_Tok], index: int, end: int, line_started: bool) -
     return surrounded and end - index <= _CITATION_RUN_LIMIT and (line_started or _opened_by_prose(tokens, index))
 
 
+#: Pontuacao que o livro poe **entre** lances, e nunca no fim de uma frase: o
+#: parentese da variante e os separadores do par iberico. Fecham frase, e por
+#: isso ficam de fora, a aspa, o ponto, os dois-pontos e os de interrogacao.
+_BETWEEN_MOVES = _MOVE_SEPARATORS | frozenset("()")
+
+
 def _in_a_sentence(token: _Tok) -> bool:
-    """O vizinho e prosa de frase, ou so um parentese que abre e fecha?
+    """O vizinho e prosa de frase, ou so pontuacao entre lances?
 
     `8...Nxe4 (a known resource) 9.Bxd8` tem um `(` depois do lance, nao uma
     palavra: o lance nao esta no meio de frase nenhuma, e sem esta distincao a
@@ -752,8 +837,13 @@ def _in_a_sentence(token: _Tok) -> bool:
     linha. So o parentese que `_settle_parens` devolveu a prosa cai aqui, e
     antes dela nenhum caia -- a pontuacao do fim da frase continua valendo por
     frase, como sempre valeu.
+
+    A virgula e o ponto-e-virgula entram na mesma excecao, e pela mesma razao:
+    na pagina iberica eles separam o lance das brancas do das pretas, de modo que
+    **cada** lance ficava cercado de "prosa" e virava citacao. A pagina de
+    Pachman chegava a sete lances dos dezenove por isto.
     """
-    return token.kind == "prose" and token.text not in "()"
+    return token.kind == "prose" and token.text not in _BETWEEN_MOVES
 
 
 def _opened_by_prose(tokens: list[_Tok], index: int) -> bool:
@@ -880,7 +970,7 @@ def _first_move_split(text: str, locale: str) -> tuple[str, str]:
     que continua -- e nao no fim dela.
     """
     for match in _token_re(locale).finditer(text):
-        if _matched_group(match) == "atom":
+        if _is_a_move(match):
             return text[: match.end()].strip(), text[match.end() :].strip()
     return text.strip(), ""
 
@@ -930,7 +1020,16 @@ def _label_comment(label: str) -> str:
 # Etapa 4 -- a espinha: onde cada paragrafo sem rotulo se encaixa
 # ----------------------------------------------------------------------
 
-_LEADING_NUMBER_RE = re.compile(r"(?<![\w.])(\d{1,3})\s*(\.{1,3})")
+#: O numero de lance da espinha, com a reticencia **solta** que o livro
+#: brasileiro e o iberico usam para o lance das pretas (`1. ...Ta1`, `2. ...,
+#: C3AR`). Os pontos vinham contados sem o espaco no meio, `(\.{1,3})`, e por
+#: isso `2. ...` era lido como lance das **brancas**: a regra 6 via o paragrafo
+#: repetir o lance que ele continua e abria uma variante dentro da variante que o
+#: proprio livro ja havia escrito, com a linha de dentro reancorada noutra
+#: posicao -- seis lances ilegiveis na pagina de Panov. A corrida e a mesma do
+#: `_MOVE_NUMBER` daqui e a do `MOVE_NUMBER_PATTERN` do normalizador: tres
+#: leitores do mesmo numero, uma forma so.
+_LEADING_NUMBER_RE = re.compile(r"(?<![\w.])(\d{1,3})\s*((?:\.\s*)+)")
 _BRACE_SPAN_RE = re.compile(r"\{[^}]*\}")
 
 
@@ -939,20 +1038,43 @@ def _outside_comments(text: str) -> str:
     return _BRACE_SPAN_RE.sub(" ", text)
 
 
+def _own_line(text: str) -> str:
+    """So a linha do **proprio** trecho: fora dos comentarios e fora dos parenteses.
+
+    E a mesma regra que `_line_plies` ja segue, e por uma razao que vale igual
+    aqui: o numero que esta dentro de `( ... )` e de outra linha. A pagina de
+    Panov escreve a variante inteira entre parenteses -- `( 2. ..., C3AR ... 9.
+    A4AD )` --, e lido junto o `9.` de dentro dela virava o ultimo lance **da
+    linha**: o paragrafo seguinte, `3. P4D`, parecia estar voltando atras e a
+    regra 6 o transformava em variante. Tres lances da linha principal viravam
+    uma alternativa.
+    """
+    kept: list[str] = []
+    depth = 0
+    for char in _outside_comments(text):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        elif not depth:
+            kept.append(char)
+    return "".join(kept)
+
+
 def _first_move_number(text: str) -> tuple[int, bool] | None:
     """`(numero, e_das_brancas)` do primeiro lance numerado do trecho."""
-    match = _LEADING_NUMBER_RE.search(_outside_comments(text))
+    match = _LEADING_NUMBER_RE.search(_own_line(text))
     if not match:
         return None
-    return int(match.group(1)), len(match.group(2)) == 1
+    return int(match.group(1)), match.group(2).count(".") == 1
 
 
 def _last_move_number(text: str) -> tuple[int, bool] | None:
-    matches = list(_LEADING_NUMBER_RE.finditer(_outside_comments(text)))
+    matches = list(_LEADING_NUMBER_RE.finditer(_own_line(text)))
     if not matches:
         return None
     last = matches[-1]
-    return int(last.group(1)), len(last.group(2)) == 1
+    return int(last.group(1)), last.group(2).count(".") == 1
 
 
 def _continues(previous: tuple[int, bool] | None, candidate: tuple[int, bool] | None) -> bool:
@@ -1075,7 +1197,36 @@ def _repair_glyphs(text: str, options: BookImportOptions, report: BookImportRepo
         text, repaired = _BROKEN_HYPHEN_RE.subn("-", text)
         if repaired:
             report.notes.append(f"{repaired} hífen(s) quebrado(s) pelo extrator de PDF remontado(s).")
-    return text.translate(_STRUCTURAL_GLYPHS)
+    return _close_spaced_captures(text.translate(_STRUCTURAL_GLYPHS), report)
+
+
+#: A captura com espacos que o extrator de PDF entrega nos livros ingleses
+#: antigos: `P x P`, `B xP`, `NP x B`. A tabela e a do `LiveTextNormalizer`, que
+#: faz a mesma emenda depois, no editor -- e tarde demais, porque aqui ela e
+#: decisao de **estrutura**, do mesmo jeito que a reticencia tipografica: com o
+#: espaco aberto sao tres tokens, o `P` solto nao e lance nenhum
+#: (`descriptive.parse_descriptive` recusa peca sem casa) e a captura inteira ia
+#: para o comentario. Sao sessenta dos noventa e quatro lances da pagina de
+#: Philidor (`tests/corpus/pachman_philidor_1783_en.txt`).
+_SPACED_CAPTURE_RE = re.compile(LiveTextNormalizer.SPACED_CAPTURE_PATTERN)
+
+
+def _close_spaced_captures(text: str, report: BookImportReport) -> str:
+    """`P x P` -> `PxP`, so fora dos comentarios: dentro deles o texto e do autor, nao notacao."""
+    spans = comment_spans(text)
+    closed = 0
+
+    def join(match: re.Match) -> str:
+        nonlocal closed
+        if in_comment(spans, match.start()):
+            return match.group(0)
+        closed += 1
+        return f"{match.group(1)}x"
+
+    repaired = _SPACED_CAPTURE_RE.sub(join, text)
+    if closed:
+        report.notes.append(f"{closed} captura(s) com espaço (`P x P`) remontada(s) como um lance só.")
+    return repaired
 
 
 #: Quanto do paragrafo cabe na nota. Uma linha de coluna de livro tem o dobro
@@ -1101,7 +1252,7 @@ def _kept_a_move(body: str, locale: str) -> bool:
     e todos os lances dentro de um comentario, e contados como notacao eles
     diriam que nada se perdeu.
     """
-    return any(_matched_group(match) == "atom" for match in _token_re(locale).finditer(_outside_comments(body)))
+    return any(_is_a_move(match) for match in _token_re(locale).finditer(_outside_comments(body)))
 
 
 def _unread_notation(text: str, locale: str) -> int:
@@ -1114,9 +1265,9 @@ def _unread_notation(text: str, locale: str) -> int:
     `_token_re` ja le como lance e o que torna a conta uma medida de **cegueira**:
     o que sobra e notacao que outro leitor do programa ve aqui e este nao.
     """
-    atoms = [match.span() for match in _token_re(locale).finditer(text) if _matched_group(match) == "atom"]
+    moves = [match.span() for match in _token_re(locale).finditer(text) if _is_a_move(match)]
     found = {match.span() for _locales, pattern in SIGNALS for match in pattern.finditer(text)}
-    return sum(1 for start, end in found if not any(start < stop and begin < end for begin, stop in atoms))
+    return sum(1 for start, end in found if not any(start < stop and begin < end for begin, stop in moves))
 
 
 #: Quantos sinais de notacao ilegivel bastam para dizer que o paragrafo tinha

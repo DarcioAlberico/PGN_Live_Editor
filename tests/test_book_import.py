@@ -406,20 +406,6 @@ class NotationLocaleTests(unittest.TestCase):
 #: (hífen remontado, rótulo sem nível acima, regressão lida como alternativa).
 LOST_NOTATION_NOTE = "nenhum foi reconhecido"
 
-#: As páginas do corpus cujos lances o conversor ainda destrói: as cinco de
-#: notação descritiva da SPEC §3.6 ("Em aberto"). A lista é o **contrário** de
-#: uma tolerância: toda outra página converte inteira, e uma nota em qualquer
-#: delas é um falso positivo da regra.
-PAGES_THAT_LOSE_THEIR_MOVES = frozenset(
-    {
-        "descritiva_captura_com_xeque_en",
-        "descritiva_kt_e_xeque_en",
-        "pachman_philidor_1783_en",
-        "pachman_tactica_diag95_es",
-        "panov_siciliana_es",
-    }
-)
-
 
 def lost_notation_notes(report) -> list[str]:
     return [note for note in report.notes if LOST_NOTATION_NOTE in note]
@@ -471,11 +457,14 @@ class LostNotationNoteTests(unittest.TestCase):
         self.assertIn("1.Cf3 Cf6 2.Cc3 Cc6", notes[0])
 
     def test_a_move_number_left_alone_is_not_a_move(self):
-        """`1.` e `2.` chegam ao PGN como notação e não são lance: a página descritiva sai só com eles."""
-        page = "1. P4R P4AD 2. C3AR P3R"
+        """`1.` e `2.` chegam ao PGN como notação e não são lance nenhum.
 
-        report = convert_book_text(page, BookImportOptions(locale="es"))
+        Contados como notação eles diriam que o parágrafo se salvou, e o parágrafo
+        inteiro está no comentário ao lado deles.
+        """
+        report = convert_book_text("1. Cf3 Cf6 2. Cc3 Cc6", BookImportOptions(locale="en"))
 
+        self.assertEqual("1. {Cf3 Cf6 2. Cc3 Cc6}", report.text)
         self.assertEqual(1, len(lost_notation_notes(report)))
 
     def test_a_page_that_converts_whole_says_nothing(self):
@@ -515,11 +504,16 @@ class LostNotationNoteTests(unittest.TestCase):
             with self.subTest(sentence=sentence[:24]):
                 self.assertEqual([], lost_notation_notes(convert_book_text(sentence)))
 
-    def test_only_the_descriptive_pages_of_the_corpus_get_the_note(self):
-        """A contagem de falso positivo, rodada em vez de prometida: 15 páginas algébricas, zero notas.
+    def test_no_page_of_the_corpus_gets_the_note(self):
+        """A contagem de falso positivo, rodada em vez de prometida: 20 páginas, zero notas.
+
+        Nenhuma página do corpus perde os lances no idioma dela — as cinco
+        descritivas deixaram de perder quando o conversor aprendeu a notação
+        (§3.6) —, e nota em página que converteu é ruído. Ruído é o que faz o
+        usuário parar de ler o relatório, e aí a nota de verdade também passa.
 
         O texto entra como o usuário o cola, sem `clean_pdf_text`: a remontagem de
-        parágrafo muda quantas notas uma página recebe, nunca se ela recebe
+        parágrafo muda quantas notas uma página receberia, nunca se ela recebe
         alguma (medido nas duas leituras).
         """
         noted = {
@@ -528,7 +522,7 @@ class LostNotationNoteTests(unittest.TestCase):
             if lost_notation_notes(convert_book_text(raw_text, BookImportOptions(locale=locale)))
         }
 
-        self.assertEqual(PAGES_THAT_LOSE_THEIR_MOVES, noted)
+        self.assertEqual(set(), noted)
 
 
 class TypographicGlyphTests(unittest.TestCase):
