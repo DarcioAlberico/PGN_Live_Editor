@@ -81,6 +81,9 @@ class ProjectMeta:
     # notation and OCR dictionary can evolve independently.
     interface_locale: str = "pt"
     notation_locale: str = "pt"
+    #: Idioma so da linha principal (PGN ingles com comentarios em descritiva
+    #: portuguesa); vazio e o mesmo de `notation_locale`.
+    main_line_locale: str = ""
     dictionary_locale: str = "pt"
     saved_at: float = 0.0
 

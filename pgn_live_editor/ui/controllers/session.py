@@ -124,6 +124,7 @@ class SessionController(Controller):
         project = Project()
         project.meta.title = title
         project.meta.notation_locale = self.editor.notation_locale
+        project.meta.main_line_locale = self.editor.main_line_locale
         project.meta.dictionary_locale = self.dictionary_service.locale
         return project
 
@@ -217,6 +218,7 @@ class SessionController(Controller):
         self.dictionary_service.set_project(project.dictionary)
         self.editor.configure_recognition(
             locale=project.meta.notation_locale,
+            main_line_locale=project.meta.main_line_locale,
             dictionary=self.dictionary_service.merged(),
             ignored_tokens=project.state.ignored_issue_tokens,
             reparse=False,
@@ -234,6 +236,14 @@ class SessionController(Controller):
             self.project.meta.notation_locale = locale
             self.mark_dirty()
         self.window.report(f"Idioma do texto: {LOCALE_NAME.get(locale, locale)}. Texto reanalisado.", 5000)
+
+    def on_main_line_locale_changed(self, locale: str) -> None:
+        """A caixa do editor trocou o idioma da linha principal: vai para o projeto."""
+        if self.project.meta.main_line_locale != locale:
+            self.project.meta.main_line_locale = locale
+            self.mark_dirty()
+        name = LOCALE_NAME.get(locale, locale) if locale else "igual ao texto"
+        self.window.report(f"Idioma da linha principal: {name}. Texto reanalisado.", 5000)
 
     # ------------------------------------------------------------------
     # Salvar
@@ -264,6 +274,7 @@ class SessionController(Controller):
         # O idioma gravado e o que esta analisando o texto agora, e nao o padrao
         # com que o projeto nasceu -- senao reabrir o `.plez` trocava o idioma.
         self.project.meta.notation_locale = self.editor.notation_locale
+        self.project.meta.main_line_locale = self.editor.main_line_locale
         self.project.state.cursor_position = self.editor.cursor_position()
 
         try:

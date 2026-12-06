@@ -1,4 +1,5 @@
-"""A caixa "Idioma do texto" do editor, com a sugestao de idioma para um texto colado."""
+"""As caixas "Idioma da linha principal" e "Idioma do texto" do editor, com a
+sugestao de idioma para um texto colado."""
 
 from collections.abc import Callable
 
@@ -19,10 +20,33 @@ class NotationLocaleBox(QWidget):
 
     #: O usuario escolheu outro idioma na caixa (ou aceitou a sugestao).
     locale_chosen_signal = Signal(str)
+    #: O usuario escolheu o idioma da linha principal; vazio = igual ao texto.
+    main_line_locale_chosen_signal = Signal(str)
 
-    def __init__(self, current_locale: Callable[[], str]):
+    def __init__(self, current_locale: Callable[[], str], current_main_line_locale: Callable[[], str] = lambda: ""):
         super().__init__()
         self._current_locale = current_locale
+        self._current_main_line_locale = current_main_line_locale
+
+        # A partida importada de um PGN ingles com os comentarios do livro em
+        # portugues: `Rc7` e Torre na partida e Rei nas variantes.
+        main_label = QLabel("Idioma da linha principal:")
+        self.main_line_combo = QComboBox()
+        self.main_line_combo.addItem("Igual ao texto", "")
+        for code in LOCALES:
+            self.main_line_combo.addItem(LOCALE_NAME[code], code)
+            self.main_line_combo.setItemData(
+                self.main_line_combo.count() - 1, LOCALE_EXAMPLES[code], Qt.ItemDataRole.ToolTipRole
+            )
+        self.main_line_combo.setToolTip(
+            "Idioma dos lances da partida (fora das variantes).\n"
+            "Use quando a partida veio de um PGN em inglês e os comentários e variantes\n"
+            "estão em outro idioma: assim Rc7 é Torre na partida e Rei nas variantes.\n"
+            "Vale para este documento e é gravado no projeto."
+        )
+        main_label.setBuddy(self.main_line_combo)
+        self.show_main_line_locale()
+        self.main_line_combo.currentIndexChanged.connect(self._on_main_line_changed)
 
         label = QLabel("Idioma do texto:")
         self.combo = QComboBox()
@@ -48,6 +72,9 @@ class NotationLocaleBox(QWidget):
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(main_label)
+        layout.addWidget(self.main_line_combo)
+        layout.addSpacing(12)
         layout.addWidget(label)
         layout.addWidget(self.combo)
         layout.addWidget(self.hint_button)
@@ -60,6 +87,20 @@ class NotationLocaleBox(QWidget):
         self.combo.blockSignals(True)
         self.combo.setCurrentIndex(index)
         self.combo.blockSignals(False)
+
+    def show_main_line_locale(self) -> None:
+        """A caixa da linha principal mostra o idioma em uso, sem disparar a troca."""
+        index = self.main_line_combo.findData(self._current_main_line_locale() or "")
+        if index < 0 or index == self.main_line_combo.currentIndex():
+            return
+        self.main_line_combo.blockSignals(True)
+        self.main_line_combo.setCurrentIndex(index)
+        self.main_line_combo.blockSignals(False)
+
+    def _on_main_line_changed(self, _index: int) -> None:
+        locale = self.main_line_combo.currentData() or ""
+        if locale != (self._current_main_line_locale() or ""):
+            self.main_line_locale_chosen_signal.emit(locale)
 
     def drop_suggestion(self, locale: str) -> None:
         """O idioma sugerido acabou de entrar em uso: a sugestao sai da tela."""

@@ -149,6 +149,8 @@ class MainWindow(QMainWindow):
         self.editor_panel.status_message_signal.connect(self.report)
         self.editor_panel.notation_locale_changed_signal.connect(self.session.on_notation_locale_changed)
         self.editor_panel.notation_locale_changed_signal.connect(self.engine.on_locale_changed)
+        self.editor_panel.main_line_locale_changed_signal.connect(self.session.on_main_line_locale_changed)
+        self.editor_panel.main_line_locale_changed_signal.connect(self.engine.on_locale_changed)
         self.games_panel.game_selected_signal.connect(self.editor_panel.go_to_segment)
         self.games_panel.completion_toggled_signal.connect(self.book.on_completion_toggled)
         self.games_panel.analyze_book_requested_signal.connect(self.book.analyze_book)

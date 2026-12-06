@@ -334,6 +334,45 @@ class D16PortugueseKingTests(unittest.TestCase):
         self.assertGreater(candidates[0].confidence, candidates[1].confidence)
 
 
+class MainLineLocaleTests(unittest.TestCase):
+    """A linha principal noutro idioma que o texto: PGN ingles colado num livro portugues.
+
+    Os comentarios e variantes em portugues (`Cc3`) provam o documento
+    portugues, e o `Rf1` da partida inglesa virava Rei.
+    """
+
+    TEXT = "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. Rf1 (4. Cc3 Cf6 5. Rf1) 4... d6 5. Rg1"
+
+    def _parse(self, main_line_locale):
+        normalized = LiveTextNormalizer(locale="pt").normalize_with_mapping(self.TEXT)
+        parser = TolerantParser(locale="pt", main_line_locale=main_line_locale)
+        return parser.parse(PGNTokenizer().tokenize(normalized))
+
+    def test_without_a_main_line_language_R_is_the_king_everywhere(self):
+        ast = self._parse(None)
+
+        self.assertEqual("Kf1", ast.moves[6].display_san)
+        self.assertEqual("Kg1", ast.moves[8].display_san)
+
+    def test_an_english_main_line_reads_R_as_rook_and_keeps_the_variation_portuguese(self):
+        ast = self._parse("en")
+
+        self.assertEqual(
+            ["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "Rf1", "d6", "Rg1"], [move.display_san for move in ast.moves]
+        )
+        variations = [variation for move in ast.moves for variation in move.variations]
+        self.assertEqual([["Nc3", "Nf6", "Kf1"]], [[move.display_san for move in variation] for variation in variations])
+
+    def test_a_portuguese_main_line_in_an_english_text(self):
+        text = "1. e4 e5 2. Cf3 Cc6 3. Bc4 Bc5 4. Rf1 (4. Rf1) d6"
+        normalized = LiveTextNormalizer(locale="en").normalize_with_mapping(text)
+        ast = TolerantParser(locale="en", main_line_locale="pt").parse(PGNTokenizer().tokenize(normalized))
+
+        self.assertEqual("Kf1", ast.moves[6].display_san)
+        variations = [variation for move in ast.moves for variation in move.variations]
+        self.assertEqual([["Rf1"]], [[move.display_san for move in variation] for variation in variations])
+
+
 class D17VariationAnchorInForeignNotationTests(unittest.TestCase):
     """D17: a ancora da variante era escolhida sem olhar os lances.
 

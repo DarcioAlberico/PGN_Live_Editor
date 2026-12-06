@@ -840,6 +840,33 @@ class NotationLocaleBoxTests(unittest.TestCase):
         self.assertEqual("es", self.panel.notation_locale)
         self.assertEqual("es", self.window.project.meta.notation_locale)
 
+    MIXED = "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. Rf1 (4. Cc3 Cf6) 4... d6"
+
+    def test_main_line_language_reads_the_game_apart_from_the_variations(self):
+        self.choose("pt")
+        self.panel.load_document_text(self.MIXED)
+        self.panel.reparse_now()
+        self.assertEqual("Kf1", self.panel.current_ast.moves[6].display_san)
+
+        main = self.panel.cmb_main_line_locale
+        self.assertEqual("", main.currentData())
+        main.setCurrentIndex(main.findData("en"))
+        self.panel.reparse_now()
+
+        self.assertEqual("en", self.panel.main_line_locale)
+        self.assertEqual("en", self.window.project.meta.main_line_locale)
+        self.assertEqual("Rf1", self.panel.current_ast.moves[6].display_san)
+        variations = [variation for move in self.panel.current_ast.moves for variation in move.variations]
+        self.assertEqual([["Nc3", "Nf6"]], [[move.display_san for move in variation] for variation in variations])
+
+    def test_the_main_line_language_is_saved_in_the_project(self):
+        main = self.panel.cmb_main_line_locale
+        main.setCurrentIndex(main.findData("en"))
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "livro.plez"
+            save_project_as(self.window, target)
+            self.assertEqual("en", load_project(target).meta.main_line_locale)
+
     SPANISH_PAGE = (
         "1. P4R P4AD 2. C3AR P3R 3. P4D PxP 4. CxP C3AR 5. C3AD A5C 6. P5R C4D "
         "7. A2D CxC 8. PxC A2R 9. D4C P3C 10. A3D P4D"

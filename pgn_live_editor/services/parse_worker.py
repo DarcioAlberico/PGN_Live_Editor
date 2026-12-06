@@ -51,6 +51,8 @@ class ParseConfig:
     """
 
     locale: str = "pt"
+    #: Idioma so da linha principal; vazio e o mesmo de `locale`.
+    main_line_locale: str = ""
     # `(escopo, padrao, substituicao, idioma)` por entrada: e a forma imutavel
     # e ordenada do dicionario, que e o que pode atravessar a fronteira de
     # thread e entrar na chave do cache.
@@ -65,9 +67,11 @@ class ParseConfig:
         dictionary: Dictionary | Mapping[str, str] | None = None,
         ignored_tokens: Iterable[str] = (),
         separator_pattern: str | None = DEFAULT_SEPARATOR_PATTERN,
+        main_line_locale: str = "",
     ) -> ParseConfig:
         return cls(
             locale=locale,
+            main_line_locale=main_line_locale or "",
             dictionary=as_dictionary(dictionary).as_config(),
             ignored_tokens=tuple(sorted(ignored_tokens)),
             separator_pattern=separator_pattern,
@@ -270,7 +274,11 @@ class ParsePipeline:
         self.config = config or ParseConfig()
         self.normalizer = LiveTextNormalizer(locale=self.config.locale)
         self.tokenizer = PGNTokenizer()
-        self.parser = TolerantParser(locale=self.config.locale, dictionary=self.config.dictionary_map)
+        self.parser = TolerantParser(
+            locale=self.config.locale,
+            dictionary=self.config.dictionary_map,
+            main_line_locale=self.config.main_line_locale,
+        )
         self.parser.set_ignored_tokens(self.config.ignored_tokens)
         self._cache: OrderedDict[tuple, SegmentAnalysis] = OrderedDict()
         # Cache sem posicao: sobrevive a uma partida ser empurrada no documento.
@@ -284,6 +292,7 @@ class ParsePipeline:
         self.config = config
         self.normalizer.locale = config.locale
         self.parser.set_locale(config.locale)
+        self.parser.set_main_line_locale(config.main_line_locale)
         self.parser.set_dictionary(config.dictionary_map)
         self.parser.set_ignored_tokens(config.ignored_tokens)
         # A configuracao entra na chave do cache; trocar de dicionario invalida

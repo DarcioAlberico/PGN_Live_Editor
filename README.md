@@ -219,6 +219,13 @@ vale para o documento e fica gravada no projeto. Quando o texto colado parece es
 outro idioma, aparece ao lado o botão *Parece Espanhol — usar*; o programa nunca troca
 sozinho.
 
+Ao lado, **Idioma da linha principal** separa a partida dos comentários e variantes. O
+caso típico: a partida colada de um PGN em inglês (`Nf3`, `Rf1`) num livro em
+descritiva portuguesa. Os `C3BR` dos comentários provam que o texto é português, e sem
+essa caixa o `Rf1` da partida era lido como Rei. Com *Inglês* na linha principal, `R` é
+Torre na partida e Rei nas variantes. *Igual ao texto* (o padrão) lê tudo no idioma do
+texto. A escolha também fica gravada no projeto.
+
 ### Só o que foi mexido
 
 `F12` liga a **dupla visao**: o realce apaga tudo que o programa apenas confirmou

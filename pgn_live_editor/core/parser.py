@@ -334,9 +334,22 @@ class _ParseState:
 class TolerantParser:
     """Consome tokens, valida contra o tabuleiro e monta a arvore da partida."""
 
-    def __init__(self, locale: str = "pt", dictionary: Dictionary | Mapping[str, str] | None = None):
+    def __init__(
+        self,
+        locale: str = "pt",
+        dictionary: Dictionary | Mapping[str, str] | None = None,
+        main_line_locale: str | None = None,
+    ):
         self.validator = MoveValidator()
         self.resolver = CandidateResolver(locale=locale, dictionary=dictionary)
+        # Idioma do texto (variantes e citacoes) e, se o usuario escolheu outro,
+        # o da linha principal: a partida colada de um PGN ingles com os
+        # comentarios do livro em descritiva portuguesa (ver `_use_line_locale`).
+        self._text_locale = locale
+        self._main_line_locale = main_line_locale or None
+        # A prova de notacao (`_detect_notation_language`) de cada linha:
+        # (linha principal, variantes).
+        self._line_confirmed = (False, False)
         self.ast = GameAST()
         self.issues: list[Issue] = []
         self._desynchronized = False
@@ -353,7 +366,12 @@ class TolerantParser:
     # ------------------------------------------------------------------
 
     def set_locale(self, locale: str) -> None:
+        self._text_locale = locale
         self.resolver.set_locale(locale)
+
+    def set_main_line_locale(self, locale: str | None) -> None:
+        """Idioma so da linha principal; `None` (ou vazio) e o mesmo do texto."""
+        self._main_line_locale = locale or None
 
     def set_dictionary(self, dictionary: Dictionary | Mapping[str, str] | None) -> None:
         self.resolver.dictionary = as_dictionary(dictionary)
@@ -1113,6 +1131,31 @@ class TolerantParser:
                 return True
         return False
 
+    def _line_locale(self, in_variation: bool) -> str:
+        if in_variation or self._main_line_locale is None:
+            return self._text_locale
+        return self._main_line_locale
+
+    def _confirm_line_locales(self, tokens: list[Token]) -> tuple[bool, bool]:
+        """A prova de notacao da linha principal e a das variantes.
+
+        Com um idioma proprio, a linha principal nao precisa provar nada: o
+        usuario disse em que lingua ela esta. E e isso que desfaz o conflito
+        de `Rc7` -- num livro em descritiva portuguesa (`C3BR`, `PxD`) a prova
+        aparece nos comentarios e fazia o `Rc7` da partida inglesa virar Rei.
+        """
+        self.resolver.set_locale(self._text_locale)
+        variations = self._detect_notation_language(tokens)
+        if self._main_line_locale is None:
+            return (variations, variations)
+        self.resolver.set_locale(self._main_line_locale)
+        return (bool(self.resolver.proof_letters()), variations)
+
+    def _use_line_locale(self, *, in_variation: bool) -> None:
+        """Le os lances seguintes no idioma da linha em que a leitura esta."""
+        self.resolver.set_locale(self._line_locale(in_variation))
+        self.resolver.set_notation_confirmed(self._line_confirmed[int(in_variation)])
+
     def parse(self, tokens: list[Token], start_fen: str = chess.STARTING_FEN) -> GameAST:
         self._fen_after_cache = {}
         self.validator.forget_parsed_moves()
@@ -1122,7 +1165,8 @@ class TolerantParser:
         self._desynchronized = False
         self._number_offset = None
         self._number_warned = False
-        self.resolver.set_notation_confirmed(self._detect_notation_language(tokens))
+        self._line_confirmed = self._confirm_line_locales(tokens)
+        self._use_line_locale(in_variation=False)
 
         state = _ParseState(tokens, self.ast.moves)
         while state.index < len(tokens):
@@ -1151,6 +1195,8 @@ class TolerantParser:
             )
             return
 
+        # A previa da variante ja e lida no idioma das variantes.
+        self._use_line_locale(in_variation=True)
         preview_tokens = self._collect_variant_preview_tokens(state.tokens, state.index + 1)
         anchor_move, anchor_after, anchor_fen = self._choose_variation_anchor(state.moves, preview_tokens)
         variation = Variation(anchor_after=anchor_after, span=(token.start_index, token.end_index))
@@ -1200,6 +1246,8 @@ class TolerantParser:
 
         inner_comments = state.pending
         frame = state.leave()
+        if not state.stack:
+            self._use_line_locale(in_variation=False)
         variation = frame.variation
         variation.span = (variation.span[0], token.end_index)
         if not variation:

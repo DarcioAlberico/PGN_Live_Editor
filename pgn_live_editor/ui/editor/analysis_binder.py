@@ -131,6 +131,7 @@ class AnalysisBinder(QObject):
         self.parser.configure(
             ParseConfig.build(
                 locale=changes.get("locale", config.locale),
+                main_line_locale=changes.get("main_line_locale", config.main_line_locale),
                 dictionary=changes.get("dictionary", config.dictionary_map),
                 ignored_tokens=changes.get("ignored_tokens", config.ignored_tokens),
                 separator_pattern=changes.get("separator_pattern", config.separator_pattern),

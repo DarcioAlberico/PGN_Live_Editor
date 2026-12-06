@@ -82,7 +82,11 @@ class RecoveryController(Controller):
         projeto aqui faria o programa esquecer que ha trabalho nao salvo.
         """
         project = self.session.project
-        meta = replace(project.meta, notation_locale=self.editor.notation_locale)
+        meta = replace(
+            project.meta,
+            notation_locale=self.editor.notation_locale,
+            main_line_locale=self.editor.main_line_locale,
+        )
         self.session.recovery.write(replace(project, meta=meta), text, cursor_position=self.editor.cursor_position())
 
     def offer_session_recovery(self) -> None:

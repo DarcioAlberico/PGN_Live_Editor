@@ -40,6 +40,7 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
     invalid_characters_replaced = Signal(int)
     #: O usuario trocou o idioma do texto na caixa do cabecalho.
     notation_locale_changed_signal = Signal(str)
+    main_line_locale_changed_signal = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -71,10 +72,12 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
         btn_headers.setToolTip("Insere ou atualiza os cabeçalhos PGN padrão no topo do editor")
         btn_headers.clicked.connect(self.insert_default_headers)
 
-        self._locale_box = NotationLocaleBox(lambda: self.notation_locale)
+        self._locale_box = NotationLocaleBox(lambda: self.notation_locale, lambda: self.main_line_locale)
         self._locale_box.locale_chosen_signal.connect(self._on_locale_chosen)
+        self._locale_box.main_line_locale_chosen_signal.connect(self._on_main_line_locale_chosen)
         self._binder.scheduled_signal.connect(self._locale_box.check_paste)
         self.cmb_notation_locale = self._locale_box.combo
+        self.cmb_main_line_locale = self._locale_box.main_line_combo
         self.btn_locale_hint = self._locale_box.hint_button
 
         toolbar.addWidget(lbl)
@@ -157,6 +160,11 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
     def notation_locale(self) -> str:
         """O idioma da notacao do texto (`pt`, `en`, ...)."""
         return self.async_parser.config.locale
+
+    @property
+    def main_line_locale(self) -> str:
+        """O idioma so da linha principal; vazio quando e o mesmo do texto."""
+        return self.async_parser.config.main_line_locale
 
     @property
     def theme(self) -> str:
@@ -289,7 +297,15 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
     # Configuracao do reconhecimento
     # ------------------------------------------------------------------
 
-    def configure_recognition(self, locale: str, dictionary: dict[str, str], ignored_tokens, *, reparse: bool = True):
+    def configure_recognition(
+        self,
+        locale: str,
+        dictionary: dict[str, str],
+        ignored_tokens,
+        *,
+        main_line_locale: str = "",
+        reparse: bool = True,
+    ):
         """Idioma, dicionario e silenciados de uma vez -- uma unica reanalise.
 
         `reparse=False` quando o texto vai ser trocado logo em seguida: reanalisar
@@ -297,8 +313,11 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
         vale para nada -- e que reconciliava as decisoes do projeto novo contra o
         texto velho (U-01).
         """
-        self._binder.configure(locale=locale, dictionary=dictionary, ignored_tokens=ignored_tokens)
+        self._binder.configure(
+            locale=locale, main_line_locale=main_line_locale, dictionary=dictionary, ignored_tokens=ignored_tokens
+        )
         self._locale_box.show_locale()
+        self._locale_box.show_main_line_locale()
         if reparse:
             self.reparse_now()
 
@@ -310,6 +329,14 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
         self._locale_box.show_locale()
         self._locale_box.drop_suggestion(locale)
         self.reparse_now()
+
+    def set_main_line_locale(self, locale: str) -> None:
+        """Idioma so da linha principal; vazio volta a ler tudo no idioma do texto."""
+        locale = locale or ""
+        if locale != self.main_line_locale:
+            self._binder.configure(main_line_locale=locale)
+            self.reparse_now()
+        self._locale_box.show_main_line_locale()
 
     def set_dictionary(self, dictionary):
         self._binder.configure(dictionary=dictionary)
@@ -323,6 +350,10 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
         self.set_locale(locale)
         self._locale_box.hide_hint()
         self.notation_locale_changed_signal.emit(locale)
+
+    def _on_main_line_locale_chosen(self, locale: str) -> None:
+        self.set_main_line_locale(locale)
+        self.main_line_locale_changed_signal.emit(locale)
 
     # ------------------------------------------------------------------
     # Aparencia
