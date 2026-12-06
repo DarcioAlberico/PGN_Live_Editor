@@ -12,6 +12,8 @@ import os
 import stat
 import tempfile
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -25,9 +27,68 @@ class DurableWriteTests(unittest.TestCase):
     def setUp(self):
         self.directory = Path(tempfile.mkdtemp(prefix="durable-"))
         self.path = self.directory / "livro.plez"
+        self.staged = self.path.with_name(self.path.name + ".bak.new")
 
     def files(self) -> dict[str, str]:
         return {p.name: p.read_text(encoding="utf-8") for p in sorted(self.directory.iterdir())}
+
+    def file_at(self, fd: int) -> str:
+        """O nome do arquivo que `fd` abriu, casado por `(st_dev, st_ino)`.
+
+        E o que diz **qual** arquivo um `fsync` sincronizou, sem o teste ter de saber como
+        `durable_io` abriu cada um. No Windows o `st_ino` do `os.fstat` e o indice NTFS do
+        arquivo, o mesmo que o `os.stat` do caminho devolve.
+        """
+        handle = os.fstat(fd)
+        for candidate in self.directory.iterdir():
+            info = candidate.stat()
+            if (info.st_dev, info.st_ino) == (handle.st_dev, handle.st_ino):
+                return candidate.name
+        return "?"
+
+    def text_at(self, name: str) -> str:
+        """O que esta no arquivo agora, ou vazio se nao der para ler como texto."""
+        try:
+            return (self.directory / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return ""
+
+    @contextmanager
+    def recording_durability(self) -> Iterator[list[tuple[str, str, str]]]:
+        """Os `fsync` e as trocas da gravacao, na ordem em que acontecem.
+
+        `("fsync", nome, conteudo)` para cada sincronizacao e `("replace", destino, "")`
+        para cada troca -- e com os dois na mesma lista que se ve o que chegou ao disco
+        antes do que.
+        """
+        events: list[tuple[str, str, str]] = []
+        real_fsync, real_replace = os.fsync, os.replace
+
+        def fsync(fd):
+            real_fsync(fd)
+            name = self.file_at(fd)
+            events.append(("fsync", name, self.text_at(name)))
+
+        def replace(source, target):
+            real_replace(source, target)
+            events.append(("replace", Path(target).name, ""))
+
+        with (
+            mock.patch.object(durable_io.os, "fsync", fsync),
+            mock.patch.object(durable_io.os, "replace", replace),
+        ):
+            yield events
+
+    def failing_staged_fsync(self):
+        """`os.fsync` falha so na copia estagiada; a do temporario passa."""
+        real_fsync = os.fsync
+
+        def fsync(fd):
+            if self.file_at(fd) == self.staged.name:
+                raise OSError(5, "erro de entrada/saída")
+            return real_fsync(fd)
+
+        return mock.patch.object(durable_io.os, "fsync", side_effect=fsync)
 
     def failing_final_replace(self, error: OSError, times: int | None = None):
         """`os.replace` falha so na troca final (temporario -> destino)."""
@@ -133,6 +194,39 @@ class DurableWriteTests(unittest.TestCase):
         write_durable_text(self.path, "versao 3", backups=3)
 
         self.assertEqual("versao 3", self.path.read_text(encoding="utf-8"))
+
+    def test_the_staged_backup_reaches_the_disk_before_the_target_is_replaced(self):
+        """Passo 2 do contrato (SPEC_V3 §2.1): copiar a versao atual **e** `fsync`.
+
+        Sem o `fsync`, a copia fica no cache do sistema enquanto o `os.replace` ja pos o
+        arquivo novo no lugar. Queda de energia entre os dois deixava um `.bak.new` vazio
+        ou truncado -- e ele e a unica copia da versao anterior, porque a rotacao dos
+        `.bak` so corre depois da troca.
+        """
+        write_durable_text(self.path, "versao 1", backups=3)
+
+        with self.recording_durability() as events:
+            write_durable_text(self.path, "versao 2", backups=3)
+
+        synced = ("fsync", self.staged.name, "versao 1")
+        self.assertIn(synced, events, events)
+        self.assertLess(events.index(synced), events.index(("replace", self.path.name, "")), events)
+
+    def test_a_staged_backup_that_cannot_be_synced_aborts_the_write(self):
+        """Falhar no passo 2 e falhar a gravacao: nada muda no disco, e nada sobra.
+
+        A copia que nao chegou ao disco nao vale como backup, e a rotacao a poria no
+        lugar do `.bak` bom.
+        """
+        write_durable_text(self.path, "versao 1", backups=3)
+        write_durable_text(self.path, "versao 2", backups=3)
+        before = self.files()
+
+        with self.failing_staged_fsync(), self.assertRaises(DurableWriteError) as raised:
+            write_durable_text(self.path, "versao 3", backups=3)
+
+        self.assertIn("livro.plez", str(raised.exception))
+        self.assertEqual(before, self.files())
 
     def test_a_staged_copy_left_by_an_interrupted_save_does_not_block_the_next_one(self):
         """Sobra de um crash entre os passos 2 e 3, so-leitura como o `copy2` a fazia."""

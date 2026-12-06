@@ -3,8 +3,8 @@
 Contrato (SPEC v3 §2.1, R-101 do docs/ROADMAP_V3.md), nesta ordem:
 
 1. grava num temporario ao lado do destino (mesmo volume), `flush` + `fsync`;
-2. se o destino existe, **copia** a versao atual para `<nome>.bak.new` -- so o
-   conteudo, nunca o modo do arquivo (ver `_remove`);
+2. se o destino existe, **copia** a versao atual para `<nome>.bak.new` e
+   `fsync` da copia -- so o conteudo, nunca o modo do arquivo (ver `_remove`);
 3. `os.replace(temporario, destino)`, com algumas novas tentativas curtas em
    `PermissionError` -- antivirus, indexador e OneDrive seguram o arquivo por
    instantes no Windows;
@@ -74,6 +74,17 @@ def write_durable_with(path: Path, writer: Callable[[BinaryIO], object], *, back
             # sempre, inclusive depois de o usuario limpar o bit do `.plez`.
             shutil.copyfile(path, staged_backup)
             staged = True
+            # A copia tambem desce ao disco antes da troca (passo 2 do contrato). Sem o
+            # `fsync`, ela existia so no cache do sistema enquanto o `os.replace` ja punha
+            # o arquivo novo no lugar: uma queda de energia entre os dois deixava um
+            # `.bak.new` vazio ou truncado, e ele e a unica copia da versao anterior --
+            # a rotacao para `.bak` so corre depois da troca.
+            # `r+b`, e nao `rb`: o `os.fsync` do Windows pede `FlushFileBuffers`, que exige
+            # acesso de escrita no descritor (`rb` da `EBADF`). Abrir para escrita e seguro
+            # aqui justamente porque o modo nao veio na copia (ver `copyfile` acima): o
+            # `.bak.new` e gravavel mesmo quando a origem e so-leitura.
+            with open(staged_backup, "r+b") as staged_stream:
+                os.fsync(staged_stream.fileno())
         _replace_with_retries(temp_path, path)
     except BaseException as exc:
         _remove(temp_path)
