@@ -8,6 +8,7 @@ visivel com o grau de confianca que a motivou.
 from __future__ import annotations
 
 import itertools
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import ClassVar
@@ -329,6 +330,11 @@ class _ParseState:
         # de fora sempre tem lance: sem lance, a variante nem abre.
         self.floor = len(self.moves[-1].comments_after)
         return frame
+
+
+#: Casa algebrica (`f3`, `xd5`): o que separa `Cf3` (algebrica) de `C3BR`
+#: (descritiva), que so escreve casas com maiusculas.
+_ALGEBRAIC_SQUARE_RE = re.compile(r"[a-h][1-8]")
 
 
 class TolerantParser:
@@ -1119,6 +1125,12 @@ class TolerantParser:
         (`Cf3`, `Dc7`, `Tf1`, `Ld3`). Achando um, `Rc7` passa a ser lido como
         Rei; nao achando nenhum -- um PGN ingles importado, por exemplo -- `Rc7`
         continua sendo a torre, como o padrao PGN manda.
+
+        So prova o lance **algebrico**. A descritiva (`C3BR`, `CxC`, `PxP`) diz
+        como o livro escreve a descritiva, nao como le `Rf1`: num livro de
+        comentarios descritivos, a algebrica e a que o usuario escreveu ou
+        converteu (`Converter selecao para algebrica` grava SAN ingles), e a
+        torre convertida voltava como Rei na releitura.
         """
         letters = self.resolver.proof_letters()
         if not letters:
@@ -1127,7 +1139,8 @@ class TolerantParser:
         for token in tokens:
             if token.type != "MOVE_CANDIDATE" or not token.in_notation_context:
                 continue
-            if token.value[:1] in letters and len(token.value) > 2:
+            value = token.value
+            if value[:1] in letters and len(value) > 2 and _ALGEBRAIC_SQUARE_RE.search(value):
                 return True
         return False
 

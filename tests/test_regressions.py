@@ -373,6 +373,24 @@ class MainLineLocaleTests(unittest.TestCase):
         self.assertEqual([["Rf1"]], [[move.display_san for move in variation] for variation in variations])
 
 
+class DescriptiveDoesNotProveAlgebraicTests(unittest.TestCase):
+    """So a algebrica portuguesa (`Cf3`) faz o `R` algebrico ser Rei.
+
+    A descritiva (`C3BD`) diz como o livro escreve a descritiva. O `Rf1` ao lado
+    dela e o SAN que o usuario escreveu ou converteu, e e torre.
+    """
+
+    def test_descriptive_variation_leaves_algebraic_R_as_rook(self):
+        ast = parse("1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. Rf1 (4. C3BD C3BR) 4... d6")
+
+        self.assertEqual("Rf1", ast.moves[6].display_san)
+
+    def test_portuguese_algebraic_still_reads_R_as_king(self):
+        ast = parse("1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. Rf1 (4. Cc3 Cf6) 4... d6")
+
+        self.assertEqual("Kf1", ast.moves[6].display_san)
+
+
 class D17VariationAnchorInForeignNotationTests(unittest.TestCase):
     """D17: a ancora da variante era escolhida sem olhar os lances.
 
