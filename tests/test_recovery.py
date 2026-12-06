@@ -16,6 +16,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -23,7 +24,13 @@ import _isolation  # noqa: F401
 
 from pgn_live_editor.core.substitutions import SCOPE_PREFIX, Dictionary, Substitution
 from pgn_live_editor.services import recovery
-from pgn_live_editor.services.project_service import Project, load_project, recovery_dir, save_project
+from pgn_live_editor.services.project_service import (
+    Project,
+    load_project,
+    pinned_original_path,
+    recovery_dir,
+    save_project,
+)
 from pgn_live_editor.services.recovery import RecoverySession, discard, orphan_snapshots, restore_project
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -40,6 +47,16 @@ def rich_project(directory: Path) -> Project:
     project.state.diagram_records = [{"page": 4, "fen": "8/8/8/8/8/8/8/K6k w - - 0 1", "review": "accepted"}]
     save_project(project, directory / "livro.plez")
     return project
+
+
+def truncate_part(path: Path, part: str) -> None:
+    """Corta uma parte do `.plez` no meio: o ZIP fica valido e o JSON acaba sem fechar."""
+    with zipfile.ZipFile(path) as archive:
+        members = {name: archive.read(name) for name in archive.namelist()}
+    members[part] = members[part][: len(members[part]) // 2]
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
 
 
 def _refusing_to_unlink(suffix: str):
@@ -191,6 +208,73 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual("texto antigo recuperado", restored.raw_text)
         self.assertEqual({"Event": "Torneio", "White": "Smyslov"}, restored.header_template)
         self.assertEqual(origin, restored.path)
+
+    def test_recovering_a_damaged_project_still_owes_the_pinned_original(self):
+        """Abriu com avisos, caiu, recuperou: a gravacao ainda tem de guardar o original.
+
+        O arquivo no disco continua sendo a unica copia completa do que o
+        programa nao conseguiu ler. Recuperar desarmava o `partial_source`, e a
+        primeira gravacao sobre o arquivo apagava aquilo sem guardar nada.
+        """
+        rich_project(self.tmp)
+        origin = self.tmp / "livro.plez"
+        truncate_part(origin, "state.json")
+        original = origin.read_bytes()
+        self.assertTrue(load_project(origin).load_warnings)
+        self.assertEqual(1, run_instance(WRITE_AND_CRASH, str(origin), "texto recuperado").returncode)
+
+        (snapshot,) = orphan_snapshots()
+        restored = restore_project(snapshot)
+
+        self.assertEqual(origin, restored.partial_source)
+
+        save_project(restored, origin)
+
+        self.assertEqual(original, pinned_original_path(origin).read_bytes())
+        self.assertEqual("texto recuperado", load_project(origin).raw_text)
+
+    def test_recovering_a_whole_project_owes_no_pinned_original(self):
+        """O arquivo abriu inteiro: nao ha nada nele que o programa nao leia."""
+        rich_project(self.tmp)
+        origin = self.tmp / "livro.plez"
+        self.assertEqual(1, run_instance(WRITE_AND_CRASH, str(origin), "texto recuperado").returncode)
+
+        (snapshot,) = orphan_snapshots()
+        restored = restore_project(snapshot)
+        save_project(restored, origin)
+
+        self.assertIsNone(restored.partial_source)
+        self.assertEqual([], list(self.tmp.glob("*.original")))
+
+    def test_the_debt_does_not_follow_the_project_to_another_file(self):
+        """Recuperado e a origem sumiu: nao ha arquivo sendo sobrescrito, nada a guardar."""
+        rich_project(self.tmp)
+        origin = self.tmp / "livro.plez"
+        truncate_part(origin, "state.json")
+        self.assertEqual(1, run_instance(WRITE_AND_CRASH, str(origin), "texto recuperado").returncode)
+        origin.rename(self.tmp / "levado-para-outra-pasta.plez")
+
+        (snapshot,) = orphan_snapshots()
+        restored = restore_project(snapshot)
+
+        self.assertEqual(origin, snapshot.partial_source, "o snapshot nao guardou a divida")
+        self.assertIsNone(restored.path)
+        self.assertIsNone(restored.partial_source)
+
+    def test_the_old_single_file_snapshot_asks_the_origin_about_the_debt(self):
+        """Formato 1 nao tem o campo e nem precisa: restaurar carrega a origem."""
+        rich_project(self.tmp)
+        origin = self.tmp / "livro.plez"
+        truncate_part(origin, "state.json")
+        original = origin.read_bytes()
+        legacy = {"version": 3, "raw_text": "texto antigo", "origin_path": str(origin), "saved_at": time.time()}
+        (recovery_dir() / "session.json").write_text(json.dumps(legacy), encoding="utf-8")
+
+        (snapshot,) = orphan_snapshots()
+        restored = restore_project(snapshot)
+        save_project(restored, origin)
+
+        self.assertEqual(original, pinned_original_path(origin).read_bytes())
 
     def test_malformed_snapshots_are_skipped_not_raised(self):
         for index, payload in enumerate(

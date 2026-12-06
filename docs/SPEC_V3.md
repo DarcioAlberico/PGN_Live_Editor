@@ -137,6 +137,7 @@ campos mantêm o valor.
   "format": "pgn-live-editor/recovery", "version": 2,
   "instance": "<uuid4>", "pid": 1234, "saved_at": "2026-11-09T12:00:00Z",
   "origin_path": "C:/…/livro.plez" | null,
+  "partial_source": "C:/…/livro.plez" | "",
   "project": { …payload completo, igual ao .plez… },
   "editor": { "cursor": 812, "active_segment": 3 }
 }
@@ -149,6 +150,13 @@ campos mantêm o valor.
   `project` do snapshot (o snapshot vence campo a campo); o projeto fica *sujo*.
   Se não existe, abrir como "Sem título" com o payload completo.
 - Fechar normalmente apaga **só** o snapshot da própria instância.
+- O snapshot carrega o `partial_source` da sessão (§2.2): um projeto que abriu
+  com `LoadWarning`, caiu e foi recuperado **DEVE** continuar devendo o original
+  fixo, senão a primeira gravação depois de recuperar apaga o que o programa não
+  leu. A dívida vale só quando o arquivo que a gravação vai sobrescrever é
+  aquele mesmo caminho. Snapshot de uma versão anterior não tem o campo e
+  recupera sem a dívida; o `session.json` de formato 1 não precisa dele, porque
+  restaurar carrega a origem e é o carregador quem arma o campo.
 
 **Testes:** crash → recuperar → salvar preserva cabeçalhos, dicionário, partidas
 concluídas, registros de diagrama e decisões; duas instâncias → a segunda não vê

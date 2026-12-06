@@ -14,6 +14,12 @@ O que mudou e por que (docs/AUDITORIA_2026-11.md, S-01 e S-14):
 
 O `session.json` antigo (formato 1, so texto) continua sendo oferecido, e ao
 restaurar ele carrega o projeto de origem e troca so o texto.
+
+O snapshot guarda tambem o `partial_source` da sessao: a divida de guardar o
+original fixo (SPEC_V3 §2.2) nao pode morrer no crash, senao a primeira
+gravacao depois de recuperar apaga o que o programa nao conseguiu ler. Snapshot
+gravado por uma versao anterior nao tem o campo e recupera como antes, sem a
+divida -- e so a janela entre o crash e a troca de versao.
 """
 
 from __future__ import annotations
@@ -98,6 +104,9 @@ class RecoverySnapshot:
     cursor_position: int
     snapshot_path: Path
     legacy: bool = False
+    #: O `Project.partial_source` da sessao que caiu: o arquivo cujo original
+    #: fixo a proxima gravacao ainda tem de guardar (SPEC_V3 §2.2).
+    partial_source: Path | None = None
 
     @property
     def raw_text(self) -> str:
@@ -137,6 +146,11 @@ class RecoverySession:
             "pid": os.getpid(),
             "saved_at": time.time(),
             "origin_path": str(project.path) if project.path else "",
+            # O original fixo que esta sessao ainda deve guardar antes de
+            # sobrescrever a origem (SPEC_V3 §2.2). Sem isto no snapshot,
+            # recuperar depois de um crash perdia a divida, e a primeira
+            # gravacao apagava o que o programa nao conseguiu ler.
+            "partial_source": str(project.partial_source) if project.partial_source else "",
             "cursor_position": int(cursor_position),
             "project": parts,
         }
@@ -214,8 +228,8 @@ def _read(path: Path) -> RecoverySnapshot | None:
     raw_text = parts.get("raw_text")
     if not isinstance(raw_text, str) or not raw_text.strip():
         return None
-    origin = payload.get("origin_path")
-    origin_path = Path(origin) if isinstance(origin, str) and origin else None
+    origin_path = _path_field(payload.get("origin_path"))
+    partial_source = _path_field(payload.get("partial_source"))
     try:
         project = project_from_parts(
             raw_text=raw_text,
@@ -237,7 +251,13 @@ def _read(path: Path) -> RecoverySnapshot | None:
         cursor_position=cursor if isinstance(cursor, int) and not isinstance(cursor, bool) else 0,
         snapshot_path=path,
         legacy=path.name == LEGACY_FILE,
+        partial_source=partial_source,
     )
+
+
+def _path_field(value: object) -> Path | None:
+    """Um caminho gravado no snapshot: vazio, ausente ou de outro tipo e `None`."""
+    return Path(value) if isinstance(value, str) and value else None
 
 
 def restore_project(snapshot: RecoverySnapshot) -> Project:
@@ -245,11 +265,22 @@ def restore_project(snapshot: RecoverySnapshot) -> Project:
 
     O snapshot novo ja traz o projeto inteiro. O antigo so trazia o texto: a
     origem e carregada e so o texto e trocado -- o resto do projeto fica.
+
+    O **original fixo** continua devido depois de um crash (SPEC_V3 §2.2).
+    Quem abriu um `.plez` com avisos tem no disco dados que o programa nao leu,
+    e o campo que manda guarda-los antes de sobrescrever (`partial_source`)
+    atravessa o crash dentro do proprio snapshot -- e a sessao que sabia o que
+    ainda devia, e perguntar de novo ao arquivo custaria carrega-lo inteiro so
+    para jogar a resposta fora. Antes, recuperar desarmava o campo e a primeira
+    gravacao apagava o original sem guardar copia.
     """
     origin = snapshot.origin_path if snapshot.origin_path and snapshot.origin_path.is_file() else None
     if not snapshot.legacy:
         project = snapshot.project
         project.path = origin
+        # Devido so se o arquivo que a gravacao vai sobrescrever e justo aquele
+        # que abriu com avisos: outro caminho (ou nenhum) nao apaga nada.
+        project.partial_source = snapshot.partial_source if snapshot.partial_source == origin else None
         return project
     if origin is not None:
         try:
@@ -257,6 +288,8 @@ def restore_project(snapshot: RecoverySnapshot) -> Project:
         except (OSError, ValueError):
             logger.warning("Origem %s nao abriu; recuperando so o texto", origin, exc_info=True)
             return Project(raw_text=snapshot.raw_text)
+        # O snapshot antigo nao tem o campo, e aqui nao falta: a origem acabou
+        # de ser carregada e e o `load_project` quem o arma.
         project.raw_text = snapshot.raw_text
         return project
     return Project(raw_text=snapshot.raw_text)
