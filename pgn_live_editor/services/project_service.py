@@ -212,6 +212,21 @@ def validate_project_archive(path: Path) -> list[str]:
     return problems
 
 
+def _with_project_suffix(path: Path) -> Path:
+    """O caminho com `.plez` no fim, o unico lugar que decide isso.
+
+    Antes a regra era "se nao tem sufixo, poe `.plez`" -- e o sufixo de "Yusupov
+    vol.2" e ".2". Todo titulo de livro de xadrez tem ponto (volume, numero de
+    lance, `6.Bg5`): o arquivo era gravado sem extensao nenhuma e o filtro
+    `*.plez` do dialogo de abrir o escondia, com o trabalho dentro. Comparacao
+    sem caixa porque no Windows `Livro.PLEZ` e o mesmo arquivo, e um segundo
+    sufixo deixaria `Livro.PLEZ.plez`.
+    """
+    if path.suffix.lower() == PROJECT_SUFFIX:
+        return path
+    return path.with_name(path.name + PROJECT_SUFFIX)
+
+
 def pinned_original_path(path: Path) -> Path:
     """`x.plez.original` -- onde fica o original de um `x.plez` que abriu com avisos."""
     return path.with_name(path.name + PINNED_ORIGINAL_SUFFIX)
@@ -256,7 +271,7 @@ def _pin_original(project: Project, path: Path) -> None:
 
 def save_project(project: Project, path: Path) -> Path:
     """Grava o projeto pelo `durable_io`: falhar no meio nunca tira o projeto do disco."""
-    path = path.with_suffix(PROJECT_SUFFIX) if not path.suffix else path
+    path = _with_project_suffix(path)
     _pin_original(project, path)
 
     project.meta.version = FORMAT_VERSION

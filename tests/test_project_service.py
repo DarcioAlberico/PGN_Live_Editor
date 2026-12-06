@@ -212,6 +212,92 @@ class ProjectRoundTripTests(unittest.TestCase):
         self.assertTrue(any("raw.txt" in item for item in validate_project_archive(broken)))
 
 
+class ProjectNameTests(unittest.TestCase):
+    """O nome digitado vira sempre um `*.plez`, que e o que o dialogo de abrir mostra.
+
+    A regra antiga era "se nao tem sufixo, poe `.plez`", e todo titulo de livro
+    de xadrez tem ponto: "Yusupov vol.2", "Najdorf 6.Bg5". O arquivo era gravado
+    sem extensao nenhuma e o filtro `*.plez` o escondia -- o trabalho estava no
+    disco e a pessoa nao o achava por onde o procurasse.
+    """
+
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._temp.name)
+        self.addCleanup(self._temp.cleanup)
+
+    def test_a_name_with_a_dot_gets_the_project_suffix_and_reopens(self):
+        for typed in ("Yusupov vol.2", "Dvoretsky vol. 3", "Najdorf 6.Bg5", "Mastering endgames"):
+            with self.subTest(typed=typed):
+                saved = save_project(Project(raw_text="1. e4"), self.tmp / typed)
+
+                self.assertEqual(typed + PROJECT_SUFFIX, saved.name)
+                self.assertEqual("1. e4", load_project(saved).raw_text)
+
+    def test_nothing_saved_falls_outside_the_open_dialog_filter(self):
+        for typed in ("Yusupov vol.2", "Najdorf 6.Bg5", "livro.plez"):
+            save_project(Project(raw_text="1. e4"), self.tmp / typed)
+
+        hidden = [path.name for path in self.tmp.iterdir() if path.suffix.lower() != PROJECT_SUFFIX]
+
+        self.assertEqual([], hidden)
+
+    def test_a_name_that_already_ends_in_plez_keeps_one_suffix(self):
+        for typed in ("livro.plez", "LIVRO.PLEZ", "Mastering minor piece endgames .plez"):
+            with self.subTest(typed=typed):
+                saved = save_project(Project(raw_text="1. e4"), self.tmp / typed)
+
+                self.assertEqual(typed, saved.name)
+
+    def test_the_pinned_original_still_recognizes_the_file_it_opened(self):
+        """O `_pin_original` compara o caminho **ja** normalizado (`.plez` no nome)."""
+        path = save_project(project_with_every_part(), self.tmp / "Yusupov vol.2")
+        truncate_member(path, "state.json")
+        original = path.read_bytes()
+        project = load_project(path)
+        self.assertTrue(project.load_warnings)
+
+        save_project(project, path)
+
+        self.assertEqual(original, project_service.pinned_original_path(path).read_bytes())
+
+    def test_a_damaged_file_without_the_suffix_is_left_alone_instead_of_pinned(self):
+        """Gravar põe `.plez` no nome, entao o arquivo de origem nao e sobrescrito.
+
+        Nao sendo sobrescrito, nao ha original a guardar -- a mesma regra do
+        "Salvar como" noutro caminho.
+        """
+        legacy = self.tmp / "Yusupov vol.2"
+        save_project(project_with_every_part(), self.tmp / "fonte.plez").replace(legacy)
+        truncate_member(legacy, "state.json")
+        original = legacy.read_bytes()
+        project = load_project(legacy)
+        self.assertEqual(legacy, project.partial_source)
+
+        saved = save_project(project, legacy)
+
+        self.assertEqual("Yusupov vol.2.plez", saved.name)
+        self.assertEqual(original, legacy.read_bytes(), "o arquivo de origem foi mexido")
+        self.assertEqual([], list(self.tmp.glob(f"*{project_service.PINNED_ORIGINAL_SUFFIX}")))
+
+    def test_the_window_save_as_puts_the_suffix_on_a_dotted_name(self):
+        from PyQt6.QtWidgets import QApplication, QMessageBox
+        from window_driver import save_project_as, type_text
+
+        from pgn_live_editor.ui.main_window import MainWindow
+
+        self.app = QApplication.instance() or QApplication([])
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            window = MainWindow()
+        self.addCleanup(window.deleteLater)
+        type_text(window, "1. e4 c5")
+
+        save_project_as(window, self.tmp / "Yusupov vol.2")
+
+        self.assertEqual(["Yusupov vol.2.plez"], [path.name for path in self.tmp.iterdir()])
+        self.assertEqual("1. e4 c5", load_project(self.tmp / "Yusupov vol.2.plez").raw_text)
+
+
 def _members(path: Path) -> dict[str, bytes]:
     with zipfile.ZipFile(path) as archive:
         return {name: archive.read(name) for name in archive.namelist()}

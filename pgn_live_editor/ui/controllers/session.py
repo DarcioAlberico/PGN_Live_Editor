@@ -260,10 +260,9 @@ class SessionController(Controller):
         if not file_path:
             return False
 
-        path = Path(file_path)
-        if not path.suffix:
-            path = path.with_suffix(PROJECT_SUFFIX)
-        return self._write_project(path)
+        # O `.plez` quem poe e o `save_project`, sozinho: aqui havia uma segunda
+        # copia da regra, e as duas erravam o nome com ponto ("Yusupov vol.2").
+        return self._write_project(Path(file_path))
 
     def _write_project(self, path: Path) -> bool:
         # `is_dirty` compara o editor com `raw_text`: se a gravacao falhar, o
