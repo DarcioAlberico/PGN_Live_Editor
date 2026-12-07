@@ -16,6 +16,7 @@ import chess
 from pgn_live_editor.core.font_diagram import find_font_diagrams, mask_font_diagrams, start_fen_from_placement
 from pgn_live_editor.core.issues import (
     DANGLING_NAG,
+    DIAGRAM_COLORS_SWAPPED,
     DIAGRAM_CONFIRMED,
     DIAGRAM_INVALID,
     DIAGRAM_MISMATCH,
@@ -33,13 +34,18 @@ _WHITE = {"P": "p", "N": "n", "B": "b", "R": "r", "Q": "q", "K": "k"}
 _BLACK = {"p": "o", "n": "m", "b": "v", "r": "t", "q": "w", "k": "l"}
 
 
-def font_diagram(board: chess.BaseBoard, button: bool = True) -> str:
-    """O inverso do decodificador: o tabuleiro escrito na fonte de diagrama."""
+def font_diagram(board: chess.BaseBoard, button: bool = True, swap_colors: bool = False) -> str:
+    """O inverso do decodificador: o tabuleiro escrito na fonte de diagrama.
+
+    `swap_colors` escreve cada casa com a cor da casa vizinha, que e o que sai
+    de um bloco colado torto (ou de outra fonte de diagrama): as pecas sao as
+    mesmas, as letras e que trocam de caixa.
+    """
     rows = ['!""""""""#']
     for rank in range(7, -1, -1):
         cells = ""
         for file_index in range(8):
-            light = (file_index + rank) % 2 == 1
+            light = (file_index + rank) % 2 == (0 if swap_colors else 1)
             piece = board.piece_at(chess.square(file_index, rank))
             if piece is None:
                 cells += " " if light else "+"
@@ -184,6 +190,34 @@ class StartPositionTests(unittest.TestCase):
         self.assertIn(f'[FEN "{ENDGAME_FEN}"]', pgn)
         self.assertIn('[SetUp "1"]', pgn)
         self.assertLess(pgn.index("{[#]}"), pgn.index("42... g5"))
+
+
+class SwappedColorTests(unittest.TestCase):
+    """Casas claras/escuras trocadas: aviso, e a posicao lida fica como esta."""
+
+    def test_swapped_colors_warn_and_point_at_the_block(self):
+        block = font_diagram(chess.Board(ENDGAME_FEN), swap_colors=True)
+        text = block + "\n\n42. ... g5 43. Kf2"
+
+        ast = parse(text)
+
+        (swapped,) = [issue for issue in ast.issues if issue.code == DIAGRAM_COLORS_SWAPPED]
+        self.assertEqual("warning", swapped.severity)
+        self.assertEqual((0, len(block)), (swapped.raw_start, swapped.raw_end))
+        # A posicao continua a do diagrama, e os lances dali seguem validos.
+        self.assertEqual(ENDGAME_FEN, ast.start_fen)
+        self.assertEqual(["g5", "Kf2"], [move.display_san for move in ast.moves])
+        self.assertIn(DIAGRAM_START, codes(ast))
+
+    def test_a_block_with_the_right_colors_is_not_warned_about(self):
+        self.assertNotIn(DIAGRAM_COLORS_SWAPPED, codes(parse(endgame_text())))
+
+    def test_a_swapped_checkpoint_diagram_is_still_confirmed(self):
+        board = board_after("e4 e5 Nf3 Nc6")
+        ast = parse("1. e4 e5 2. Nf3 Nc6\n\n" + font_diagram(board, swap_colors=True) + "\n\n3. Bb5")
+
+        self.assertIn(DIAGRAM_COLORS_SWAPPED, codes(ast))
+        self.assertIn(DIAGRAM_CONFIRMED, codes(ast))
 
 
 class CheckpointTests(unittest.TestCase):

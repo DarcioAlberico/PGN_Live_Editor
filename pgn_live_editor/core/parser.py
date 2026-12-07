@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import itertools
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import ClassVar
 
@@ -32,6 +32,7 @@ from .issues import (
     CITATION_COLLECTED,
     CITED_MOVE,
     DANGLING_NAG,
+    DIAGRAM_COLORS_SWAPPED,
     DIAGRAM_CONFIRMED,
     DIAGRAM_INVALID,
     DIAGRAM_MISMATCH,
@@ -374,6 +375,17 @@ DIAGRAM_MARK_TEXT = "[#]"
 #: poe antes do paragrafo desses lances (partida 28: o diagrama de 27...Kh7 vem
 #: depois de 24...Ne6).
 DIAGRAM_LOOKAHEAD_PLIES = 10
+
+#: Quantas casas um alerta de diagrama lista antes de resumir o resto: um bloco
+#: todo torto tem 64 casas para contar, e nenhum painel cabe essa lista.
+DIAGRAM_SQUARES_SHOWN = 6
+
+
+def _squares_summary(squares: Sequence[str]) -> str:
+    """As primeiras casas e quantas ficaram de fora."""
+    extra = len(squares) - DIAGRAM_SQUARES_SHOWN
+    shown = "; ".join(squares[:DIAGRAM_SQUARES_SHOWN])
+    return f"{shown}; e mais {extra}" if extra > 0 else shown
 
 
 @dataclass
@@ -1419,6 +1431,7 @@ class TolerantParser:
         o tabuleiro aqui".
         """
         self._settle_pending_diagram(state, final=True)  # dois diagramas seguidos: o anterior decide agora
+        self._warn_swapped_colors(token)
         mark = state.add_mark(DIAGRAM_MARK_TEXT)
         placement = token.value
         at_start = not state.stack and not self.ast.moves
@@ -1480,14 +1493,32 @@ class TolerantParser:
 
     def _warn_diagram_mismatch(self, pending: _PendingDiagram) -> None:
         differences = pending.differences
-        shown = "; ".join(differences[:6]) + (f"; e mais {len(differences) - 6}" if len(differences) > 6 else "")
         self._add_issue(
             "warning",
             DIAGRAM_MISMATCH,
             f"O diagrama não confere com a posição {pending.moment} "
-            f"({len(differences)} casa(s)): {shown}. Confira os lances até aqui -- prosa lida como lance "
-            "também desloca a partida -- ou o próprio diagrama.",
+            f"({len(differences)} casa(s)): {_squares_summary(differences)}. Confira os lances até aqui -- "
+            "prosa lida como lance também desloca a partida -- ou o próprio diagrama.",
             pending.token,
+        )
+
+    def _warn_swapped_colors(self, token: Token) -> None:
+        """Letras que contradizem a cor da casa: o bloco e suspeito, a posicao nao muda.
+
+        A caixa da letra so diz a cor da casa, e a casa a peca ja ocupa: trocada,
+        ela nao muda peca nenhuma. Mexer na posicao por causa disto seria adivinhar;
+        o aviso diz onde olhar e deixa a posicao como o bloco a escreveu.
+        """
+        squares = token.diagram_color_mismatches
+        if not squares:
+            return
+        self._add_issue(
+            "warning",
+            DIAGRAM_COLORS_SWAPPED,
+            f"As casas claras e escuras do diagrama vieram trocadas ({len(squares)} casa(s)): "
+            f"{_squares_summary(squares)}. Sinal de bloco colado torto ou de outra fonte de diagrama; "
+            "a posição foi lida como está.",
+            token,
         )
 
     @staticmethod

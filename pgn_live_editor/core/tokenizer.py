@@ -53,6 +53,10 @@ class Token:
     # Um candidato so vira alerta se estiver cercado de notacao. Isso impede
     # que prosa com numeros ("C45", "1945") encha o painel de falsos erros.
     in_notation_context: bool = False
+    # So de um `DIAGRAM`: as casas cuja letra contradiz a cor da casa
+    # (`FontDiagram.color_mismatches`). O valor do token e a posicao, que nao
+    # guarda cor nenhuma, entao sem isto o parser nao teria como avisar.
+    diagram_color_mismatches: tuple[str, ...] = ()
 
 
 class PGNTokenizer:
@@ -177,7 +181,13 @@ def _with_diagrams(tokens: list[Token], normalized: NormalizedText) -> list[Toke
     O valor e a parte das pecas da FEN; o intervalo e o do bloco no texto bruto.
     """
     diagram_tokens = [
-        Token(type="DIAGRAM", value=diagram.placement, start_index=diagram.start, end_index=diagram.end)
+        Token(
+            type="DIAGRAM",
+            value=diagram.placement,
+            start_index=diagram.start,
+            end_index=diagram.end,
+            diagram_color_mismatches=diagram.color_mismatches,
+        )
         for diagram in normalized.diagrams
     ]
     merged = tokens + diagram_tokens

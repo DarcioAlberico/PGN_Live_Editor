@@ -126,6 +126,10 @@ DIAGRAM_CONFIRMED = "DIAGRAM_CONFIRMED"
 DIAGRAM_MISMATCH = "DIAGRAM_MISMATCH"
 # O diagrama nao forma uma posicao jogavel (sem rei, rei em xeque fora da vez...).
 DIAGRAM_INVALID = "DIAGRAM_INVALID"
+# As letras do bloco contradizem a cor das casas (minuscula em casa escura...):
+# bloco colado torto ou outra fonte de diagrama. As pecas sao as mesmas, entao a
+# posicao e lida como esta -- o que o aviso diz e que ela veio de um bloco suspeito.
+DIAGRAM_COLORS_SWAPPED = "DIAGRAM_COLORS_SWAPPED"
 
 # O lance anterior nao foi lido, entao o tabuleiro ficou um meio-lance atras do
 # livro e este lance entrou no lugar do que faltou: o livro o imprime para um
