@@ -55,6 +55,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 38 | Os defeitos dos arquivos liberados: CRLF, BOM, chave aberta, comentário na variante, lance trocado, número na exportação | 9 commits | ✅ 2026-12-06 (branch `fase-38`) |
 | 39 | As decisões do dono das Fases 37 e 38: converter pula o palpite, casas trocadas e diagrama não jogável no diagrama em fonte | 5 commits | ✅ 2026-12-07 (branch `fase-39`) |
 | 40 | Preenchimento em lotes: investigada, o preenchimento já chega uma vez só; lotes pioram a régua | 1 commit | ⏹️ 2026-12-07 (branch `fase-40`) |
+| 41 | O editor por tecla: o painel seguia o cursor numa análise velha; p95 de cpu 7,96 → 1,38 ms | 2 commits | ✅ 2026-12-07 (branch `fase-41`) |
 
 ---
 
@@ -1562,6 +1563,56 @@ receber menos chegadas enquanto ele roda no livro de 1 MB.
 >   medindo o editor separado da análise.
 > - `test_worker_host.py::test_shutdown_never_deletes_a_running_thread` reprova com a CPU
 >   saturada (100 ms para a thread pegar o job); passa sozinho.
+
+---
+
+## Fase 41 — O editor por tecla, medido separado da análise
+
+**Objetivo:** decisão do dono (Fase 40) — medir o que roda a cada tecla no livro de 1 MB,
+separado da análise, achar o que cresce com o documento e entregar código só se a medição
+aprovar.
+
+> **Feita em 2026-12-07; 1 commit de código.** A régua foi **ciclos de cpu da thread**
+> (`QueryThreadCycleTime`): outra sessão manteve a máquina a 97–116 % a fase inteira, e o
+> relógio media a carga. `time.thread_time()` não serve no Windows (passos de 15,6 ms).
+>
+> - **O que roda por tecla:** três ligações (`textChanged`, `contentsChange`,
+>   `cursorPositionChanged`), lista fechada. `insertText` é 95–98 % da volta. Duas
+>   populações: 56 teclas em 60 custam ~3 ms de cpu na rodada instrumentada; **4 custam
+>   ~23 ms** e decidem o p95 — são as que refazem o painel de xadrez (`render_board` 4,6 ms,
+>   `pgn_view.setHtml` 1,5 ms, `_replay` 0,75, `_mark_cursor` 0,63). Coletor de lixo 0,1 %;
+>   autosave fora da janela do teste.
+> - **Era defeito, não só custo:** o painel procurava o lance do cursor nos offsets da
+>   análise de **antes** das teclas. Digitar `Nf3 Nc6 Bb5 a6 ` levava o tabuleiro de `a5` a
+>   `Be3`, `a4` e `Nbd2`; 12 a 14 das 15 primeiras teclas mostravam outro lance.
+> - **Entregue (`b3f1ebb`):** com a análise mais velha que o texto o painel não segue o
+>   cursor; a análise que chega serve o movimento guardado. A marca vem do `contentsChange`
+>   (o Qt o emite antes do `cursorPositionChanged`). Preço visível: tabuleiro, prévia, árvore
+>   e lance corrente acertam ao fim do debounce (~400 ms no livro de 1 MB, 150 ms nos
+>   pequenos). Teste novo reprova sem a correção.
+> - **Antes → depois**, 9 rodadas alternadas, cpu: p95 por tecla **7,96 → 1,38 ms**
+>   ([7,34–8,55] e [1,17–1,49]), pior tecla 14,7 → 4,7, soma de 60 teclas 106 → 64 ms, painel
+>   refeito 5 → 2 vezes. Sem preenchimento: p95 6,69 → 1,11. Mediana se sobrepõe (~1 ms).
+> - **O tamanho do livro não é a causa:** o custo por tecla é o mesmo em 100 KB, 500 KB e
+>   1 MB; o `QPlainTextEdit` cru custa ~0,09 ms nos três. O que varia é quantas teclas
+>   atravessam um lance.
+> - **O relógio oficial ficou por medir** com a máquina livre (3 rodadas de cada lado). Uma
+>   execução a 101 % de carga reprovou no relógio (p95 21,4 ms); palpite, não medição, de que
+>   cai abaixo dos 16 ms. Portões verdes, CRAP incluído; suíte 2 074 na primeira tentativa.
+>
+> O que ficou aberto — decisão do dono:
+> - **Busca binária em `find_segment_at`**, o único O(documento) que resta nos caminhos
+>   quentes: 259,8 µs → 0,6 µs no 1 MB, mesma resposta; ~1 ms por chegada de análise. ~5
+>   linhas; não entrou porque fica abaixo do ruído da régua.
+> - **`render_board` e a prévia** continuam custando ~6 ms sempre que o lance mostrado muda
+>   de verdade (seta, clique, árvore): SVG desenhado direto e prévia por nó, mudança grande.
+> - **Autosave** grava o projeto inteiro a cada 200 caracteres: 15,4 ms de cpu por volta no
+>   livro de 1 MB, que a régua de 60 teclas nunca vê.
+> - **Separar a régua** em orçamento do editor (hoje 1,38 ms de cpu no p95) e da chegada de
+>   análise (Fases 38 e 39).
+> - Sob carga reprovaram e passam sozinhos ou em grupo: `test_engine` (motor travado),
+>   linearidade da prosa, `test_record_alignment` e, novo na lista,
+>   `test_book_open_budget.py::BookFillTests::test_the_rest_of_the_book_is_filled_in_the_background`.
 
 ---
 
