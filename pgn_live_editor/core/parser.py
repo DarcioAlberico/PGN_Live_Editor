@@ -41,6 +41,7 @@ from .issues import (
     MOVE_NUMBER_MISMATCH,
     ORPHAN_VARIATION,
     PROSE_WITHOUT_MOVES,
+    REPLACED_LOST_MOVE,
     UNBALANCED_PAREN,
     UNCLOSED_BRACE,
     UNCLOSED_VARIATION,
@@ -789,6 +790,10 @@ class TolerantParser:
         if contextual_san is not None:
             self._apply_contextual_reading(node, token, contextual_san)
         elif self.validator.is_legal(token.value) and not self._reading_is_disputed(token):
+            # Legal e sem leitura em disputa era o unico caminho calado do
+            # parser -- e e justamente ele que o lance perdido atravessa.
+            if self._desynchronized:
+                self._warn_replaced_lost_move(token)
             self.validator.push_san(token.value)
             node.confidence = 1.0
         else:
@@ -815,6 +820,31 @@ class TolerantParser:
             token,
             [candidate],
             [ACTION_ACCEPT, ACTION_IGNORE, ACTION_LEARN],
+        )
+
+    def _warn_replaced_lost_move(self, token: Token) -> None:
+        """Este lance e legal, mas no lugar do lance anterior, que nao foi lido.
+
+        O lance rejeitado nao anda com o tabuleiro, entao a posicao fica um
+        meio-lance atras do livro e o lance seguinte e conferido contra a vez
+        errada. Sendo legal ali, ele era aceito com confianca 1.0 e sem alerta:
+        o parser trocava o lance perdido por outro legal e seguia calado,
+        contra a regra do projeto de que nenhuma correcao automatica acontece
+        em silencio.
+
+        Nao e `AUTO_CORRECTED`, porque a leitura do token esta certa; errada
+        esta a vez em que ele foi jogado. E tambem nao e rejeitado: rejeitar
+        levaria a linha inteira a erro em cascata, o oposto do que o parser
+        tolerante existe para fazer. O alerta herda `is_cascade` do lance
+        perdido, para o painel mostra-lo embaixo do erro que o causou.
+        """
+        self._add_issue(
+            "warning",
+            REPLACED_LOST_MOVE,
+            f"O lance antes de '{token.value}' não foi lido, então '{token.value}' entrou no lugar dele: "
+            "daqui em diante a partida anda um meio-lance atrás do livro. Confira o lance que falta.",
+            token,
+            actions=[ACTION_IGNORE, ACTION_TO_COMMENT],
         )
 
     def _resolve_reading(self, node: MoveNode, token: Token, lookahead: tuple[list[Token], int]) -> None:

@@ -127,3 +127,8 @@ DIAGRAM_CONFIRMED = "DIAGRAM_CONFIRMED"
 DIAGRAM_MISMATCH = "DIAGRAM_MISMATCH"
 # O diagrama nao forma uma posicao jogavel (sem rei, rei em xeque fora da vez...).
 DIAGRAM_INVALID = "DIAGRAM_INVALID"
+
+# O lance anterior nao foi lido, entao o tabuleiro ficou um meio-lance atras do
+# livro e este lance entrou no lugar do que faltou: o livro o imprime para um
+# lado e ele e jogado pelo outro. Legal na posicao, e por isso calado antes.
+REPLACED_LOST_MOVE = "REPLACED_LOST_MOVE"

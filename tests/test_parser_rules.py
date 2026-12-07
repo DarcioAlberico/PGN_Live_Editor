@@ -24,6 +24,7 @@ from pgn_live_editor.core.issues import (
     CITED_MOVE,
     MOVE_NUMBER_MISMATCH,
     PROSE_WITHOUT_MOVES,
+    REPLACED_LOST_MOVE,
     UNRECOGNIZED_MOVE,
 )
 from pgn_live_editor.core.normalizer import LiveTextNormalizer
@@ -225,6 +226,43 @@ class MoveNumberMismatchTests(unittest.TestCase):
         ast = parse("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6")
 
         self.assertEqual([], codes(ast, MOVE_NUMBER_MISMATCH))
+
+
+class ReplacedLostMoveTests(unittest.TestCase):
+    """Depois de um lance ilegivel o tabuleiro fica atras do texto, e isso tem de ser dito."""
+
+    def test_the_move_that_takes_the_lost_move_s_place_is_reported(self):
+        # `Zz9` nao foi lido, entao o tabuleiro ficou um meio-lance atras do
+        # livro: o `d5` impresso para as pretas e legal para as brancas (d4-d5)
+        # e era jogado no lugar do lance perdido sem alerta nenhum.
+        text = "1. d4 Nf6 2. Zz9 d5"
+        ast = parse(text)
+
+        (swapped,) = codes(ast, REPLACED_LOST_MOVE)
+        self.assertEqual("warning", swapped.severity)
+        self.assertEqual("d5", text[swapped.raw_start : swapped.raw_end])
+        self.assertIn("d5", swapped.message)
+        self.assertTrue(swapped.is_cascade)
+        self.assertEqual(["d4", "Nf6", "Zz9", "d5"], sans(ast.moves))
+
+    def test_only_the_first_move_after_the_lost_one_is_reported(self):
+        # O tabuleiro volta a andar com o texto depois de um lance aceito: os
+        # seguintes herdam o problema e nao merecem alerta proprio.
+        ast = parse("1. d4 Nf6 2. Zz9 d5 Ne4 3. f3")
+
+        self.assertEqual(1, len(codes(ast, REPLACED_LOST_MOVE)))
+
+    def test_a_move_read_in_its_own_turn_is_not_reported(self):
+        ast = parse("1. d4 Nf6 2. c4 e6 3. Nf3")
+
+        self.assertEqual([], codes(ast, REPLACED_LOST_MOVE))
+
+    def test_a_variation_gives_the_line_back_in_turn_so_nothing_is_reported(self):
+        # A variante parte de uma posicao conhecida e o `)` devolve o tabuleiro
+        # da linha de fora: o lance de dentro dela nao esta no lugar de ninguem.
+        ast = parse("1. e4 e5 2. Nf3 (2. Zz9 Bc5) Nc6")
+
+        self.assertEqual([], codes(ast, REPLACED_LOST_MOVE))
 
 
 class NotationProofTests(unittest.TestCase):
