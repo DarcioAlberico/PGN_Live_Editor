@@ -406,6 +406,23 @@ class _PendingDiagram:
     mark: tuple[list[str], int]
 
 
+def _unclosed_brace_message(value: str) -> str:
+    """Ate onde foi o comentario cuja `{` nao achou a `}` dela.
+
+    Sao dois fins diferentes (ver `comment_is_unclosed`): sem `}` nenhuma, o
+    comentario para no fim da linha; com a `}` de outro comentario, ele vai ate
+    la -- e o aviso dizia "fim da linha" tambem nesse caso, que nao era verdade.
+    O valor do token chega sem espaco nas pontas, entao a `}` final, se existe,
+    e o ultimo caractere.
+    """
+    if value.endswith("}"):
+        return (
+            "Comentário sem '}' de fechamento: terminou na '}' de outro comentário, "
+            "e engoliu o que havia entre as duas."
+        )
+    return "Comentário sem '}' de fechamento: vale até o fim da linha."
+
+
 #: Casa algebrica (`f3`, `xd5`): o que separa `Cf3` (algebrica) de `C3BR`
 #: (descritiva), que so escreve casas com maiusculas.
 _ALGEBRAIC_SQUARE_RE = re.compile(r"[a-h][1-8]")
@@ -1421,12 +1438,7 @@ class TolerantParser:
 
     def _read_comment(self, state: _ParseState, token: Token) -> None:
         if comment_is_unclosed(token.value):
-            self._add_issue(
-                "warning",
-                UNCLOSED_BRACE,
-                "Comentário sem '}' de fechamento; vale até o fim da linha.",
-                token,
-            )
+            self._add_issue("warning", UNCLOSED_BRACE, _unclosed_brace_message(token.value), token)
         state.add_comment(token.value.strip("{}").strip(), "COMMENT")
 
     def _read_diagram(self, state: _ParseState, token: Token) -> None:

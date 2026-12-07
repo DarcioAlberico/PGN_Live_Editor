@@ -224,6 +224,23 @@ class D7UnclosedBraceTests(unittest.TestCase):
                 # O que o leitor de PGN faz com isto nao muda: so o aviso e novo.
                 self.assertEqual(["e4", "a6"], [move.display_san for move in ast.moves])
 
+    def test_the_warning_says_where_the_comment_really_ended(self):
+        """O aviso cobre dois fins diferentes, e dizia "fim da linha" nos dois.
+
+        Sem `}` nenhuma o comentario para no fim da linha; com a `}` de outro
+        comentario ele vai ate la, linhas abaixo se preciso.
+        """
+        end_of_line = parse("1.e4 e5 {comentário que ficou aberto\n2.Nf3 Nc6")
+        borrowed = parse("1.e4 {ameaça e5 2.Nf3 {boa} a6")
+
+        (line,) = [issue for issue in end_of_line.issues if issue.code == "UNCLOSED_BRACE"]
+        (other,) = [issue for issue in borrowed.issues if issue.code == "UNCLOSED_BRACE"]
+
+        self.assertIn("vale até o fim da linha", line.message)
+        self.assertNotIn("outro comentário", line.message)
+        self.assertIn("terminou na '}' de outro comentário", other.message)
+        self.assertNotIn("fim da linha", other.message)
+
 
 class D8BookSuffixTests(unittest.TestCase):
     """D8: sufixos de livro derrubavam o lance e contaminavam o seguinte."""
