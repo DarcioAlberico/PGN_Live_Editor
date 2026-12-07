@@ -246,6 +246,30 @@ class CursorTests(PanelTestCase):
         self.assertEqual([target], positions)
         self.assertEqual(BOOK.index("1. d4"), self.panel.active_segment().raw_offset)
 
+    def test_typing_announces_the_cursor_only_when_the_analysis_matches_the_text(self):
+        """Dentro do debounce os offsets da analise sao os de antes das teclas (U-05).
+
+        Anunciar o cursor ali levava quem escuta -- o tabuleiro e a previa --
+        a procurar o lance do cursor numa analise velha, e a mostrar um lance
+        que o cursor nunca visitou.
+        """
+        text = "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6"
+        self.panel.load_document_text(text)
+        self.place(text.index("Nc6") + len("Nc6"))
+        # De cada anuncio, a posicao e se a analise na tela era a do texto.
+        announced: list[tuple[int, bool]] = []
+        self.panel.cursor_position_changed_signal.connect(
+            lambda position: announced.append((position, self.panel.analysis.raw_text == self.panel.document_text()))
+        )
+
+        for char in "!? Bd6":
+            self.panel.text_edit.textCursor().insertText(char)
+
+        self.assertEqual([], announced)
+
+        self.assertTrue(wait_until(lambda: bool(announced)))
+        self.assertEqual([(self.panel.cursor_position(), True)], announced)
+
     def test_focus_span_selects_the_move_and_announces_it_once(self):
         self.panel.load_document_text("1. e4 e5 2. Nf3 Nc6")
         positions = []

@@ -37,18 +37,37 @@ class AnalysisBinder(QObject):
         self._schedule_timer = QTimer(self)
         self._schedule_timer.setSingleShot(True)
         self._schedule_timer.timeout.connect(self._dispatch_scheduled)
+        # `contentsChange`, e nao o `textChanged` do painel: o Qt avisa a troca
+        # de caracteres **antes** do `cursorPositionChanged`, e e nessa ordem
+        # que quem segue o cursor precisa saber que os offsets da analise
+        # acabaram de ficar velhos. Tambem nao dispara quando o realce repinta,
+        # que nao muda caractere nenhum (U-07).
+        document = text_edit.document()
+        if document is not None:
+            document.contentsChange.connect(self._on_contents_change)
 
     def _cursor_position(self) -> int:
         return self._text_edit.textCursor().position()
+
+    @property
+    def edited_since_analysis(self) -> bool:
+        """A analise na tela e mais velha que o texto, logo os offsets dela nao valem.
+
+        Saber isto sem comparar o documento inteiro -- `ensure_current` copia
+        1 MB -- e o que permite a um gesto por tecla decidir se pode usar os
+        offsets da analise que esta na tela.
+        """
+        return self._edited_since_analysis
 
     # ------------------------------------------------------------------
     # Digitacao
     # ------------------------------------------------------------------
 
-    def mark_edited(self) -> None:
+    def _on_contents_change(self, _position: int, removed: int, added: int) -> None:
         # A analise na tela deixou de ser a do texto. Saber isto sem comparar o
         # documento inteiro (uma copia de 1 MB por movimento do cursor).
-        self._edited_since_analysis = True
+        if removed or added:
+            self._edited_since_analysis = True
 
     def schedule(self) -> None:
         # A analise sai da thread de UI enquanto se digita; o resultado so e

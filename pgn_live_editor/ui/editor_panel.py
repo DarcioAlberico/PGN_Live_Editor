@@ -51,6 +51,9 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
         self._highlighting = EditorHighlighting(self.text_edit)
         self._suspend_cursor_sync = False
         self._loading_document = False
+        # Um movimento do cursor que ficou por servir porque a analise na tela
+        # era mais velha que o texto (ver `_on_cursor_position_changed`).
+        self._cursor_move_pending = False
         self._symbol_palette_dialog: SymbolPaletteDialog | None = None
 
         layout = QVBoxLayout(self)
@@ -239,13 +242,24 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
     def _on_text_changed(self):
         if self._highlighting.repainting or self._loading_document:
             return
-        self._binder.mark_edited()
         self.edited_signal.emit()
         self._binder.schedule()
 
     def _on_cursor_position_changed(self):
         position = self.text_edit.textCursor().position()
         self._binder.follow_cursor(position)
+
+        # Dentro do debounce da digitacao, a analise na tela ainda e do texto
+        # de antes das teclas: procurar o lance do cursor nos offsets dela
+        # aponta um lance que o cursor nao visitou -- digitar `Nf3 Nc6 Bb5 a6 `
+        # levava o tabuleiro de `a5` para `Be3`, `a4` e `Nbd2`, e refazer
+        # tabuleiro e previa a cada salto era a maior volta da digitacao
+        # (U-05, R-401). Quem tem os offsets do texto que esta na tela e a
+        # analise a caminho, e e ela que avisa -- o mesmo motivo que ja faz
+        # `follow_cursor` esperar (U-09).
+        if self._binder.edited_since_analysis:
+            self._cursor_move_pending = True
+            return
 
         # A arvore segue o cursor mesmo quando a sincronia com o tabuleiro
         # esta suspensa: quem suspendeu foi um `focus_span`, e nesse caso o
@@ -264,6 +278,12 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
         self.document_analyzed_signal.emit(analysis)
         if not same_game:
             self.text_parsed_signal.emit(self.current_ast)
+
+        if self._cursor_move_pending:
+            # Os movimentos do cursor que esta analise deixou por servir sao um
+            # so: o que vale e onde o cursor esta agora.
+            self._cursor_move_pending = False
+            self._on_cursor_position_changed()
 
     # ------------------------------------------------------------------
     # Analise do texto na tela (R-301, R-302)
