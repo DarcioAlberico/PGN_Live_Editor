@@ -84,7 +84,11 @@ class PGNTokenizer:
         ("NULL_MOVE", r"(?<![\w-])(?:--|Z0)(?=\s|$|[(){}])"),
         ("VARIANT_OPEN", r"\("),
         ("VARIANT_CLOSE", r"\)"),
-        ("RESULT", r"(?:1-0|0-1|1/2-1/2|\*)(?=[ \t]*$)"),
+        # O `\r?` e a regra do L-17: `.pgn` gravado no Windows poe um `\r` entre
+        # o resultado e o fim da linha, e `$` nao casa antes dele. Sem isto, o
+        # `1-0` do fim do arquivo nao era resultado nenhum -- ia para o PGN como
+        # comentario do ultimo lance, e a partida saia exportada como `*`.
+        ("RESULT", r"(?:1-0|0-1|1/2-1/2|\*)(?=[ \t]*\r?$)"),
         ("NAG", NAG_PATTERN),
         ("MOVE_CANDIDATE", r"[^\s(){};,]+"),
         ("TEXT", r"[^\s()]+"),

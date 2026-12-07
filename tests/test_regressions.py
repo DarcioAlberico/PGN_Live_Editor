@@ -253,6 +253,21 @@ class ResultTokenTests(unittest.TestCase):
         self.assertEqual("*", parse("1.e4 e5 *").result)
         self.assertEqual("1/2-1/2", parse("1.e4 e5 1/2-1/2").result)
 
+    def test_result_at_the_end_of_a_crlf_line_is_recognized(self):
+        """Arquivo `.pgn` gravado no Windows: entre o resultado e o fim da linha vem um `\\r`.
+
+        Sem contar com ele, o `1-0` do fim do arquivo nao era resultado nenhum:
+        caia no catch-all e ia para o PGN como comentario do ultimo lance
+        (`2... e5 {1-0} *`). O painel nao dizia nada, e toda partida de um
+        arquivo do Windows era exportada como `*` (L-17).
+        """
+        for result in ("1-0", "0-1", "1/2-1/2", "*"):
+            with self.subTest(result):
+                ast = parse(f"1.e4 e5 {result}\r\n")
+
+                self.assertEqual(result, ast.result)
+                self.assertEqual([], ast.moves[-1].comments_after)
+
 
 class CascadeTests(unittest.TestCase):
     def test_errors_after_a_lost_move_are_marked_as_cascade(self):
