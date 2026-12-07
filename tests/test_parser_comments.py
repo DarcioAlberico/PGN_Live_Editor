@@ -33,6 +33,20 @@ class CommentOwnershipTests(unittest.TestCase):
         )
         self.assertIn("text", everything)
 
+    def test_a_comment_stays_with_its_move_when_the_variation_branches_further_back(self):
+        # `{o fianchetto}` comenta `3... b6`. A variante `(1... d5 ...)` e
+        # alternativa ao lance 1 das pretas, cinco meio-lances atras: ela nao
+        # reabre o lance que o livro discute, e portanto o comentario nao a
+        # apresenta. Antes, todo comentario depois do ultimo lance ia para a
+        # variante sempre que ela nao continuava a linha, e este chegava ao PGN
+        # pendurado em `1. d4`.
+        ast = parse("1. d4 Nf6 2. c4 e6 3. Nf3 b6 {o fianchetto} (1... d5 2. c4 e6)")
+
+        b6 = ast.moves[5]
+        self.assertEqual("b6", b6.san)
+        self.assertEqual(["o fianchetto"], b6.comments_after)
+        self.assertEqual([], ast.moves[0].variations[0][0].comments_before)
+
     def test_prose_after_a_variation_does_not_glue_to_the_comment_before_it(self):
         ast = parse("1. e4 e5 {antes} (1... c5) depois 2. Nf3")
 

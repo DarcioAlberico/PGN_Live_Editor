@@ -260,6 +260,12 @@ def _is_notation_move(token: Token) -> bool:
     return token.type == "SAN_MOVE" or (token.type == "MOVE_CANDIDATE" and token.in_notation_context)
 
 
+def _ply_index(identity: tuple[int, bool]) -> int:
+    """O meio-lance (0 = brancas no lance 1) de (numero do lance, vez das pretas?)."""
+    number, is_black = identity
+    return 2 * (number - 1) + int(is_black)
+
+
 def _same_line(tokens: list[Token], start: int) -> Iterator[Token]:
     """Os tokens da linha que comeca em `start`, sem as variantes aninhadas; para no `)` que a fecha."""
     depth = 0
@@ -1270,8 +1276,8 @@ class TolerantParser:
         anchor_move, anchor_after, anchor_fen = self._choose_variation_anchor(state.moves, preview_tokens)
         variation = Variation(anchor_after=anchor_after, span=(token.start_index, token.end_index))
         anchor_move.variations.append(variation)
-        continues_last = anchor_move is state.moves[-1] and anchor_after
-        transferred = self._comments_into_variation(state, continues_last, preview_tokens)
+        reopens_current = self._variation_reopens_the_current_move(state.moves, anchor_move, anchor_after)
+        transferred = self._comments_into_variation(state, reopens_current, preview_tokens)
         frame = Frame(
             state.moves,
             self.validator.board.copy(stack=True),
@@ -1286,17 +1292,45 @@ class TolerantParser:
             self.validator.set_board(self.validator.board_at(anchor_fen))
             self._desynchronized = False
 
+    def _variation_reopens_the_current_move(
+        self, active_list: list[MoveNode], anchor_move: MoveNode, anchor_after: bool
+    ) -> bool:
+        """A variante reabre o lance numerado em que o livro esta?
+
+        E a unica situacao em que o comentario logo antes do `(` pode estar
+        apresentando a variante, porque o livro ainda discute o mesmo lance:
+        `2. Nf3 {hmm} (2. Bc4 ...)` reabre o 2 das brancas e
+        `5. Nxe4 d5 {ou} (5. Bxf7+ ...)` reabre o 5 inteiro.
+
+        Partindo de **depois** do ultimo meio-lance lido, a variante e
+        alternativa ao lance seguinte, que ainda nao foi lido. Reancorando
+        meio-lances atras (`3... b6 {o fianchetto} (1... d5 ...)`), ela nada
+        tem a ver com o comentario.
+
+        A conta sai da posicao de cada lance, nao do numero impresso: o numero
+        pode faltar, vir errado do OCR, ou estar deslocado por um `[FEN]` de
+        diagrama -- e o deslocamento, igual nos dois lados, se cancela.
+        """
+        anchor = self._candidate_identity(anchor_move, anchor_after)
+        last = active_list[-1].parent_move_identity()
+        if anchor is None or last is None:
+            return False
+        return _ply_index(anchor) <= _ply_index(last) and anchor[0] == last[0]
+
     def _comments_into_variation(
-        self, state: _ParseState, continues_last: bool, preview_tokens: list[Token]
+        self, state: _ParseState, reopens_current: bool, preview_tokens: list[Token]
     ) -> list[str]:
         """Os comentarios depois do ultimo lance que passam a abrir a variante.
 
-        So quando a variante nao parte da posicao depois do ultimo lance e nao
-        abre com anotacao propria. Depois que a primeira variante irma abre,
-        estes comentarios seguem colados ao lance pai, salvo transferencia
-        explicita.
+        So quando a variante reabre o lance em que o livro esta e nao abre com
+        anotacao propria. Depois que a primeira variante irma abre, estes
+        comentarios seguem colados ao lance pai, salvo transferencia explicita.
+
+        Nao basta a variante nao continuar a linha: a que reancorava
+        meio-lances atras levava consigo o comentario de um lance que ela nem
+        discute, e ele chegava ao PGN pendurado noutro no.
         """
-        if continues_last or self._variation_has_leading_annotation(preview_tokens):
+        if not reopens_current or self._variation_has_leading_annotation(preview_tokens):
             return []
         comments = state.moves[-1].comments_after
         transferred = comments[state.floor :]
