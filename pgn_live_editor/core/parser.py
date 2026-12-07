@@ -21,7 +21,7 @@ from .candidates import (
     CandidateResolver,
     as_dictionary,
 )
-from .font_diagram import placement_differences, start_fen_from_placement
+from .font_diagram import deduced_castling, placement_differences, start_fen_from_placement
 from .issues import (
     ACTION_ACCEPT,
     ACTION_IGNORE,
@@ -32,6 +32,7 @@ from .issues import (
     CITATION_COLLECTED,
     CITED_MOVE,
     DANGLING_NAG,
+    DIAGRAM_CASTLING_DEDUCED,
     DIAGRAM_COLORS_SWAPPED,
     DIAGRAM_CONFIRMED,
     DIAGRAM_INVALID,
@@ -380,6 +381,15 @@ UNPLAYABLE_DIAGRAM_PREFIX = "Diagrama não jogável: "
 #: poe antes do paragrafo desses lances (partida 28: o diagrama de 27...Kh7 vem
 #: depois de 24...Ne6).
 DIAGRAM_LOOKAHEAD_PLIES = 10
+
+#: Cada letra de roque da FEN por extenso: o aviso diz `KQkq` e tambem o que
+#: isso quer dizer, que e o que o leitor precisa conferir no livro.
+CASTLING_LABELS = {
+    "K": "brancas do lado do rei",
+    "Q": "brancas do lado da dama",
+    "k": "pretas do lado do rei",
+    "q": "pretas do lado da dama",
+}
 
 #: Quantas casas um alerta de diagrama lista antes de resumir o resto: um bloco
 #: todo torto tem 64 casas para contar, e nenhum painel cabe essa lista.
@@ -1608,6 +1618,29 @@ class TolerantParser:
             "info",
             DIAGRAM_START,
             f"Posição inicial lida do diagrama: jogam as {side}, lance {fullmove}{origin}.",
+            token,
+        )
+        self._warn_deduced_castling(token)
+
+    def _warn_deduced_castling(self, token: Token) -> None:
+        """A partida parte do diagrama e o roque dele foi deduzido: o aviso diz quais.
+
+        O direito saiu de rei e torre nas casas de origem (`deduced_castling`),
+        que e tudo o que o bloco permite supor. A suposicao erra sempre que uma
+        das duas pecas andou e voltou antes da pagina, e um roque a mais no PGN
+        e lance que a partida nao tinha. Sem direito deduzido, sem aviso.
+        """
+        rights = deduced_castling(token.value)
+        if not rights:
+            return
+        spelled = ", ".join(CASTLING_LABELS[letter] for letter in rights)
+        self._add_issue(
+            "warning",
+            DIAGRAM_CASTLING_DEDUCED,
+            f"Roque deduzido do diagrama ({rights}): {spelled}. O bloco não diz quem ainda pode "
+            "fazer roque; o direito foi dado a quem tem rei e torre nas casas de origem, e pode "
+            "estar errado -- basta uma dessas peças ter saído e voltado antes da página. Confira "
+            "no livro e corrija a FEN.",
             token,
         )
 

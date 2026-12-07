@@ -136,24 +136,43 @@ def mask_font_diagrams(text: str, base_offset: int = 0) -> tuple[str, tuple[Font
     return "".join(pieces), shifted
 
 
+#: Cada direito de roque, na ordem da FEN, com o rei e a torre que o sustentam.
+_CASTLING_ORIGINS = (
+    ("K", chess.E1, chess.H1, chess.WHITE),
+    ("Q", chess.E1, chess.A1, chess.WHITE),
+    ("k", chess.E8, chess.H8, chess.BLACK),
+    ("q", chess.E8, chess.A8, chess.BLACK),
+)
+
+
+def deduced_castling(placement: str) -> str:
+    """O roque que o diagrama permite supor: `KQkq` de quem tem rei e torre em casa.
+
+    O bloco e uma posicao sem historia: nada nele diz se o rei ja andou e
+    voltou. Supor pelas casas de origem e o mais que se pode tirar dele, e por
+    isso o parser avisa (`DIAGRAM_CASTLING_DEDUCED`) em vez de deduzir calado.
+
+    Tem nome proprio para o aviso poder dizer **quais** direitos deduziu sem
+    desmontar a FEN de volta: a FEN montada e saida do programa, e nao a
+    pergunta que o aviso precisa fazer.
+    """
+    board = chess.BaseBoard(placement)
+    rights = ""
+    for letter, king_square, rook_square, color in _CASTLING_ORIGINS:
+        king_home = board.piece_at(king_square) == chess.Piece(chess.KING, color)
+        rook_home = board.piece_at(rook_square) == chess.Piece(chess.ROOK, color)
+        if king_home and rook_home:
+            rights += letter
+    return rights
+
+
 def start_fen_from_placement(placement: str, white_to_move: bool, fullmove: int) -> str:
     """FEN completa a partir do diagrama: roque so onde rei e torre estao em casa."""
     board = chess.Board(None)
     board.set_board_fen(placement)
     board.turn = chess.WHITE if white_to_move else chess.BLACK
     board.fullmove_number = max(1, fullmove)
-    rights = ""
-    if board.piece_at(chess.E1) == chess.Piece(chess.KING, chess.WHITE):
-        if board.piece_at(chess.H1) == chess.Piece(chess.ROOK, chess.WHITE):
-            rights += "K"
-        if board.piece_at(chess.A1) == chess.Piece(chess.ROOK, chess.WHITE):
-            rights += "Q"
-    if board.piece_at(chess.E8) == chess.Piece(chess.KING, chess.BLACK):
-        if board.piece_at(chess.H8) == chess.Piece(chess.ROOK, chess.BLACK):
-            rights += "k"
-        if board.piece_at(chess.A8) == chess.Piece(chess.ROOK, chess.BLACK):
-            rights += "q"
-    board.set_castling_fen(rights or "-")
+    board.set_castling_fen(deduced_castling(placement) or "-")
     return board.fen()
 
 

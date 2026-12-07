@@ -126,6 +126,11 @@ DIAGRAM_CONFIRMED = "DIAGRAM_CONFIRMED"
 DIAGRAM_MISMATCH = "DIAGRAM_MISMATCH"
 # O diagrama nao forma uma posicao jogavel (sem rei, rei em xeque fora da vez...).
 DIAGRAM_INVALID = "DIAGRAM_INVALID"
+# A partida comeca de um diagrama e o roque dele foi deduzido: o bloco e uma
+# posicao sem historia, e o direito saiu de rei e torre nas casas de origem.
+# Erra sempre que uma das duas andou e voltou antes da pagina, e um roque a mais
+# no PGN e lance que a partida nao tinha -- por isso aviso, nao deducao calada.
+DIAGRAM_CASTLING_DEDUCED = "DIAGRAM_CASTLING_DEDUCED"
 # As letras do bloco contradizem a cor das casas (minuscula em casa escura...):
 # bloco colado torto ou outra fonte de diagrama. As pecas sao as mesmas, entao a
 # posicao e lida como esta -- o que o aviso diz e que ela veio de um bloco suspeito.
