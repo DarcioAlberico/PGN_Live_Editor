@@ -155,12 +155,45 @@ class TheReaderSaysWhatItToleratedTests(unittest.TestCase):
     def test_a_well_written_block_is_not_reported(self):
         self.assertEqual([], self.warnings(GAME))
         self.assertEqual([], self.warnings(ESCAPED))
+        # A marca de ordem de byte nao e aspa sem escape: a linha e lida, e
+        # nao ha nada a tolerar nela.
+        self.assertEqual([], self.warnings("\ufeff" + GAME))
 
     def test_a_tag_line_in_the_movetext_is_not_reported(self):
         """O aviso e do bloco de cabecalhos; prosa com colchete nao e cabecalho."""
         raw_text = GAME.replace("1. e4 e5", '1. e4 {veja [Nota "a"b"]} e5')
 
         self.assertEqual([], self.warnings(raw_text))
+
+
+class BomBeforeTheFirstTagTests(unittest.TestCase):
+    """O mesmo estrago do C2, por outra causa: a marca de ordem de byte.
+
+    `\\ufeff` nao e espaco para o `str.strip()` do Python, entao
+    `\\ufeff[Event "..."]` deixava de ser linha de cabecalho -- e o estrago era
+    o do C2 inteiro: o bloco da primeira partida morria e a tag seguinte abria
+    outra partida. Quem grava `.pgn` em UTF-8 no Windows poe essa marca, e PGN
+    concatenado a mao a traz no meio do arquivo.
+    """
+
+    def test_every_tag_of_the_block_survives_the_mark(self):
+        headers, body, _consumed = extract_pgn_headers("\ufeff" + GAME)
+
+        self.assertEqual("Torneio de Moscou", headers.get("Event"))
+        self.assertEqual(TAGS, tuple(headers))
+        self.assertNotIn("[Site", body)
+
+    def test_the_document_is_still_a_single_game(self):
+        self.assertEqual(1, len(split_games("\ufeff" + GAME)))
+
+    def test_the_exported_file_is_still_one_game_with_its_own_event(self):
+        games = games_in(exported("\ufeff" + GAME))
+
+        # Antes saiam duas: a primeira so com a linha do `[Event]` como prosa,
+        # a segunda com o `[Event]` padrao da exportacao no lugar do torneio.
+        self.assertEqual(1, len(games))
+        self.assertEqual("Torneio de Moscou", games[0].headers.get("Event"))
+        self.assertEqual(4, len(list(games[0].mainline_moves())))
 
 
 if __name__ == "__main__":

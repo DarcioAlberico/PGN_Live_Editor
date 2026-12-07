@@ -30,6 +30,19 @@ INVALID_FEN = "INVALID_FEN"
 #: levanta, e vai para `core/issues.py` na proxima vez que aquele arquivo abrir.
 UNESCAPED_TAG_VALUE = "UNESCAPED_TAG_VALUE"
 
+#: Marca de ordem de byte (U+FEFF). Ela nao e texto nem espaco -- o
+#: `str.strip()` do Python nao a tira --, e por isso `\ufeff[Event "..."]`
+#: deixava de ser linha de cabecalho e fazia o estrago inteiro do C2 descrito
+#: abaixo: o bloco da primeira partida morria e a tag seguinte abria outra
+#: partida. Quem grava `.pgn` em UTF-8 no Windows poe essa marca no comeco do
+#: arquivo, e PGN concatenado a mao a traz no meio dele. Fica aqui, na unica
+#: expressao que diz o que e uma linha de cabecalho, para que os quatro
+#: leitores que a usam concordem -- era essa concordancia que o R-201 pediu.
+#:
+#: Escrita com a sequencia de escape de proposito, como em `core/font_diagram.py`:
+#: o caractere nao tem largura, e no codigo-fonte era indistinguivel de nada.
+_BYTE_ORDER_MARK = r"\ufeff?"
+
 #: Linha de cabecalho, lida como todo leitor de PGN a le: o valor vai ate a
 #: **ultima** aspa da linha. Aspa ou contrabarra sem escape dentro do valor e
 #: PGN malformado -- o padrao exige `\"` e `\\`, e e assim que este programa
@@ -38,11 +51,11 @@ UNESCAPED_TAG_VALUE = "UNESCAPED_TAG_VALUE"
 #: le-la: a tag morria, e `game_splitter`, vendo movetext onde havia cabecalho,
 #: partia a partida em duas na primeira tag seguinte (C2). `validate_headers`
 #: avisa do valor torto; o `python-chess` le igual a isto, e calado.
-HEADER_LINE_RE = re.compile(r'^\[(?P<tag>[A-Za-z0-9_]+)\s+"(?P<value>.*)"\]\s*$')
+HEADER_LINE_RE = re.compile(rf'^{_BYTE_ORDER_MARK}\[(?P<tag>[A-Za-z0-9_]+)\s+"(?P<value>.*)"\]\s*$')
 
 #: A mesma linha exigida como o padrao a escreve. E o unico lugar que separa
 #: "esta escapado" de "deu para ler", e so o aviso precisa dessa diferenca.
-_ESCAPED_HEADER_LINE_RE = re.compile(r'^\[[A-Za-z0-9_]+\s+"(?:[^"\\]|\\.)*"\]\s*$')
+_ESCAPED_HEADER_LINE_RE = re.compile(rf'^{_BYTE_ORDER_MARK}\[[A-Za-z0-9_]+\s+"(?:[^"\\]|\\.)*"\]\s*$')
 
 _PGN_DATE_RE = re.compile(r"^[\d?]{4}\.[\d?]{2}\.[\d?]{2}$")
 _YEAR_ONLY_RE = re.compile(r"^(\d{4})$")
