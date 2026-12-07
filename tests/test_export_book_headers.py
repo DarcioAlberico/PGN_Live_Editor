@@ -12,7 +12,13 @@ from __future__ import annotations
 
 import _isolation  # noqa: F401
 
-from pgn_live_editor.services.export_service import ExportGame, build_book_pgn, build_pgn, export_audit_text
+from pgn_live_editor.services.export_service import (
+    ExportGame,
+    build_book_pgn,
+    build_pgn,
+    export_audit_text,
+    validate_pgn_headers,
+)
 from pgn_live_editor.services.parse_worker import ParseConfig, ParsePipeline
 
 #: Vez escrita `em` em vez de `w`: um dos tres estragos do OCR no projeto real.
@@ -79,6 +85,37 @@ def test_a_header_problem_the_reader_never_notices_is_reported():
     assert not report.ok
     assert report.header_problems == [(0, ['Result inválido: "1:0"'])]
     assert "cabeçalho" in report.summary()
+
+
+#: Posicao inicial declarada sem o `[SetUp "1"]` que o padrao PGN pede ao lado dela --
+#: o que a pessoa digita a mao, ou o que um PGN de fora traz.
+FEN_WITHOUT_SETUP = '[White "A"]\n[Black "B"]\n[FEN "4k3/8/5K2/4P3/8/8/8/8 w - - 0 1"]\n\n1.e6 Kd8\n'
+
+
+def test_a_start_position_without_setup_is_exported_with_it_and_alerts_no_one():
+    """`[FEN]` sem `[SetUp "1"]` nao e problema de cabecalho: o escritor deriva a tag.
+
+    Nao ha, e nao precisa haver, alerta para este caso. A analise parte do `[FEN]`
+    (`fen_tools.start_fen_of` nao olha o `SetUp`), o escritor poe `SetUp "1"` ao lado de
+    toda `[FEN]` que vai ao arquivo (`move_tree._pgn_headers`), e `validate_pgn_headers`
+    aceita o `SetUp` ausente de proposito. Um alerta aqui nao teria o que a pessoa
+    consertar. E por isso que o codigo `MISSING_SETUP`, que descrevia este caso, saiu de
+    `core/issues.py` sem nunca ter sido emitido nem lido.
+    """
+    exported = game(FEN_WITHOUT_SETUP)
+    headers = dict(exported.ast.headers)
+    assert "SetUp" not in headers
+
+    assert validate_pgn_headers(headers, exported.start_fen) == []
+
+    pgn_text, report = build_pgn(exported.ast, exported.start_fen)
+
+    assert report.ok, report.summary()
+    assert '[SetUp "1"]' in pgn_text
+    assert '[FEN "4k3/8/5K2/4P3/8/8/8/8 w - - 0 1"]' in pgn_text
+    # E o laudo do livro tambem nao tem nada a dizer sobre ela.
+    _book_pgn, book_report = build_book_pgn([exported])
+    assert book_report.ok, book_report.summary()
 
 
 def test_the_audit_report_counts_each_unapproved_state_apart():

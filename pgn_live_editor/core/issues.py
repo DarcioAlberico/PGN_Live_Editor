@@ -62,7 +62,6 @@ UNBALANCED_PAREN = "UNBALANCED_PAREN"
 ORPHAN_VARIATION = "ORPHAN_VARIATION"
 INVALID_DATE = "INVALID_DATE"
 INVALID_RESULT = "INVALID_RESULT"
-MISSING_SETUP = "MISSING_SETUP"
 # O numero impresso no livro nao bate com a vez de jogar: sumiu (ou sobrou) um
 # lance antes daqui -- quase sempre um lance que o OCR nao conseguiu ler.
 MOVE_NUMBER_MISMATCH = "MOVE_NUMBER_MISMATCH"
