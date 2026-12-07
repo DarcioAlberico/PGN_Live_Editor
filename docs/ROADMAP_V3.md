@@ -52,6 +52,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 35 | Notação descritiva no conversor de livro e o aviso de parágrafo perdido | 3 commits | ✅ 2026-12-06 (branch `fase-35`) |
 | 36 | Tabuleiro depois de lance ilegível, numeração das exportações, `fsync` do `.bak.new`, casos raros do conversor | 8 commits | ✅ 2026-12-06 (branch `fase-36`) |
 | 37 | O trabalho parado das outras sessões: diagrama em fonte, converter para algébrica, portões da `fase-24-portoes` | 6 commits | ✅ 2026-12-06 (branch `fase-37`) |
+| 38 | Os defeitos dos arquivos liberados: CRLF, BOM, chave aberta, comentário na variante, lance trocado, número na exportação | 9 commits | ✅ 2026-12-06 (branch `fase-38`) |
 
 ---
 
@@ -1405,10 +1406,69 @@ arquivos que as Fases 34 a 36 não podiam tocar.
 >   a posição inicial padrão; o roque é deduzido de rei e torre nas casas de origem.
 >
 > O que ficou aberto — os arquivos agora livres:
-> - `.pgn` com CRLF perde o resultado; BOM destrói o primeiro cabeçalho; `{` sem fechar
+> - ~~`.pgn` com CRLF perde o resultado; BOM destrói o primeiro cabeçalho; `{` sem fechar
 >   engole o resto; comentário migra para a variante; re-ancoramento troca lance perdido;
 >   espera pelo GIL em `parse_worker`; `issues.MISSING_SETUP` sem uso;
->   `build_games_for_export` sem o índice (contornado no controlador na Fase 36).
+>   `build_games_for_export` sem o índice.~~ Fase 38.
+
+---
+
+## Fase 38 — Os defeitos dos arquivos liberados · ~1 dia
+
+**Objetivo:** fechar os defeitos que as Fases 34 a 37 deixaram abertos em `tokenizer`,
+`normalizer`, `pgn_headers`, `parser`, `issues` e `parse_worker`, arquivos que outra sessão
+segurava até a Fase 37.
+
+> **Concluída em 2026-12-06**, no branch `fase-38`:
+> - **Resultado com CRLF** (`cbb4d8b`): o `1-0` final de um `.pgn` gravado no Windows virava
+>   comentário do último lance, e a partida saía como `*`. Regra do L-17 no lookahead.
+> - **BOM antes da primeira tag** (`545b60f`): `﻿[Event ...]` deixava de ser cabeçalho, a
+>   tag seguinte abria outra partida e a exportação perdia o torneio. A marca opcional entra
+>   na expressão única que os quatro leitores de cabeçalho usam.
+> - **`{` que usou a `}` do comentário seguinte** (`66d9eb5`): três lances sumiam sem alerta.
+>   `comment_is_unclosed` conta as chaves, e o `UNCLOSED_BRACE` marca da `{` aberta até o fim.
+> - **Linha em branco com CRLF** (`41fa93a`): não fechava o comentário aberto, que engolia o
+>   parágrafo seguinte. Achado na revisão do item anterior.
+> - **Comentário que migrava para a variante** (`39887cc`): `3. Nf3 b6 {o fianchetto}
+>   (1... d5 ...)` levava o comentário de `b6` para a variante de `1. d4`. Ele só passa à
+>   variante quando ela reabre o lance em que o livro está.
+> - **Lance que entra no lugar do perdido** (`337703b`): depois de um lance ilegível, o
+>   seguinte, legal para o outro lado, era aceito calado. Agora sai `REPLACED_LOST_MOVE`, em
+>   cascata do erro que o causou. No corpus só `najdorf_bg5_7qd2.txt` ganha alertas (3).
+> - **Número da partida na exportação** (`3b2c4db`): `ExportGame(number, ast, start_fen)` sai
+>   de `build_games_for_export`, e o contorno da Fase 36 (`book_numbers`, `numbers=`, o
+>   `ValueError` de desalinho) sumiu.
+> - **`issues.MISSING_SETUP`** (`e94b26d`): removido. `[FEN]` sem `[SetUp]` já é tratado por
+>   derivação, e um teste prende isso.
+>
+> Medido:
+> - **Suíte:** 2 052 → 2 063 testes, verde em cada um dos 8 commits numa worktree limpa (a primeira rodada de `39887cc` reprovou com a máquina disputada e a saída não foi guardada; mais duas rodadas dele passaram); ruff e `mypy` limpos; catraca da `ui/` em 126; portões de CRAP, duplicação e CONF passam.
+> - **Espera pelo GIL não custa mais nada:** com o preenchimento rodando e o resultado
+>   descartado, o p95 por tecla é 6,0 ms; sem preenchimento, 5,9 ms (8 rodadas alternadas).
+>   O `sys.setswitchinterval(0.0005)` de `__main__.py` já resolveu: com o intervalo padrão
+>   o p95 vai a 199–351 ms. O `time.sleep(0)` de `ParsePipeline.fill` ficou.
+> - **O que passa do orçamento é a interface recebendo o livro inteiro**, uma vez por
+>   debounce: volta de ~30 ms, dos quais 14,1 ms o painel de partidas refeito com 4 273
+>   linhas, 6,5 ms o tabuleiro, 3,0 ms o realce e 2,8 ms o `adopt`. Medida oficial: p95
+>   17,7–21,9 ms (orçamento 16), pior volta 35–45 ms (orçamento 50).
+>
+> Decisões:
+> - **Avisar em vez de recusar o lance trocado:** recusar levaria o resto da linha a erro em
+>   cascata, o oposto do que o parser tolerante existe para fazer.
+> - **O BOM é tolerado no leitor, não no carregador:** o carregador já lê `utf-8-sig`, e a
+>   marca chega colando texto ou em PGN concatenado.
+>
+> O que ficou aberto — decisões do dono:
+> - **Comentário antes de `(`:** em `1. e4 {bom} (1. d4) e5` ele apresenta a variante (o que
+>   os testes travam). Alternativas: `{...}` fica sempre com o lance, como o PGN padrão; ou
+>   nunca transferir.
+> - **Orçamento de digitação:** aceitar o engasgo de 35–45 ms por debounce no livro de 1 MB,
+>   atacar o painel de partidas, ou trocar a régua do p95 (63 amostras, oscila de 7 a 22 ms
+>   sem mudança de código) pela pior volta.
+> - **`{a{b}`:** hoje a `}` seguinte fecha a `{` anterior, como todo leitor de PGN; a
+>   alternativa engole menos mas muda a regra de cinco módulos.
+> - A mensagem do `UNCLOSED_BRACE` diz "vale até o fim da linha" também quando o comentário
+>   foi até a `}` de outro.
 
 ---
 
