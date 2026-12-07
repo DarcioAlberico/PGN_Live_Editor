@@ -395,7 +395,13 @@ def _squares_summary(squares: Sequence[str]) -> str:
 
 @dataclass
 class _PendingDiagram:
-    """Diagrama que nao conferiu onde esta; espera o proximo lance da mesma linha."""
+    """Diagrama que nao conferiu onde esta; espera o proximo lance da mesma linha.
+
+    Cada diagrama espera o seu: dois seguidos no texto procuram cada um, nos
+    lances a frente, onde confere (Fase 42). Antes o segundo obrigava o
+    primeiro a decidir na hora, sem olhar lance nenhum, e o primeiro saia como
+    `DIAGRAM_MISMATCH` mesmo conferindo dois meio-lances depois.
+    """
 
     token: Token
     line: list[MoveNode]
@@ -1295,7 +1301,7 @@ class TolerantParser:
         self.validator.forget_parsed_moves()
         self.validator.set_board_fen(start_fen)
         self._start_fen = start_fen
-        self._pending_diagram: _PendingDiagram | None = None
+        self._pending_diagrams: list[_PendingDiagram] = []
         self.ast = GameAST()
         self.issues = []
         self._desynchronized = False
@@ -1310,10 +1316,10 @@ class TolerantParser:
             handler = self._HANDLERS.get(token.type)
             resume_at = handler(self, state, token) if handler else None
             state.index = state.index + 1 if resume_at is None else resume_at
-            if self._pending_diagram is not None and token.type != "DIAGRAM":
-                self._settle_pending_diagram(state, final=False)
+            if self._pending_diagrams:
+                self._settle_pending_diagrams(state, final=False)
 
-        self._settle_pending_diagram(state, final=True)
+        self._settle_pending_diagrams(state, final=True)
         self._flag_unclosed_variations(state.stack)
         self._flag_prose_without_moves(tokens)
         self._finish_comments(self.ast.moves)
@@ -1447,8 +1453,10 @@ class TolerantParser:
         Fica no PGN como `{[#]}`, o marcador que todo programa le como "mostrar
         o tabuleiro aqui" -- menos quando o bloco nao forma posicao jogavel, e o
         tabuleiro deste ponto nao seria o dele (ver `_start_from_diagram`).
+
+        Um diagrama que chega com outro ainda esperando nao o faz decidir: cada
+        um procura sozinho onde confere, nos lances a frente.
         """
-        self._settle_pending_diagram(state, final=True)  # dois diagramas seguidos: o anterior decide agora
         self._warn_swapped_colors(token)
         placement = token.value
         at_start = not state.stack and not self.ast.moves
@@ -1469,25 +1477,29 @@ class TolerantParser:
         # (partida 25: o diagrama de 12.Qg4 vem logo depois de 11...fxe6).
         # A decisao espera o proximo lance desta mesma linha.
         differences = placement_differences(placement, actual)
-        self._pending_diagram = _PendingDiagram(
-            token, state.moves, len(state.moves), self._diagram_moment(state), differences, mark
+        self._pending_diagrams.append(
+            _PendingDiagram(token, state.moves, len(state.moves), self._diagram_moment(state), differences, mark)
         )
 
-    def _settle_pending_diagram(self, state: _ParseState, *, final: bool) -> None:
-        """O diagrama que esperava um lance: confere agora, espera mais, ou vira aviso."""
-        pending = self._pending_diagram
-        if pending is None:
-            return
-        confirmed = state.moves is pending.line and self._diagram_matches_now(state, pending)
-        if not confirmed and not final and self._diagram_may_wait(state, pending):
-            return
+    def _settle_pending_diagrams(self, state: _ParseState, *, final: bool) -> None:
+        """Cada diagrama que esperava: confere agora, espera mais, ou vira aviso.
 
-        self._pending_diagram = None
-        if confirmed:
-            self._move_diagram_mark(state, pending.mark)
-            self._confirm_diagram_ahead(state, pending)
-        else:
-            self._warn_diagram_mismatch(pending)
+        Vai na ordem do texto, entao dois que conferem no mesmo lance deixam os
+        `[#]` nessa mesma ordem. `final` fecha todos de uma vez, no fim da
+        partida -- o resultado e o ultimo token do texto. Antes dele cada um
+        fecha por si, quando a linha dele acaba ou os `DIAGRAM_LOOKAHEAD_PLIES`
+        passam (`_diagram_may_wait`).
+        """
+        waiting: list[_PendingDiagram] = []
+        for pending in self._pending_diagrams:
+            if state.moves is pending.line and self._diagram_matches_now(state, pending):
+                self._move_diagram_mark(state, pending.mark)
+                self._confirm_diagram_ahead(state, pending)
+            elif not final and self._diagram_may_wait(state, pending):
+                waiting.append(pending)
+            else:
+                self._warn_diagram_mismatch(pending)
+        self._pending_diagrams = waiting
 
     def _diagram_matches_now(self, state: _ParseState, pending: _PendingDiagram) -> bool:
         """O tabuleiro de agora e o do diagrama, e ele andou desde que o diagrama entrou."""
@@ -1540,20 +1552,29 @@ class TolerantParser:
             token,
         )
 
-    @staticmethod
-    def _move_diagram_mark(state: _ParseState, mark: tuple[list[str], int]) -> None:
+    def _move_diagram_mark(self, state: _ParseState, mark: tuple[list[str], int]) -> None:
         """Leva o `[#]` para depois do lance cuja posicao o diagrama mostra.
 
         No PGN, `{[#]}` e "mostre o tabuleiro aqui"; deixado onde o texto o
         trouxe, o programa de xadrez mostraria a posicao de lances antes.
+
+        Tirar um `[#]` do meio da lista desloca o que vem depois dele, e o
+        `[#]` de outro diagrama ainda esperando pode ser um desses: o indice
+        guardado por ele e corrigido aqui, senao o proximo a conferir apagaria
+        o comentario errado.
         """
         target, index = mark
         if index < len(target) and target[index] == DIAGRAM_MARK_TEXT:
             del target[index]
         elif DIAGRAM_MARK_TEXT in target:
-            target.remove(DIAGRAM_MARK_TEXT)
+            index = target.index(DIAGRAM_MARK_TEXT)
+            del target[index]
         else:
             return  # foi parar dentro de uma variante; fica onde esta
+        for pending in self._pending_diagrams:
+            marked, position = pending.mark
+            if marked is target and position > index:
+                pending.mark = (target, position - 1)
         state.add_mark(DIAGRAM_MARK_TEXT)
 
     def _start_from_diagram(self, state: _ParseState, token: Token) -> None:

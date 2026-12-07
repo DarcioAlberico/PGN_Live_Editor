@@ -304,5 +304,118 @@ class CheckpointTests(unittest.TestCase):
         self.assertNotRegex(joined, re.escape(board.board_fen()))
 
 
+class TwoDiagramsInARowTests(unittest.TestCase):
+    """Dois diagramas seguidos: cada um procura sozinho onde confere (Fase 42).
+
+    O livro imprime o diagrama ao lado do lance que leva a ele, e a extracao da
+    pagina junta os dois diagramas de uma pagina antes dos lances dos dois.
+    Antes o segundo obrigava o primeiro a decidir na hora, sem olhar lance
+    nenhum, e o primeiro saia como aviso mesmo conferindo um lance depois.
+    """
+
+    OPENING = "1. d4 d5 2. c4 c6 3. Nf3 Nf6 4. Nc3 dxc4 5. e4 b5 6. e5 Nd5"
+    LINE = "d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 e4 b5 e5 Nd5 a4 Be6 axb5 cxb5"
+    TAIL = "\n\n7. a4 Be6 8. axb5 cxb5"
+
+    def board_at(self, plies: int) -> chess.Board:
+        return board_after(" ".join(self.LINE.split()[:plies]))
+
+    def parse_blocks(self, *plies: int):
+        blocks = "\n\n".join(font_diagram(self.board_at(count)) for count in plies)
+        return parse(f"{self.OPENING}\n\n{blocks}{self.TAIL}")
+
+    def marks(self, ast) -> dict[str, list[str]]:
+        """Onde cada `[#]` ficou, por lance."""
+        return {
+            move.display_san: [str(comment) for comment in move.comments_after]
+            for move in ast.moves
+            if move.comments_after
+        }
+
+    def test_each_of_two_diagrams_in_a_row_finds_its_own_move(self):
+        ast = self.parse_blocks(14, 15)
+
+        self.assertEqual([DIAGRAM_CONFIRMED, DIAGRAM_CONFIRMED], [c for c in codes(ast) if c.startswith("DIAGRAM")])
+        self.assertEqual({"Be6": ["[#]"], "axb5": ["[#]"]}, self.marks(ast))
+        pgn, report = build_pgn(ast)
+        self.assertTrue(report.ok, report.problems)
+        self.assertIn("7. a4 Be6 {[#]} 8. axb5 {[#]} cxb5", pgn)
+
+    def test_the_second_diagram_may_confirm_right_where_it_is(self):
+        """O segundo confere a posicao de agora; o primeiro continua procurando."""
+        ast = self.parse_blocks(14, 12)
+
+        messages = [issue.message for issue in ast.issues if issue.code == DIAGRAM_CONFIRMED]
+        self.assertEqual(2, len(messages))
+        self.assertEqual([], [issue for issue in ast.issues if issue.code == DIAGRAM_MISMATCH])
+        self.assertEqual({"Nd5": ["[#]"], "Be6": ["[#]"]}, self.marks(ast))
+
+    def test_two_diagrams_of_the_same_position_land_on_the_same_move(self):
+        ast = self.parse_blocks(14, 14)
+
+        self.assertEqual([DIAGRAM_CONFIRMED, DIAGRAM_CONFIRMED], [c for c in codes(ast) if c.startswith("DIAGRAM")])
+        self.assertEqual({"Be6": ["[#]", "[#]"]}, self.marks(ast))
+
+    def test_three_in_a_row_each_land_on_their_own_move(self):
+        """O que confere ja agora, o de um lance adiante e o de dois: um `[#]` em cada."""
+        ast = self.parse_blocks(12, 14, 15)
+
+        self.assertEqual([], [issue for issue in ast.issues if issue.code == DIAGRAM_MISMATCH])
+        self.assertEqual({"Nd5": ["[#]"], "Be6": ["[#]"], "axb5": ["[#]"]}, self.marks(ast))
+
+    def test_each_mark_leaves_from_its_own_place_in_the_comments(self):
+        """Com prosa entre os blocos, quem confere tira o proprio `[#]`, nao o do vizinho.
+
+        Os tres `[#]` entram na mesma lista, separados pela prosa. Tirar o
+        primeiro desloca os de baixo, e sem corrigir esses indices o terceiro
+        apagava o `[#]` do segundo -- que nunca confere e tem de ficar no lugar
+        em que o livro o imprimiu.
+        """
+        never = self.board_at(14)
+        never.remove_piece_at(chess.A7)
+        text = (
+            f"{self.OPENING}\n\n{font_diagram(self.board_at(14))}\n\n{{Primeira nota.}}\n\n"
+            f"{font_diagram(never)}\n\n{{Segunda nota.}}\n\n{font_diagram(self.board_at(15))}{self.TAIL}"
+        )
+
+        ast = parse(text)
+
+        self.assertEqual(["Primeira nota.", "[#]", "Segunda nota."], [str(c) for c in ast.moves[11].comments_after])
+        self.assertEqual(
+            {11: 3, 13: 1, 14: 1}, {i: len(m.comments_after) for i, m in enumerate(ast.moves) if m.comments_after}
+        )
+
+    def test_the_end_of_the_game_closes_every_diagram_that_waited(self):
+        """Nenhum confere: um aviso para cada, com as casas de cada um."""
+        wrong = self.board_at(14)
+        wrong.remove_piece_at(chess.A7)
+        other = self.board_at(14)
+        other.remove_piece_at(chess.H7)
+        text = f"{self.OPENING}\n\n{font_diagram(wrong)}\n\n{font_diagram(other)}{self.TAIL} 1-0"
+
+        mismatches = [issue for issue in parse(text).issues if issue.code == DIAGRAM_MISMATCH]
+
+        self.assertEqual(2, len(mismatches))
+        self.assertIn("a7: diagrama vazia", mismatches[0].message)
+        self.assertIn("h7: diagrama vazia", mismatches[1].message)
+
+    def test_the_end_of_a_variation_closes_only_the_diagram_inside_it(self):
+        """O diagrama da variante morre com ela; o da linha de fora segue procurando."""
+        ahead = board_after("e4 e5 Nf3 Nc6")
+        never = board_after("e4 e5 Nf3 Nc6 Bb5 a6 Ba4")
+        text = (
+            "1. e4 e5 2. Nf3\n\n"
+            + font_diagram(ahead)
+            + "\n\n(2. Nc3 d6\n\n"
+            + font_diagram(never)
+            + "\n\n)\n\n2... Nc6 3. Bb5"
+        )
+
+        ast = parse(text)
+
+        self.assertEqual([DIAGRAM_MISMATCH, DIAGRAM_CONFIRMED], [c for c in codes(ast) if c.startswith("DIAGRAM")])
+        self.assertEqual(["[#]"], ast.moves[3].comments_after)
+
+
 if __name__ == "__main__":
     unittest.main()
