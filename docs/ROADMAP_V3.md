@@ -53,6 +53,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 36 | Tabuleiro depois de lance ilegível, numeração das exportações, `fsync` do `.bak.new`, casos raros do conversor | 8 commits | ✅ 2026-12-06 (branch `fase-36`) |
 | 37 | O trabalho parado das outras sessões: diagrama em fonte, converter para algébrica, portões da `fase-24-portoes` | 6 commits | ✅ 2026-12-06 (branch `fase-37`) |
 | 38 | Os defeitos dos arquivos liberados: CRLF, BOM, chave aberta, comentário na variante, lance trocado, número na exportação | 9 commits | ✅ 2026-12-06 (branch `fase-38`) |
+| 39 | As decisões do dono das Fases 37 e 38: converter pula o palpite, casas trocadas e diagrama não jogável no diagrama em fonte | 5 commits | ✅ 2026-12-07 (branch `fase-39`) |
 
 ---
 
@@ -1469,6 +1470,63 @@ segurava até a Fase 37.
 >   alternativa engole menos mas muda a regra de cinco módulos.
 > - A mensagem do `UNCLOSED_BRACE` diz "vale até o fim da linha" também quando o comentário
 >   foi até a `}` de outro.
+
+---
+
+## Fase 39 — As decisões do dono das Fases 37 e 38 · ~1 dia
+
+**Objetivo:** aplicar o que o dono decidiu sobre os pontos que as Fases 37 e 38 deixaram
+abertos, e registrar o que ficou como está.
+
+> Decisões do dono (2026-12-07):
+> - **Converter para algébrica escreve sempre SAN em inglês:** fica como está.
+> - **Lance lido com pouca confiança:** o gesto o pula e avisa.
+> - **Botão direito sem seleção move o cursor:** fica como está.
+> - **Comentário entre o lance e o `(`:** continua apresentando a variante.
+> - **`{a {b} c`:** a `}` seguinte fecha a `{` anterior, com o aviso da Fase 38.
+> - **Casas trocadas no diagrama em fonte:** viram aviso.
+> - **Diagrama em fonte não jogável:** vira comentário de texto no PGN.
+> - **Engasgo de digitação no livro de 1 MB:** otimizar o painel de partidas.
+>
+> **Concluída em 2026-12-07**, no branch `fase-39`:
+> - **Converter para algébrica pula o palpite** (`4733ac9`): fica com o texto do livro o lance
+>   com `needs_review` (abaixo de `CONFIDENCE_AUTO_APPLY`, a marca que a exportação já avisa)
+>   e o lido pela continuação (`CONTINUATION_CONFIDENCE`). A mensagem conta os convertidos e
+>   os que ficaram para conferir. Toda tradução de descritiva também é `AUTO_CORRECTED`, então
+>   pular esse código inteiro desligaria o gesto.
+> - **`DIAGRAM_COLORS_SWAPPED`** (`29be3e1`): o token do diagrama leva as casas trocadas, e o
+>   parser avisa sem mudar a posição.
+> - **Diagrama não jogável** (`58aa734`): a marca `[#]` passou para depois da validação; no
+>   bloco inválido entra `{Diagrama não jogável: <posição>}`, que o `chess.pgn` lê sem erro.
+> - **Mensagem do `UNCLOSED_BRACE`** (`524012a`): diz se o comentário foi até o fim da linha
+>   ou até a `}` de outro comentário.
+>
+> Medido:
+> - **Suíte:** 2 063 → 2 073 testes, verde em cada um dos 4 commits numa worktree limpa, na primeira tentativa; ruff e `mypy` limpos; catraca da `ui/` em 126; portões de CRAP, duplicação e CONF passam.
+> - **O painel de partidas já atualizava só as linhas que mudam** (`RowState`, R-401). Os
+>   14,1 ms por chegada são ~2,1 ms de resumos, ~1,9 ms de varredura e ~10 ms pintando as
+>   linhas que mudaram de verdade (≈2 200 numa chegada do preenchimento). Nada entrou:
+>   - fatiar a pintura piorou a régua oficial: p95 19,4 → 34,2 ms e pior volta 30,6 → 56,0
+>     ms, com as faixas sem se tocar (9 rodadas alternadas, máquina a 25 % de carga);
+>   - resumos posicionais e menos escrita por linha poupam ~1,3 ms no micro-bench e nada
+>     ponta a ponta (p95 19,3 → 19,3).
+> - Medida ponta a ponta nesta máquina só vale com a carga conferida antes: com outras
+>   sessões rodando, a pior volta ia a 130–490 ms nas duas versões.
+>
+> O que ficou aberto — decisão do dono:
+> - **O engasgo do livro de 1 MB:** um `QListWidget` com 4 273 itens mostra ~30 linhas e
+>   pinta as 2 200 que mudaram. Opções: modelo sob demanda (`QAbstractListModel` +
+>   `QListView`, ~10 dos 14 ms, redesenho do painel); entregar o preenchimento em lotes
+>   (`parse_worker`, menos chegadas sem tocar o painel); atacar `ChessPanel.on_game_parsed`
+>   (6,5 ms) e `ParsePipeline.adopt` (2,8 ms); ou aceitar.
+> - A exportação avisa só de `needs_review`; o gesto de converter também respeita a leitura
+>   pela continuação. Igualar as duas é decisão do dono.
+>
+> O que ficou aberto:
+> - Dois diagramas seguidos no meio da partida (o primeiro não espera lances adiante) e o
+>   roque deduzido de rei e torre nas casas de origem, da Fase 37.
+> - `test_engine.py::test_closing_a_hung_engine_ends_its_process` falha com a CPU disputada
+>   (passou 35 de 35 sozinho).
 
 ---
 
