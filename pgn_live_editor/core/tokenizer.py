@@ -197,4 +197,16 @@ def _neighbour_type(tokens: list[Token], index: int, step: int) -> str | None:
 
 
 def comment_is_unclosed(value: str) -> bool:
-    return value.startswith("{") and not value.endswith("}")
+    """Alguma `{` deste comentario ficou sem a `}` dela?
+
+    Nao e "termina sem `}`". O livro escreve `{e se} Dc8 {entao}` e o OCR perde
+    a primeira `}`: o comentario corre ate a `}` do comentario **seguinte**,
+    termina com `}` e ainda assim deixou uma chave aberta -- e os lances do meio
+    foram engolidos sem um aviso, que e o pior defeito possivel neste programa
+    (D3). Contar as chaves ve os dois casos: a que nao tem `}` nenhuma, e a que
+    usou a `}` de outra.
+
+    Engolir continua sendo o que todo leitor de PGN faz com isso, aqui incluido;
+    o que o aviso muda e o silencio.
+    """
+    return value.startswith("{") and value.count("{") > value.count("}")

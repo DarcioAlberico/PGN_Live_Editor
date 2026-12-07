@@ -203,6 +203,27 @@ class D7UnclosedBraceTests(unittest.TestCase):
         self.assertEqual(["tudo certo"], ast.moves[1].comments_after)
         self.assertEqual([], ast.issues)
 
+    def test_a_brace_that_borrowed_the_next_comment_closing_is_reported(self):
+        """O livro escreve `{e se} Dc8 {entao}` e o OCR perde a primeira `}`.
+
+        O comentario corre ate a `}` do comentario **seguinte** e engole os
+        lances do meio. Engolir e como todo leitor de PGN le isso, e continua
+        valendo; ficar calado era o defeito -- o aviso aponta a `{` que ficou
+        aberta, e o trecho marcado cobre os lances perdidos.
+        """
+        for label, raw in (
+            ("na mesma linha", "1.e4 {ameaça e5 2.Nf3 Nc6 3.Bb5 {boa} a6"),
+            ("linhas abaixo", "1.e4 {ameaça\ne5 2.Nf3 Nc6\n3.Bb5 {boa} a6"),
+        ):
+            with self.subTest(label):
+                ast = parse(raw)
+
+                (issue,) = [issue for issue in ast.issues if issue.code == "UNCLOSED_BRACE"]
+                self.assertEqual("{", raw[issue.raw_start])
+                self.assertIn("2.Nf3", raw[issue.raw_start : issue.raw_end])
+                # O que o leitor de PGN faz com isto nao muda: so o aviso e novo.
+                self.assertEqual(["e4", "a6"], [move.display_san for move in ast.moves])
+
 
 class D8BookSuffixTests(unittest.TestCase):
     """D8: sufixos de livro derrubavam o lance e contaminavam o seguinte."""
