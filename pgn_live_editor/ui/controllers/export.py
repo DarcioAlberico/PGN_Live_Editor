@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from ...core.diagram_review import pending_only_for_side
 from ...core.diagram_text import rejected_diagram
+from ...core.move_reading import read_with_doubt
 from ...core.parser import iter_moves
 from ...services.diagram_generator import render_diagram_svg, write_png, write_svg
 from ...services.durable_io import write_durable_text
@@ -149,14 +150,19 @@ class ExportController(Controller):
         if not self.confirm_diagram_export():
             return
 
-        pending = [move for move in iter_moves(ast.moves) if move.needs_review]
+        # A mesma regra do gesto "Converter para algébrica" (`core.move_reading`): os dois
+        # decidem sobre o mesmo lance. O aviso contava só `needs_review`, e o lido pela
+        # continuação -- que o gesto preserva justamente por ser inferência -- ia ao
+        # arquivo calado, como SAN que ninguém conferiu.
+        pending = [move for move in iter_moves(ast.moves) if read_with_doubt(move)]
         if pending:
             preview = ", ".join(f"{move.san} -> {move.display_san}" for move in pending[:5])
             if not confirm_save(
                 self.window,
-                "Correções por conferir",
-                f"{len(pending)} lance(s) foram corrigidos automaticamente sem certeza e ainda\n"
-                f"não foram conferidos:\n\n{preview}\n\n"
+                "Leituras por conferir",
+                f"{len(pending)} lance(s) o programa leu sem certeza e ninguém conferiu ainda:\n"
+                "corrigidos abaixo do limiar de certeza, ou lidos pela continuação da\n"
+                f"partida em vez do que está escrito.\n\n{preview}\n\n"
                 "Exportar assim mesmo?",
             ):
                 return

@@ -25,6 +25,7 @@ from .delimiters import (  # noqa: F401 - reexportados: e daqui que o resto do p
     find_enclosing_delimiter,
     scope_end,
 )
+from .move_reading import read_with_doubt
 from .normalizer import comment_span_end
 from .parser import GameAST, MoveNode, iter_moves
 from .tokenizer import PGNTokenizer
@@ -314,35 +315,6 @@ class _AlgebraicTally:
         return f"{done}{unresolved}{uncertain}"
 
 
-#: Como o parser marca a leitura que ele **inferiu** da partida, em vez de
-#: le-la do que esta escrito: o conserto pela continuacao
-#: (`parser._apply_contextual_reading`) e o desempate entre leituras
-#: igualmente provaveis (`parser._break_tie_by_continuation`). As duas valem
-#: `CONTINUATION_CONFIDENCE`, e o comentario dela no parser diz por que: "a
-#: continuacao e evidencia forte, mas continua sendo inferencia".
-_INFERRED_READING_MARKS = ("contexto", "continuação")
-
-
-def _read_with_doubt(move: MoveNode) -> bool:
-    """O programa leu este lance com pouca confianca?
-
-    Sao os dois casos que o proprio programa ja marca, e nenhum limiar novo
-    entra aqui. `needs_review` e a correcao aplicada abaixo de
-    `CONFIDENCE_AUTO_APPLY` -- o mesmo campo com que a exportacao avisa de
-    "correcoes por conferir". O outro e a leitura tirada da continuacao da
-    partida: ali o SAN nao saiu do que esta escrito, saiu do que vem depois.
-
-    Gravar o SAN desses lances apagaria o alerta junto com o texto do livro:
-    reescrito, o trecho e SAN valido e o parser nao tem mais do que duvidar.
-    Aceitar a correcao continua possivel, pelo "Aceitar" do painel de alertas,
-    que e onde essa decisao mora.
-    """
-    if move.needs_review:
-        return True
-    best = move.candidates[0] if move.candidates else None
-    return best is not None and any(mark in best.source for mark in _INFERRED_READING_MARKS)
-
-
 def _moves_as_algebraic(text: str, moves: list[MoveNode]) -> tuple[list[TextEdit], _AlgebraicTally]:
     """Um `TextEdit` por lance que muda de escrita, com a conta do que ficou de fora."""
     edits: list[TextEdit] = []
@@ -359,7 +331,11 @@ def _moves_as_algebraic(text: str, moves: list[MoveNode]) -> tuple[list[TextEdit
         algebraic = move.display_san + (annotation.group() if annotation else "")
         if written == algebraic:
             continue
-        if _read_with_doubt(move):
+        # Gravar o SAN de um lance lido sem certeza apagaria o alerta junto com
+        # o texto do livro: reescrito, o trecho e SAN valido e o parser nao tem
+        # mais do que duvidar. Aceitar a correcao continua possivel, pelo
+        # "Aceitar" do painel de alertas, que e onde essa decisao mora.
+        if read_with_doubt(move):
             tally.uncertain += 1
             continue
         edits.append(TextEdit(move.san_start_index, move.san_end_index, algebraic))
