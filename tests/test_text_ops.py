@@ -127,6 +127,51 @@ class ConvertToAlgebraicTests(unittest.TestCase):
 
         self.assertFalse(result.ok)
 
+    def test_a_reading_taken_from_the_continuation_keeps_the_text_of_the_book(self):
+        """`C3B` e c3 ou f3: quem escolheu f3 foi a continuacao, nao o que esta escrito.
+
+        O alerta desse lance e `AUTO_CORRECTED`, e gravar `Nf3` o apagaria junto
+        com a descritiva do livro -- reescrito, o trecho e SAN valido e o parser
+        nao tem mais do que duvidar. `BXC`, lido do que esta escrito, converte.
+        """
+        text = "1. d4 d5 2. a3 Bg4 3. C3B, BXC\n"
+        start = text.index("3. C3B")
+
+        result = convert_to_algebraic(text, start, len(text), parse(text))
+
+        self.assertEqual("1. d4 d5 2. a3 Bg4 3. C3B Bxf3\n", apply_edits(text, result.edits))
+        self.assertEqual(
+            "1 lance(s) convertido(s) para notação algébrica."
+            " 1 lance(s) lido(s) sem certeza ficaram como estavam -- confira os alertas.",
+            result.message,
+        )
+
+    def test_a_guess_that_still_needs_review_keeps_the_text_of_the_book(self):
+        """`Nf6` nao e legal ali: `Nf3` e palpite do programa, nao o lance do livro."""
+        text = "1. d4 d5 2. c4 e6 3. e4 PXP, Nf6\n"
+
+        result = convert_to_algebraic(text, 0, len(text), parse(text))
+
+        self.assertEqual("1. d4 d5 2. c4 e6 3. e4 dxe4 Nf6\n", apply_edits(text, result.edits))
+        self.assertEqual(
+            "1 lance(s) convertido(s) para notação algébrica."
+            " 1 lance(s) lido(s) sem certeza ficaram como estavam -- confira os alertas.",
+            result.message,
+        )
+
+    def test_a_span_with_nothing_but_a_guess_says_nothing_was_converted(self):
+        """Sem lance convertido, a mensagem nao pode dizer que o trecho ja estava em algebrica."""
+        text = "1. d4 d5 2. c4 e6 3. e4 PXP, Nf6\n"
+        start = text.index("Nf6")
+
+        result = convert_to_algebraic(text, start, len(text), parse(text))
+
+        self.assertFalse(result.ok)
+        self.assertEqual(
+            "Nenhum lance convertido. 1 lance(s) lido(s) sem certeza ficaram como estavam -- confira os alertas.",
+            result.message,
+        )
+
 
 class WrapAsCommentTests(unittest.TestCase):
     def test_selection_becomes_a_comment(self):

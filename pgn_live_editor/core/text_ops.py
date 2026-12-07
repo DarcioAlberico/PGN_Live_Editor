@@ -258,7 +258,12 @@ def convert_to_algebraic(text: str, start: int, end: int, ast: GameAST) -> Opera
     `4. e4 dxe4 5. Nxe4`): o parser ja resolveu cada lance na posicao certa,
     entao o gesto so troca o texto escrito pelo SAN que a analise encontrou. A
     virgula e o ponto e virgula entre dois lances viram espaco; a prosa em volta
-    fica como esta. Lance que a analise nao entendeu fica intocado e e contado.
+    fica como esta.
+
+    Dois tipos de lance ficam intocados, e a mensagem diz quantos foram: o que
+    a analise nao entendeu, e o que ela leu com pouca confianca
+    (`_read_with_doubt`). O segundo e o motivo de o gesto contar duas coisas:
+    gravar o SAN de um palpite apagaria o alerta junto com o texto do livro.
     """
     start, end = _trim_selection(text, start, end)
     if start >= end:
@@ -268,18 +273,83 @@ def convert_to_algebraic(text: str, start: int, end: int, ast: GameAST) -> Opera
     if not moves:
         return OperationResult([], "Nenhum lance reconhecido no trecho selecionado.")
 
-    edits, converted, unresolved = _moves_as_algebraic(text, moves)
+    edits, tally = _moves_as_algebraic(text, moves)
     edits.extend(_separators_as_space(text, moves))
-    return _algebraic_result(edits, start, end, converted, unresolved)
+    return _algebraic_result(edits, start, end, tally)
 
 
-def _moves_as_algebraic(text: str, moves: list[MoveNode]) -> tuple[list[TextEdit], int, int]:
-    """Um `TextEdit` por lance que muda de escrita, com quantos mudaram e quantos nao deu."""
+@dataclass
+class _AlgebraicTally:
+    """O que o gesto fez com os lances do trecho, para a mensagem do fim."""
+
+    converted: int = 0
+    #: A analise nao entendeu o lance: ele nao tem SAN para colocar no lugar.
+    unresolved: int = 0
+    #: A analise leu o lance com pouca confianca: tem SAN, mas e palpite.
+    uncertain: int = 0
+
+    def message(self, *, changed: bool) -> str:
+        """O que o usuario le no fim: o que mudou, e o que ficou como estava e por que.
+
+        Os dois motivos de ficar como estava pedem coisas diferentes do leitor
+        -- corrigir o lance, ou conferir a leitura --, entao cada um tem a sua
+        frase.
+        """
+        if self.converted:
+            done = f"{self.converted} lance(s) convertido(s) para notação algébrica."
+        elif changed:
+            done = "Pontuação entre os lances trocada por espaço."
+        elif self.unresolved or self.uncertain:
+            # Dizer "já está em algébrica" aqui seria falso: ha lance em
+            # descritiva no trecho, o gesto e que nao o reescreveu.
+            done = "Nenhum lance convertido."
+        else:
+            done = "O trecho já está em notação algébrica."
+        unresolved = f" {self.unresolved} lance(s) não reconhecido(s) ficaram como estavam." if self.unresolved else ""
+        uncertain = (
+            f" {self.uncertain} lance(s) lido(s) sem certeza ficaram como estavam -- confira os alertas."
+            if self.uncertain
+            else ""
+        )
+        return f"{done}{unresolved}{uncertain}"
+
+
+#: Como o parser marca a leitura que ele **inferiu** da partida, em vez de
+#: le-la do que esta escrito: o conserto pela continuacao
+#: (`parser._apply_contextual_reading`) e o desempate entre leituras
+#: igualmente provaveis (`parser._break_tie_by_continuation`). As duas valem
+#: `CONTINUATION_CONFIDENCE`, e o comentario dela no parser diz por que: "a
+#: continuacao e evidencia forte, mas continua sendo inferencia".
+_INFERRED_READING_MARKS = ("contexto", "continuação")
+
+
+def _read_with_doubt(move: MoveNode) -> bool:
+    """O programa leu este lance com pouca confianca?
+
+    Sao os dois casos que o proprio programa ja marca, e nenhum limiar novo
+    entra aqui. `needs_review` e a correcao aplicada abaixo de
+    `CONFIDENCE_AUTO_APPLY` -- o mesmo campo com que a exportacao avisa de
+    "correcoes por conferir". O outro e a leitura tirada da continuacao da
+    partida: ali o SAN nao saiu do que esta escrito, saiu do que vem depois.
+
+    Gravar o SAN desses lances apagaria o alerta junto com o texto do livro:
+    reescrito, o trecho e SAN valido e o parser nao tem mais do que duvidar.
+    Aceitar a correcao continua possivel, pelo "Aceitar" do painel de alertas,
+    que e onde essa decisao mora.
+    """
+    if move.needs_review:
+        return True
+    best = move.candidates[0] if move.candidates else None
+    return best is not None and any(mark in best.source for mark in _INFERRED_READING_MARKS)
+
+
+def _moves_as_algebraic(text: str, moves: list[MoveNode]) -> tuple[list[TextEdit], _AlgebraicTally]:
+    """Um `TextEdit` por lance que muda de escrita, com a conta do que ficou de fora."""
     edits: list[TextEdit] = []
-    converted = unresolved = 0
+    tally = _AlgebraicTally()
     for move in moves:
         if not move.is_valid or move.is_null_move:
-            unresolved += 1
+            tally.unresolved += 1
             continue
         written = text[move.san_start_index : move.san_end_index]
         # `P4R!` e `Cf3!` chegam ao parser como um token so, e o SAN resolvido
@@ -287,10 +357,14 @@ def _moves_as_algebraic(text: str, moves: list[MoveNode]) -> tuple[list[TextEdit
         # avaliacao do autor, que e do lance (R-202).
         annotation = ANNOTATION_SUFFIX_RE.search(written)
         algebraic = move.display_san + (annotation.group() if annotation else "")
-        if written != algebraic:
-            edits.append(TextEdit(move.san_start_index, move.san_end_index, algebraic))
-            converted += 1
-    return edits, converted, unresolved
+        if written == algebraic:
+            continue
+        if _read_with_doubt(move):
+            tally.uncertain += 1
+            continue
+        edits.append(TextEdit(move.san_start_index, move.san_end_index, algebraic))
+        tally.converted += 1
+    return edits, tally
 
 
 def _separators_as_space(text: str, moves: list[MoveNode]) -> list[TextEdit]:
@@ -303,19 +377,14 @@ def _separators_as_space(text: str, moves: list[MoveNode]) -> list[TextEdit]:
     ]
 
 
-def _algebraic_result(edits: list[TextEdit], start: int, end: int, converted: int, unresolved: int) -> OperationResult:
-    skipped = f" {unresolved} lance(s) não reconhecido(s) ficaram como estavam." if unresolved else ""
+def _algebraic_result(edits: list[TextEdit], start: int, end: int, tally: _AlgebraicTally) -> OperationResult:
+    message = tally.message(changed=bool(edits))
     if not edits:
-        return OperationResult([], f"O trecho já está em notação algébrica.{skipped}")
+        return OperationResult([], message)
 
-    done = (
-        f"{converted} lance(s) convertido(s) para notação algébrica."
-        if converted
-        else "Pontuação entre os lances trocada por espaço."
-    )
     edits.sort(key=lambda edit: edit.start, reverse=True)
     new_end = end + sum(len(edit.replacement) - (edit.end - edit.start) for edit in edits)
-    return OperationResult(edits, f"{done}{skipped}", select_start=start, select_end=new_end)
+    return OperationResult(edits, message, select_start=start, select_end=new_end)
 
 
 def _opening_number(inner_moves: list[MoveNode], start: int) -> str:
