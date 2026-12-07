@@ -34,7 +34,10 @@ from .nag_table import BOOK_SYMBOL_ALIASES, BOOK_SYMBOL_PATTERN
 # de livro tem uma no meio -- e uma `}` do outro lado dela pertence a outro
 # comentario, nao a este.
 COMMENT_PATTERN = (
-    r"\{(?:[^}\n]|\n(?![ \t]*(?:\n|$)))*\}"  # fechado: pode ocupar varias linhas
+    # Linha em branco fecha o comentario. O `\r` entra na classe pela regra do
+    # L-17: num arquivo do Windows a linha em branco e `\r\n`, e sem ele o
+    # comentario aberto atravessava o paragrafo e engolia os lances dali.
+    r"\{(?:[^}\n]|\n(?![ \t\r]*(?:\n|$)))*\}"  # fechado: pode ocupar varias linhas
     r"|\{[^}\n]*"  # aberto: vale so ate o fim da linha
 )
 COMMENT_RE = re.compile(COMMENT_PATTERN, re.MULTILINE)

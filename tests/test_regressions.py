@@ -326,11 +326,16 @@ class D15MultiLineCommentTests(unittest.TestCase):
         self.assertIn("UNCLOSED_BRACE", [issue.code for issue in ast.issues])
 
     def test_a_blank_line_closes_the_comment_even_with_a_brace_further_down(self):
-        """A `}` do outro lado de um parágrafo pertence a outro comentario."""
-        ast = parse("1.e4 e5 {comentário aberto\n\n2.Nf3 Nc6 {outro} 3.Bb5")
+        """A `}` do outro lado de um parágrafo pertence a outro comentario.
 
-        self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5"], [move.display_san for move in ast.moves])
-        self.assertIn("UNCLOSED_BRACE", [issue.code for issue in ast.issues])
+        Também com a linha em branco do Windows com CRLF, L-17.
+        """
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=repr(newline)):
+                ast = parse(f"1.e4 e5 {{comentário aberto{newline}{newline}2.Nf3 Nc6 {{outro}} 3.Bb5")
+
+                self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5"], [move.display_san for move in ast.moves])
+                self.assertIn("UNCLOSED_BRACE", [issue.code for issue in ast.issues])
 
 
 class D16PortugueseKingTests(unittest.TestCase):
