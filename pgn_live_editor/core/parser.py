@@ -370,6 +370,11 @@ class _ParseState:
 #: O texto do comentario `{[#]}` (fen_tools.DIAGRAM_MARK sem as chaves).
 DIAGRAM_MARK_TEXT = "[#]"
 
+#: Comentario que substitui o `[#]` do diagrama que nao forma posicao jogavel.
+#: `[#]` diz "mostre o tabuleiro aqui", e aqui o tabuleiro nao e o do bloco:
+#: a posicao vai escrita por extenso, que e tudo o que o bloco carrega.
+UNPLAYABLE_DIAGRAM_PREFIX = "Diagrama não jogável: "
+
 #: Quantos meio-lances adiante um diagrama ainda pode estar no texto. O livro
 #: costuma imprimi-lo ao lado do lance que leva a ele, e a extracao da pagina o
 #: poe antes do paragrafo desses lances (partida 28: o diagrama de 27...Kh7 vem
@@ -1428,16 +1433,18 @@ class TolerantParser:
         """Diagrama de fonte: posicao inicial antes do primeiro lance, conferencia depois.
 
         Fica no PGN como `{[#]}`, o marcador que todo programa le como "mostrar
-        o tabuleiro aqui".
+        o tabuleiro aqui" -- menos quando o bloco nao forma posicao jogavel, e o
+        tabuleiro deste ponto nao seria o dele (ver `_start_from_diagram`).
         """
         self._settle_pending_diagram(state, final=True)  # dois diagramas seguidos: o anterior decide agora
         self._warn_swapped_colors(token)
-        mark = state.add_mark(DIAGRAM_MARK_TEXT)
         placement = token.value
         at_start = not state.stack and not self.ast.moves
         if at_start and self._start_fen == chess.STARTING_FEN and placement != chess.STARTING_BOARD_FEN:
             self._start_from_diagram(state, token)
             return
+
+        mark = state.add_mark(DIAGRAM_MARK_TEXT)
 
         actual = self.validator.board.board_fen()
         if actual == placement:
@@ -1543,14 +1550,20 @@ class TolerantParser:
         fen = start_fen_from_placement(token.value, white_to_move, fullmove)
         board = chess.Board(fen)
         if not board.is_valid():
+            # Sem posicao jogavel nao ha o que o `[#]` possa mostrar: o
+            # tabuleiro daqui e a posicao inicial padrao, nao a do bloco. A
+            # posicao do bloco vai para o PGN escrita por extenso, para o que
+            # estava na pagina nao se perder.
+            state.add_mark(f"{UNPLAYABLE_DIAGRAM_PREFIX}{token.value}")
             self._add_issue(
                 "warning",
                 DIAGRAM_INVALID,
                 "O diagrama não é uma posição jogável (falta rei, ou o rei de quem não joga está em xeque); "
-                "a partida continua da posição inicial.",
+                "a partida continua da posição inicial e o bloco vira comentário de texto no PGN.",
                 token,
             )
             return
+        state.add_mark(DIAGRAM_MARK_TEXT)
         self.validator.set_board_fen(fen)
         self.ast.start_fen = fen
         # A partida passa a comecar aqui: um segundo diagrama antes do primeiro

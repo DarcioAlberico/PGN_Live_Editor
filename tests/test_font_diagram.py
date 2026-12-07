@@ -7,11 +7,13 @@ python-chess, no formato que o livro digital copia: `!\"\"\"\"\"\"\"\"#`, oito l
 
 from __future__ import annotations
 
+import io
 import re
 import unittest
 
 import _isolation  # noqa: F401
 import chess
+import chess.pgn
 
 from pgn_live_editor.core.font_diagram import find_font_diagrams, mask_font_diagrams, start_fen_from_placement
 from pgn_live_editor.core.issues import (
@@ -180,6 +182,34 @@ class StartPositionTests(unittest.TestCase):
         ast = parse(font_diagram(chess.BaseBoard("8/8/8/8/8/8/8/4K3")) + "\n\n1. e4")
         self.assertIsNone(ast.start_fen)
         self.assertIn(DIAGRAM_INVALID, codes(ast))
+
+    def test_unplayable_diagram_becomes_a_text_comment_and_not_the_mark(self):
+        """`{[#]}` apontaria a posicao inicial, que nao e a do diagrama (Fase 39).
+
+        O bloco nao vira posicao, entao o que ele mostrava vai para o PGN como
+        comentario de texto: a posicao escrita por extenso, que e tudo o que o
+        bloco carrega.
+        """
+        placement = "8/8/8/8/8/8/8/4K3"
+        ast = parse(font_diagram(chess.BaseBoard(placement)) + "\n\n1. e4 e5")
+
+        self.assertIn(DIAGRAM_INVALID, codes(ast))
+        self.assertEqual([f"Diagrama não jogável: {placement}"], ast.moves[0].comments_before)
+
+        pgn, report = build_pgn(ast)
+        self.assertTrue(report.ok, report.problems)
+        self.assertNotIn("[#]", pgn)
+        self.assertIn(f"{{Diagrama não jogável: {placement}}}", pgn)
+
+    def test_the_pgn_of_an_unplayable_diagram_is_read_back_by_python_chess(self):
+        placement = "8/8/8/8/8/8/8/4K3"
+        pgn, _report = build_pgn(parse(font_diagram(chess.BaseBoard(placement)) + "\n\n1. e4 e5 2. Nf3"))
+
+        game = chess.pgn.read_game(io.StringIO(pgn))
+
+        self.assertEqual([], [str(error) for error in game.errors])
+        self.assertEqual("e2e4 e7e5 g1f3", " ".join(move.uci() for move in game.mainline_moves()))
+        self.assertIn(placement, game.comment)
 
     def test_pipeline_exports_fen_and_setup(self):
         analysis = ParsePipeline(ParseConfig(locale="pt")).analyze_all(endgame_text())[0]
