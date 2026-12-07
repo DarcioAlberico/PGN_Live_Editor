@@ -56,6 +56,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 39 | As decisões do dono das Fases 37 e 38: converter pula o palpite, casas trocadas e diagrama não jogável no diagrama em fonte | 5 commits | ✅ 2026-12-07 (branch `fase-39`) |
 | 40 | Preenchimento em lotes: investigada, o preenchimento já chega uma vez só; lotes pioram a régua | 1 commit | ⏹️ 2026-12-07 (branch `fase-40`) |
 | 41 | O editor por tecla: o painel seguia o cursor numa análise velha; p95 de cpu 7,96 → 1,38 ms | 2 commits | ✅ 2026-12-07 (branch `fase-41`) |
+| 42 | As decisões do dono: exportação com a regra do conversor, diagramas seguidos esperam, roque deduzido avisa | 4 commits | ✅ 2026-12-07 (branch `fase-42`) |
 
 ---
 
@@ -1521,12 +1522,12 @@ abertos, e registrar o que ficou como está.
 >   `QListView`, ~10 dos 14 ms, redesenho do painel); entregar o preenchimento em lotes
 >   (`parse_worker`, menos chegadas sem tocar o painel); atacar `ChessPanel.on_game_parsed`
 >   (6,5 ms) e `ParsePipeline.adopt` (2,8 ms); ou aceitar.
-> - A exportação avisa só de `needs_review`; o gesto de converter também respeita a leitura
->   pela continuação. Igualar as duas é decisão do dono.
+> - ~~A exportação avisa só de `needs_review`; o gesto de converter também respeita a leitura
+>   pela continuação. Igualar as duas é decisão do dono.~~ Fase 42.
 >
 > O que ficou aberto:
-> - Dois diagramas seguidos no meio da partida (o primeiro não espera lances adiante) e o
->   roque deduzido de rei e torre nas casas de origem, da Fase 37.
+> - ~~Dois diagramas seguidos no meio da partida (o primeiro não espera lances adiante) e o
+>   roque deduzido de rei e torre nas casas de origem, da Fase 37.~~ Fase 42.
 > - `test_engine.py::test_closing_a_hung_engine_ends_its_process` falha com a CPU disputada
 >   (passou 35 de 35 sozinho).
 
@@ -1613,6 +1614,50 @@ aprovar.
 > - Sob carga reprovaram e passam sozinhos ou em grupo: `test_engine` (motor travado),
 >   linearidade da prosa, `test_record_alignment` e, novo na lista,
 >   `test_book_open_budget.py::BookFillTests::test_the_rest_of_the_book_is_filled_in_the_background`.
+
+---
+
+## Fase 42 — As decisões do dono: regra única na exportação, diagramas seguidos e roque
+
+**Objetivo:** implementar três decisões do dono tomadas em 2026-12-07, que estavam abertas
+desde as Fases 37 e 39.
+
+> **Feita em 2026-12-07; 3 commits de código.**
+>
+> - **Regra única (`2686a3a`) — "exportar avisa dos dois":** a regra do lance lido sem certeza
+>   sai do gesto Converter para `core/move_reading.py` (`read_with_doubt`), e a exportação de
+>   uma partida passa a usá-la. O diálogo vira "Leituras por conferir" e diz os dois motivos
+>   (corrigido abaixo do limiar, ou lido pela continuação). Exemplo: em `2. a3 Bg4 3. C3B, BXC`
+>   o `C3B` sai `Nf3` pela continuação, com confiança 0,93 e `needs_review` falso, e o aviso
+>   antigo não o via. 5 testes; 2 reprovam sem a mudança.
+> - **Dois diagramas seguidos (`8e80ddb`) — "os dois esperam":** o diagrama que não confere
+>   vira uma fila em ordem de texto; cada um procura nos 10 meio-lances adiante onde confere,
+>   mesmo com outro logo depois, e o fim da partida fecha todos. Tirar um `[#]` do meio dos
+>   comentários corrige o índice dos que ainda esperam. 7 testes; 6 reprovam sem a mudança.
+> - **Roque deduzido (`b0f449b`) — "deduzir e avisar":** `deduced_castling` em `font_diagram`;
+>   a partida que começa de um diagrama com algum direito deduzido ganha o aviso
+>   `DIAGRAM_CASTLING_DEDUCED` (warning), com as letras e o que querem dizer. Sem direito,
+>   sem aviso. 7 testes; 3 reprovam sem a mudança.
+>
+> O que ficou aberto — decisões do dono, achadas pelos agentes:
+> - **Exportação:** o payload estrutural (`export_service`, versão 1) segue marcando só
+>   `needs_review`; para ferramenta externa ver a regra inteira seria chave nova, com a versão
+>   subindo. A exportação do **livro** não avisa de lance duvidoso nenhum, nem de
+>   `needs_review`. O laudo gravado ao lado do arquivo não registra os lances confirmados. No
+>   editor, o lance lido pela continuação sai verde ("corrigido"), não amarelo.
+> - **Diagramas:** dois diagramas da mesma posição deixam `{[#]} {[#]}` no mesmo lance; a
+>   conferência fica no **primeiro** lance que confere (numa repetição, a primeira); o
+>   diagrama que nunca confere mantém o `[#]` onde o texto o pôs.
+> - **Roque:** partida que parte de `[FEN]` de cabeçalho não avisa; o relógio de meio-lances
+>   (0) e o en passant (`-`) do diagrama seguem deduzidos calados.
+> - **Defeito anterior, não corrigido:** diagrama com `[#]` antes do primeiro lance da linha
+>   (cabeçalho `[FEN]` mais diagrama impresso antes dos lances) que confere adiante sai com
+>   **duas** marcas: `add_move` copia `pending` para `comments_before` e a marca só sai da
+>   lista antiga. Reproduzido igual no master de antes.
+> - `services/export_service.decide_export` não tem chamador fora do próprio teste.
+> - Suíte por commit 2 079 → 2 086 → 2 093, portões verdes, CRAP incluído. A 1.ª tentativa
+>   de `2686a3a` e de `b0f449b` reprovou com a máquina carregada por outra sessão (saída não
+>   guardada) e a 2.ª passou; os agentes viram reprovar só os testes de tempo já conhecidos.
 
 ---
 
