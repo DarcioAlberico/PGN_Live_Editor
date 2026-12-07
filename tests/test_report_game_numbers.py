@@ -7,12 +7,13 @@ lista **filtrada** que cada um recebia:
 * o laudo do livro contava a lista que sai da quarentena, e a quarentena tira
   do meio a partida do diagrama rejeitado: "partida 1" era a que o painel
   mostra como 2;
-* o laudo de qualidade contava a lista de `book_analyses`, que deixa de fora o
+* o laudo de qualidade contava a lista de `book_games`, que deixa de fora o
   segmento sem lance, sem resultado e sem cabecalho -- um capitulo de prosa no
   meio do livro empurrava o numero de todas as partidas depois dele.
 
 Em livro de 40 partidas, conferir o alerta da "partida 7" na partida 8 e o tipo
-de erro que custa a tarde toda. Os dois laudos agora citam o numero do painel.
+de erro que custa a tarde toda. Os dois laudos agora citam o numero do painel,
+que viaja dentro de cada partida (`ExportGame.number`).
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from window_driver import trigger
 
 from pgn_live_editor.services.export_service import build_book_pgn, quarantine_rejected
-from pgn_live_editor.services.parse_worker import ParseConfig, ParsePipeline
+from pgn_live_editor.services.parse_worker import ParseConfig, ParsePipeline, build_games_for_export
 from pgn_live_editor.ui.main_window import MainWindow
 
 _app = QApplication.instance() or QApplication([])
@@ -59,13 +60,13 @@ def analyses(text: str):
     return ParsePipeline(ParseConfig.build(locale="en")).analyze_all(text)
 
 
-def games(text: str) -> list[tuple]:
+def games(text: str) -> list:
     """As partidas como a exportacao do livro as recebe, na ordem do documento."""
-    return [(analysis.ast, analysis.start_fen) for analysis in analyses(text)]
+    return build_games_for_export(analyses(text))
 
 
 class BookReportNumbersTests(unittest.TestCase):
-    """O laudo do livro, contra o indice que a partida tem na lista recebida."""
+    """O laudo do livro, contra o numero de painel que cada partida recebida traz."""
 
     def test_the_quarantined_game_does_not_shift_the_games_after_it(self):
         document = REJECTED_DIAGRAM + SEPARATOR + BROKEN
@@ -95,9 +96,9 @@ class BookReportNumbersTests(unittest.TestCase):
         kept, left_out = quarantine_rejected(games(document))
 
         self.assertEqual(1, len(left_out))
-        self.assertEqual([0, 2], [index for index, _ast, _fen in kept])
+        self.assertEqual([0, 2], [game.number for game in kept])
 
-    def test_without_the_quarantine_the_numbers_are_the_positions_received(self):
+    def test_without_the_quarantine_each_game_keeps_its_own_number(self):
         document = ITALIAN + SEPARATOR + BROKEN
 
         _pgn, report = build_book_pgn(games(document), policy="confirm_pending")
@@ -110,7 +111,7 @@ class WindowExportNumbersTests(unittest.TestCase):
     """As saidas do livro dirigidas pela janela, com uma partida fora da conta.
 
     Duas coisas tiram partida do meio da lista antes de a exportacao numerar: a quarentena
-    do diagrama rejeitado e o filtro de `book_analyses`, que deixa de fora o segmento sem
+    do diagrama rejeitado e o filtro de `build_games_for_export`, que deixa de fora o segmento sem
     lance, sem resultado e sem cabecalho. O nome do arquivo e o laudo citam o numero do
     painel, nao a posicao na lista que sobrou.
     """
@@ -139,7 +140,7 @@ class WindowExportNumbersTests(unittest.TestCase):
     def test_the_book_report_cites_the_number_the_panel_shows(self):
         """Antes: "- partida 1:", que no painel e o capitulo de prosa.
 
-        O filtro de `book_analyses` tira a prosa antes de a exportacao contar, e a caixa de
+        O filtro de `book_games` tira a prosa antes de a exportacao contar, e a caixa de
         conferencia do livro numerava a lista filtrada.
         """
         self.window.editor_panel.load_document_text(PROSE + SEPARATOR + BROKEN)

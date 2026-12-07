@@ -29,7 +29,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from pgn_live_editor.core.parser import iter_moves
-from pgn_live_editor.services.export_service import build_book_pgn, build_pgn, validate_roundtrip
+from pgn_live_editor.services.export_service import ExportGame, build_book_pgn, build_pgn, validate_roundtrip
 from pgn_live_editor.services.parse_worker import ParseConfig, ParsePipeline, build_games_for_export
 
 #: `a5` nao e lance das brancas na posicao inicial: as tres variantes ficam nao reconhecidas.
@@ -43,6 +43,11 @@ REPLIES_AFTER_LAST_MOVE = "1.e4 (1...c5) (1...e5) (1...d5)"
 def analyze(text: str):
     analysis = ParsePipeline(ParseConfig.build(locale="en")).analyze_all(text)[0]
     return analysis.ast, analysis.start_fen
+
+
+def book(*games: tuple) -> list[ExportGame]:
+    """As partidas numeradas na ordem, como um documento as entregaria."""
+    return [ExportGame(number, ast, start_fen) for number, (ast, start_fen) in enumerate(games)]
 
 
 def test_reader_crash_fails_the_roundtrip_with_the_reason():
@@ -63,7 +68,7 @@ def test_reader_crash_fails_the_roundtrip_with_the_reason():
 def test_book_export_names_the_game_that_failed():
     clean = analyze("1.e4 e5 2.Nf3 Nc6")
 
-    pgn_text, report = build_book_pgn([clean, analyze(UNRECOGNIZED_SIBLINGS), clean])
+    pgn_text, report = build_book_pgn(book(clean, analyze(UNRECOGNIZED_SIBLINGS), clean))
 
     assert [index for index, _game_report in report.failed_games] == [1]
     assert "partida 2" in report.summary()
@@ -148,8 +153,9 @@ def read_back_moves(game: chess.pgn.Game) -> Counter:
 @settings(max_examples=300, deadline=None, derandomize=True)
 @given(text=book_text)
 def test_every_recognized_move_is_read_back_where_it_was_played(text):
-    for ast, start_fen in build_games_for_export(ParsePipeline(ParseConfig.build(locale="en")).analyze_all(text)):
-        pgn_text, report = build_pgn(ast, start_fen)
+    for exported in build_games_for_export(ParsePipeline(ParseConfig.build(locale="en")).analyze_all(text)):
+        ast = exported.ast
+        pgn_text, report = build_pgn(ast, exported.start_fen)
 
         game = chess.pgn.read_game(io.StringIO(pgn_text))
 

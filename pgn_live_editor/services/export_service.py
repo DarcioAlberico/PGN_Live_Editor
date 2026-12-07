@@ -212,6 +212,28 @@ def write_pgn(path: Path, pgn_text: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class ExportGame:
+    """Uma partida do livro como as saidas a recebem: o numero do painel vem com ela.
+
+    `number` e o `GameSegment.index` da partida, de onde o painel de partidas tira o
+    numero que mostra. Ele viaja **dentro** da partida porque toda saida do livro o
+    imprime -- o laudo, o nome do arquivo, o titulo do HTML, o bloco do texto
+    normalizado e o `index` do JSON -- e porque quem monta a lista filtra partidas
+    antes (`build_games_for_export` deixa de fora o capitulo de prosa) e a quarentena
+    filtra outras depois. Numerando a lista que sobra, o laudo falava da "partida 5"
+    quando a pessoa tinha de conferir a 6 (C3).
+
+    Antes o numero era uma segunda lista, passada em paralelo as partidas: quem
+    chamava refazia o filtro para produzi-la e as saidas recusavam o desalinho em
+    tempo de execucao. Com ele aqui nao ha o que alinhar.
+    """
+
+    number: int
+    ast: GameAST
+    start_fen: str = chess.STARTING_FEN
+
+
 @dataclass
 class BookExportReport:
     """Laudo da exportacao de varias partidas de uma vez."""
@@ -219,13 +241,10 @@ class BookExportReport:
     games: int = 0
     nodes: int = 0
     failed_games: list[tuple[int, RoundTripReport]] = field(default_factory=list)
-    """As partidas que nao conferem, pelo numero de cada uma (ver `numbers` de `build_book_pgn`).
+    """As partidas que nao conferem, pelo `ExportGame.number` de cada uma.
 
     Nao e a posicao na lista que **sai**: a quarentena tira partidas do meio, e numerando a
     lista que sai o laudo chamava de "partida 1" a partida que o painel mostra como 2 (C3).
-    O painel numera por `GameSegment.index`, e e esse numero que quem chama entrega em
-    `numbers` -- sem ele, a posicao na lista recebida serve de numero, e qualquer partida que
-    o chamador tenha filtrado antes (um capitulo de prosa, por exemplo) desloca o resto.
     """
     header_problems: list[tuple[int, list[str]]] = field(default_factory=list)
     """Os problemas de `validate_pgn_headers` de cada partida que os tem, pelo mesmo numero.
@@ -300,30 +319,14 @@ def export_audit_text(
     return "\n".join(lines) + "\n"
 
 
-def _game_numbers(count: int, numbers: Sequence[int] | None) -> list[int]:
-    """O numero de cada uma das `count` partidas: o que quem chama entregou, ou a posicao.
-
-    Sem `numbers`, a posicao serve de numero, que e o certo quando a lista tem todas as
-    partidas do documento na ordem. Entregar numeros a menos ou a mais nao e uma lista a
-    numerar de outro jeito, e um desalinho: numerar o que sobrou daria laudo errado em
-    silencio, que e justo o defeito (C3).
-    """
-    if numbers is None:
-        return list(range(count))
-    if len(numbers) != count:
-        raise ValueError(f"{len(numbers)} numero(s) de partida para {count} partida(s)")
-    return list(numbers)
-
-
 def quarantine_rejected(
-    games: Sequence[tuple[GameAST, str]],
-    numbers: Sequence[int] | None = None,
-) -> tuple[list[tuple[int, GameAST, str]], list[BlockDiagram]]:
-    """As partidas que vao ao arquivo, com o numero de cada uma, e os diagramas rejeitados.
+    games: Sequence[ExportGame],
+) -> tuple[list[ExportGame], list[BlockDiagram]]:
+    """As partidas que vao ao arquivo e os diagramas rejeitados que ficaram fora.
 
-    O numero acompanha a partida porque e por ele que o laudo a cita, e a lista que sai tem
-    buracos onde a quarentena agiu (ver `BookExportReport.failed_games`). O diagrama rejeitado
-    leva a partida dele fora do arquivo.
+    O numero acompanha a partida (`ExportGame.number`) porque e por ele que o laudo a cita,
+    e a lista que sai tem buracos onde a quarentena agiu (ver `BookExportReport.failed_games`).
+    O diagrama rejeitado leva a partida dele fora do arquivo.
 
     Sai o bloco inteiro, e nao so `[FEN]` e `[SetUp]`. A partida de um diagrama e o que
     `diagram_text.diagram_header_block` escreve -- as tags de posicao e as do OCR, sem lance
@@ -333,76 +336,67 @@ def quarantine_rejected(
     `validate_pgn_headers` nao reprovaria. Lance digitado embaixo do cabecalho partiu da
     posicao rejeitada, logo sai com ela -- sem o `[FEN]` ele seria outra partida.
     """
-    kept: list[tuple[int, GameAST, str]] = []
+    kept: list[ExportGame] = []
     left_out: list[BlockDiagram] = []
-    for number, (ast, start_fen) in zip(_game_numbers(len(games), numbers), games, strict=True):
-        if diagram := rejected_diagram(dict(ast.headers)):
+    for game in games:
+        if diagram := rejected_diagram(dict(game.ast.headers)):
             left_out.append(diagram)
         else:
-            kept.append((number, ast, start_fen))
+            kept.append(game)
     return kept, left_out
 
 
 def build_book_pgn(
-    games: Sequence[tuple[GameAST, str]],
+    games: Sequence[ExportGame],
     *,
     policy: ExportPolicy = "quarantine",
-    numbers: Sequence[int] | None = None,
 ) -> tuple[str, BookExportReport]:
     """Um unico PGN com todas as partidas, cada uma conferida por round-trip.
 
     `quarantine` e a politica da exportacao: a partida do diagrama que a revisao rejeitou
     nao vai ao arquivo, e o laudo a nomeia. As outras politicas levam a posicao reprovada
     ao arquivo, que era o que a exportacao fazia antes da decisao do dono.
-
-    `numbers` e o numero de painel de cada partida de `games`, na mesma ordem: quem chamou
-    filtrou a lista antes (`book_analyses` deixa de fora o capitulo de prosa) e so ele sabe
-    que numero cada partida tem no documento. Sem ele vale a posicao na lista recebida.
     """
     quarantined: list[BlockDiagram] = []
     if policy == "quarantine":
-        exported, quarantined = quarantine_rejected(games, numbers)
+        exported, quarantined = quarantine_rejected(games)
     else:
-        # As outras politicas levam tudo ao arquivo, cada partida com o mesmo numero.
-        exported = [
-            (number, ast, start_fen)
-            for number, (ast, start_fen) in zip(_game_numbers(len(games), numbers), games, strict=True)
-        ]
+        # As outras politicas levam tudo ao arquivo.
+        exported = list(games)
     report = BookExportReport(games=len(exported), quarantined=quarantined)
     texts: list[str] = []
 
-    for number, ast, start_fen in exported:
-        pgn_text, game_report = build_pgn(ast, start_fen)
+    for game in exported:
+        pgn_text, game_report = build_pgn(game.ast, game.start_fen)
         texts.append(pgn_text.rstrip("\n"))
         report.nodes += game_report.actual_nodes
         if not game_report.ok:
-            report.failed_games.append((number, game_report))
+            report.failed_games.append((game.number, game_report))
         # Relatar, nao impedir: a partida de cabecalho incoerente vai para o arquivo como
         # esta. Um FEN que o python-chess recusa nao e dado que a exportacao possa consertar
         # sozinha -- quem conserta e quem le o livro.
-        if header_problems := validate_pgn_headers(dict(ast.headers), start_fen):
-            report.header_problems.append((number, header_problems))
+        if header_problems := validate_pgn_headers(dict(game.ast.headers), game.start_fen):
+            report.header_problems.append((game.number, header_problems))
 
     # Duas quebras entre partidas: e o separador que o padrao PGN exige.
     return ("\n\n".join(texts) + "\n" if texts else "", report)
 
 
-def build_html(games: Sequence[tuple[GameAST, str]], numbers: Sequence[int] | None = None) -> str:
+def build_html(games: Sequence[ExportGame]) -> str:
     """Exporta o livro como página navegável, preservando variantes e NAGs.
 
-    `numbers` e o numero de painel de cada partida (ver `build_book_pgn`). Ele vira o titulo
-    da partida que nao tem jogador nem `Event` -- e justo nela que o numero e a unica coisa
-    que a nomeia, entao tem de ser o que o painel mostra.
+    O `ExportGame.number` vira o titulo da partida que nao tem jogador nem `Event` -- e
+    justo nela que o numero e a unica coisa que a nomeia, entao tem de ser o do painel.
     """
     sections: list[str] = []
-    for number, (ast, _start_fen) in zip(_game_numbers(len(games), numbers), games, strict=True):
-        rendered = render_game_html(ast, build_move_entries(ast))
+    for game in games:
+        rendered = render_game_html(game.ast, build_move_entries(game.ast))
         body_start = rendered.find("<body>")
         body_end = rendered.rfind("</body>")
         content = rendered[body_start + 6 : body_end] if body_start >= 0 and body_end > body_start else rendered
-        headers = dict(ast.headers)
+        headers = dict(game.ast.headers)
         title = " — ".join(part for part in (headers.get("White"), headers.get("Black")) if part)
-        title = title or headers.get("Event", f"Partida {number + 1}")
+        title = title or headers.get("Event", f"Partida {game.number + 1}")
         sections.append(f"<article><h2>{escape(title)}</h2>{content}</article>")
 
     return f"""<!doctype html>
@@ -457,27 +451,27 @@ def _move_to_dict(move: MoveNode) -> dict:
     return payload
 
 
-def build_structural_json(games: Sequence[tuple[GameAST, str]], numbers: Sequence[int] | None = None) -> str:
+def build_structural_json(games: Sequence[ExportGame]) -> str:
     """A analise inteira, com spans -- para ferramenta externa (SPEC 5.5).
 
     E a unica saida que **nao** perde nada: o PGN descarta a confianca, o span
     no texto bruto e o que o programa leu antes de corrigir. Quem quiser
     conferir o trabalho com outro programa precisa disto, nao do PGN.
 
-    O `index` de cada partida e o numero de painel dela (ver `build_book_pgn`), contado do
-    zero como o painel conta por dentro: e por ele que a ferramenta externa casa o que leu
-    aqui com a partida que a pessoa tem na tela.
+    O `index` de cada partida e o `ExportGame.number` dela, contado do zero como o painel
+    conta por dentro: e por ele que a ferramenta externa casa o que leu aqui com a partida
+    que a pessoa tem na tela.
     """
     payload = {
         "format": "pgn-live-editor/structural",
         "version": 1,
         "games": [
             {
-                "index": number,
-                "headers": dict(ast.headers),
-                "start_fen": start_fen,
-                "result": ast.result,
-                "moves": [_move_to_dict(move) for move in ast.moves],
+                "index": game.number,
+                "headers": dict(game.ast.headers),
+                "start_fen": game.start_fen,
+                "result": game.ast.result,
+                "moves": [_move_to_dict(move) for move in game.ast.moves],
                 "issues": [
                     {
                         "severity": issue.severity,
@@ -494,35 +488,35 @@ def build_structural_json(games: Sequence[tuple[GameAST, str]], numbers: Sequenc
                             for candidate in issue.candidates
                         ],
                     }
-                    for issue in ast.issues
+                    for issue in game.ast.issues
                 ],
             }
-            for number, (ast, start_fen) in zip(_game_numbers(len(games), numbers), games, strict=True)
+            for game in games
         ],
     }
     return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
 
 
-def build_normalized_text(games: Sequence[tuple[GameAST, str]], numbers: Sequence[int] | None = None) -> str:
+def build_normalized_text(games: Sequence[ExportGame]) -> str:
     """Texto limpo, uma partida por bloco -- para conferir ao lado do livro.
 
     Sem chaves, sem parenteses, sem cabecalho: so numero de lance e lance, com
     quebra a cada quatro lances brancos. E a forma de passar o olho pela partida
     comparando com a pagina impressa, que e como se acha o lance trocado.
 
-    `numbers` e o numero de painel de cada partida (ver `build_book_pgn`): quem confere
-    folheia o painel e o bloco ao mesmo tempo, entao os dois numeros tem de ser o mesmo.
+    O bloco e numerado pelo `ExportGame.number`: quem confere folheia o painel e o bloco
+    ao mesmo tempo, entao os dois numeros tem de ser o mesmo.
     """
     blocks: list[str] = []
 
-    for number, (ast, _start_fen) in zip(_game_numbers(len(games), numbers), games, strict=True):
-        headers = dict(ast.headers)
+    for game in games:
+        headers = dict(game.ast.headers)
         title = " - ".join(part for part in (headers.get("White"), headers.get("Black")) if part)
-        header_line = f"# {number + 1}. {title or headers.get('Event', 'Partida')}"
+        header_line = f"# {game.number + 1}. {title or headers.get('Event', 'Partida')}"
 
         lines: list[str] = [header_line]
         current: list[str] = []
-        for move in ast.moves:
+        for move in game.ast.moves:
             if move.number:
                 if current and len(current) >= 10:
                     lines.append(" ".join(current))
@@ -532,8 +526,8 @@ def build_normalized_text(games: Sequence[tuple[GameAST, str]], numbers: Sequenc
 
         if current:
             lines.append(" ".join(current))
-        if ast.result:
-            lines.append(ast.result)
+        if game.ast.result:
+            lines.append(game.ast.result)
 
         blocks.append("\n".join(lines))
 

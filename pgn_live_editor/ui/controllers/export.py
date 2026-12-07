@@ -13,6 +13,7 @@ from ...core.parser import iter_moves
 from ...services.diagram_generator import render_diagram_svg, write_png, write_svg
 from ...services.durable_io import write_durable_text
 from ...services.export_service import (
+    ExportGame,
     build_book_pgn,
     build_html,
     build_normalized_text,
@@ -23,36 +24,20 @@ from ...services.export_service import (
     validate_pgn_headers,
     write_pgn,
 )
-from ...services.parse_worker import SegmentAnalysis, build_games_for_export
+from ...services.parse_worker import build_games_for_export
 from .base import Controller
 
 NOTHING_TO_EXPORT = "Não há partida analisada para exportar."
 
 
-def book_analyses(editor) -> list[SegmentAnalysis]:
-    """Todas as partidas do documento, analisadas e com conteudo."""
-    return [
-        analysis
-        for analysis in editor.analyze_whole_book()
-        if analysis.ast.moves or analysis.ast.result or analysis.segment.headers
-    ]
+def book_games(editor) -> list[ExportGame]:
+    """As partidas do livro que vao a saida, cada uma com o numero que o painel mostra.
 
-
-def book_numbers(analyses: list[SegmentAnalysis]) -> list[int]:
-    """O numero que o painel de partidas mostra para cada analise, na ordem delas.
-
-    O numero sai de `GameSegment.index`, que e de onde o painel tira o dele. Toda saida do
-    livro contava a lista que recebia -- o laudo, o titulo do HTML, o bloco do texto
-    normalizado e o `index` do JSON --, e `book_analyses` deixa de fora o segmento sem
-    lance, sem resultado e sem cabecalho: um capitulo de prosa no meio do livro empurrava o
-    numero de todas as partidas depois dele, e o laudo falava da "partida 5" quando a pessoa
-    tinha de conferir a 6 (C3).
-
-    Vale para a lista que `book_analyses` devolve: `build_games_for_export` filtra pelo
-    mesmo criterio, entao as duas listas tem o mesmo tamanho e a mesma ordem. Se algum dia
-    deixarem de ter, o `export_service` recusa o desalinho em vez de numerar errado calado.
+    Unica passagem: quem precisa do numero de painel de uma partida do livro -- as saidas e
+    o laudo de qualidade -- recebe esta lista. O filtro do capitulo de prosa e a leitura do
+    `GameSegment.index` ficam em `build_games_for_export`, e nao repetidos aqui (C3).
     """
-    return [analysis.segment.index for analysis in analyses]
+    return build_games_for_export(editor.analyze_whole_book())
 
 
 def confirm_save(window, title: str, text: str) -> bool:
@@ -72,9 +57,9 @@ def diagram_preview(records: list[dict]) -> str:
     return ", ".join(f"pág. {record.get('page', '?')}/d.{record.get('diagram', '?')}" for record in records[:8])
 
 
-def exportable(analyses: list[SegmentAnalysis]) -> list[SegmentAnalysis]:
+def exportable(games: list[ExportGame]) -> list[ExportGame]:
     """As partidas que vão a arquivo: a do diagrama rejeitado na revisão fica de fora (quarentena)."""
-    return [analysis for analysis in analyses if not rejected_diagram(dict(analysis.ast.headers))]
+    return [game for game in games if not rejected_diagram(dict(game.ast.headers))]
 
 
 class ExportController(Controller):
@@ -223,20 +208,15 @@ class ExportController(Controller):
 
     def export_other_format(self, title: str, suffix: str, builder, file_filter: str):
         """Caminho comum das saidas que nao sao PGN (SPEC 5.5)."""
-        # Pelo `book_analyses`, e nao direto pelo `analyze_whole_book`: as partidas que saem
-        # sao as mesmas (`build_games_for_export` filtra pelo mesmo criterio), e e a lista de
-        # analises que ainda tem o numero de painel de cada uma.
-        analyses = book_analyses(self.editor)
-        games = build_games_for_export(analyses)
+        games = self.games_to_export(title)
         if not games:
-            QMessageBox.information(self.window, title, NOTHING_TO_EXPORT)
             return
 
         saved = self.save_via_dialog(
             title,
             f"{self.session.project.display_name}{suffix}",
             file_filter,
-            lambda path: write_durable_text(path, builder(games, book_numbers(analyses))),
+            lambda path: write_durable_text(path, builder(games)),
             suffix=suffix,
         )
         if saved is not None:
@@ -258,22 +238,22 @@ class ExportController(Controller):
             "Arquivos de texto (*.txt);;Todos os arquivos (*)",
         )
 
-    def analyses_to_export(self, title: str):
+    def games_to_export(self, title: str) -> list[ExportGame]:
         """As partidas analisadas do livro; sem nenhuma, avisa e devolve lista vazia."""
-        analyses = book_analyses(self.editor)
-        if not analyses:
+        games = book_games(self.editor)
+        if not games:
             QMessageBox.information(self.window, title, NOTHING_TO_EXPORT)
-        return analyses
+        return games
 
     def export_html(self):
-        analyses = self.analyses_to_export("Exportar HTML")
-        if not analyses:
+        games = self.games_to_export("Exportar HTML")
+        if not games:
             return
         saved = self.save_via_dialog(
             "Exportar HTML navegável",
             f"{self.session.project.display_name}.html",
             "Página HTML (*.html);;Todos os arquivos (*)",
-            lambda path: write_durable_text(path, build_html(build_games_for_export(analyses), book_numbers(analyses))),
+            lambda path: write_durable_text(path, build_html(games)),
             suffix=".html",
             failure_title="Exportar HTML",
         )
@@ -281,13 +261,13 @@ class ExportController(Controller):
             self.window.report(f"HTML navegável gravado em {saved}", 8000)
 
     def export_book(self):
-        analyses = self.analyses_to_export("Exportar livro")
-        if not analyses:
+        games = self.games_to_export("Exportar livro")
+        if not games:
             return
 
-        pgn_text, report = build_book_pgn(build_games_for_export(analyses), numbers=book_numbers(analyses))
+        pgn_text, report = build_book_pgn(games)
         if not pgn_text.strip():
-            # So a quarentena esvazia o arquivo: `analyses_to_export` ja barrou o livro sem
+            # So a quarentena esvazia o arquivo: `games_to_export` ja barrou o livro sem
             # partida. Gravar um PGN em branco por cima de um bom seria perder os dois.
             QMessageBox.information(
                 self.window, "Exportar livro", f"{report.summary()}\n\nNão sobrou partida para o arquivo."
@@ -307,11 +287,11 @@ class ExportController(Controller):
             self.window.report(f"{report.summary()} Arquivo: {saved}", 8000)
 
     def export_games_separately(self):
-        analyses = self.analyses_to_export("Exportar partidas")
-        if not analyses:
+        games = self.games_to_export("Exportar partidas")
+        if not games:
             return
 
-        _book_text, report = build_book_pgn(build_games_for_export(analyses), numbers=book_numbers(analyses))
+        _book_text, report = build_book_pgn(games)
         if not self.confirm_book_report(report):
             return
 
@@ -324,15 +304,13 @@ class ExportController(Controller):
         target_dir = Path(directory)
         written: list[Path] = []
         try:
-            for analysis in exportable(analyses):
-                pgn_text, _game_report = build_pgn(analysis.ast, analysis.start_fen)
-                # O numero do arquivo e o da partida no painel (`GameSegment.index`), e nao a
+            for game in exportable(games):
+                pgn_text, _game_report = build_pgn(game.ast, game.start_fen)
+                # O numero do arquivo e o da partida no painel (`ExportGame.number`), e nao a
                 # posicao dela nesta lista. A quarentena tira a partida do diagrama rejeitado do
                 # meio, e numerando a lista que sobra o `03_` era a partida que o painel mostra
                 # como 4: a pessoa abria o arquivo errado para conferir (C3).
-                name = game_file_name(
-                    analysis.segment.index, analysis.segment.headers, self.session.project.display_name
-                )
+                name = game_file_name(game.number, dict(game.ast.headers), self.session.project.display_name)
                 write_pgn(target_dir / name, pgn_text)
                 written.append(target_dir / name)
         except OSError as exc:

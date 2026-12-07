@@ -12,7 +12,7 @@ from ...services.diagnostics import build_diagnostic_report
 from ...services.durable_io import write_durable_text
 from ...services.project_service import Project, load_project
 from .base import Controller
-from .export import book_analyses
+from .export import book_games
 from .session import PROJECT_FILTER
 
 TEXT_REPORT_FILTER = "Relatório de texto (*.txt);;Todos os arquivos (*)"
@@ -40,13 +40,12 @@ class ReportsController(Controller):
     def _quality_findings(self):
         """Os achados do livro, cada um com o numero que o painel de partidas mostra.
 
-        O numero sai de `GameSegment.index`, que e de onde o painel tira o dele.
-        Numerando a lista filtrada, um capitulo de prosa sem lance nenhum -- que
-        `book_analyses` deixa de fora, e que laudo nenhum cita -- empurrava o
-        numero de todas as partidas depois dele: o laudo falava da "Partida 7" e
-        a pessoa ia conferir a 8 (C3).
+        O numero vem com a partida (`ExportGame.number`). Numerando a lista filtrada, um
+        capitulo de prosa sem lance nenhum -- que `book_games` deixa de fora, e que laudo
+        nenhum cita -- empurrava o numero de todas as partidas depois dele: o laudo falava
+        da "Partida 7" e a pessoa ia conferir a 8 (C3).
         """
-        return validate_book((analysis.segment.index, analysis.ast) for analysis in book_analyses(self.editor))
+        return validate_book((game.number, game.ast) for game in book_games(self.editor))
 
     def show_quality_report(self):
         findings = self._quality_findings()

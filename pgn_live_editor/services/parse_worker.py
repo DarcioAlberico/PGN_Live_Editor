@@ -38,6 +38,7 @@ from ..core.parser import GameAST, TolerantParser, iter_moves
 from ..core.pgn_headers import validate_headers
 from ..core.substitutions import Dictionary
 from ..core.tokenizer import PGNTokenizer
+from .export_service import ExportGame
 from .observability import measure
 from .worker_host import JobContext, WorkerHost
 
@@ -560,10 +561,17 @@ class AsyncParser(QObject):
         self._host.shutdown()
 
 
-def build_games_for_export(analyses: Sequence[SegmentAnalysis]) -> list[tuple[GameAST, str]]:
-    """Formato que `export_service` espera, ignorando segmentos vazios."""
+def build_games_for_export(analyses: Sequence[SegmentAnalysis]) -> list[ExportGame]:
+    """As partidas do livro como as saidas as recebem, cada uma com o numero do painel.
+
+    Fica fora o segmento sem lance, sem resultado e sem cabecalho -- o capitulo de prosa
+    que o painel lista mas nenhuma saida cita. O numero sai de `GameSegment.index`, que e
+    de onde o painel tira o dele, e vai **dentro** da partida: e esta a unica passagem em
+    que o numero de painel chega as saidas, entao nao ha segunda lista a alinhar com esta
+    (ver `ExportGame`).
+    """
     return [
-        (analysis.ast, analysis.start_fen)
+        ExportGame(number=analysis.segment.index, ast=analysis.ast, start_fen=analysis.start_fen)
         for analysis in analyses
         if analysis.ast.moves or analysis.ast.result or analysis.segment.headers
     ]

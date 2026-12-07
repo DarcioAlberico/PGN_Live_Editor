@@ -30,8 +30,8 @@ import pytest
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from window_driver import trigger
 
-from pgn_live_editor.services.export_service import build_book_pgn
-from pgn_live_editor.services.parse_worker import ParseConfig, ParsePipeline
+from pgn_live_editor.services.export_service import ExportGame, build_book_pgn
+from pgn_live_editor.services.parse_worker import ParseConfig, ParsePipeline, build_games_for_export
 from pgn_live_editor.ui.main_window import MainWindow
 
 _app = QApplication.instance() or QApplication([])
@@ -52,15 +52,21 @@ GAME_UNDER_DIAGRAM = (
 )
 
 
-def analyze(text: str):
+def analyze(text: str, number: int = 0) -> ExportGame:
+    """Uma partida como a exportacao do livro a recebe: o numero do painel vem com ela."""
     analysis = ParsePipeline(ParseConfig.build(locale="en")).analyze_all(text)[0]
-    return analysis.ast, analysis.start_fen
+    return ExportGame(number, analysis.ast, analysis.start_fen)
+
+
+def book(*texts: str) -> list[ExportGame]:
+    """Varias partidas numeradas na ordem, como um documento as entregaria."""
+    return [analyze(text, number) for number, text in enumerate(texts)]
 
 
 def analyze_book(text: str):
     """Todas as partidas do documento, como a exportacao do livro as recebe."""
     pipeline = ParsePipeline(ParseConfig.build(locale="en"))
-    return [(analysis.ast, analysis.start_fen) for analysis in pipeline.analyze_all(text)]
+    return build_games_for_export(pipeline.analyze_all(text))
 
 
 def diagram(review: str = "rejected", moves: str = "") -> str:
@@ -84,7 +90,7 @@ def mainlines(pgn_text: str) -> list[list[str]]:
 
 
 def test_the_rejected_diagram_game_does_not_reach_the_exported_pgn():
-    pgn_text, _report = build_book_pgn([analyze(ITALIAN), analyze(diagram()), analyze(SPANISH)])
+    pgn_text, _report = build_book_pgn(book(ITALIAN, diagram(), SPANISH))
 
     assert FEN not in pgn_text
     assert "PDF Diagram OCR" not in pgn_text
@@ -93,7 +99,7 @@ def test_the_rejected_diagram_game_does_not_reach_the_exported_pgn():
 
 def test_the_other_games_come_back_whole_from_the_exported_pgn():
     """O que o python-chess rele do arquivo: as duas partidas inteiras, na ordem, sem a do diagrama."""
-    pgn_text, report = build_book_pgn([analyze(ITALIAN), analyze(diagram()), analyze(SPANISH)])
+    pgn_text, report = build_book_pgn(book(ITALIAN, diagram(), SPANISH))
 
     assert mainlines(pgn_text) == [["e4", "e5", "Nf3", "Nc6", "Bc4"], ["e4", "e5", "Nf3", "Nc6", "Bb5"]]
     assert report.ok, report.summary()
@@ -101,7 +107,7 @@ def test_the_other_games_come_back_whole_from_the_exported_pgn():
 
 
 def test_the_export_report_names_the_game_that_left():
-    _pgn, report = build_book_pgn([analyze(ITALIAN), analyze(diagram())])
+    _pgn, report = build_book_pgn(book(ITALIAN, diagram()))
 
     assert [left_out.label for left_out in report.quarantined] == [LABEL]
     assert LABEL in report.summary()
@@ -109,7 +115,7 @@ def test_the_export_report_names_the_game_that_left():
 
 def test_the_moves_typed_under_a_rejected_diagram_leave_with_it():
     """Sem o FEN eles seriam outra partida, entao o bloco sai inteiro -- e o laudo o nomeia."""
-    pgn_text, report = build_book_pgn([analyze(diagram(moves="1. Nd5 h3"))])
+    pgn_text, report = build_book_pgn(book(diagram(moves="1. Nd5 h3")))
 
     assert pgn_text == ""
     assert [left_out.label for left_out in report.quarantined] == [LABEL]
@@ -134,14 +140,14 @@ def test_the_game_written_right_under_a_rejected_diagram_still_reaches_the_pgn()
 @pytest.mark.parametrize("review", ["1", "0", "ignored", "estado-de-outra-versao"])
 def test_only_the_rejected_diagram_leaves(review):
     """Pendente, aceito, comentado e ignorado seguem levando o FEN lido ao arquivo."""
-    pgn_text, report = build_book_pgn([analyze(diagram(review))])
+    pgn_text, report = build_book_pgn(book(diagram(review)))
 
     assert FEN in pgn_text
     assert report.quarantined == []
 
 
 def test_the_policy_in_force_until_now_keeps_the_rejected_fen_in_the_file():
-    pgn_text, report = build_book_pgn([analyze(diagram())], policy="confirm_pending")
+    pgn_text, report = build_book_pgn(book(diagram()), policy="confirm_pending")
 
     assert FEN in pgn_text
     assert report.quarantined == []
