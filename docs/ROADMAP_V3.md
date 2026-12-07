@@ -54,6 +54,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 37 | O trabalho parado das outras sessões: diagrama em fonte, converter para algébrica, portões da `fase-24-portoes` | 6 commits | ✅ 2026-12-06 (branch `fase-37`) |
 | 38 | Os defeitos dos arquivos liberados: CRLF, BOM, chave aberta, comentário na variante, lance trocado, número na exportação | 9 commits | ✅ 2026-12-06 (branch `fase-38`) |
 | 39 | As decisões do dono das Fases 37 e 38: converter pula o palpite, casas trocadas e diagrama não jogável no diagrama em fonte | 5 commits | ✅ 2026-12-07 (branch `fase-39`) |
+| 40 | Preenchimento em lotes: investigada, o preenchimento já chega uma vez só; lotes pioram a régua | 1 commit | ⏹️ 2026-12-07 (branch `fase-40`) |
 
 ---
 
@@ -1527,6 +1528,40 @@ abertos, e registrar o que ficou como está.
 >   roque deduzido de rei e torre nas casas de origem, da Fase 37.
 > - `test_engine.py::test_closing_a_hung_engine_ends_its_process` falha com a CPU disputada
 >   (passou 35 de 35 sozinho).
+
+---
+
+## Fase 40 — Preenchimento em lotes · investigada, nada entregue
+
+**Objetivo:** decisão do dono — entregar o preenchimento de fundo em lotes, para a interface
+receber menos chegadas enquanto ele roda no livro de 1 MB.
+
+> **Investigada em 2026-12-07; nada entrou.** A premissa não se sustenta: `ParsePipeline.fill`
+> percorre o livro dentro de um só job e entrega **uma** análise, no fim; preenchimento
+> cancelado não entrega nada.
+>
+> Medido (cenário oficial, 11 s, máquina a ~13 %):
+> - **Chegadas à interface:** 4 pedidos ao `WorkerHost`, 2 preenchimentos cancelados sem
+>   emitir, 2 chegadas. Dentro da janela do teste há **1**, a resposta do debounce à
+>   digitação (`fill=False`); o resultado do preenchimento cai em ~11 s, fora dela.
+> - **O p95 por tecla não é a análise:** de 66 voltas, a pior (41 ms) é a chegada única; as
+>   quatro seguintes (29, 17, 15 e 12 ms) são voltas de tecla sem chamada de análise dentro.
+>   O p95 é a 5.ª maior, isto é, trabalho do `QPlainTextEdit` num documento de 1 MB.
+> - **Lotes de 250 ms pioram tudo** (2 rodadas alternadas por lado, 12,5 % de carga): p95
+>   20,1 → 29,7 ms, pior volta 44,5 → 104,2 ms (reprova o teto de 100), chegadas 1 → ~20,
+>   preenchimento 12,9 → 16,5 s. Cada chegada custa ~15–20 ms fixos (resumos, varredura do
+>   painel, `adopt`), e os lotes multiplicam esse custo.
+> - As 9 rodadas e o teste oficial 3 vezes de cada lado não foram feitos: outra sessão
+>   manteve a máquina a 99–103 % e o preenchimento só alcançava 70 das 4 273 partidas. As
+>   contagens acima não dependem de carga.
+>
+> O que ficou aberto — decisão do dono:
+> - **Aceitar** (pior volta 44 ms, dentro dos 50); **atacar a pintura** do painel
+>   (`QAbstractListModel` + `QListView`, Fase 39); **lotes assumindo o preço**, em troca de
+>   progresso visível durante os ~13 s (medir lotes de 1–2 s antes); ou **rever a régua**,
+>   medindo o editor separado da análise.
+> - `test_worker_host.py::test_shutdown_never_deletes_a_running_thread` reprova com a CPU
+>   saturada (100 ms para a thread pegar o job); passa sozinho.
 
 ---
 
