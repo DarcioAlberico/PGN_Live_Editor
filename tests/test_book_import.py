@@ -890,6 +890,16 @@ class MoveNumberRegressionTests(unittest.TestCase):
         self.assertEqual("8.0-0-0 8...b5 9.Bd3", report.text)
         self.assertEqual(0, report.stats["regressions"])
 
+    def test_the_result_ends_the_game_outside_the_variation_the_numbering_opened(self):
+        """O resultado e o **termino** da partida, e em PGN o termino vem depois
+        de toda variante fechada. A regra 6 abre variante pela numeracao, e o
+        `1-0` da ultima linha da pagina caia dentro dela: o parser nao le
+        resultado de variante como resultado da partida, e o livro exportava
+        `[Result "*"]` com o `1-0` escrito no texto."""
+        report = convert_book_text("8.O-O-O Nbd7 9.f4 b5\n6...e6 7.f3 Be7 1-0")
+        self.assertEqual("8.O-O-O Nbd7 9.f4 b5 ( 6...e6 7.f3 Be7 ) 1-0", report.text)
+        self.assertEqual("1-0", parse(split_games(report.text)[0].body).result)
+
     def test_a_move_number_inside_a_comment_does_not_count(self):
         """Se contasse, "Placing the queen on d2 in the 6.Bg5 Najdorf" abriria
         uma variante no lance 6 -- e o paragrafo e prosa da primeira palavra."""

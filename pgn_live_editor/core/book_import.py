@@ -1581,6 +1581,22 @@ def _balance_parens(movetext: str) -> str:
     return movetext
 
 
+#: O resultado no fim do movetext de um paragrafo. O `$` e a regra inteira: o
+#: resultado que o paragrafo guarda **dentro** de um comentario ou de uma
+#: variante escrita pelo livro e de uma partida citada (`and draw agreed, ½–½,
+#: Sax-P.Nikolic, Banja Luka 1981`), e nao o termino desta. A tabela e a de
+#: `_RESULT`, que e a de `pgn_headers`.
+_FINAL_RESULT_RE = re.compile(rf"\s*({_RESULT})\s*$")
+
+
+def _split_at_final_result(text: str) -> tuple[str, str]:
+    """O paragrafo sem o resultado do fim, e o resultado; `(texto, "")` quando nao ha um."""
+    match = _FINAL_RESULT_RE.search(text)
+    if match is None:
+        return text, ""
+    return text[: match.start()].strip(), match.group(1)
+
+
 @dataclass
 class _Spine:
     """O documento em montagem: as partidas prontas e os trechos da partida aberta."""
@@ -1626,7 +1642,18 @@ class _Spine:
         )
 
     def add_paragraph(self, text: str) -> None:
-        self.pieces.append(text)
+        line, result = _split_at_final_result(text)
+        if line:
+            self.pieces.append(line)
+        if result:
+            # O resultado e o **termino** da partida, e em PGN o termino vem
+            # depois de toda variante fechada. A regra 6 abre variante o tempo
+            # todo pela numeracao (`10...Bb4` depois do lance 13 e outra linha),
+            # e o `1-0` da ultima linha da pagina caia dentro dela: o parser nao
+            # le resultado de variante como resultado da partida, e o livro
+            # inteiro exportava `[Result "*"]` com o `1-0` escrito no texto.
+            self._close_open_levels()
+            self.pieces.append(result)
         self.open_levels[-1] = _last_move_number(text) or self.open_levels[-1]
 
     def add_group(self, rendered: str, tail: tuple[int, bool] | None) -> None:
@@ -1640,12 +1667,15 @@ class _Spine:
         return re.sub(r"[ \t]{2,}", " ", body).strip()
 
     def _end_game(self) -> None:
-        while len(self.open_levels) > 1:
-            self._close_level()
+        self._close_open_levels()
         if self.pieces:
             self.documents.append(_balance_parens(" ".join(self.pieces)))
             self.pieces = []
         self.open_levels = [None]
+
+    def _close_open_levels(self) -> None:
+        while len(self.open_levels) > 1:
+            self._close_level()
 
     def _close_level(self) -> None:
         self.open_levels.pop()
