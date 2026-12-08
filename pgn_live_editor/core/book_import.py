@@ -46,6 +46,7 @@ from functools import lru_cache
 
 import chess
 
+from .book_games import mark_games
 from .candidates import ENGLISH_PIECE_LETTERS, LOCALE_PIECE_MAPS
 from .delimiters import comment_spans, in_comment, structural_chars
 from .descriptive import FALLBACK_ORDER, LANGUAGES, parse_descriptive
@@ -316,6 +317,12 @@ class BookImportOptions:
     labels_to_variations: bool = True
     brackets_to_variations: bool = True
     prose_to_comments: bool = True
+    #: Separar cada unidade de jogo numa partida: o exercicio com diagrama
+    #: (`□ 1.?`), a partida que o livro intitula (`Game # 9`, `FINAL 4`) e o
+    #: resultado que fecha uma linha de lances (`1–0`). Sao os tres sinais com
+    #: que a pagina impressa diz "aqui acaba uma partida e comeca outra", e um
+    #: interruptor so para os tres porque e uma promessa so: sem nenhum deles o
+    #: livro inteiro chega ao editor como uma partida de milhares de lances.
     exercises_to_games: bool = True
     #: `8.0-0-0` seguido de `8.f4!?` e uma alternativa, nao uma continuacao.
     #: E heuristica -- por isso cada uso vira uma nota no relatorio.
@@ -338,6 +345,8 @@ class BookImportReport:
             ("furniture", "{n} linha(s) de página descartada(s)"),
             ("diagrams", "{n} marcador(es) de diagrama"),
             ("exercises", "{n} exercício(s) viraram partidas"),
+            ("games", "{n} partida(s) abertas pelo título"),
+            ("results", "{n} partida(s) encerradas pelo resultado"),
             ("regressions", "{n} variante(s) deduzida(s) pela numeração"),
         ]
         parts = [template.format(n=self.stats[key]) for key, template in pieces if self.stats[key]]
@@ -551,10 +560,10 @@ def _to_chunks(lines: list[str]) -> list[_Chunk]:
 
     if pending_separator:
         # Separador na ultima linha do trecho, sem paragrafo depois dele. E o
-        # caso de todo bloco de cabecalhos colado embaixo de um separador: a
-        # linha `[Tag "..."]` abre **outro** trecho (`_split_regions`), e o
-        # separador fica sendo a ultima linha deste. Pendurado so no proximo
-        # paragrafo, ele sumia calado -- e com ele o titulo da partida.
+        # caso de toda partida que o livro intitula: `=== Game 9 ===` e seguido
+        # pelo bloco `[White "..."]`, e a linha de cabecalho abre **outro**
+        # trecho (`_split_regions`). Pendurado so no proximo paragrafo, o
+        # separador sumia calado e o titulo da partida ia com ele.
         chunks.append(_Chunk(label="", text="", separator=pending_separator))
 
     return chunks
@@ -1268,12 +1277,34 @@ def convert_book_text(text: str, options: BookImportOptions | None = None) -> Bo
     """Converte o texto de um livro no movetext que o editor analisa."""
     options = options or BookImportOptions()
     report = BookImportReport(text=text)
+    marked = _mark_games(text, report) if options.exercises_to_games else text
     pieces = [
         region.text if region.verbatim else _convert_region(region.text, options, report)
-        for region in _split_regions(text)
+        for region in _split_regions(marked)
     ]
     report.text = "\n".join(piece for piece in pieces if piece)
     return report
+
+
+def _mark_games(text: str, report: BookImportReport) -> str:
+    """Onde comeca e onde acaba cada partida, escrito no texto antes de tudo (veja `book_games`).
+
+    Vem antes de `_split_regions`, e nao depois, porque e `_split_regions` que
+    da aos cabecalhos o caminho verbatim: escritos depois dele, os
+    `[White "..."]` desta leitura entrariam na remontagem de paragrafo e sairiam
+    como `{[White "..."]}` -- prosa, nao cabecalho, e nenhuma partida cortada
+    (R-806). Os glifos do livro tambem ainda sao os da pagina aqui, e e por isso
+    que `book_games` le o travessao e o `½` em vez de esperar `_repair_glyphs`.
+    """
+    marks = mark_games(text)
+    report.stats["games"] += marks.opened
+    report.stats["results"] += marks.closed
+    if marks.titles_without_headers:
+        report.notes.append(
+            f"{marks.titles_without_headers} partida(s) abertas pelo título não traziam "
+            "linha de jogadores legível; ficaram só com o título."
+        )
+    return marks.text
 
 
 def _convert_region(text: str, options: BookImportOptions, report: BookImportReport) -> str:
@@ -1590,7 +1621,7 @@ _FINAL_RESULT_RE = re.compile(rf"\s*({_RESULT})\s*$")
 
 
 def _split_at_final_result(text: str) -> tuple[str, str]:
-    """O paragrafo sem o resultado do fim, e o resultado; `(texto, "")` quando nao ha um."""
+    """O paragrafo sem o resultado do fim, e o resultado; `("", texto)` quando nao ha um."""
     match = _FINAL_RESULT_RE.search(text)
     if match is None:
         return text, ""

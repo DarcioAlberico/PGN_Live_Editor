@@ -36,7 +36,7 @@ OPTION_LABELS: tuple[tuple[str, str], ...] = (
     ("brackets_to_variations", "Transformar [ ... ; ... ] em variantes"),
     ("prose_to_comments", "Envolver a prosa em { } para não perdê-la no PGN"),
     ("regressions_to_variations", "Ler repetição de número de lance como alternativa (8.O-O-O … 8.f4!?)"),
-    ("exercises_to_games", "Separar cada exercício (□ 1.? / ■ 1...?) numa partida"),
+    ("exercises_to_games", "Separar em partidas o exercício (□ 1.?), o título (Game # 9, FINAL 4) e o resultado (1–0)"),
     ("repair_broken_hyphens", "Remontar hífens que o extrator de PDF quebrou"),
 )
 
