@@ -57,6 +57,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 40 | Preenchimento em lotes: investigada, o preenchimento já chega uma vez só; lotes pioram a régua | 1 commit | ⏹️ 2026-12-07 (branch `fase-40`) |
 | 41 | O editor por tecla: o painel seguia o cursor numa análise velha; p95 de cpu 7,96 → 1,38 ms | 2 commits | ✅ 2026-12-07 (branch `fase-41`) |
 | 42 | As decisões do dono: exportação com a regra do conversor, diagramas seguidos esperam, roque deduzido avisa | 4 commits | ✅ 2026-12-07 (branch `fase-42`) |
+| 43 | Livros reais: o diagrama no ponto dele na página, o livro dividido em partidas | 5 commits | ✅ 2026-12-08 (branch `fase-43`) |
 
 ---
 
@@ -1658,6 +1659,60 @@ desde as Fases 37 e 39.
 > - Suíte por commit 2 079 → 2 086 → 2 093, portões verdes, CRAP incluído. A 1.ª tentativa
 >   de `2686a3a` e de `b0f449b` reprovou com a máquina carregada por outra sessão (saída não
 >   guardada) e a 2.ª passou; os agentes viram reprovar só os testes de tempo já conhecidos.
+
+---
+
+## Fase 43 — Livros reais: o diagrama no ponto dele e o livro em partidas
+
+**Objetivo:** corrigir a montagem das partidas que o teste com quatro livros reais mostrou
+(2026-12-08: Hansen, *Catastrophes & Tactics 9*; de la Villa, *100 Finais*; Nimzovitsch,
+*Meu Sistema*; *Playing the Stonewall Dutch* — 1 440 páginas, 1 525 diagramas, pelo caminho
+Reconhecer PDF inteiro → Converter texto de livro → `.plez` → Exportar livro). Antes: 35–40 %
+de `UNRECOGNIZED_MOVE` e menos da metade dos lances no PGN.
+
+> **Feita em 2026-12-08; 4 commits de código.**
+>
+> - **Diagrama no ponto dele (`cd81808`):** `full_pdf_document` escrevia a página inteira e só
+>   depois os blocos `[FEN]` dela, e os lances da página N partiam do diagrama da página N−1.
+>   Novo `core/page_order.py`: o diagrama entra antes do primeiro bloco de texto da coluna dele
+>   que começa abaixo do topo dele, fora da faixa de cabeçalho/rodapé. O reconhecimento grava
+>   `text_offset` por diagrama (os blocos de `get_text("blocks")` somam exatamente o texto
+>   gravado, medido nas 1 440 páginas); registro sem o campo fica no fim da página, como antes.
+>   1 510 de 1 525 diagramas posicionados. 20 testes.
+> - **Separador na última linha do trecho (`9603c6c`):** defeito antigo achado no caminho — o
+>   `=== título ===` logo antes de um bloco de cabeçalhos sumia calado. 1 teste.
+> - **Resultado fora da variante (`1ed033c`):** a regra 6 (variante pela numeração) prendia o
+>   `1-0` final num parêntese, e a partida exportava `[Result "*"]`. 1 teste.
+> - **Livro em partidas (`e08d258`) — decisões do dono "cabeçalhos PGN" e "o resultado encerra
+>   a partida":** novo `core/book_games.py`, antes de `_split_regions`. `Game # 9`, `GAME 3`,
+>   `Partida 17`, `FINAL 4` abrem partida, e as linhas seguintes preenchem White, Black,
+>   WhiteElo, BlackElo, ECO, Event e Date só quando casam; o resultado que fecha a linha
+>   (hífen, travessão, ½) encerra a partida. 325 títulos e 273 resultados nos quatro livros,
+>   sem falso positivo achado; 13 resultados citados no meio da linha recusados. Ligado pela
+>   opção `exercises_to_games`, cujo rótulo agora diz o que ela faz. 16 testes.
+> - **Os quatro livros, antes → depois:** não reconhecidos 19 377 → 13 175 (−32 %); lances no
+>   PGN 13 118 → 22 020 (+68 %); Hansen 897 → 4 291. Seis partidas conferidas à mão (cabeçalhos,
+>   primeiro e último lance, resultado) e cinco diagramas no ponto certo. Saídas em
+>   `testes-livros/fase-43/`, fora do repositório.
+> - Suíte por commit 2 094 → 2 095 → 2 111 → 2 131, todas na 1.ª tentativa; portões verdes,
+>   CRAP incluído.
+>
+> O que ficou aberto:
+> - **Diagrama no meio da partida** ainda abre partida nova (Hansen: 278 segmentos para 146
+>   partidas). Decisão do dono: quando a posição do diagrama é a da partida naquele lance, ele
+>   vira `[#]` dentro dela?
+> - **Lado a jogar** do diagrama vem do padrão em 61 de 126 no Hansen e barra os lances
+>   seguintes; com o diagrama no lugar, o lance que o segue pode dizer o lado.
+> - **Casas marcadas viram peça** (*100 Finais*, p. 41) e 88–98 % dos diagramas ficam pendentes
+>   de revisão mesmo certos.
+> - 15 diagramas sem posição (página sem texto, ou coluna estreita que não sobrepõe o
+>   diagrama): ficam no fim da página. Reserva só por altura arriscaria página de duas colunas.
+> - `FINAL N` abre partida no *100 Finais*; o título do capítulo embaixo dele fica como
+>   comentário, não em `Event`. A linha de evento vai para `Event` mesmo quando é só a cidade.
+> - "Partidas que não conferem" não compara através desta fase: segmentos sem lance (que
+>   passam de graça) caíram de 427 para 117.
+> - Ambiente: a `.venv` do projeto não tem o extra `diagram-ocr`, e o teste usou a do
+>   ChessVisionOFF_Puro, sem OCR de texto; livros escaneados ficaram de fora.
 
 ---
 
