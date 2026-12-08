@@ -1,0 +1,278 @@
+"""O diagrama entra no ponto da pagina em que ele esta, e nao no fim dela.
+
+No livro o diagrama vem **antes** dos lances que partem dele, no meio da pagina. O
+reconhecimento integral escrevia a pagina inteira e so depois os blocos `[FEN ...]` dos
+diagramas dela; cada bloco abre uma partida nova, e os lances da pagina N acabavam lidos a
+partir do diagrama da pagina N-1. Nos quatro livros do `testes-livros/`, 19.377 dos 32.495
+lances lidos davam `UNRECOGNIZED_MOVE`; com cada diagrama no ponto dele, 15.628.
+
+Aqui estao as duas metades: a regra que decide o ponto pela geometria da pagina, com blocos
+sinteticos e sem PyMuPDF, e a montagem do texto do PDF inteiro com e sem o campo. As caixas
+e os tamanhos de folha vem do formato real dos quatro livros -- uma e duas colunas,
+cabecalho corrente e numero de pagina fora da ordem de leitura; o texto e inventado.
+"""
+
+from __future__ import annotations
+
+import unittest
+
+import _isolation  # noqa: F401
+
+from pgn_live_editor.core.page_order import PageText, TextBlock, diagram_text_offset, page_segments
+from pgn_live_editor.ui.controllers.full_pdf import full_pdf_document
+
+Item = tuple[tuple[float, float, float, float], str]
+
+# Uma coluna, como no `Hansen`: folha carta, paragrafo de 72 a 540 pt, diagrama de 130 pt
+# encostado a esquerda.
+LETTER = (0.0, 0.0, 612.0, 792.0)
+DIAGRAM_ONE_COLUMN = (72.0, 99.6, 201.6, 229.2)
+ONE_COLUMN: list[Item] = [
+    ((72.0, 70.7, 341.6, 86.4), "8.O-O-O Qa5 9.Kb1 b5\n"),
+    ((72.0, 242.0, 232.6, 257.4), "Como as pretas seguem?\n"),
+    ((72.0, 269.6, 456.8, 285.0), "As brancas ja estao em apuros aqui.\n"),
+]
+
+# Folha A4 com o diagrama largo e centrado do `100 Finais` e do `Stonewall`, e o numero de
+# pagina do pe da folha como *primeiro* bloco -- a ordem em que esses dois PDFs os entregam.
+# O numero cai dentro da coluna do diagrama, e e ele que a faixa de margem tira da conta.
+A4 = (0.0, 0.0, 595.0, 841.0)
+DIAGRAM_CENTERED = (142.5, 99.0, 443.5, 363.9)
+PAGE_NUMBER_FIRST: list[Item] = [
+    ((287.0, 797.4, 299.0, 810.7), "51\n"),
+    ((86.0, 71.9, 497.2, 86.6), "Vejamos o que aconteceria. 4.Nd5??\n"),
+    ((237.9, 378.7, 348.1, 403.5), "Posicao 1.20 (diagrama de analise)\n"),
+    ((68.0, 415.5, 518.0, 469.3), "Depois que o cavalo se afastar do rei.\n"),
+]
+
+# Pagina 56 do `Stonewall`: o paragrafo que comenta o diagrama e estreito e desencontrado
+# dele -- cobre 48% da propria largura --, e um limiar de meia largura o deixava de fora.
+DIAGRAM_WIDE = (171.3, 139.8, 441.4, 409.9)
+OFFSET_PARAGRAPH: list[Item] = [
+    ((299.2, 769.5, 312.8, 784.4), "55\n"),
+    ((280.1, 122.6, 331.8, 138.2), "C) 3.Nc3\n"),
+    ((41.2, 410.6, 293.7, 425.6), "Este e o lance mais natural de desenvolvimento.\n"),
+    ((30.0, 433.3, 69.3, 448.9), "3...Nf6\n"),
+]
+
+# Duas colunas, como no `Meu Sistema`: esquerda 36..203, direita 215..389, cabecalho
+# corrente no topo e numero de pagina no pe -- os dois no fim da lista, fora da ordem de
+# leitura, que e o que o PDF entrega.
+SMALL_PAGE = (0.0, 0.0, 425.1, 643.6)
+DIAGRAM_LEFT_COLUMN = (50.0, 407.9, 189.8, 547.7)
+TWO_COLUMNS: list[Item] = [
+    ((35.8, 63.9, 203.2, 269.2), "Quando uma pessoa escolhe a carreira.\n"),
+    ((35.8, 366.3, 203.1, 402.3), "Vejamos na sequencia o diagrama 23.\n"),
+    ((40.3, 551.3, 198.7, 563.0), "Diagrama 23 - O trampolim.\n"),
+    ((215.1, 51.8, 382.5, 284.5), "E possivel que exista quem negue o valor.\n"),
+    ((215.1, 349.5, 382.4, 503.3), "Observando o diagrama 24, a partida esta igualada.\n"),
+    ((36.8, 23.1, 158.6, 32.8), "Meu Sistema - A. Nimzovitsch\n"),
+    ((36.8, 605.3, 49.5, 617.4), "30\n"),
+]
+
+# Diagrama no topo da coluna da direita, como na pagina 28 do `Meu Sistema`: nenhum bloco da
+# coluna dele esta acima dele, e a coluna da esquerda inteira vem antes dele na leitura.
+DIAGRAM_RIGHT_COLUMN = (228.5, 55.5, 368.3, 195.3)
+RIGHT_COLUMN_AT_THE_TOP: list[Item] = [
+    ((35.8, 51.9, 203.1, 91.2), "Incomodo peao em h6, nao defendido.\n"),
+    ((35.8, 92.7, 203.2, 131.9), "2...Bf8 3.Nf5 Ra6 agora esta equilibrado.\n"),
+    ((35.8, 364.3, 203.1, 403.2), "Na posicao, a partida podera seguir:\n"),
+    ((221.5, 196.3, 376.0, 208.6), "Diagrama 20 - Invasao atraves de h7\n"),
+    ((215.1, 210.1, 382.5, 405.7), "Uma manobra diferente vem no diagrama 21.\n"),
+    ((36.8, 23.1, 158.6, 32.8), "Meu Sistema - A. Nimzovitsch\n"),
+    ((36.8, 605.3, 49.5, 617.4), "28\n"),
+]
+
+
+def laid_out(items: list[Item], box: tuple[float, float, float, float]) -> tuple[PageText, str]:
+    """A pagina e o texto que os blocos dela formam, emendados na ordem em que vem."""
+    text = "".join(piece for _bbox, piece in items)
+    blocks = tuple(TextBlock(bbox, len(piece)) for bbox, piece in items)
+    return PageText(blocks, box, len(text)), text
+
+
+def offset_of(
+    items: list[Item], bbox: tuple[float, float, float, float], box: tuple[float, float, float, float] = LETTER
+) -> int | None:
+    page_text, _text = laid_out(items, box)
+    return diagram_text_offset(page_text, bbox)
+
+
+def page(number: int, text: str, diagrams: list[dict]) -> dict[str, object]:
+    return {"page": number, "text": text, "text_method": "text-layer", "diagrams": diagrams, "ocr_error": ""}
+
+
+def diagram(index: int, **extra: object) -> dict[str, object]:
+    record = {
+        "diagram": index,
+        "page": 7,
+        "pdf_path": r"C:\livros\livro.pdf",
+        "fen": "8/8/8/8/8/8/8/K6k w - - 0 1",
+        "review": "accepted",
+        "min_confidence": 0.9,
+        "source_id": f"id-{index}",
+    }
+    record.update(extra)
+    return record
+
+
+class ReadingOrderTests(unittest.TestCase):
+    """A regra de posicao: na coluna do diagrama, o que comeca abaixo do topo dele vem depois."""
+
+    def assert_lands_between(self, offset: int | None, text: str, above: str, below: str) -> None:
+        self.assertIsNotNone(offset, "o diagrama ficou sem posicao")
+        assert offset is not None
+        self.assertTrue(text[:offset].endswith(above), f"antes do diagrama: {text[:offset]!r}")
+        self.assertTrue(text[offset:].startswith(below), f"depois do diagrama: {text[offset:]!r}")
+
+    def test_the_diagram_goes_between_the_moves_above_it_and_the_question_below(self):
+        page_text, text = laid_out(ONE_COLUMN, LETTER)
+
+        offset = diagram_text_offset(page_text, DIAGRAM_ONE_COLUMN)
+
+        self.assert_lands_between(offset, text, "9.Kb1 b5\n", "Como as pretas seguem?")
+
+    def test_a_diagram_at_the_top_of_the_page_comes_before_every_block(self):
+        self.assertEqual(0, offset_of(ONE_COLUMN, (72.0, 40.0, 201.6, 69.0)))
+
+    def test_a_diagram_at_the_foot_of_the_page_comes_after_every_block(self):
+        _page_text, text = laid_out(ONE_COLUMN, LETTER)
+
+        self.assertEqual(len(text), offset_of(ONE_COLUMN, (72.0, 600.0, 201.6, 729.0)))
+
+    def test_the_other_column_does_not_decide_where_a_diagram_goes(self):
+        page_text, text = laid_out(TWO_COLUMNS, SMALL_PAGE)
+
+        offset = diagram_text_offset(page_text, DIAGRAM_LEFT_COLUMN)
+
+        self.assert_lands_between(offset, text, "diagrama 23.\n", "Diagrama 23 - O trampolim.")
+
+    def test_a_diagram_at_the_top_of_the_right_column_comes_after_the_left_column(self):
+        """A ordem em que o PDF entrega os blocos e coluna a coluna, e e a ordem de leitura.
+
+        Na pagina 28 do `Meu Sistema` nenhum bloco da coluna da direita esta acima do
+        diagrama, e contar so os dois lados da coluna dele levava o diagrama para o inicio
+        da pagina -- antes da coluna da esquerda inteira.
+        """
+        page_text, text = laid_out(RIGHT_COLUMN_AT_THE_TOP, SMALL_PAGE)
+
+        offset = diagram_text_offset(page_text, DIAGRAM_RIGHT_COLUMN)
+
+        self.assert_lands_between(offset, text, "podera seguir:\n", "Diagrama 20 - Invasao")
+
+    def test_the_page_number_at_the_foot_does_not_pull_the_diagram_up(self):
+        """O `100 Finais` e o `Stonewall` entregam o numero de pagina como primeiro bloco.
+
+        Ele mora no pe da folha e cai na coluna do diagrama, entao contado como texto ele e
+        o primeiro bloco abaixo de todo diagrama da pagina -- e levava cada um deles para
+        antes do texto todo. Na pagina 50 do `100 Finais` isso punha o diagrama antes do
+        `4.Nd5??` que cria a posicao dele.
+        """
+        page_text, text = laid_out(PAGE_NUMBER_FIRST, A4)
+
+        offset = diagram_text_offset(page_text, DIAGRAM_CENTERED)
+
+        self.assert_lands_between(offset, text, "4.Nd5??\n", "Posicao 1.20")
+
+    def test_a_narrow_paragraph_offset_from_the_diagram_is_still_its_column(self):
+        """Pagina 56 do `Stonewall`: o paragrafo que comenta o diagrama cobre 48% de si mesmo."""
+        page_text, text = laid_out(OFFSET_PARAGRAPH, LETTER)
+
+        offset = diagram_text_offset(page_text, DIAGRAM_WIDE)
+
+        self.assert_lands_between(offset, text, "C) 3.Nc3\n", "Este e o lance mais natural")
+
+    def test_the_running_header_does_not_push_the_diagram_down(self):
+        """No `Meu Sistema` o cabecalho e o penultimo bloco da lista e mora no topo da folha."""
+        page_text, text = laid_out(TWO_COLUMNS, SMALL_PAGE)
+
+        offset = diagram_text_offset(page_text, DIAGRAM_LEFT_COLUMN)
+
+        assert offset is not None
+        self.assertNotIn("Nimzovitsch", text[:offset])
+
+    def test_a_page_with_no_text_block_gives_no_position(self):
+        """So o diagrama na folha: nao ha texto que diga onde ele entra."""
+        self.assertIsNone(offset_of([], DIAGRAM_ONE_COLUMN))
+
+    def test_a_diagram_in_the_gutter_between_the_columns_has_no_column(self):
+        self.assertIsNone(offset_of(TWO_COLUMNS, (203.6, 300.0, 214.6, 340.0), SMALL_PAGE))
+
+    def test_a_box_that_is_not_a_box_has_no_position(self):
+        self.assertIsNone(offset_of(ONE_COLUMN, (72.0, 99.6, 201.6)))  # type: ignore[arg-type]
+
+    def test_blocks_that_do_not_add_up_to_the_page_text_give_no_position(self):
+        """O indice so quer dizer algo se os blocos **sao** o texto da pagina."""
+        page_text, _text = laid_out(ONE_COLUMN, LETTER)
+        shortened = PageText(page_text.blocks, page_text.box, page_text.length + 1)
+
+        self.assertIsNone(diagram_text_offset(shortened, DIAGRAM_ONE_COLUMN))
+
+
+class PageSegmentTests(unittest.TestCase):
+    """O texto fatiado nos pontos dos diagramas, sem perder um caractere."""
+
+    def test_the_pieces_put_back_together_are_the_page_text(self):
+        segments = page_segments("um dois tres", [diagram(0, text_offset=3), diagram(1, text_offset=8)])
+
+        self.assertEqual(["um", "dois", "tres"], [piece for piece, _found in segments if piece])
+        self.assertEqual([[0], [1], []], [[d["diagram"] for d in found] for _piece, found in segments])
+
+    def test_two_diagrams_at_the_same_point_keep_the_order_they_were_detected_in(self):
+        segments = page_segments("um dois", [diagram(0, text_offset=2), diagram(1, text_offset=2)])
+
+        self.assertEqual([[0, 1], []], [[d["diagram"] for d in found] for _piece, found in segments])
+
+    def test_a_diagram_without_a_position_goes_to_the_end_of_the_page(self):
+        segments = page_segments("um dois", [diagram(0), diagram(1, text_offset=2)])
+
+        self.assertEqual(["um", "dois"], [piece for piece, _found in segments if piece])
+        self.assertEqual([[1], [0], []], [[d["diagram"] for d in found] for _piece, found in segments])
+
+
+class FullPdfDocumentTests(unittest.TestCase):
+    """O texto do PDF inteiro, com o campo e sem ele."""
+
+    def document(self, *diagrams: dict[str, object]) -> str:
+        text, _records, _summary = full_pdf_document([page(7, "1.e4 e5\nAgora as brancas ganham.\n", list(diagrams))])
+        return text
+
+    def test_the_header_block_of_the_diagram_lands_where_the_diagram_is(self):
+        lines = self.document(diagram(0, text_offset=8)).splitlines()
+
+        self.assertEqual("1.e4 e5", lines[1])
+        self.assertTrue(lines[2].startswith("{ Diagrama OCR 0:"), lines[2])
+        self.assertEqual('[Event "PDF Diagram OCR"]', lines[3])
+        self.assertEqual("Agora as brancas ganham.", lines[-1])
+
+    def test_without_the_field_the_diagram_stays_at_the_end_of_the_page(self):
+        lines = self.document(diagram(0)).splitlines()
+
+        self.assertEqual(["1.e4 e5", "Agora as brancas ganham."], lines[1:3])
+        self.assertTrue(lines[3].startswith("{ Diagrama OCR 0:"), lines[3])
+
+    def test_a_crooked_field_is_the_same_as_no_field(self):
+        for value in ("meio da pagina", -1, 10**9, None, [9], float("nan")):
+            with self.subTest(value=value):
+                lines = self.document(diagram(0, text_offset=value)).splitlines()
+
+                self.assertEqual(["1.e4 e5", "Agora as brancas ganham."], lines[1:3])
+                self.assertTrue(lines[3].startswith("{ Diagrama OCR 0:"), lines[3])
+
+    def test_each_diagram_of_the_page_lands_at_its_own_point(self):
+        lines = self.document(diagram(0, text_offset=0), diagram(1, text_offset=8)).splitlines()
+
+        self.assertTrue(lines[1].startswith("{ Diagrama OCR 0:"), lines[1])
+        self.assertEqual("1.e4 e5", lines[14])
+        self.assertTrue(lines[15].startswith("{ Diagrama OCR 1:"), lines[15])
+        self.assertEqual("Agora as brancas ganham.", lines[-1])
+
+    def test_the_page_text_survives_whole(self):
+        document = self.document(diagram(0, text_offset=8))
+
+        self.assertIn("1.e4 e5", document)
+        self.assertIn("Agora as brancas ganham.", document)
+
+
+if __name__ == "__main__":
+    unittest.main()

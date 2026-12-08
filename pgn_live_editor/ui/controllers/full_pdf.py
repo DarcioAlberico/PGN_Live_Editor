@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QMessageBox
 from ...chess_diagram_ocr.record_fields import as_int, as_sequence
 from ...core.diagram_review import upsert_record
 from ...core.diagram_text import diagram_comment, diagram_header_block, needs_review
+from ...core.page_order import page_segments
 from .base import Controller
 
 
@@ -20,6 +21,12 @@ def full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[st
     campo tem tipo garantido aqui, e sao lidos pelos leitores da `record_fields`
     (R-903): uma pagina torta nao pode levar embora a entrega de todas as outras,
     depois de ate uma hora de OCR.
+
+    Cada diagrama entra no **ponto do texto que corresponde a posicao dele na pagina**,
+    pelo `text_offset` que o reconhecimento gravou (`core/page_order.py`). No livro o
+    diagrama vem antes dos lances que partem dele, e o bloco `[FEN ...]` abre uma partida
+    nova: escrito no fim da pagina, ele fazia os lances da pagina N serem lidos a partir
+    do diagrama da pagina N-1. Diagrama sem o campo continua indo para o fim da pagina.
     """
     blocks: list[str] = []
     records: list[dict[str, object]] = []
@@ -27,29 +34,33 @@ def full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[st
     for page in pages:
         page_number = as_int(page.get("page"))
         blocks.append(f"{{ PDF página {page_number} }}")
-        text = str(page.get("text", "")).strip()
-        if text:
-            blocks.append(text)
-        elif str(page.get("text_method", "")) == "no-text-layer":
-            blocks.append("{ OCR de texto necessário nesta página: não há camada de texto no PDF. }")
-        elif str(page.get("text_method", "")) == "ocr-failed":
-            blocks.append(f"{{ OCR de texto falhou nesta página: {page.get('text_error', '')} }}")
-        elif str(page.get("text_method", "")) == "interrupted":
-            blocks.append(f"{{ Reconhecimento interrompido aqui: {page.get('ocr_error', '')} }}")
-            continue
+        # O texto cru, e nao o aparado: o `text_offset` do diagrama e um indice nele.
+        page_text = str(page.get("text", ""))
+        if not page_text.strip():
+            if str(page.get("text_method", "")) == "no-text-layer":
+                blocks.append("{ OCR de texto necessário nesta página: não há camada de texto no PDF. }")
+            elif str(page.get("text_method", "")) == "ocr-failed":
+                blocks.append(f"{{ OCR de texto falhou nesta página: {page.get('text_error', '')} }}")
+            elif str(page.get("text_method", "")) == "interrupted":
+                blocks.append(f"{{ Reconhecimento interrompido aqui: {page.get('ocr_error', '')} }}")
+                continue
+        page_records = [record for record in as_sequence(page.get("diagrams")) if isinstance(record, dict)]
+        for piece, found in page_segments(page_text, page_records):
+            if piece:
+                blocks.append(piece)
+            for record in found:
+                records.append(record)
+                # A mesma pergunta que escreve `[DiagramOCRReview]` duas linhas abaixo. Com a
+                # regra propria daqui o resumo dizia "0 pendente(s)" ao lado de um texto que
+                # pedia revisao, em todo registro com estado de revisao desconhecido.
+                pending += needs_review(record)
+                blocks.append(diagram_comment(record, problems=False))
+                blocks.append(diagram_header_block(record))
+        # Depois do texto, como sempre: a pagina sem OCR de diagramas nao tem diagrama
+        # nenhum para intercalar, e o aviso e dela inteira.
         ocr_error = str(page.get("ocr_error", "")).strip()
         if ocr_error:
             blocks.append(f"{{ OCR de diagramas indisponível nesta página: {ocr_error} }}")
-        for record in as_sequence(page.get("diagrams")):
-            if not isinstance(record, dict):
-                continue
-            records.append(record)
-            # A mesma pergunta que escreve `[DiagramOCRReview]` duas linhas abaixo. Com a
-            # regra propria daqui o resumo dizia "0 pendente(s)" ao lado de um texto que
-            # pedia revisao, em todo registro com estado de revisao desconhecido.
-            pending += needs_review(record)
-            blocks.append(diagram_comment(record, problems=False))
-            blocks.append(diagram_header_block(record))
         blocks.append("")
     failed_pages = sum(bool(str(page.get("ocr_error", "")).strip()) for page in pages)
     suffix = f", {pending} pendente(s) de revisão" if pending else ""

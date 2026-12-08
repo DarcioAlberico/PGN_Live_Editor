@@ -14,9 +14,13 @@ import os
 import sys
 from pathlib import Path
 
-from .diagram_ocr import DiagramOcrAdapter
+from ..core.page_order import PageText, TextBlock, diagram_text_offset
+from .diagram_ocr import DiagramOcrAdapter, DiagramRecognition
 from .observability import measure
 from .text_ocr import OCR_DPIS, recognize_renders, rgb_to_bgra, text_ocr_available
+
+_NO_TEXT = PageText((), (0.0, 0.0, 0.0, 0.0), 0)
+"""A pagina lida por OCR: sem camada de texto nao ha indice, e todo diagrama dela vai ao fim."""
 
 
 def _ocr_page_text(page) -> tuple[str, str, str]:
@@ -33,6 +37,45 @@ def _ocr_page_text(page) -> tuple[str, str, str]:
         return recognize_renders(renders).text, "ocr", ""
     except Exception as exc:  # noqa: BLE001 - uma pagina ruim nao interrompe o livro; o motivo vai junto
         return "", "ocr-failed", f"{type(exc).__name__}: {exc}"
+
+
+def _page_text(page, page_text: str) -> PageText:
+    """A pagina como geometria do texto dela: os blocos que formam `page_text`, e a folha.
+
+    `get_text("blocks")` e `get_text("text")` leem a mesma pagina pelo mesmo caminho, e o
+    texto do primeiro, emendado na ordem em que vem, **e** o segundo -- conferido nas 1.440
+    paginas dos quatro livros do `testes-livros/`, caractere a caractere. E o que permite
+    gravar a posicao do diagrama como indice no texto que o editor recebe, sem mudar uma
+    letra desse texto. A promessa e do PyMuPDF e nao do programa, e quem a confere e o
+    `length` do `PageText`.
+
+    `* rotation_matrix` poe a caixa no sistema girado, que e o do `bbox_pdf` do diagrama
+    (S-129); e a identidade quando a rotacao da pagina e zero.
+    """
+    import pymupdf as fitz
+
+    blocks: list[TextBlock] = []
+    for x0, y0, x1, y1, text, _number, block_type in page.get_text("blocks"):
+        if block_type != 0:
+            continue
+        box = fitz.Rect(x0, y0, x1, y1) * page.rotation_matrix
+        blocks.append(TextBlock((float(box.x0), float(box.y0), float(box.x1), float(box.y1)), len(text)))
+    rect = page.rect
+    return PageText(tuple(blocks), (float(rect.x0), float(rect.y0), float(rect.x1), float(rect.y1)), len(page_text))
+
+
+def _diagram_record(result: DiagramRecognition, *, pdf_path: str, page: int, text: PageText) -> dict[str, object]:
+    """O registro do diagrama com `text_offset`: onde ele entra no texto desta pagina.
+
+    O campo fica de fora quando nao da para saber -- pagina sem camada de texto, diagrama
+    sem caixa, nenhum bloco na coluna dele. E o que um JSONL de antes deste campo tambem
+    tem, e o editor ja sabe o que fazer com isso: o diagrama vai para o fim da pagina.
+    """
+    record = result.to_record(pdf_path=pdf_path, page=page)
+    offset = None if result.bbox_pdf is None else diagram_text_offset(text, result.bbox_pdf)
+    if offset is not None:
+        record["text_offset"] = offset
+    return record
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -61,6 +104,10 @@ def main(argv: list[str] | None = None) -> int:
             page_text = page.get_text("text")
             text_method = "text-layer" if page_text.strip() else "no-text-layer"
             text_error = ""
+            # A posicao do diagrama no texto so vale para a camada de texto: o texto do OCR
+            # abaixo vem de outra leitura, sem posicao nenhuma, e um indice dele cairia em
+            # outra frase. Lido aqui porque `page_text` pode virar o do OCR na linha seguinte.
+            layout = _page_text(page, page_text) if text_method == "text-layer" else _NO_TEXT
             if not page_text.strip() and text_ocr_available():
                 # Livro escaneado: o texto vem do OCR do Windows (services/text_ocr.py).
                 page_text, text_method, text_error = _ocr_page_text(page)
@@ -78,7 +125,10 @@ def main(argv: list[str] | None = None) -> int:
                 "text": page_text,
                 "text_method": text_method,
                 "text_error": text_error,
-                "diagrams": [result.to_record(pdf_path=str(args.pdf_path), page=page_index + 1) for result in diagrams],
+                "diagrams": [
+                    _diagram_record(result, pdf_path=str(args.pdf_path), page=page_index + 1, text=layout)
+                    for result in diagrams
+                ],
                 "ocr_error": ocr_error,
             }
             output.write(json.dumps(record, ensure_ascii=False) + "\n")
