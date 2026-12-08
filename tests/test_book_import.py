@@ -864,6 +864,18 @@ class SeparatorTests(unittest.TestCase):
         report = convert_book_text("=== Primeira ===\nA) 1.d4 d5\n=== Segunda ===\nA) 1.e4 e5\nB) 1.c4")
         self.assertEqual("=== Primeira ===\n\n1.d4 d5\n\n=== Segunda ===\n\n1.e4 ( {B)} 1.c4 ) e5", report.text)
 
+    def test_a_separator_right_before_a_header_block_survives(self):
+        """A linha de cabecalho abre **outro** trecho (`_split_regions`), entao o
+        separador antes dela e a ultima linha do trecho de cima e nao tem
+        paragrafo nenhum depois de si. Pendurado so no proximo paragrafo, ele
+        sumia calado -- e com ele o titulo da partida que o separador nomeia.
+        E o que acontece em todo bloco de diagrama que o leitor de PDF escreve
+        logo abaixo de um `=== Exercício 3 ===`."""
+        report = convert_book_text('1.e4 e5\n=== Segunda ===\n[Event "Torneio"]\n\n1.d4 d5')
+        self.assertEqual('1.e4 e5\n\n=== Segunda ===\n[Event "Torneio"]\n1.d4 d5', report.text)
+        headers = [segment.headers for segment in split_games(report.text)]
+        self.assertEqual([{}, {"Event": "Torneio"}], headers)
+
 
 class MoveNumberRegressionTests(unittest.TestCase):
     def test_a_repeated_move_number_opens_a_variation(self):

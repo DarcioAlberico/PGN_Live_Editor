@@ -549,6 +549,14 @@ def _to_chunks(lines: list[str]) -> list[_Chunk]:
             chunks.append(_Chunk(label=label, text=body, separator=pending_separator))
             pending_separator = ""
 
+    if pending_separator:
+        # Separador na ultima linha do trecho, sem paragrafo depois dele. E o
+        # caso de todo bloco de cabecalhos colado embaixo de um separador: a
+        # linha `[Tag "..."]` abre **outro** trecho (`_split_regions`), e o
+        # separador fica sendo a ultima linha deste. Pendurado so no proximo
+        # paragrafo, ele sumia calado -- e com ele o titulo da partida.
+        chunks.append(_Chunk(label="", text="", separator=pending_separator))
+
     return chunks
 
 
