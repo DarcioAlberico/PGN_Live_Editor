@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PyQt6.QtWidgets import QMessageBox
 
-from ...core.diagram_merge import DiagramVerdict, accept_merged_diagrams
+from ...core.diagram_merge import DiagramVerdict, apply_diagram_verdicts
 from ...core.text_ops import (
     OperationResult,
     insert_comment,
@@ -213,28 +213,32 @@ class EditCommands(Controller):
         if dialog.exec() != BookImportDialog.DialogCode.Accepted:
             return
 
-        self.apply_book_conversion(dialog.options(), dialog.converted_text(), dialog.merged_diagrams())
+        self.apply_book_conversion(dialog.options(), dialog.converted_text(), dialog.diagram_verdicts())
 
-    def apply_book_conversion(self, options, converted: str, merged: tuple[DiagramVerdict, ...]) -> None:
-        """A previa aprovada entra no texto, e o diagrama que os lances confirmaram sai aceito.
+    def apply_book_conversion(self, options, converted: str, verdicts: tuple[DiagramVerdict, ...]) -> None:
+        """A previa aprovada entra no texto, e os lances julgam o registro de cada diagrama.
 
         O registro do diagrama que virou marca `{[#]}` recebe a posicao da partida naquele
         lance e sai da fila de revisao: a colocacao de pecas bate exatamente, e a vez, o roque
         e o en passant passam a vir dos lances em vez do chute do leitor de diagrama
-        (`core/diagram_merge.accept_merged_diagrams`).
+        (`core/diagram_merge.apply_diagram_verdicts`). O diagrama cujo bloco ficou no texto e
+        cujo lance seguinte e do outro lado volta para a fila, com a posicao como esta.
 
         Num Ctrl+Z so: o comentario de cada marca ja entra reescrito no texto que e aplicado,
         e nao numa segunda edicao em cima dele. O registro, como toda decisao de revisao
         (`PdfDiagramController._sync_blocks`), fica fora da pilha de desfazer -- desfazer a
         conversao devolve o bloco ao texto e deixa o registro aceito.
         """
-        acceptance = accept_merged_diagrams(converted, self.session.project.state.diagram_records, merged)
+        acceptance = apply_diagram_verdicts(converted, self.session.project.state.diagram_records, verdicts)
         notes = [self.editor.action_convert_book_text(options, acceptance.text)]
         if acceptance.accepted:
             self.session.mark_dirty(retitle=False)
             notes.append(f"{len(acceptance.accepted)} diagrama(s) confirmado(s) pelos lances e aceito(s).")
         if acceptance.kept:
             notes.append(f"{len(acceptance.kept)} já não estavam pendentes e ficaram como estavam.")
+        if acceptance.contradicted:
+            self.session.mark_dirty(retitle=False)
+            notes.append(f"{len(acceptance.contradicted)} voltaram à revisão: o lance seguinte contraria o lado lido.")
         self.window.report(" ".join(notes))
 
     def clean_paste(self):

@@ -23,7 +23,7 @@ SIDE_SOURCE_MANUAL = "manual"
 SIDE_SOURCE_MOVES = "moves"
 """Os lances da propria partida levam a esta posicao, e a vez e a deles.
 
-So a conversao de livro o escreve (`core/diagram_merge.accept_merged_diagrams`), e por isso
+So a conversao de livro o escreve (`core/diagram_merge.apply_diagram_verdicts`), e por isso
 nao esta no `semantics.SideSource`: aquele vocabulario e o da leitura do PDF, e este lado
 nao foi lido de pagina nenhuma -- veio de a partida chegar a colocacao de pecas do diagrama.
 """
@@ -205,6 +205,7 @@ class ReviewReason(StrEnum):
     IMPOSSIBLE = "IMPOSSIBLE"
     AMBIGUOUS_ORIENTATION = "AMBIGUOUS_ORIENTATION"
     SIDE_UNKNOWN = "SIDE_UNKNOWN"
+    SIDE_CONTRADICTED = "SIDE_CONTRADICTED"
     CASTLING_INFERRED = "CASTLING_INFERRED"
     REPAIRED = "REPAIRED"
 
@@ -221,13 +222,19 @@ _REASON_LABELS: dict[ReviewReason, str] = {
     ReviewReason.IMPOSSIBLE: "posição impossível",
     ReviewReason.AMBIGUOUS_ORIENTATION: "orientação duvidosa",
     ReviewReason.SIDE_UNKNOWN: "lado a jogar incerto",
+    # "o lance seguinte contraria o lado lido", na largura de coluna que a fila tem.
+    ReviewReason.SIDE_CONTRADICTED: "lance contraria o lado",
     ReviewReason.CASTLING_INFERRED: "roque inferido",
     ReviewReason.REPAIRED: "casas reparadas",
 }
 
 
 def review_reasons(
-    provenance: DiagramProvenance, *, confidence: float, orientation_ambiguous: bool
+    provenance: DiagramProvenance,
+    *,
+    confidence: float,
+    orientation_ambiguous: bool,
+    side_contradicted: bool = False,
 ) -> list[ReviewReason]:
     """Os motivos para revisar o diagrama; vazia, ele sai aceito. Uma linha por regra.
 
@@ -245,6 +252,15 @@ def review_reasons(
     outro caminho: a posicao e a da partida naquele lance, e nao a que a rede leu
     (`CONFIRMED_SOURCES`). O roque le isso por `castling_deduced`, que e a mesma pergunta que
     o bloco do diagrama leva ao parser.
+
+    `side_contradicted` e o primeiro lance que o livro imprime depois deste diagrama ser um
+    lance que so o outro lado poderia estar fazendo: jogavel com a vez trocada, e numerado do
+    outro lado ou ilegal como a vez foi lida.
+    Quem o escreve no registro e a conversao de livro, que e onde os lances existem
+    (`core/diagram_merge`), e so para o diagrama cuja vez foi **lida** da pagina -- chutada
+    (`default`), o parser ja a troca sozinho, e confirmada depois ja nao e leitura. Aqui ele
+    pesa como as outras medidas da leitura, pela mesma razao: a posicao que a pessoa ou os
+    lances confirmaram nao e mais a que o livro contradisse.
     """
     position = check_position(provenance.fen)
     machine = provenance.side_source not in CONFIRMED_SOURCES
@@ -259,6 +275,7 @@ def review_reasons(
             machine and (orientation_ambiguous if margin is None else margin < ORIENTATION_MIN_MARGIN),
         ),
         (ReviewReason.SIDE_UNKNOWN, provenance.side_source == "default" or provenance.side_conflicting),
+        (ReviewReason.SIDE_CONTRADICTED, machine and side_contradicted),
         (
             ReviewReason.CASTLING_INFERRED,
             castling_deduced(castling_source=provenance.castling_source, side_source=provenance.side_source),

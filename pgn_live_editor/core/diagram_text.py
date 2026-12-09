@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import PureWindowsPath
 from typing import Any
 
-from ..chess_diagram_ocr.provenance import castling_deduced, record_fen
+from ..chess_diagram_ocr.provenance import CONFIRMED_SOURCES, castling_deduced, record_fen
 from ..chess_diagram_ocr.record_fields import as_float, as_int
 from .pgn_headers import escape_tag_value, unescape_tag_value
 from .text_ops import TextEdit
@@ -140,6 +140,23 @@ def side_was_guessed(headers: Mapping[str, str]) -> bool:
     outra coisa ja nao autoriza deducao nenhuma.
     """
     return headers.get(DIAGRAM_SIDE_TAG) == SIDE_SOURCE_DEFAULT
+
+
+def side_was_read(headers: Mapping[str, str]) -> bool:
+    """Este cabecalho de partida diz que o lado a jogar da `[FEN]` dele saiu da pagina.
+
+    Lido, e nao chutado (`side_was_guessed`) nem confirmado depois pela pessoa ou pelos lances
+    (`provenance.CONFIRMED_SOURCES`): e o unico caso em que o primeiro lance do livro ser do
+    outro lado e evidencia contra a leitura, e nao contra o lance (`diagram_merge`, R-505).
+    Chutado, quem decide e o parser, que troca a vez pelos lances e avisa; confirmado, a
+    posicao ja nao e a que a rede leu.
+
+    Cabecalho sem a tag -- bloco de uma versao anterior, ou `[FEN]` posto a mao -- responde
+    `False`, como `side_was_guessed`: sem saber de onde veio o lado, nao ha leitura a
+    contradizer.
+    """
+    source = headers.get(DIAGRAM_SIDE_TAG, "")
+    return bool(source) and source != SIDE_SOURCE_DEFAULT and source not in CONFIRMED_SOURCES
 
 
 def _side_source(record: Record) -> str:

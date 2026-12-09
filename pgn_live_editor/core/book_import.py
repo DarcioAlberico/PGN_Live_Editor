@@ -335,13 +335,14 @@ class BookImportReport:
     text: str
     stats: Counter = field(default_factory=Counter)
     notes: list[str] = field(default_factory=list)
-    merged_diagrams: tuple[DiagramVerdict, ...] = ()
-    """O veredito de cada diagrama que os lances da propria partida confirmaram.
+    diagram_verdicts: tuple[DiagramVerdict, ...] = ()
+    """O veredito de cada bloco de diagrama do texto: o que os lances provaram sobre ele.
 
-    Nao e contagem: cada um traz a ancora do diagrama e a posicao da partida no lance da
-    marca, que e o que `diagram_merge.accept_merged_diagrams` leva ao registro do projeto
-    quando a conversao e aplicada. So este relatorio liga as duas coisas -- o texto saiu sem
-    o bloco, e com ele sumiu o `[FEN]` por onde se chegaria ao registro.
+    Nao e contagem: cada um traz a ancora do diagrama, a posicao da partida no lance da marca
+    e se o lance seguinte contraria a vez lida, que e o que `diagram_merge.apply_diagram_verdicts`
+    leva ao registro do projeto quando a conversao e aplicada. So este relatorio liga as duas
+    coisas -- o texto do diagrama juntado saiu sem o bloco, e com ele sumiu o `[FEN]` por onde
+    se chegaria ao registro.
     """
 
     def summary(self) -> str:
@@ -1313,7 +1314,7 @@ def _merge_diagrams(report: BookImportReport, options: BookImportOptions) -> Non
     """
     merge = merge_confirmed_diagrams(report.text, locale=options.locale)
     report.text = merge.text
-    report.merged_diagrams = merge.merged
+    report.diagram_verdicts = merge.verdicts
     report.stats["merged_diagrams"] += len(merge.merged)
 
 

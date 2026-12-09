@@ -22,10 +22,22 @@ copia do bloco, que cortava em duas a partida sendo editada.
 **So a colocacao de pecas e comparada.** O lado a jogar e o roque do bloco vem de
 heuristica (`side_to_move`, `font_diagram.deduced_castling`) e nao provam nada.
 
-O registro do diagrama no projeto tambem muda com isso (`accept_merged_diagrams`): a posicao
+O registro do diagrama no projeto tambem muda com isso (`apply_diagram_verdicts`): a posicao
 dele passa a ser a da partida naquele lance e ele sai aceito, porque a coincidencia exata da
 colocacao de pecas e prova melhor do que qualquer coisa que a revisao fosse conferir ali. Com
 uma excecao: decisao de pessoa nao e sobreposta.
+
+O bloco que **nao** juntou tambem e julgado pelos lances, no mesmo lugar e pelo outro lado: ele
+continua abrindo a partida que o segue, e o primeiro lance dela ser do outro lado contradiz a
+vez que a leitura escreveu na `[FEN]`. Esse diagrama volta para a fila de revisao, com a
+posicao como esta -- a contradicao diz que uma das duas leituras errou, a do tabuleiro ou a do
+lance, e nao qual.
+
+Medido nos quatro livros de teste (1525 diagramas, 306 com a vez lida da pagina): 12 voltam a
+fila, 8 deles de "aceito" -- Hansen 1, *100 Finais* 1, *Meu Sistema* 0, *Stonewall* 10. A regua
+da vez verdadeira (as partidas do proprio livro, sem os blocos de diagrama) responde sobre um
+deles, e diz que a leitura estava errada; nos outros 11 a propria partida nao alcanca aquela
+colocacao de pecas, que e por que o diagrama nao juntou.
 
 A janela e da **linha principal**, e nao do ultimo lance lido. Medido nos quatro
 livros da Fase 43 (1525 diagramas): o fim da linha principal confirma 138
@@ -39,20 +51,21 @@ de errar e juntar duas partidas que nao eram uma.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 
 import chess
 
-from .diagram_review import apply_confirmed_fen
-from .diagram_text import DIAGRAM_TAG, record_anchor, sync_reviewed_blocks, trailing_comment
+from .candidates import CONFIDENCE_AUTO_APPLY
+from .diagram_review import apply_confirmed_fen, mark_side_contradicted
+from .diagram_text import DIAGRAM_TAG, record_anchor, side_was_read, sync_reviewed_blocks, trailing_comment
 from .fen_tools import DIAGRAM_MARK, is_valid_fen, start_fen_of
 from .game_splitter import GameSegment, split_games
 from .normalizer import LiveTextNormalizer
-from .parser import MoveNode, TolerantParser
+from .parser import MOVE_TOKEN_TYPES, MoveNode, TolerantParser
 from .text_ops import apply_edits, nag_end_of
-from .tokenizer import PGNTokenizer
+from .tokenizer import PGNTokenizer, Token
 
 #: Quantos meio-lances da linha principal o diagrama ainda pode estar atras do fim
 #: do texto da partida. O livro imprime o diagrama ao lado do lance que leva a ele,
@@ -92,8 +105,15 @@ class DiagramVerdict:
 
     E o que a partida prova a mais do que a colocacao de pecas: a vez de jogar, os direitos
     de roque e o en passant daquele lance, que a leitura do diagrama nunca teve de onde tirar
-    (`side_to_move`, `font_diagram.deduced_castling`). `accept_merged_diagrams` a leva ao
+    (`side_to_move`, `font_diagram.deduced_castling`). `apply_diagram_verdicts` a leva ao
     registro do projeto, que ate aqui ficava com o FEN chutado do bloco que saiu do texto.
+    """
+    side_contradicted: bool = False
+    """O primeiro lance do livro depois deste diagrama e do outro lado, e a vez dele foi lida.
+
+    Nunca em `MERGED`: ali o bloco sai do texto e a vez passa a vir dos lances
+    (`apply_confirmed_fen`), e nao ha leitura a contradizer. No fim dos campos porque
+    `plies_back` e `fen` sao passados por posicao, e o veredito e montado em quatro lugares.
     """
 
 
@@ -131,12 +151,17 @@ def merge_confirmed_diagrams(text: str, *, locale: str = "en") -> DiagramMergeRe
     game = _Game.of(text, segments[0])
     for segment in segments[1:]:
         verdict = _absorb(game, text, segment, reader)
-        if verdict is not None:
+        if verdict is not None and verdict.reason == MERGED:
             verdicts.append(verdict)
-            if verdict.reason == MERGED:
-                continue
+            continue
         done.append(game.text)
         game = _Game.of(text, segment)
+        if verdict is not None:
+            # O bloco deste diagrama ficou no texto, e os lances do segmento que ele abre sao
+            # os que o livro imprime depois dele: e o primeiro deles que contradiz, ou nao, a
+            # vez que a leitura escreveu na `[FEN]`.
+            contradicted = side_was_read(segment.headers) and reader.other_side_plays_first(game)
+            verdicts.append(replace(verdict, side_contradicted=contradicted))
     done.append(game.text)
     return DiagramMergeResult("".join(done), tuple(verdicts))
 
@@ -171,12 +196,19 @@ class DiagramAcceptance:
     a segunda conversao do mesmo livro deixava "revisão necessária" ao lado da marca de todo
     diagrama que a primeira ja tinha aceito.
     """
+    contradicted: tuple[dict[str, Any], ...]
+    """Os que voltaram para a fila porque o lance seguinte contraria a vez lida da pagina.
+
+    O contrario dos aceitos, pela mesma evidencia: ali os lances confirmam a colocacao de
+    pecas, aqui eles desmentem o lado. A posicao do registro nao muda
+    (`diagram_review.mark_side_contradicted`), e o bloco no texto volta a pedir revisao.
+    """
 
 
-def accept_merged_diagrams(
+def apply_diagram_verdicts(
     text: str, records: list[dict[str, Any]], verdicts: Iterable[DiagramVerdict]
 ) -> DiagramAcceptance:
-    """Aceita o registro de cada diagrama que os lances da partida confirmaram.
+    """Leva ao registro de cada diagrama o que os lances da partida provaram sobre ele.
 
     A posicao do registro passa a ser a da partida naquele lance, inteira: a colocacao de
     pecas que a comparacao provou, e com ela a vez, o roque e o en passant, que a leitura do
@@ -190,6 +222,14 @@ def accept_merged_diagrams(
     reconversao continua rejeitado, e com ele a quarentena da partida dele na exportacao: a
     coincidencia dos lances e prova sobre a posicao, nao sobre o que a pessoa quis.
 
+    **E manda de volta para a fila o diagrama que os lances desmentem.** O bloco que nao
+    juntou continua no texto abrindo a partida que o segue, e o primeiro lance dela ser do
+    outro lado contradiz a vez que a leitura escreveu na `[FEN]`
+    (`diagram_review.mark_side_contradicted`). A posicao nao muda. Os dois lados da mesma
+    evidencia moram aqui porque sao uma passada so pelo texto: um `sync_reviewed_blocks`
+    leva ao bloco de cada diagrama o que o registro dele passou a dizer, e um Ctrl+Z desfaz
+    a conversao inteira.
+
     `records` e mudado no lugar, como `diagram_review.upsert_record`. O texto devolvido e o
     recebido com o comentario de cada marca dizendo o que o registro dela diz.
     """
@@ -199,15 +239,23 @@ def accept_merged_diagrams(
     changes: list[tuple[dict[str, Any], dict[str, Any]]] = []
     accepted: list[dict[str, Any]] = []
     kept: list[dict[str, Any]] = []
+    contradicted: list[dict[str, Any]] = []
     for verdict in verdicts:
-        if verdict.reason != MERGED:
-            continue
         # Dois registros com a mesma ancora (o mesmo nome de PDF em pastas diferentes): nada
         # no texto diz de qual deles e a marca, como em `diagram_text.sync_reviewed_blocks`.
         found = by_anchor.get((verdict.site, verdict.diagram), [])
         if len(found) != 1:
             continue
         record = found[0]
+        before = dict(record)
+        if verdict.side_contradicted:
+            # Nunca num veredito `MERGED`: ali a vez passa a vir dos lances.
+            if mark_side_contradicted(record):
+                contradicted.append(record)
+                changes.append((before, record))
+            continue
+        if verdict.reason != MERGED:
+            continue
         if str(record.get("review", _UNDECIDED)) != _UNDECIDED:
             kept.append(record)
             # O texto convertido traz o bloco como a leitura o escreveu, e a decisao veio
@@ -215,13 +263,12 @@ def accept_merged_diagrams(
             # ele diz, e passa a dizer o que o registro diz hoje.
             changes.append(({**record, "review": _UNDECIDED}, record))
             continue
-        before = dict(record)
         apply_confirmed_fen(record, verdict.fen)
         if record != before:
             accepted.append(record)
             changes.append((before, record))
     sync = sync_reviewed_blocks(text, changes)
-    return DiagramAcceptance(apply_edits(text, sync.edits), tuple(accepted), tuple(kept))
+    return DiagramAcceptance(apply_edits(text, sync.edits), tuple(accepted), tuple(kept), tuple(contradicted))
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +393,32 @@ def _board_after(move: MoveNode) -> chess.Board | None:
     return board
 
 
+def _first_move(tokens: list[Token]) -> tuple[Token | None, Token | None]:
+    """O numero impresso e o token do primeiro lance da linha principal deste texto.
+
+    Para na abertura de variante e no resultado: lance de variante nao e o lance que o livro
+    joga depois do diagrama, e depois do resultado comeca outra coisa.
+    """
+    number: Token | None = None
+    for token in tokens:
+        if token.type == "MOVE_NUMBER":
+            number = token
+        elif token.type in MOVE_TOKEN_TYPES:
+            return number, token
+        elif token.type in {"VARIANT_OPEN", "RESULT"}:
+            break
+    return number, None
+
+
+def _printed_side(number: Token | None) -> chess.Color | None:
+    """De quem o livro diz que e o lance deste numero; `None` quando ele nao imprime numero.
+
+    As reticencias decidem, como em `parser._printed_start_number`: o tokenizador so faz
+    numero de `\\d+` com ponto, entao `13...` e das pretas e `13.` das brancas.
+    """
+    return None if number is None else (chess.BLACK if "..." in number.value else chess.WHITE)
+
+
 class _Reader:
     """Le o movetext de uma partida com o parser do editor, so para consultar posicoes.
 
@@ -362,3 +435,53 @@ class _Reader:
     def main_line(self, game: _Game) -> list[MoveNode]:
         normalized = self._normalizer.normalize_with_mapping(game.text[game.body_start :], game.body_start)
         return self._parser.parse(self._tokenizer.tokenize(normalized), start_fen=game.start_fen).moves
+
+    def other_side_plays_first(self, game: _Game) -> bool:
+        """O primeiro lance deste texto e um lance que so o outro lado poderia estar fazendo.
+
+        Primeiro a condicao de fundo: **o outro lado tem de poder joga-lo**. Depois um dos dois
+        desempates -- o numero impresso o da ao outro lado (`13...` sobre uma posicao de
+        brancas), ou a vez como foi lida nao o joga. Lance legal dos dois lados com o numero
+        de acordo com a leitura nao contradiz nada, e texto sem lance tampouco.
+
+        A condicao de fundo e o que separa um lance do outro lado de um lance que nao e
+        continuacao nenhuma. Conferidos a mao, os falsos positivos eram todos deste segundo
+        tipo e o numero impresso sozinho os marcava: o livro que repete embaixo do diagrama os
+        lances que levaram a ele (*Meu Sistema*, pagina 19: `1.e4` sob a posicao depois de
+        `4.d4`) e o que oferece ao outro lado uma continuacao a titulo de exemplo (*Hansen*,
+        pagina 16: "e.g., 12.Bd2" sob "How should Black best continue?"). Nos dois, o lance
+        nao se joga de lado nenhum, e a vez lida estava certa.
+
+        So os tokens e o tabuleiro, sem passar o parser: a pergunta e sobre o primeiro lance,
+        e parsear o segmento inteiro para chegar nele custaria uma leitura por diagrama.
+        """
+        normalized = self._normalizer.normalize_with_mapping(game.text[game.body_start :], game.body_start)
+        number, move = _first_move(self._tokenizer.tokenize(normalized))
+        if move is None:
+            return False
+        board = chess.Board(game.start_fen)
+        if not self._plays(board, not board.turn, move.value):
+            return False
+        return _printed_side(number) == (not board.turn) or not self._plays(board, board.turn, move.value)
+
+    def _plays(self, board: chess.Board, turn: chess.Color, san: str) -> bool:
+        """Com `turn` na vez, este token e lance que se joga nesta posicao.
+
+        SAN legal, ou leitura que o resolvedor do idioma da por boa sozinho -- o mesmo limiar
+        com que o parser aplica um candidato (`parser._resolve_move_candidate`). O livro
+        escreve `Cf3` e `D4xP`, e so o resolvedor sabe que lance e esse.
+
+        Posicao que nao forma com a vez trocada responde `False`: o rei do lado que acabou de
+        jogar ficaria em xeque, e isso e evidencia de que a vez lida esta **certa**.
+        """
+        board = board.copy(stack=False)
+        board.turn = turn
+        if not board.is_valid():
+            return False
+        try:
+            board.parse_san(san)
+            return True
+        except ValueError:
+            pass
+        candidates = self._parser.resolver.resolve(san, board)
+        return bool(candidates) and candidates[0].confidence >= CONFIDENCE_AUTO_APPLY

@@ -28,7 +28,7 @@ from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402
 from window_driver import convert_book, trigger  # noqa: E402
 
 from pgn_live_editor.core.book_import import BookImportOptions, convert_book_text  # noqa: E402
-from pgn_live_editor.core.diagram_merge import accept_merged_diagrams  # noqa: E402
+from pgn_live_editor.core.diagram_merge import apply_diagram_verdicts  # noqa: E402
 from pgn_live_editor.core.diagram_review import pending_records  # noqa: E402
 from pgn_live_editor.core.diagram_text import diagram_block, place_in_text  # noqa: E402
 from pgn_live_editor.ui.main_window import MainWindow  # noqa: E402
@@ -75,7 +75,7 @@ def page_text(*records: dict) -> str:
 def accepted(text: str, records: list[dict]):
     """Converte o texto de livro e leva o resultado aos registros, como o controlador faz."""
     report = convert_book_text(text, BookImportOptions(locale="en"))
-    return accept_merged_diagrams(report.text, records, report.merged_diagrams)
+    return apply_diagram_verdicts(report.text, records, report.diagram_verdicts)
 
 
 class AcceptanceTests(unittest.TestCase):

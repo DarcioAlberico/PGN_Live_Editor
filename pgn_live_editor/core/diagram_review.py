@@ -67,6 +67,7 @@ def record_review_reasons(record: dict[str, Any]) -> list[ReviewReason]:
         DiagramProvenance.from_record(record),
         confidence=as_float(record.get("min_confidence")),
         orientation_ambiguous=bool(record.get("orientation_ambiguous", False)),
+        side_contradicted=bool(record.get("side_contradicted", False)),
     )
 
 
@@ -92,6 +93,44 @@ def apply_confirmed_fen(record: dict[str, Any], fen: str) -> None:
     e a melhor fonte que existe para eles, e nao de uma segunda coincidencia conferida.
     """
     _apply_reviewed_fen(record, fen, SIDE_SOURCE_MOVES)
+
+
+def mark_side_contradicted(record: dict[str, Any]) -> bool:
+    """O primeiro lance do livro depois deste diagrama e do outro lado: ele volta para a fila.
+
+    **A posicao nao muda.** O lance seguinte contradizer a vez lida diz que uma das duas
+    leituras errou -- a do tabuleiro ou a do lance --, e nao qual: trocar a vez aqui seria
+    escolher no escuro. O que entra no registro e o fato, e a politica da R-505 o le como le
+    as outras medidas da leitura (`provenance.review_reasons`).
+
+    So o diagrama cuja vez foi lida da pagina chega aqui; quem filtra e quem tem os lances em
+    maos (`diagram_merge`, pela tag `[DiagramOCRSide]` do bloco).
+
+    Devolve se o registro mudou. **Decisao de pessoa nao e sobreposta**, e aceite humano
+    posterior fica: um registro que a pessoa aceitou com motivo na mesa nao esta onde a
+    politica da leitura o poria, e e assim que ele se distingue do aceite da propria politica
+    (`_undecided_by_person`).
+    """
+    if record.get("side_contradicted") or not _undecided_by_person(record):
+        return False
+    record["side_contradicted"] = True
+    record["review"] = "pending" if record_review_reasons(record) else "accepted"
+    return True
+
+
+def _undecided_by_person(record: dict[str, Any]) -> bool:
+    """Ninguem decidiu este diagrama na revisao: ele esta onde a politica da leitura o pos.
+
+    `pending` -- e o registro sem o campo -- e a propria fila. `rejected`, `ignored` e
+    `commented` sao decisoes de pessoa, como na juncao (`diagram_merge`). `accepted` e dos
+    dois: a politica o escreve quando nao sobra motivo nenhum (`services/diagram_ocr`), e o
+    botao da fila tambem -- mas esse foi apertado com motivo na mesa, e e o motivo de hoje
+    que separa os dois casos sem um campo novo no registro.
+    """
+    state = str(record.get("review", "pending"))
+    if state == "pending":
+        return True
+    return state == "accepted" and not record_review_reasons(record)
 
 
 def _apply_reviewed_fen(record: dict[str, Any], fen: str, side_source: str) -> None:
