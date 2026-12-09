@@ -356,8 +356,9 @@ def test_a_decided_state_does_not_go_back_to_the_pending_count(state: str, pende
 
 @pytest.mark.parametrize("value", ["xx", None, 7, ""])
 def test_an_unknown_castling_source_is_refused(value: object):
-    """Nao ha padrao seguro: tratar origem desconhecida como `none` publicaria no FEN um
-    roque que talvez so a posicao permita, e e justamente isso que a O-04 proibe."""
+    """Nao ha padrao seguro: tratar origem desconhecida como `none` diria que o roque do FEN
+    foi lido do livro, e com isso a deducao que `castling_deduced` manda conferir sairia calada
+    -- tanto da fila ("roque inferido") quanto do aviso da partida."""
     with pytest.raises(ValueError, match="Origem de roque desconhecida"):
         DiagramProvenance.from_record(record(castling_source=value))
 

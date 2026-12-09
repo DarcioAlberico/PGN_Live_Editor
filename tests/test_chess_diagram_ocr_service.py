@@ -259,12 +259,18 @@ def test_each_reading_says_where_its_fen_came_from(service):
     assert provenance.detection_warnings == ()
 
 
-def test_castling_the_position_only_allows_stays_out_of_the_fen(service):
-    """O-04: rei e torres nas casas de origem nao provam roque; o FEN espera a confirmacao."""
+def test_the_castling_the_position_allows_goes_into_the_fen(service):
+    """Rei e torres nas casas de origem dao o direito, e o registro diz que ele foi deduzido.
+
+    Sem ele o `-` negava um direito que a posicao sustenta, e todo `O-O` que o livro joga logo
+    depois do diagrama saia ilegal. Quem le o registro sabe de onde o direito veio e a fila o
+    manda conferir (`provenance.castling_deduced`).
+    """
     (diagram,) = _read(service, _pdf(lambda page: page.insert_image(DIAGRAM, stream=board_png(ITALIAN))))
 
-    assert diagram.fen.split()[2] == "-"
+    assert diagram.fen.split()[2] == "KQkq"
     assert (diagram.provenance.castling, diagram.provenance.castling_source) == ("KQkq", "inferred")
+    assert diagram.provenance.fen == diagram.fen
 
 
 def test_a_well_read_diagram_whose_side_nothing_declares_reaches_the_editor_pending(service, tmp_path):

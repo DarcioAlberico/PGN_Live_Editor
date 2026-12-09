@@ -25,7 +25,7 @@ from PyQt6.QtCore import pyqtSignal as Signal
 from PyQt6.QtCore import pyqtSlot as Slot
 
 from ..core.candidates import as_dictionary
-from ..core.diagram_text import side_was_guessed
+from ..core.diagram_text import castling_was_deduced, side_was_guessed
 from ..core.fen_tools import start_fen_of
 from ..core.game_splitter import (
     DEFAULT_SEPARATOR_PATTERN,
@@ -362,9 +362,14 @@ class ParsePipeline:
             metrics.update(tokens=len(tokens))
 
         with measure("parse_ast", tokens=len(tokens), game=segment.index) as metrics:
-            # O cabecalho e o unico lugar que sabe se a vez de jogar desta FEN foi lida na
-            # pagina ou adivinhada pelo reconhecimento; o parser so veria a FEN.
-            ast = self.parser.parse(tokens, start_fen=start_fen, start_side_guessed=side_was_guessed(segment.headers))
+            # O cabecalho e o unico lugar que sabe se a vez de jogar e o roque desta FEN foram
+            # lidos na pagina ou deduzidos pelo reconhecimento; o parser so veria a FEN.
+            ast = self.parser.parse(
+                tokens,
+                start_fen=start_fen,
+                start_side_guessed=side_was_guessed(segment.headers),
+                start_castling_deduced=castling_was_deduced(segment.headers),
+            )
             metrics.update(moves=sum(1 for _ in iter_moves(ast.moves)), issues=len(ast.issues))
         ast.headers = list(segment.headers.items())
         if ast.start_fen:

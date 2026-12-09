@@ -1313,12 +1313,17 @@ class TolerantParser:
         start_fen: str = chess.STARTING_FEN,
         *,
         start_side_guessed: bool = False,
+        start_castling_deduced: bool = False,
     ) -> GameAST:
         """A arvore da partida que parte de `start_fen`.
 
         `start_side_guessed` diz que a vez de jogar de `start_fen` foi adivinhada, e nao lida:
         e o `[DiagramOCRSide "default"]` de um diagrama de PDF (`diagram_text.side_was_guessed`).
         So com ela o primeiro lance pode trocar a vez (ver `_deduce_start_side`).
+
+        `start_castling_deduced` diz que o roque de `start_fen` saiu de rei e torre nas casas
+        de origem, e nao do livro nem de pessoa (`diagram_text.castling_was_deduced`). So com
+        ela sai o aviso, que e o mesmo do diagrama de fonte.
         """
         self._fen_after_cache = {}
         self.validator.forget_parsed_moves()
@@ -1334,6 +1339,10 @@ class TolerantParser:
         self._use_line_locale(in_variation=False)
         if start_side_guessed:
             self._deduce_start_side(tokens)
+        if start_castling_deduced and tokens:
+            # Depois da troca do lado: o aviso fala do roque, que a troca nao muda, e sair
+            # depois dela deixa os dois avisos do bloco na ordem em que a FEN foi decidida.
+            self._warn_deduced_castling(self.validator.board.castling_xfen(), tokens[0])
 
         state = _ParseState(tokens, self.ast.moves)
         while state.index < len(tokens):
@@ -1635,18 +1644,23 @@ class TolerantParser:
             f"Posição inicial lida do diagrama: jogam as {side}, lance {fullmove}{origin}.",
             token,
         )
-        self._warn_deduced_castling(token)
+        self._warn_deduced_castling(deduced_castling(token.value), token)
 
-    def _warn_deduced_castling(self, token: Token) -> None:
-        """A partida parte do diagrama e o roque dele foi deduzido: o aviso diz quais.
+    def _warn_deduced_castling(self, rights: str, token: Token) -> None:
+        """A partida parte de um diagrama e o roque dele foi deduzido: o aviso diz quais.
 
-        O direito saiu de rei e torre nas casas de origem (`deduced_castling`),
-        que e tudo o que o bloco permite supor. A suposicao erra sempre que uma
-        das duas pecas andou e voltou antes da pagina, e um roque a mais no PGN
-        e lance que a partida nao tinha. Sem direito deduzido, sem aviso.
+        O direito saiu de rei e torre nas casas de origem, que e tudo o que um
+        diagrama permite supor. A suposicao erra sempre que uma das duas pecas
+        andou e voltou antes da pagina, e um roque a mais no PGN e lance que a
+        partida nao tinha. Sem direito deduzido, sem aviso.
+
+        Serve aos dois diagramas, porque a deducao e a mesma nos dois: o de
+        fonte, que traz as letras de `font_diagram.deduced_castling` e aponta o
+        aviso para o proprio bloco; e o lido de PDF, que as traz do campo de
+        roque da `[FEN]` do cabecalho, onde `infer_castling_rights` as pos, e
+        aponta para o comeco da partida, porque o bloco nao esta no movetext.
         """
-        rights = deduced_castling(token.value)
-        if not rights:
+        if not rights or rights == "-":
             return
         spelled = ", ".join(CASTLING_LABELS[letter] for letter in rights)
         self._add_issue(

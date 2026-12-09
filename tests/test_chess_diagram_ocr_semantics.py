@@ -113,8 +113,13 @@ def test_castling_rights_are_only_what_the_pieces_allow(placement, rights):
     assert infer_castling_rights(placement) == rights
 
 
-def test_the_fen_carries_the_decided_side_but_not_the_inferred_castling():
-    """O-04: roque que so a posicao permite nao entra no FEN sem confirmacao."""
+def test_the_fen_carries_the_decided_side_and_only_the_castling_it_was_given():
+    """`compose_fen` nao infere roque: quem monta o FEN do diagrama e `RecognizedDiagram`.
+
+    A deducao mora em `infer_castling_rights` e o serviço a passa por `castling`; aqui, sem
+    argumento, sai `-`. Separado assim porque o mesmo montador serve a vez decidida a mao na
+    galeria, que vem com o roque que a pessoa escolheu.
+    """
     side = infer_side_to_move(CASTLING_READY)
 
     assert compose_fen(CASTLING_READY, side) == f"{CASTLING_READY} w - - 0 1"

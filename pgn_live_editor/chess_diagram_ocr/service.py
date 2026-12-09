@@ -54,7 +54,7 @@ from .inference import (
 )
 from .pdf_io import render_pdf_page
 from .pdf_text import DiagramContext, contexts_for_pdf_page
-from .provenance import CastlingSource, DiagramProvenance, fen_castling
+from .provenance import CastlingSource, DiagramProvenance
 from .semantics import SideToMove, compose_fen, infer_castling_rights, infer_side_to_move
 
 logger = logging.getLogger(__name__)
@@ -125,7 +125,7 @@ class RecognizedDiagram:
     """Número do lance na FEN. Vem do lance numerado da legenda; 1 quando ela não diz."""
 
     castling: str = "-"
-    """Direitos de roque que a posicao permite. Inferidos nao entram no `fen` (O-04)."""
+    """Direitos de roque que a posicao permite, e que o `fen` leva (ver `CastlingSource`)."""
 
     castling_source: CastlingSource = "none"
     orientation_margin: float | None = None
@@ -204,8 +204,7 @@ class RecognizedDiagram:
     def fen(self) -> str:
         """O FEN canonico, o unico (R-504): o adaptador e o projeto levam este, sem recompor."""
         color = chess.WHITE if self.side_to_move == "w" else chess.BLACK
-        castling = fen_castling(self.castling, self.castling_source)
-        return compose_fen(self.placement, color, castling=castling, fullmove=self.fullmove)
+        return compose_fen(self.placement, color, castling=self.castling, fullmove=self.fullmove)
 
     @property
     def provenance(self) -> DiagramProvenance:

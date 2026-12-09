@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 from window_driver import trigger
 
 from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance
-from pgn_live_editor.core.diagram_review import record_review_reasons
+from pgn_live_editor.core.diagram_review import apply_manual_fen, record_review_reasons
 from pgn_live_editor.core.diagram_text import diagram_comment
 from pgn_live_editor.core.fen_tools import DIAGRAM_MARK
 from pgn_live_editor.services.diagram_ocr import DiagramRecognition
@@ -123,26 +123,60 @@ class ReviewFlowTests(unittest.TestCase):
 
 
 class ReviewDialogTests(unittest.TestCase):
-    def test_inferred_castling_enters_the_fen_only_when_the_person_confirms_it(self):
-        """O-04 + R-505: o roque que so a posicao sugere e motivo de revisao e se resolve nela."""
-        record = {
+    @staticmethod
+    def _deduced_castling_record() -> dict[str, object]:
+        """Uma leitura cujo roque saiu da posicao: ele vem no FEN, e por isso pede conferencia."""
+        return {
             "pdf_path": "livro.pdf",
             "page": 126,
             "diagram": 0,
-            "fen": "4k2r/8/8/8/8/8/8/2RR2K1 b - - 0 20",
+            "fen": "4k2r/8/8/8/8/8/8/2RR2K1 b k - 0 20",
             "side_source": "caption-move",
             "castling": "k",
             "castling_source": "inferred",
             "orientation_margin": 0.9,
             "min_confidence": 0.999,
         }
-        dialog = DiagramReviewDialog.for_record(record)
+
+    def test_the_deduced_castling_stays_in_the_fen_the_person_confirms(self):
+        """R-505: o roque deduzido e motivo de revisao, e confirma-lo e nao mexer nele."""
+        dialog = DiagramReviewDialog.for_record(self._deduced_castling_record())
         self.addCleanup(dialog.deleteLater)
 
         self.assertEqual("Conferir: roque inferido", dialog.lbl_reasons.text())
-        self.assertEqual("4k2r/8/8/8/8/8/8/2RR2K1 b - - 0 20", dialog.reviewed_fen())
-        dialog.chk_castling.setChecked(True)
+        self.assertTrue(dialog.chk_castling.isChecked())
         self.assertEqual("4k2r/8/8/8/8/8/8/2RR2K1 b k - 0 20", dialog.reviewed_fen())
+
+    def test_the_person_can_take_the_deduced_castling_out_of_the_fen(self):
+        """A deducao erra quando o rei ou a torre andou e voltou; tirar o direito e a resposta."""
+        dialog = DiagramReviewDialog.for_record(self._deduced_castling_record())
+        self.addCleanup(dialog.deleteLater)
+
+        dialog.chk_castling.setChecked(False)
+        self.assertEqual("4k2r/8/8/8/8/8/8/2RR2K1 b - - 0 20", dialog.reviewed_fen())
+
+    def test_reopening_a_reviewed_diagram_does_not_bring_the_right_back(self):
+        """`castling_source` segue dizendo `inferred` depois da revisao; o `side_source`, nao.
+
+        Sem isto a caixa reaparecia marcada sobre o FEN da pessoa e devolvia ao PGN o direito
+        que ela acabara de tirar, a cada vez que o diagrama fosse reaberto.
+        """
+        record = self._deduced_castling_record()
+        apply_manual_fen(record, "4k2r/8/8/8/8/8/8/2RR2K1 b - - 0 20")
+        dialog = DiagramReviewDialog.for_record(record)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertEqual("-", dialog.inferred_castling)
+        self.assertEqual("4k2r/8/8/8/8/8/8/2RR2K1 b - - 0 20", dialog.reviewed_fen())
+
+    def test_a_castling_nobody_deduced_is_left_alone(self):
+        """Roque escrito a mao no FEN: a caixa nao pergunta por ele e nada o zera."""
+        record = {**self._deduced_castling_record(), "fen": "4k2r/8/8/8/8/8/8/R3K2R w KQk - 0 20"}
+        apply_manual_fen(record, str(record["fen"]))
+        dialog = DiagramReviewDialog.for_record(record)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertEqual("4k2r/8/8/8/8/8/8/R3K2R w KQk - 0 20", dialog.reviewed_fen())
 
 
 class QueueReasonsTests(unittest.TestCase):

@@ -234,11 +234,12 @@ def infer_castling_rights(placement: str) -> str:
     Conservador por natureza e por construção: a posição não diz se o rei já se moveu, só
     diz que ele *poderia* não ter se movido. Vale mesmo assim porque o erro tem lado -- num
     meio-jogo com o rei ainda em e1 e as torres nos cantos, `KQkq` é quase sempre certo, e
-    num final onde isso seria falso a informação é irrelevante para a solução. O `-` fixo de
-    hoje, ao contrário, erra em todas as posições iniciais de abertura.
+    num final onde isso seria falso a informação é irrelevante para a solução. Um `-` fixo,
+    ao contrário, erraria em todas as posições iniciais de abertura.
 
-    Registrado como `castling_source="inferred"`: derivado, nao lido. Por isso nao entra no
-    FEN ate alguem confirmar (O-04).
+    Registrado como `castling_source="inferred"`: derivado, nao lido. Entra no FEN com aviso,
+    como o diagrama de fonte da Fase 42 -- ver `provenance.CastlingSource` para o que isso
+    custa e o que economiza.
     """
     try:
         board = chess.Board(_with_turn(board_placement(placement), chess.WHITE))
@@ -273,8 +274,8 @@ def compose_fen(
     Substitui o `f"{fen} w - - 0 1"` espalhado pelo pipeline, que era o ponto exato onde a
     informação de lado a jogar se perdia (`fen_utils._normalize_fen`).
 
-    O roque so entra quando quem chama o passa: o inferido pela posicao fica fora do FEN ate
-    alguem confirma-lo (O-04), e mora na proveniencia (`provenance.fen_castling`).
+    O roque so entra quando quem chama o passa, e quem o passa e `service.RecognizedDiagram`:
+    o inferido pela posicao vai no FEN, com aviso (`provenance.castling_deduced`).
 
     `fullmove` é o número do lance, que o diagrama de livro não carrega e a pessoa pode
     declarar na galeria (S-67). O padrão continua 1, que é o que o PGN tinha antes -- e

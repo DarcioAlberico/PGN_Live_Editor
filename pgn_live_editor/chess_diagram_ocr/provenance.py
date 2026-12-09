@@ -36,15 +36,18 @@ reparadas -- descreve a leitura, e nao a posicao que a substituiu. Ver `review_r
 """
 
 CastlingSource = Literal["text", "inferred", "none"]
-"""`text`: o livro declarou o roque. `inferred`: so a posicao o permite, e por isso ele fica
-fora do FEN ate alguem confirmar (O-04). `none`: nenhum roque cabe nesta posicao."""
+"""`text`: o livro declarou o roque. `inferred`: so a posicao o permite. `none`: nenhum roque
+cabe nesta posicao.
+
+O inferido **entra** no FEN, com aviso (`castling_deduced`). O O-04 o deixava de fora "ate
+alguem confirmar", e o preco disso era alto e certo: nos quatro livros de teste, 270 dos
+roques que os livros jogam logo depois de um diagrama saiam ilegais, porque o `-` nega um
+direito que a posicao sustenta. Deduzir erra na direcao oposta -- rei e torre em casa nao
+provam que nenhum dos dois andou e voltou --, mas erra menos e erra onde se mede: dos 93
+diagramas que a propria partida do livro confirma, a deducao acerta 91. E a mesma troca que
+a Fase 42 fez no diagrama de fonte (`core/font_diagram.deduced_castling`)."""
 
 _CASTLING_SOURCES: frozenset[str] = frozenset(("text", "inferred", "none"))
-
-
-def fen_castling(castling: str, source: CastlingSource) -> str:
-    """O campo de roque que vai no FEN: o inferido nao entra antes da confirmacao (O-04)."""
-    return "-" if source == "inferred" else castling
 
 
 @dataclass(frozen=True)
@@ -64,7 +67,10 @@ class DiagramProvenance:
     """O texto disse um lado e a legalidade impos o outro."""
 
     castling: str
-    """Os direitos de roque que a evidencia sustenta, inclusive os inferidos que o FEN nao leva."""
+    """Os direitos de roque que a leitura sustenta, e que o `fen` dela leva.
+
+    Depois de a revisao ou os lances substituirem o FEN (`CONFIRMED_SOURCES`) este campo
+    descreve a leitura antiga, e nao o roque do `fen`: ver `castling_deduced`."""
 
     castling_source: CastlingSource
 
@@ -136,6 +142,23 @@ class DiagramProvenance:
         )
 
 
+def castling_deduced(*, castling_source: str, side_source: str) -> bool:
+    """O roque do FEN deste diagrama saiu da posicao, e ninguem o confirmou depois.
+
+    A pergunta tem dois leitores e uma resposta so: a fila de revisao, que mostra "roque
+    inferido" (`ReviewReason.CASTLING_INFERRED`), e o bloco do diagrama no texto, que leva a
+    resposta ao parser em `[DiagramOCRCastling]` para o aviso sair na partida que parte dali
+    (`core/diagram_text`). Duas copias dela divergiriam justamente no caso que importa: o
+    diagrama revisado a mao, cujo `castling` e `castling_source` continuam descrevendo a
+    leitura enquanto o `fen` ja e o da pessoa (`CONFIRMED_SOURCES`).
+
+    Recebe os dois campos crus, e nao um `DiagramProvenance`, porque quem escreve o bloco le
+    um registro em JSON que nada no caminho valida: montar a proveniencia ali levantaria num
+    campo torto e levaria consigo a entrega de todas as paginas do PDF (R-903).
+    """
+    return castling_source == "inferred" and side_source not in CONFIRMED_SOURCES
+
+
 class ReviewReason(StrEnum):
     """Por que um diagrama lido vai para a fila de revisao (SPEC v3 6.4)."""
 
@@ -183,7 +206,8 @@ def review_reasons(
     leitura (confianca, orientacao, roque inferido, reparo) nao descreve mais aquela posicao, e
     so a legalidade continua valendo. Confirmado pelos lances (`"moves"`), vale o mesmo por
     outro caminho: a posicao e a da partida naquele lance, e nao a que a rede leu
-    (`CONFIRMED_SOURCES`).
+    (`CONFIRMED_SOURCES`). O roque le isso por `castling_deduced`, que e a mesma pergunta que
+    o bloco do diagrama leva ao parser.
     """
     position = check_position(provenance.fen)
     machine = provenance.side_source not in CONFIRMED_SOURCES
@@ -198,7 +222,10 @@ def review_reasons(
             machine and (orientation_ambiguous if margin is None else margin < ORIENTATION_MIN_MARGIN),
         ),
         (ReviewReason.SIDE_UNKNOWN, provenance.side_source == "default" or provenance.side_conflicting),
-        (ReviewReason.CASTLING_INFERRED, machine and provenance.castling_source == "inferred"),
+        (
+            ReviewReason.CASTLING_INFERRED,
+            castling_deduced(castling_source=provenance.castling_source, side_source=provenance.side_source),
+        ),
         (ReviewReason.REPAIRED, machine and bool(provenance.repaired_squares)),
     )
     return [reason for reason, applies in rules if applies]

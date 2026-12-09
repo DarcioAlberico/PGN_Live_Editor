@@ -2,7 +2,8 @@
 
 Cada diagrama lido vira um comentario `{ Diagrama OCR ... }` e, na linha seguinte, um
 cabecalho PGN com `[FEN]`, `[DiagramOCRSide]` (de onde saiu a vez de jogar, que e o que
-permite ao parser deduzi-la quando ninguem a leu) e `[DiagramOCRReview]`. A revisao muda o registro depois;
+permite ao parser deduzi-la quando ninguem a leu), `[DiagramOCRCastling]` (se o roque da FEN
+saiu da posicao, que e o que faz o parser avisar) e `[DiagramOCRReview]`. A revisao muda o registro depois;
 `sync_reviewed_blocks` leva a mudanca ao texto, mas so onde o texto ainda diz o que foi gerado.
 """
 
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import PureWindowsPath
 from typing import Any
 
+from ..chess_diagram_ocr.provenance import castling_deduced
 from ..chess_diagram_ocr.record_fields import as_float, as_int
 from .pgn_headers import escape_tag_value, unescape_tag_value
 from .text_ops import TextEdit
@@ -131,6 +133,39 @@ def _side_source(record: Record) -> str:
     return str(record.get("side_source", "")).strip() or "?"
 
 
+#: Tag que diz se o roque da `[FEN]` deste diagrama saiu da posicao em vez de ter sido lido ou
+#: conferido. Sem ela o parser so via `KQkq` na FEN, e um direito deduzido de rei e torre nas
+#: casas de origem era indistinguivel de um que a pessoa escreveu na revisao.
+DIAGRAM_CASTLING_TAG = "DiagramOCRCastling"
+
+#: "1" e "0" como em `[DiagramOCRReview]`: a pergunta binaria de sempre, aqui "este roque pede
+#: olho humano". So "1" autoriza o parser a avisar.
+_CASTLING_DEDUCED_FLAG = "1"
+_CASTLING_READ_FLAG = "0"
+
+
+def castling_was_deduced(headers: Mapping[str, str]) -> bool:
+    """Este cabecalho de partida diz que o roque da `[FEN]` dele foi deduzido da posicao.
+
+    Cabecalho sem a tag -- bloco escrito por uma versao anterior, ou `[FEN]` posto a mao --
+    responde `False`, como `side_was_guessed`: aquele bloco traz o roque que a versao dele
+    gravou (`-` em todo diagrama lido antes desta fase), e avisar de uma deducao que nao esta
+    na FEN mandaria a pessoa conferir no livro um direito que o PGN nao da a ninguem.
+    """
+    return headers.get(DIAGRAM_CASTLING_TAG) == _CASTLING_DEDUCED_FLAG
+
+
+def _castling_flag(record: Record) -> str:
+    """O valor da tag do roque: a mesma pergunta que a fila mostra como "roque inferido".
+
+    O lado vem de `_side_source`, que e o que a tag dele escreve, e nao de uma segunda leitura
+    do campo: o `?` que ele devolve para o registro antigo nao e procedencia confirmada, que e
+    tudo o que a pergunta precisa saber dele.
+    """
+    deduced = castling_deduced(castling_source=str(record.get("castling_source", "")), side_source=_side_source(record))
+    return _CASTLING_DEDUCED_FLAG if deduced else _CASTLING_READ_FLAG
+
+
 def _site(record: Record) -> str:
     # `PureWindowsPath` separa nos dois: o registro gravado no Windows traz `C:\livros\x.pdf`,
     # e `Path` no Linux devolveria o caminho inteiro como nome -- o `Site` mudaria de maquina
@@ -180,6 +215,7 @@ def diagram_header_block(record: Record) -> str:
     fen = escape_tag_value(str(record.get("fen", "")))
     diagram = escape_tag_value(str(record.get("diagram", "?")))
     side_source = escape_tag_value(_side_source(record))
+    castling = _castling_flag(record)
     return "\n".join(
         [
             '[Event "PDF Diagram OCR"]',
@@ -193,6 +229,7 @@ def diagram_header_block(record: Record) -> str:
             f'[FEN "{fen}"]',
             f'[{DIAGRAM_TAG} "{diagram}"]',
             f'[{DIAGRAM_SIDE_TAG} "{side_source}"]',
+            f'[{DIAGRAM_CASTLING_TAG} "{castling}"]',
             f'[DiagramOCRConfidence "{_confidence(record):.4f}"]',
             f'[DiagramOCRReview "{_review_flag(record)}"]',
         ]
@@ -290,6 +327,10 @@ class _Generated:
     side_source: str
     """De onde veio o lado a jogar. A revisao a mao o torna `manual`, e e por esta tag que o
     parser para de deduzir a vez de um bloco que a pessoa ja conferiu."""
+    castling_flag: str
+    """Se o roque da FEN foi deduzido da posicao. Anda com o lado pela mesma razao: a revisao
+    a mao torna a FEN decisao da pessoa, e deixado em "1" o aviso de roque deduzido sairia
+    sobre um direito que ela escreveu."""
     comments: tuple[str, str]
     """O comentario sem e com a lista de problemas (PDF inteiro, leitura de uma pagina)."""
 
@@ -299,6 +340,7 @@ class _Generated:
             str(record.get("fen", "")),
             _review_flag(record),
             _side_source(record),
+            _castling_flag(record),
             (diagram_comment(record, problems=False), diagram_comment(record, problems=True)),
         )
 
@@ -504,6 +546,7 @@ def _rewrite(
         # vez de um bloco ja conferido. Bloco sem a tag -- escrito por uma versao anterior -- segue
         # valendo como esta: exigi-la aqui tiraria a revisao de todo projeto antigo.
         _tag_swaps(tags.get(DIAGRAM_SIDE_TAG, []), old.side_source, new.side_source),
+        _tag_swaps(tags.get(DIAGRAM_CASTLING_TAG, []), old.castling_flag, new.castling_flag),
         _comment_swaps(text, _comment_above(text, block_start, after), old, new),
     ):
         if part is None:
