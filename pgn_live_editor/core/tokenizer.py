@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .candidates import looks_like_move
+from .candidates import PAWN_TO_LAST_RANK, looks_like_move
 from .nag_table import suffix_nag_pattern, symbolic_nag_pattern
 from .normalizer import COMMENT_PATTERN, NormalizedText
 
@@ -81,8 +81,9 @@ class PGNTokenizer:
             # Promocao sem o `=`: `e1N`, `exd8Q`, `e8N+`. Vem **antes** da forma
             # geral porque ela casa `e1` e deixa o `N` virar marca de novidade
             # ($146) -- e `e1` sozinho nao e lance de peao nenhum. A fila de
-            # chegada e a regra: `Re8N` tem letra de peca, e segue novidade.
-            r"[a-h](?:x[a-h])?[18][KQRBN][\+#]?|"
+            # chegada e a regra, e ela vive em `candidates.PAWN_TO_LAST_RANK`:
+            # `Re8N` tem letra de peca, e segue novidade.
+            rf"{PAWN_TO_LAST_RANK}[KQRBN][\+#]?|"
             r"[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[KQRBN])?[\+#]?|"
             r"[O0]-[O0]-[O0][\+#]?|"
             r"[O0]-[O0][\+#]?"

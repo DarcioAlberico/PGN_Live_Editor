@@ -20,6 +20,7 @@ from .candidates import (
     CONFIDENCE_PROVISIONAL,
     CandidateResolver,
     as_dictionary,
+    standard_promotion,
 )
 from .font_diagram import deduced_castling, placement_differences, start_fen_from_placement
 from .issues import (
@@ -973,6 +974,16 @@ class TolerantParser:
             # parser -- e e justamente ele que o lance perdido atravessa.
             if self._desynchronized:
                 self._warn_replaced_lost_move(token)
+            # E tambem o unico caminho que fica com o lance **como esta escrito**:
+            # os outros dois (`_apply_contextual_reading`, `_resolve_reading`)
+            # recebem o seu de `board.san()`, que escreve a promocao com o `=` do
+            # padrao PGN. Por aqui o `f8Q` da pagina impressa chegava inteiro ao
+            # PGN exportado -- forma que o padrao nao tem e que outro programa
+            # pode recusar, embora o python-chess a leia. So o `=` entra: pedir
+            # o SAN inteiro ao tabuleiro trocaria tambem a desambiguacao e o
+            # xeque que o autor escreveu, que e outra decisao. O texto do livro
+            # continua em `raw_text`, de onde os alertas o citam.
+            node.san = standard_promotion(token.value)
             self.validator.push_san(token.value)
             node.confidence = 1.0
         else:

@@ -163,6 +163,31 @@ class StageChainTests(unittest.TestCase):
         self.assertEqual("idioma", candidate.source)
         self.assertEqual("notação pt: e8=D -> e8=Q", candidate.rationale)
 
+    def test_the_promotion_piece_is_translated_without_the_equal_sign_too(self):
+        """`e8D` -- a pagina impressa omite o `=`, e a traducao tem de ve-la assim.
+
+        Era o buraco: com o `=` a peca era traduzida, sem ele o token inteiro
+        ficava sem leitura. Sai com o `=`, que e a forma do padrao PGN.
+        """
+        candidate = only(resolve("e8D", PAWN_ON_E7))
+
+        self.assertEqual("e8=Q+", candidate.san)
+        self.assertAlmostEqual(0.95, candidate.confidence, places=6)
+        self.assertEqual("idioma", candidate.source)
+        self.assertEqual("notação pt: e8D -> e8=Q", candidate.rationale)
+
+    def test_the_novelty_mark_of_a_piece_move_is_not_a_promoted_piece(self):
+        """`Re8N` tem letra de peca na frente, e torre nao promove.
+
+        A ancora do peao e o que separa as duas leituras da mesma letra colada:
+        em `e8N` ela e a peca promovida, em `Re8N` e a marca de novidade. Sem
+        ela, a traducao produziria `Re8=N` e o lance sairia da partida.
+        """
+        candidate = only(resolve("Re8N", "4r1k1/8/8/8/8/8/8/4R1K1 w - - 0 1"))
+
+        self.assertEqual("Rxe8+", candidate.san)
+        self.assertEqual("novidade", candidate.source)
+
 
 class DictionaryTests(unittest.TestCase):
     """O que o usuario ensinou vale mais que qualquer palpite do programa."""

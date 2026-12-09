@@ -214,10 +214,33 @@ class PromotionWithoutTheEqualSignTests(unittest.TestCase):
         ast = parse("1.h4 a5 2.h5 a4 3.h6 a3 4.hxg7 axb2 5.gxh8Q bxa1Q *")
 
         self.assertEqual(
-            ["h4", "a5", "h5", "a4", "h6", "a3", "hxg7", "axb2", "gxh8Q", "bxa1Q"],
+            ["h4", "a5", "h5", "a4", "h6", "a3", "hxg7", "axb2", "gxh8=Q", "bxa1=Q"],
             [move.display_san for move in ast.moves],
         )
         self.assertEqual([], [issue for issue in ast.issues if issue.code == "UNRECOGNIZED_MOVE"])
+
+    def test_the_movetext_promotes_with_the_equal_sign_of_the_standard(self):
+        """A pagina escreve `f8Q` e o PGN exportado tem de dizer `f8=Q`.
+
+        O python-chess le as duas formas, mas so a do `=` e a do padrao, e
+        quem abrir o arquivo noutro programa nao tem de adivinhar. O texto do
+        livro continua intacto: e `raw_text` quem o guarda.
+        """
+        ast = parse("1.h4 a5 2.h5 a4 3.h6 a3 4.hxg7 axb2 5.gxh8Q *")
+
+        self.assertIn("5. gxh8=Q", render_game_movetext(ast, canonical_nags=True))
+        self.assertEqual("gxh8Q", ast.moves[-1].raw_text)
+
+    def test_the_promoted_piece_comes_in_the_language_of_the_page_without_the_equal_sign(self):
+        """`bxa8C` -- promocao espanhola sem o `=`, a forma que ficou sem leitura na Fase 50.
+
+        Com o `=` ela ja se resolvia (`bxa8=C` -> `bxa8=N`); sem ele, o token
+        inteiro era um lance nao reconhecido.
+        """
+        ast = parse("1.e4 d5 2.exd5 c6 3.dxc6 Nf6 4.cxb7 Nbd7 5.bxa8C *", locale="es")
+
+        self.assertEqual([], [issue for issue in ast.issues if issue.code == "UNRECOGNIZED_MOVE"])
+        self.assertEqual("bxa8=N", ast.moves[-1].display_san)
 
 
 class BookSymbolsSurviveNormalizationTests(unittest.TestCase):

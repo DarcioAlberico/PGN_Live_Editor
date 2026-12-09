@@ -46,7 +46,26 @@ LOCALE_PIECE_MAPS: dict[str, dict[str, str]] = {
 }
 
 ENGLISH_PIECE_LETTERS = frozenset("KQRBN")
-PROMOTION_RE = re.compile(r"=([A-Z])")
+
+#: O peao que chega a fila de promocao, como a pagina impressa o escreve: `e1`,
+#: `exd8`, `f8`. E a regra inteira da promocao escrita **sem** o `=` que o
+#: padrao PGN exige (`e1N`, `exd8Q`): peao nenhum alcanca a primeira ou a
+#: oitava fila sem promover, e lance de peca nao comeca por letra de casa --
+#: e por isso que `Re8N` continua sendo a marca de novidade ($146) e nao uma
+#: promocao para cavalo.
+#:
+#: Mora aqui, ao lado de `PROMOTION_RE`, porque os tres leitores do mesmo
+#: lance precisam da mesma regra e cada um a tinha escrito a mao: o tokenizador
+#: (`tokenizer.SAN_MOVE`), o conversor de livro (`book_import._token_re`) e a
+#: traducao da peca promovida (`PROMOTION_RE`). Escrita em tres lugares, ela
+#: entrava num e faltava no outro: a Fase 50 ensinou a forma sem `=` aos dois
+#: primeiros e `e1C` (promocao espanhola) continuou sem leitura nenhuma.
+PAWN_TO_LAST_RANK = r"[a-h](?:x[a-h])?[18]"
+
+#: A promocao inteira, com o `=` do padrao ou sem ele: `b8=D`, `exd1T`, `f8Q+`.
+#: Ancorada no inicio do token de proposito -- e a ancora que exige o peao e
+#: deixa `Re8N` de fora. O grupo 1 e o peao, o grupo 2 e a peca promovida.
+PROMOTION_RE = re.compile(rf"^({PAWN_TO_LAST_RANK})=?([A-Za-z])")
 
 # Um token so e considerado candidato a lance se tiver cara de notacao:
 # ao menos uma letra, ao menos um digito de casa, e nenhum caractere estranho.
@@ -98,6 +117,16 @@ def looks_like_move(token: str) -> bool:
     # Digitos fora de 1-8 continuam valendo: o OCR erra a casa tanto quanto a
     # letra da peca, e perder um lance em silencio e pior que um alerta a mais.
     return True
+
+
+def standard_promotion(san: str) -> str:
+    """O `=` que o padrao PGN exige na promocao: `f8Q` -> `f8=Q`. Qualquer outro SAN volta como veio.
+
+    A pagina impressa escreve `74.Kf3 e1N` e o python-chess le as duas formas,
+    mas so a do `=` e a do padrao. So o `=` entra: o sinal de xeque e a
+    desambiguacao sao o que o autor escreveu, e nao e esta funcao que os julga.
+    """
+    return PROMOTION_RE.sub(r"\1=\2", san)
 
 
 def as_dictionary(source: Dictionary | Mapping[str, str] | None) -> Dictionary:
@@ -279,8 +308,12 @@ class CandidateResolver:
         converted = token
         if letter in mapping and len(token) > 1:
             converted = mapping[letter] + token[1:]
-        # A peca promovida tambem vem no idioma do livro: `b8=D`, `dxc8=T`.
-        converted = PROMOTION_RE.sub(lambda m: "=" + mapping.get(m.group(1), m.group(1)), converted)
+        # A peca promovida tambem vem no idioma do livro: `b8=D`, `dxc8=T`, e
+        # tambem sem o `=` que a pagina impressa omite: `e1C`. Sai sempre com o
+        # `=`, que e a forma do padrao PGN. Letra que o idioma nao conhece volta
+        # como veio: assim um `exd8Q` em ingles nao produz hipotese de idioma
+        # nenhuma, como nao produzia.
+        converted = PROMOTION_RE.sub(lambda match: _translated_promotion(match, mapping), converted)
         if converted != token:
             return (converted, 0.95, "idioma", f"notação {self.locale}: {token} -> {converted}")
         return None
@@ -380,6 +413,12 @@ class CandidateResolver:
                 )
             )
         return candidates
+
+
+def _translated_promotion(match: re.Match[str], mapping: Mapping[str, str]) -> str:
+    """A promocao com a peca no SAN ingles e o `=` do padrao; o texto cru se o idioma nao conhece a letra."""
+    piece = mapping.get(match.group(2))
+    return f"{match.group(1)}={piece}" if piece else match.group(0)
 
 
 def _add_state(
