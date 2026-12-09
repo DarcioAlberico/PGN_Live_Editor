@@ -10,8 +10,16 @@ import unittest
 
 import _isolation  # noqa: F401
 
-from pgn_live_editor.core.diagram_text import diagram_comment, diagram_header_block, sync_reviewed_blocks
+from pgn_live_editor.core.diagram_text import (
+    diagram_comment,
+    diagram_header_block,
+    mark_comment,
+    place_in_text,
+    sync_reviewed_blocks,
+    with_pdf_in_origin,
+)
 from pgn_live_editor.core.fen_tools import DIAGRAM_MARK
+from pgn_live_editor.core.pgn_headers import escape_tag_value
 from pgn_live_editor.core.text_ops import apply_edits
 
 # Lido com as brancas jogando por padrao; a pessoa decide que sao as pretas.
@@ -77,7 +85,8 @@ class GeneratedBlockTests(unittest.TestCase):
 
         result = synced(text, (READ, BLACK))
 
-        self.assertIn("1. e4 e5 *{ Diagrama OCR 0: confiança 100.0% | problemas: nenhum | origem: página 12 }", result)
+        comment = "{ Diagrama OCR 0: confiança 100.0% | problemas: nenhum | origem: página 12 }"
+        self.assertIn(f"1. e4 e5 *{comment}", result)
         self.assertIn('[DiagramOCRReview "0"]', result)
 
     def test_a_blank_line_inside_the_header_does_not_hide_the_block(self):
@@ -213,7 +222,7 @@ class JoinedDiagramTests(unittest.TestCase):
     """
 
     def joined(self, record=READ) -> str:
-        return f"1. e4 e5 {DIAGRAM_MARK} {diagram_comment(record, problems=True)}\n2. Nf3 *\n"
+        return f"1. e4 e5 {DIAGRAM_MARK} {mark_comment(record, problems=True)}\n2. Nf3 *\n"
 
     def test_the_comment_of_a_joined_diagram_follows_the_review(self):
         sync = sync_reviewed_blocks(self.joined(), [(READ, BLACK)])
@@ -251,6 +260,115 @@ class JoinedDiagramTests(unittest.TestCase):
 
         self.assertEqual(2, sync.updated)
         self.assertEqual([BLACK], sync.merged)
+
+
+OTHER_PDF = {**READ, "pdf_path": "D:/outros/abertura.pdf"}
+OTHER_DECIDED = {**OTHER_PDF, "fen": "4k3/8/5K2/4P3/8/8/8/8 b - - 0 1", "review": "accepted"}
+
+
+def marked(*comments: str) -> str:
+    """Lances com uma marca `{[#]}` e o comentario dela para cada diagrama."""
+    marks = "".join(f" {DIAGRAM_MARK} {comment}" for comment in comments)
+    return f"1. e4 e5{marks}\n2. Nf3 *\n"
+
+
+class TwoPdfTests(unittest.TestCase):
+    """Dois PDFs com a mesma pagina e o mesmo numero de diagrama.
+
+    A marca `{[#]}` so tem o comentario por ancora, e ele nao trazia o nome do PDF: o de um era
+    igual ao do outro. Os dois registros reclamavam o mesmo trecho do texto, e `apply_edits`
+    aplicava as duas reescritas uma em cima da outra -- a segunda comia os lances que vinham
+    depois da primeira marca.
+    """
+
+    def joined(self, *records) -> str:
+        return marked(*(mark_comment(record, problems=True) for record in records))
+
+    def test_the_comment_of_each_mark_names_its_own_pdf(self):
+        self.assertIn("origem: finais.pdf - página 12 }", mark_comment(READ, problems=True))
+        self.assertIn("origem: abertura.pdf - página 12 }", mark_comment(OTHER_PDF, problems=True))
+
+    def test_the_comment_above_a_block_names_no_pdf(self):
+        """O `[Site]` da linha de baixo ja o traz, e a linha vai ao conversor de livro."""
+        self.assertIn("origem: página 12 }", diagram_comment(READ, problems=True))
+        self.assertEqual(diagram_comment(READ, problems=True), diagram_comment(OTHER_PDF, problems=True))
+
+    def test_each_mark_follows_the_review_of_its_own_record(self):
+        text = self.joined(READ, OTHER_PDF)
+
+        result = apply_edits(text, sync_reviewed_blocks(text, [(OTHER_PDF, OTHER_DECIDED)]).edits)
+
+        self.assertEqual(self.joined(READ, OTHER_DECIDED), result)
+
+    def test_the_text_between_the_two_marks_survives_both_rewrites(self):
+        text = self.joined(READ, OTHER_PDF)
+        changes = [(READ, BLACK), (OTHER_PDF, OTHER_DECIDED)]
+
+        result = apply_edits(text, sync_reviewed_blocks(text, changes).edits)
+
+        self.assertEqual(self.joined(BLACK, OTHER_DECIDED), result)
+
+    def test_the_double_click_finds_the_mark_of_each_pdf(self):
+        text = self.joined(READ, OTHER_PDF)
+
+        self.assertNotEqual(place_in_text(text, READ), place_in_text(text, OTHER_PDF))
+
+
+class OriginFromTheBlockTests(unittest.TestCase):
+    """`with_pdf_in_origin` escreve na origem o que o `[Site]` do bloco que saiu do texto diz.
+
+    E o caminho de `diagram_merge`, que move o comentario sem ter o registro em maos. O que ele
+    escreve tem de ser letra por letra o que `mark_comment` escreve, senao a marca deixa de ser
+    reconhecida como a daquele diagrama (`_comment_end`).
+    """
+
+    def site(self, record) -> str:
+        return escape_tag_value(f"{record['pdf_path'].rsplit('/', 1)[-1]} - página {record['page']}")
+
+    def test_the_origin_it_writes_is_the_one_the_record_writes(self):
+        comment = diagram_comment(READ, problems=True)
+
+        self.assertEqual(mark_comment(READ, problems=True), with_pdf_in_origin(comment, self.site(READ)))
+
+    def test_a_quoted_pdf_name_comes_back_unescaped_and_brace_free(self):
+        quoted = {**READ, "pdf_path": '/livros/Kasparov - "Predecessores" {1}.pdf'}
+
+        result = with_pdf_in_origin(diagram_comment(quoted, problems=False), self.site(quoted))
+
+        self.assertEqual(mark_comment(quoted, problems=False), result)
+        self.assertIn('origem: Kasparov - "Predecessores" (1).pdf - página 12 }', result)
+
+    def test_a_site_about_another_page_leaves_the_comment_as_it_is(self):
+        """Bloco com o `[Site]` mexido a mao nao e ancora de nada: a marca fica na pagina so."""
+        comment = diagram_comment(READ, problems=True)
+
+        self.assertEqual(comment, with_pdf_in_origin(comment, "finais.pdf - página 99"))
+        self.assertEqual(comment, with_pdf_in_origin(comment, ""))
+
+
+class LegacyCommentTests(unittest.TestCase):
+    """A marca gravada antes desta fase tem o comentario do bloco, sem o PDF, e continua casando.
+
+    E o texto de todo projeto ja salvo. A revisao dele segue chegando a marca, e o comentario
+    reescrito passa a trazer o PDF -- a ancora so se conserta escrevendo-a.
+    """
+
+    def test_an_old_comment_of_a_mark_follows_the_review_and_gains_the_pdf(self):
+        text = marked(diagram_comment(READ, problems=True))
+
+        result = apply_edits(text, sync_reviewed_blocks(text, [(READ, BLACK)]).edits)
+
+        self.assertEqual(marked(mark_comment(BLACK, problems=True)), result)
+
+    def test_two_pdfs_behind_the_same_old_comment_are_left_alone(self):
+        """Nada no texto antigo diz de qual dos dois e a marca, como no bloco de mesmo cabecalho."""
+        comment = diagram_comment(READ, problems=True)
+        text = marked(comment, comment)
+
+        sync = sync_reviewed_blocks(text, [(READ, BLACK), (OTHER_PDF, OTHER_DECIDED)])
+
+        self.assertEqual([], sync.edits)
+        self.assertEqual([BLACK, OTHER_DECIDED], sync.merged)
 
 
 if __name__ == "__main__":

@@ -157,6 +157,22 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(((), ()), (accept.accepted, accept.kept))
         self.assertIn("revisão necessária", accept.text)
 
+    def test_two_pdfs_with_the_same_page_and_number_keep_their_own_marks(self):
+        """A marca de um nao e a do outro, e o comentario e quem as separa (`diagram_text._origin`).
+
+        Sem o nome do PDF nele os dois registros reclamavam o mesmo trecho do texto, e as duas
+        reescritas entravam uma em cima da outra: a segunda comia os lances que vinham depois da
+        primeira marca.
+        """
+        twin = {**READ, "pdf_path": "D:/outros/outro.pdf"}
+        records = [dict(READ), dict(twin)]
+
+        accept = accepted(page_text(READ) + page_text(twin), records)
+
+        self.assertEqual(["accepted", "accepted"], [record["review"] for record in records])
+        self.assertEqual(2, accept.text.count("3...a6 4.Ba4 Nf6 1-0"))
+        self.assertNotIn("revisão necessária", accept.text)
+
     def test_two_records_behind_the_same_header_are_left_alone(self):
         """O mesmo nome de PDF em pastas diferentes: nada no texto diz de qual deles e a marca."""
         twin = {**READ, "pdf_path": "D:/outra/exemplo.pdf"}

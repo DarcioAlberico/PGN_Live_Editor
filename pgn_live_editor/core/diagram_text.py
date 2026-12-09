@@ -10,6 +10,7 @@ saiu da posicao, que e o que faz o parser avisar) e `[DiagramOCRReview]`. A revi
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
@@ -32,7 +33,8 @@ _COMMENT_PREFIX = "{ Diagrama OCR "
 #: O comentario de um diagrama qualquer, para quem o procura sem ter o registro em maos
 #: (`diagram_merge`). O miolo nao tem chave -- `_comment_safe` troca as duas --, entao a
 #: primeira depois do rotulo e a que fecha o comentario.
-_COMMENT_RE = re.compile(re.escape(_COMMENT_PREFIX) + r"[^{}]*\| origem: página \d+ \}")
+#: O nome do PDF entre `origem:` e a pagina e opcional: as versoes anteriores nao o escreviam.
+_COMMENT_RE = re.compile(re.escape(_COMMENT_PREFIX) + r"[^{}]*\| origem: [^{}]*página \d+ \}")
 
 #: A tag que faz de um bloco de cabecalho o bloco de um diagrama lido do PDF. Sem ela o
 #: bloco e de uma partida qualquer, e um `[FEN]` posto a mao nao e disto que se trata
@@ -268,14 +270,73 @@ def diagram_header_block(record: Record) -> str:
     )
 
 
+#: A origem com que todo comentario termina, e o numero de pagina dentro dela. O nome do PDF
+#: entre `origem:` e `página` e o que distingue a marca `{[#]}` de um livro da de outro; acima
+#: de um bloco ele nao esta la (`with_pdf_in_origin`).
+_ORIGIN_RE = re.compile(r"\| origem: [^{}]*página (?P<page>\d+) \}\Z")
+
+
+def _origin(record: Record, *, named: bool) -> str:
+    """O fim do comentario, que e por onde ele diz de que diagrama e: a pagina, com o PDF ou sem."""
+    where = _comment_safe(_site(record)) if named else f"página {_page(record)}"
+    return f"origem: {where} }}"
+
+
 def diagram_comment(record: Record, *, problems: bool) -> str:
-    """O comentario da linha de cima do cabecalho; a leitura de uma pagina lista tambem os problemas."""
+    """O comentario da linha de cima do cabecalho; a leitura de uma pagina lista tambem os problemas.
+
+    Sem o nome do PDF: o `[Site]` da linha de baixo ja o traz, e `with_pdf_in_origin` diz o que
+    custa escreve-lo aqui.
+    """
+    return _comment(record, problems=problems, named=False)
+
+
+def mark_comment(record: Record, *, problems: bool) -> str:
+    """O comentario da marca `{[#]}`: o do bloco com o nome do PDF na origem.
+
+    O mesmo que `with_pdf_in_origin` escreve a partir do `Site` do bloco que saiu do texto, e e
+    por essa igualdade que `_comment_end` reconhece a marca como a deste registro.
+    """
+    return _comment(record, problems=problems, named=True)
+
+
+def with_pdf_in_origin(comment: str, site: str) -> str:
+    """Este comentario com o nome do PDF na origem, tirado do `Site` do bloco que sai do texto.
+
+    `diagram_merge` leva o comentario junto da marca `{[#]}`, e ali ele e a unica coisa que diz
+    de que diagrama ela e (`place_in_text`): sem o nome do PDF, dois livros com a mesma pagina e
+    o mesmo numero de diagrama deixavam no texto comentarios **iguais**, os dois registros
+    reclamavam a mesma marca, e as duas reescritas em cima dela comiam os lances que vinham
+    depois (medido: 19 caracteres de movetext).
+
+    Acima de um bloco o comentario nao leva o PDF, e nao e so por redundancia com o `[Site]`
+    logo abaixo: essa linha e uma das que o leitor de PDF entrega ao conversor de livro, e e do
+    comprimento da **linha mais longa** que ele tira a largura da coluna impressa
+    (`book_import.join_wrapped_lines`). Medido nos quatro livros de teste com o nome do PDF
+    tambem ali: no Hansen 3 dos 108 diagramas deixavam de juntar e os pendentes iam de 18 a 21,
+    no Stonewall 2 dos 41, e os lances nao reconhecidos mudavam nos quatro (de la Villa 1246 ->
+    1359). A marca e escrita **depois** da conversao (`book_import._merge_diagrams`), e por isso
+    o nome dela nao chega a essa conta.
+
+    O `Site` tem de dizer a mesma pagina que a origem do comentario, senao o comentario fica
+    como esta: um bloco com o `[Site]` mexido a mao nao e ancora de nada (`_merged_place`), e a
+    marca dele continua ancorada na pagina com o numero, como antes desta fase.
+    """
+    match = _ORIGIN_RE.search(comment)
+    where = unescape_tag_value(site)
+    if match is None or not where.endswith(f"- página {match['page']}"):
+        return comment
+    return f"{comment[: match.start()]}| origem: {_comment_safe(where)} }}"
+
+
+def _comment(record: Record, *, problems: bool, named: bool) -> str:
+    """O comentario deste registro, com o nome do PDF na origem (`named`) ou so com a pagina."""
     confidence = f"confiança {_confidence(record):.1%}"
     review = " revisão necessária" if needs_review(record) else ""
     parts = [f"{_diagram_label(record)}{confidence}{review}"]
     if problems:
         parts.append(f"problemas: {', '.join(_comment_safe(item) for item in record.get('problems', [])) or 'nenhum'}")
-    parts.append(f"origem: página {_page(record)} }}")
+    parts.append(_origin(record, named=named))
     return " | ".join(parts)
 
 
@@ -364,7 +425,14 @@ class _Generated:
     a mao torna a FEN decisao da pessoa, e deixado em "1" o aviso de roque deduzido sairia
     sobre um direito que ela escreveu."""
     comments: tuple[str, str]
-    """O comentario sem e com a lista de problemas (PDF inteiro, leitura de uma pagina)."""
+    """O comentario do bloco, sem e com a lista de problemas (PDF inteiro, leitura de uma pagina)."""
+    mark_comments: tuple[str, str]
+    """Os mesmos dois com o nome do PDF na origem: e o comentario da marca `{[#]}`.
+
+    Duas grafias do mesmo comentario, aceitas as duas onde o texto e comparado, e cada uma
+    escrita no lugar dela (`_comment_swaps`). Nao mudam a igualdade de `_Generated`: o que muda
+    nelas muda tambem em `comments`.
+    """
 
     @classmethod
     def of(cls, record: Record) -> _Generated:
@@ -374,7 +442,12 @@ class _Generated:
             _side_source(record),
             _castling_flag(record),
             (diagram_comment(record, problems=False), diagram_comment(record, problems=True)),
+            (mark_comment(record, problems=False), mark_comment(record, problems=True)),
         )
+
+    def spellings(self, variant: int) -> tuple[str, str]:
+        """Este comentario nas duas grafias da origem: a do bloco e a da marca `{[#]}`."""
+        return (self.comments[variant], self.mark_comments[variant])
 
 
 @dataclass(frozen=True)
@@ -450,41 +523,35 @@ def _block_sync(
     return edits, left_alone
 
 
-def _reviews_without_block(
-    by_anchor: dict[tuple[str, str], list[_Review]], blocks: list[_Block]
-) -> list[list[_Review]]:
-    """As revisoes cuja ancora nenhum bloco do texto declara: delas so restou a marca `{[#]}`.
-
-    Agrupadas por ancora como vieram: e o grupo que diz que duas revisoes caem no mesmo lugar,
-    e nessa hora nao ha edicao a fazer.
-    """
+def _reviews_without_block(by_anchor: dict[tuple[str, str], list[_Review]], blocks: list[_Block]) -> list[_Review]:
+    """As revisoes cuja ancora nenhum bloco do texto declara: delas so restou a marca `{[#]}`."""
     # O bloco que nao diz de que diagrama e entra como `None`, que ancora nenhuma iguala.
     with_block = {_anchor_of(tags) for _block, tags in blocks}
-    return [reviews for anchor, reviews in by_anchor.items() if anchor not in with_block]
+    return [review for anchor, reviews in by_anchor.items() if anchor not in with_block for review in reviews]
 
 
-def _mark_sync(
-    text: str, blocks: list[_Block], without_block: list[list[_Review]]
-) -> tuple[list[TextEdit], list[Record]]:
+def _mark_sync(text: str, blocks: list[_Block], without_block: list[_Review]) -> tuple[list[TextEdit], list[Record]]:
     """A edicao do comentario da marca `{[#]}` de cada diagrama revisado sem bloco, e o registro dele.
 
     O registro volta mesmo sem edicao nenhuma: o que nao esta no texto de jeito algum e que nao
     volta em lista nenhuma.
     """
+    found: list[tuple[DiagramPlace, _Review]] = []
+    for review in without_block:
+        place = _merged_place(text, review[2], blocks)
+        if place is not None:
+            found.append((place, review))
+    claims = Counter(place.start for place, _review in found)
     edits: list[TextEdit] = []
-    merged: list[Record] = []
-    for reviews in without_block:
-        for old, new, after in reviews:
-            place = _merged_place(text, after, blocks)
-            if place is None:
-                continue
-            merged.append(after)
-            # Dois registros com a mesma ancora: nada no texto diz de qual deles e a marca,
-            # como no bloco. Duas edicoes no mesmo comentario seriam uma escolha as cegas.
-            comment = _rewrite_comment(text, place, old, new) if len(reviews) == 1 else None
-            if comment is not None:
-                edits.append(comment)
-    return edits, merged
+    for place, (old, new, _after) in found:
+        # Dois registros reclamando o mesmo comentario: nada no texto diz de qual deles e a
+        # marca, como no bloco. Duas edicoes no mesmo trecho nao seriam uma escolha as cegas --
+        # seriam as duas, e `apply_edits` as aplica uma em cima da outra. E o caso da mesma
+        # ancora e o do comentario antigo, que nao traz o nome do PDF (`_origin`).
+        comment = _rewrite_comment(text, place, old, new) if claims[place.start] == 1 else None
+        if comment is not None:
+            edits.append(comment)
+    return edits, [review[2] for _place, review in found]
 
 
 # (o que o registro de antes gerou, o que o de depois gera, o registro de depois)
@@ -542,10 +609,16 @@ def _comment_spans(text: str, record: Record) -> list[tuple[int, int]]:
 
 
 def _comment_end(text: str, record: Record, start: int) -> int | None:
-    """O fim do comentario deste diagrama que comeca em `start`, se e que comeca um ali."""
+    """O fim do comentario deste diagrama que comeca em `start`, se e que comeca um ali.
+
+    As duas origens: a do bloco, so com a pagina, e a da marca `{[#]}`, com o nome do PDF. O
+    comentario gravado antes desta fase so tem a primeira, mesmo numa marca, e continua casando.
+    """
     close = text.find("}", start)
-    origin = f"| origem: página {_page(record)} }}"
-    return close + 1 if close >= 0 and text.endswith(origin, start, close + 1) else None
+    if close < 0:
+        return None
+    origins = (f"| {_origin(record, named=False)}", f"| {_origin(record, named=True)}")
+    return close + 1 if any(text.endswith(origin, start, close + 1) for origin in origins) else None
 
 
 def _changed_by_anchor(changes: Iterable[tuple[Record, Record]]) -> dict[tuple[str, str], list[_Review]]:
@@ -579,7 +652,7 @@ def _rewrite(
         # valendo como esta: exigi-la aqui tiraria a revisao de todo projeto antigo.
         _tag_swaps(tags.get(DIAGRAM_SIDE_TAG, []), old.side_source, new.side_source),
         _tag_swaps(tags.get(DIAGRAM_CASTLING_TAG, []), old.castling_flag, new.castling_flag),
-        _comment_swaps(text, _comment_above(text, block_start, after), old, new),
+        _comment_swaps(text, _comment_above(text, block_start, after), old, new, mark=False),
     ):
         if part is None:
             return None
@@ -612,21 +685,27 @@ def _tag_swaps(lines: list[re.Match[str]], old: str, new: str) -> list[_Swap] | 
     return [(*line.span("value"), escape_tag_value(new))]
 
 
-def _comment_swaps(text: str, span: tuple[int, int] | None, old: _Generated, new: _Generated) -> list[_Swap] | None:
+def _comment_swaps(
+    text: str, span: tuple[int, int] | None, old: _Generated, new: _Generated, *, mark: bool
+) -> list[_Swap] | None:
     """A troca do comentario que mora em `span` pelo do registro revisado; None se a pessoa o mudou.
 
     Nenhuma troca quando `span` e None: nao ha comentario deste diagrama onde se o procura, e o
     resto do bloco segue valendo. A lista de problemas esta nele ou nao, e o que o editor escreveu
     diz qual dos dois comentarios o registro gerou.
+
+    As duas grafias da origem contam como geradas (`_Generated.spellings`), e o que se escreve e
+    a do lugar: a da marca `{[#]}` leva o nome do PDF, a de cima de um bloco nao. O comentario de
+    uma marca gravada antes desta fase ganha o nome ao ser reescrito.
     """
     if span is None:
         return []
     start, end = span
     current = text[start:end]
     variant = 1 if " | problemas: " in current else 0
-    if current not in (old.comments[variant], new.comments[variant]):
+    if current not in (*old.spellings(variant), *new.spellings(variant)):
         return None
-    return [(start, end, new.comments[variant])]
+    return [(start, end, (new.mark_comments if mark else new.comments)[variant])]
 
 
 def _rewrite_comment(text: str, place: DiagramPlace, old: _Generated, new: _Generated) -> TextEdit | None:
@@ -637,7 +716,7 @@ def _rewrite_comment(text: str, place: DiagramPlace, old: _Generated, new: _Gene
     diz o que o registro de antes gerou (ou ja diz o de depois) --, e por isso o comentario
     mudado a mao fica como esta.
     """
-    swaps = _comment_swaps(text, (place.start, place.end), old, new)
+    swaps = _comment_swaps(text, (place.start, place.end), old, new, mark=True)
     if not swaps:
         return None
     start, end, value = swaps[0]
@@ -648,8 +727,9 @@ def _comment_above(text: str, block_start: int, record: Record) -> tuple[int, in
     """O comentario deste diagrama no fim da linha de cima do cabecalho, que e onde o editor o escreve.
 
     A leitura de uma pagina insere no cursor, entao o comentario pode vir colado a lances. Movido
-    para longe do cabecalho, ele nao e procurado: o numero do diagrama e a pagina, sem o PDF, nao
-    dizem de quem ele e.
+    para longe do cabecalho, ele nao e procurado: o mesmo diagrama pode ter comentario em mais de
+    um lugar do texto -- a marca `{[#]}` de uma conversao anterior e um deles --, e nada diz que
+    o de longe e o deste bloco.
     """
     if block_start == 0:
         return None

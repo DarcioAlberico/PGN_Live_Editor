@@ -59,7 +59,14 @@ import chess
 
 from .candidates import CONFIDENCE_AUTO_APPLY
 from .diagram_review import apply_confirmed_fen, mark_side_contradicted
-from .diagram_text import DIAGRAM_TAG, record_anchor, side_was_read, sync_reviewed_blocks, trailing_comment
+from .diagram_text import (
+    DIAGRAM_TAG,
+    record_anchor,
+    side_was_read,
+    sync_reviewed_blocks,
+    trailing_comment,
+    with_pdf_in_origin,
+)
 from .fen_tools import DIAGRAM_MARK, is_valid_fen, start_fen_of
 from .game_splitter import GameSegment, split_games
 from .normalizer import LiveTextNormalizer
@@ -310,6 +317,10 @@ class _Game:
         """
         body = raw_text[segment.raw_offset : segment.end_offset]
         head, comment = _without_trailing_comment(self.text)
+        # Longe do bloco, o comentario precisa dizer de que PDF ele e: ele passa a ser a unica
+        # ancora deste diagrama no texto, e dois livros com a mesma pagina e o mesmo numero de
+        # diagrama escreviam ali comentarios iguais (`diagram_text.with_pdf_in_origin`).
+        comment = with_pdf_in_origin(comment, segment.headers.get("Site", ""))
         self.text = f"{head[:at]} {DIAGRAM_MARK}{comment}{head[at:]}{body}"
 
 

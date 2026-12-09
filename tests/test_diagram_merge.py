@@ -30,8 +30,8 @@ from pgn_live_editor.core.diagram_merge import (
 )
 from pgn_live_editor.core.diagram_text import (
     diagram_block,
-    diagram_comment,
     diagram_header_block,
+    mark_comment,
     place_in_text,
 )
 from pgn_live_editor.core.fen_tools import DIAGRAM_MARK
@@ -61,8 +61,12 @@ def block(**changes) -> str:
 
 
 def mark(**changes) -> str:
-    """O que a juncao deixa no lugar do bloco: a marca e, com ela, o comentario do diagrama."""
-    return f"{DIAGRAM_MARK} {diagram_comment({**READ, **changes}, problems=True)}"
+    """O que a juncao deixa no lugar do bloco: a marca e, com ela, o comentario do diagrama.
+
+    Longe do bloco, o comentario ganha o nome do PDF na origem: ele passa a ser a unica ancora
+    deste diagrama no texto (`diagram_text.with_pdf_in_origin`).
+    """
+    return f"{DIAGRAM_MARK} {mark_comment({**READ, **changes}, problems=True)}"
 
 
 def document(*parts: str) -> str:

@@ -21,7 +21,7 @@ from window_driver import trigger
 
 from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance
 from pgn_live_editor.core.diagram_review import apply_manual_fen, record_review_reasons
-from pgn_live_editor.core.diagram_text import diagram_comment
+from pgn_live_editor.core.diagram_text import diagram_comment, mark_comment
 from pgn_live_editor.core.fen_tools import DIAGRAM_MARK
 from pgn_live_editor.services.diagram_ocr import DiagramRecognition
 from pgn_live_editor.services.export_service import build_book_pgn
@@ -427,7 +427,7 @@ class ReviewedBlockTests(unittest.TestCase):
 
         self.review_in_queue(accept)
 
-        accepted = diagram_comment({**record, "review": "accepted"}, problems=False)
+        accepted = mark_comment({**record, "review": "accepted"}, problems=False)
         self.assertEqual(f"1. e4 e5 {DIAGRAM_MARK} {accepted}\n2. Nf3 *\n", self.editor.document_text())
         self.assertIn("1 confirmado(s) pelos lances: ali só há o comentário", self.window.statusBar().currentMessage())
 
