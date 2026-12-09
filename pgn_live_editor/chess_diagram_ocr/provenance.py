@@ -17,6 +17,24 @@ from .config import ACCEPT_MIN_CONFIDENCE, ORIENTATION_MIN_MARGIN
 from .fen_utils import check_position
 from .record_fields import as_float, as_optional_float, as_sequence
 
+SIDE_SOURCE_MANUAL = "manual"
+"""A pessoa declarou a vez na revisao (`core/diagram_review.apply_manual_fen`)."""
+
+SIDE_SOURCE_MOVES = "moves"
+"""Os lances da propria partida levam a esta posicao, e a vez e a deles.
+
+So a conversao de livro o escreve (`core/diagram_merge.accept_merged_diagrams`), e por isso
+nao esta no `semantics.SideSource`: aquele vocabulario e o da leitura do PDF, e este lado
+nao foi lido de pagina nenhuma -- veio de a partida chegar a colocacao de pecas do diagrama.
+"""
+
+CONFIRMED_SOURCES: frozenset[str] = frozenset((SIDE_SOURCE_MANUAL, SIDE_SOURCE_MOVES))
+"""As procedencias em que o FEN do registro nao e mais a leitura da maquina.
+
+O que se mediu da leitura -- confianca, margem de orientacao, roque inferido, casas
+reparadas -- descreve a leitura, e nao a posicao que a substituiu. Ver `review_reasons`.
+"""
+
 CastlingSource = Literal["text", "inferred", "none"]
 """`text`: o livro declarou o roque. `inferred`: so a posicao o permite, e por isso ele fica
 fora do FEN ate alguem confirmar (O-04). `none`: nenhum roque cabe nesta posicao."""
@@ -39,7 +57,8 @@ class DiagramProvenance:
     side_source: str
     """Procedencia da vez no vocabulario de `semantics.SideSource` ("text", "symbol" -- a pergunta
     de exercicio "□ 1.?" --, "caption-move", "legality", "impossible", "default"...), ou
-    "manual" depois da revisao. Vazia em registro antigo. So "default" e chute."""
+    "manual" depois da revisao, ou "moves" depois de a partida confirmar a posicao. Vazia em
+    registro antigo. So "default" e chute."""
 
     side_conflicting: bool
     """O texto disse um lado e a legalidade impos o outro."""
@@ -162,10 +181,12 @@ def review_reasons(
 
     Revisado a mao (`side_source == "manual"`), o FEN e decisao da pessoa: o que se mediu da
     leitura (confianca, orientacao, roque inferido, reparo) nao descreve mais aquela posicao, e
-    so a legalidade continua valendo.
+    so a legalidade continua valendo. Confirmado pelos lances (`"moves"`), vale o mesmo por
+    outro caminho: a posicao e a da partida naquele lance, e nao a que a rede leu
+    (`CONFIRMED_SOURCES`).
     """
     position = check_position(provenance.fen)
-    machine = provenance.side_source != "manual"
+    machine = provenance.side_source not in CONFIRMED_SOURCES
     margin = provenance.orientation_margin
     rules = (
         (ReviewReason.LOW_CONFIDENCE, machine and confidence < ACCEPT_MIN_CONFIDENCE),

@@ -22,6 +22,11 @@ copia do bloco, que cortava em duas a partida sendo editada.
 **So a colocacao de pecas e comparada.** O lado a jogar e o roque do bloco vem de
 heuristica (`side_to_move`, `font_diagram.deduced_castling`) e nao provam nada.
 
+O registro do diagrama no projeto tambem muda com isso (`accept_merged_diagrams`): a posicao
+dele passa a ser a da partida naquele lance e ele sai aceito, porque a coincidencia exata da
+colocacao de pecas e prova melhor do que qualquer coisa que a revisao fosse conferir ali. Com
+uma excecao: decisao de pessoa nao e sobreposta.
+
 A janela e da **linha principal**, e nao do ultimo lance lido. Medido nos quatro
 livros da Fase 43 (1525 diagramas): o fim da linha principal confirma 138
 diagramas; a janela de `MERGE_LOOKBACK_PLIES` meio-lances acrescenta 19, nenhum a
@@ -33,17 +38,20 @@ de errar e juntar duas partidas que nao eram uma.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import partial
+from typing import Any
 
 import chess
 
-from .diagram_text import DIAGRAM_TAG, trailing_comment
+from .diagram_review import apply_confirmed_fen
+from .diagram_text import DIAGRAM_TAG, record_anchor, sync_reviewed_blocks, trailing_comment
 from .fen_tools import DIAGRAM_MARK, is_valid_fen, start_fen_of
 from .game_splitter import GameSegment, split_games
 from .normalizer import LiveTextNormalizer
 from .parser import MoveNode, TolerantParser
-from .text_ops import nag_end_of
+from .text_ops import apply_edits, nag_end_of
 from .tokenizer import PGNTokenizer
 
 #: Quantos meio-lances da linha principal o diagrama ainda pode estar atras do fim
@@ -79,6 +87,14 @@ class DiagramVerdict:
     reason: str
     #: Quantos meio-lances antes do fim da linha principal o diagrama confere. So em `MERGED`.
     plies_back: int | None = None
+    fen: str = ""
+    """A posicao da partida no lance da marca, em FEN completo. Vazia fora de `MERGED`.
+
+    E o que a partida prova a mais do que a colocacao de pecas: a vez de jogar, os direitos
+    de roque e o en passant daquele lance, que a leitura do diagrama nunca teve de onde tirar
+    (`side_to_move`, `font_diagram.deduced_castling`). `accept_merged_diagrams` a leva ao
+    registro do projeto, que ate aqui ficava com o FEN chutado do bloco que saiu do texto.
+    """
 
 
 @dataclass(frozen=True)
@@ -123,6 +139,89 @@ def merge_confirmed_diagrams(text: str, *, locale: str = "en") -> DiagramMergeRe
         game = _Game.of(text, segment)
     done.append(game.text)
     return DiagramMergeResult("".join(done), tuple(verdicts))
+
+
+# ---------------------------------------------------------------------------
+# O que a juncao faz ao registro do diagrama no projeto
+# ---------------------------------------------------------------------------
+
+#: O unico estado de revisao em que o diagrama ainda esta na fila -- e tambem o de um registro
+#: sem o campo. Rejeitado, ignorado e comentado sao decisoes de pessoa, e aceito ja esta
+#: resolvido: a coincidencia dos lances nao passa por cima de nenhum dos quatro.
+_UNDECIDED = "pending"
+
+
+@dataclass(frozen=True)
+class DiagramAcceptance:
+    """O que a juncao fez aos registros do projeto, e o texto com os comentarios em dia."""
+
+    text: str
+    accepted: tuple[dict[str, Any], ...]
+    """O registro de cada diagrama que passou a aceito, com o FEN da partida."""
+    kept: tuple[dict[str, Any], ...]
+    """Os que a partida confirmou e que ja nao estavam pendentes: o registro ficou como estava.
+
+    Decisao de pessoa (rejeitado, ignorado, comentado) ou aceite que a propria politica da
+    leitura ja dera. Nos dois casos nao ha fila de onde tirar o diagrama, e por isso o FEN
+    deles tambem fica: trocar a posicao de um registro ja decidido e outra decisao, e nao
+    esta e que os lances provam.
+
+    O comentario deles no texto e posto em dia como o dos aceitos. O texto convertido e
+    sempre mais velho que a decisao -- o bloco foi escrito pela leitura do PDF --, e sem isso
+    a segunda conversao do mesmo livro deixava "revisão necessária" ao lado da marca de todo
+    diagrama que a primeira ja tinha aceito.
+    """
+
+
+def accept_merged_diagrams(
+    text: str, records: list[dict[str, Any]], verdicts: Iterable[DiagramVerdict]
+) -> DiagramAcceptance:
+    """Aceita o registro de cada diagrama que os lances da partida confirmaram.
+
+    A posicao do registro passa a ser a da partida naquele lance, inteira: a colocacao de
+    pecas que a comparacao provou, e com ela a vez, o roque e o en passant, que a leitura do
+    diagrama nunca teve de onde tirar. Com isso o que se mediu da leitura deixa de descrever
+    a posicao, e a politica da R-505 volta a julgar o registro do zero
+    (`diagram_review.apply_confirmed_fen`) -- o que o tira da fila, da contagem de pendentes
+    da exportacao e do "revisão necessária" do comentario no texto.
+
+    **Decisao de pessoa nao e sobreposta.** Vira aceito so o registro pendente (ou sem o
+    campo, que e a mesma coisa). Um diagrama rejeitado na revisao e juntado depois numa
+    reconversao continua rejeitado, e com ele a quarentena da partida dele na exportacao: a
+    coincidencia dos lances e prova sobre a posicao, nao sobre o que a pessoa quis.
+
+    `records` e mudado no lugar, como `diagram_review.upsert_record`. O texto devolvido e o
+    recebido com o comentario de cada marca dizendo o que o registro dela diz.
+    """
+    by_anchor: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for record in records:
+        by_anchor.setdefault(record_anchor(record), []).append(record)
+    changes: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    accepted: list[dict[str, Any]] = []
+    kept: list[dict[str, Any]] = []
+    for verdict in verdicts:
+        if verdict.reason != MERGED:
+            continue
+        # Dois registros com a mesma ancora (o mesmo nome de PDF em pastas diferentes): nada
+        # no texto diz de qual deles e a marca, como em `diagram_text.sync_reviewed_blocks`.
+        found = by_anchor.get((verdict.site, verdict.diagram), [])
+        if len(found) != 1:
+            continue
+        record = found[0]
+        if str(record.get("review", _UNDECIDED)) != _UNDECIDED:
+            kept.append(record)
+            # O texto convertido traz o bloco como a leitura o escreveu, e a decisao veio
+            # depois dele: o comentario e comparado com o do registro pendente, que e o que
+            # ele diz, e passa a dizer o que o registro diz hoje.
+            changes.append(({**record, "review": _UNDECIDED}, record))
+            continue
+        before = dict(record)
+        apply_confirmed_fen(record, verdict.fen)
+        if record != before:
+            accepted.append(record)
+            changes.append((before, record))
+    sync = sync_reviewed_blocks(text, changes)
+    return DiagramAcceptance(apply_edits(text, sync.edits), tuple(accepted), tuple(kept))
 
 
 # ---------------------------------------------------------------------------
@@ -208,9 +307,10 @@ def _absorb(game: _Game, raw_text: str, segment: GameSegment, reader: _Reader) -
     if not main_line:
         return verdict(NO_MOVES)
     for plies_back, move in enumerate(reversed(main_line[-MERGE_LOOKBACK_PLIES:])):
-        if _placement_after(move) == placement:
+        board = _board_after(move)
+        if board is not None and board.board_fen() == placement:
             game.absorb(raw_text, segment, nag_end_of(game.text, move))
-            return verdict(MERGED, plies_back)
+            return verdict(MERGED, plies_back, board.fen())
     return verdict(MISMATCH)
 
 
@@ -225,22 +325,25 @@ def _placement_of(fen: str) -> str | None:
     return chess.Board(fen).board_fen() if is_valid_fen(fen) else None
 
 
-def _placement_after(move: MoveNode) -> str | None:
-    """A colocacao de pecas depois deste lance; `None` se ele nao foi jogado.
+def _board_after(move: MoveNode) -> chess.Board | None:
+    """O tabuleiro depois deste lance; `None` se ele nao foi jogado.
 
     Mesma conta do `parser._compute_fen_after_move`, sem o cache dele: aqui cada
     lance e perguntado uma vez por diagrama, e nao uma vez por variante.
+
+    O tabuleiro, e nao so a colocacao de pecas: a comparacao usa `board_fen()`, e o
+    veredito leva o `fen()` inteiro -- a vez, o roque e o en passant daquele lance.
     """
     board = move.parent_board() if move.is_valid else None
     if board is None:
         return None
     if move.is_null_move:
-        return board.board_fen()
+        return board
     try:
         board.push_san(move.display_san)
     except ValueError:
         return None
-    return board.board_fen()
+    return board
 
 
 class _Reader:

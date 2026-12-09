@@ -139,6 +139,15 @@ def _site(record: Record) -> str:
     return f"{pdf_name} - página {_page(record)}"
 
 
+def record_anchor(record: Record) -> tuple[str, str]:
+    """A ancora com que o texto nomeia este diagrama: o `Site` do bloco e o numero dele.
+
+    Publica porque e tambem a ancora que `diagram_merge.DiagramVerdict` traz: e por ela que
+    o veredito de um diagrama juntado encontra o registro dele no projeto.
+    """
+    return (_site(record), str(record.get("diagram", "?")))
+
+
 def _comment_safe(value: object) -> str:
     """Um valor do OCR pronto para morar dentro de `{...}`.
 
@@ -250,7 +259,7 @@ def place_in_text(text: str, record: Record) -> DiagramPlace | None:
     mais, e o clique escrevia uma segunda copia que cortava em duas a partida sendo editada.
     """
     blocks = _diagram_blocks(text)
-    anchor = (_site(record), str(record.get("diagram", "?")))
+    anchor = record_anchor(record)
     for block, tags in blocks:
         if _anchor_of(tags) == anchor:
             return DiagramPlace(block.start(), block.end(), merged=False)
@@ -302,11 +311,15 @@ class BlockSync:
     left_alone: list[Record]
     """O registro revisado de cada bloco deixado como estava."""
     merged: list[Record]
-    """O registro revisado de cada diagrama que virou marca `{[#]}`: nao ha FEN para reescrever.
+    """O registro revisado de cada diagrama que virou marca `{[#]}`: ali so ha o comentario.
 
     Eram o silencio desta passada. No Hansen, 104 dos 126 diagramas nao tinham bloco nenhum
     no texto depois de `diagram_merge`, e a revisao de todos eles saia daqui sem edicao, sem
     aviso e sem contagem -- a barra dizia "19 diagrama(s) atualizado(s)" e mais nada.
+
+    O comentario deles entra em `edits` como o de qualquer bloco: e o unico lugar do texto
+    que ainda fala deste diagrama, e e ele que dizia "revisão necessária" ao lado de uma
+    posicao que a propria partida ja tinha confirmado.
     """
 
     @property
@@ -324,9 +337,10 @@ def sync_reviewed_blocks(text: str, changes: Iterable[tuple[Record, Record]]) ->
     a pessoa mexeu num deles, o bloco inteiro fica como esta e volta em `left_alone`. Os
     outros cabecalhos e os lances do bloco nunca sao tocados. Rodar de novo nao muda nada.
 
-    O diagrama que a partida confirmou nao tem bloco: ele volta em `merged`, para ser dito e
-    nao reescrito. O que nao esta no texto de jeito nenhum nao volta em lista alguma -- nao
-    ha o que dizer sobre um diagrama que o texto nunca recebeu.
+    O diagrama que a partida confirmou nao tem bloco: dele se reescreve o comentario da marca,
+    pela mesma regra, e ele volta em `merged` para ser dito tambem. O que nao esta no texto de
+    jeito nenhum nao volta em lista alguma -- nao ha o que dizer sobre um diagrama que o texto
+    nunca recebeu.
     """
     by_anchor = _changed_by_anchor(changes)
     edits: list[TextEdit] = []
@@ -349,13 +363,20 @@ def sync_reviewed_blocks(text: str, changes: Iterable[tuple[Record, Record]]) ->
             left_alone.append(reviews[0][2])
         elif replacement.replacement != text[replacement.start : replacement.end]:
             edits.append(replacement)
-    merged = [
-        after
-        for anchor, reviews in by_anchor.items()
-        if anchor not in with_block
-        for *_rest, after in reviews
-        if _merged_place(text, after, blocks) is not None
-    ]
+    merged: list[Record] = []
+    for anchor, reviews in by_anchor.items():
+        if anchor in with_block:
+            continue
+        for old, new, after in reviews:
+            place = _merged_place(text, after, blocks)
+            if place is None:
+                continue
+            merged.append(after)
+            # Dois registros com a mesma ancora: nada no texto diz de qual deles e a marca,
+            # como no bloco. Duas edicoes no mesmo comentario seriam uma escolha as cegas.
+            comment = _rewrite_comment(text, place, old, new) if len(reviews) == 1 else None
+            if comment is not None:
+                edits.append(comment)
     return BlockSync(edits, left_alone, merged)
 
 
@@ -424,7 +445,7 @@ def _changed_by_anchor(changes: Iterable[tuple[Record, Record]]) -> dict[tuple[s
     for before, after in changes:
         old, new = _Generated.of(before), _Generated.of(after)
         if old != new:
-            by_anchor.setdefault((_site(after), str(after.get("diagram", "?"))), []).append((old, new, after))
+            by_anchor.setdefault(record_anchor(after), []).append((old, new, after))
     return by_anchor
 
 
@@ -467,6 +488,21 @@ def _rewrite(
         pieces += [text[cursor:start], value]
         cursor = end
     return TextEdit(first, last, "".join(pieces))
+
+
+def _rewrite_comment(text: str, place: DiagramPlace, old: _Generated, new: _Generated) -> TextEdit | None:
+    """O comentario da marca `{[#]}` com o que o registro revisado gera; None se nao ha o que trocar.
+
+    Sem FEN e sem marca de revisao: `diagram_merge` tirou o bloco do texto, e o comentario e
+    tudo o que restou deste diagrama ali. A regra e a do bloco -- so se reescreve o que ainda
+    diz o que o registro de antes gerou (ou ja diz o de depois) --, e por isso o comentario
+    mudado a mao fica como esta.
+    """
+    current = text[place.start : place.end]
+    variant = 1 if " | problemas: " in current else 0
+    if current not in (old.comments[variant], new.comments[variant]):
+        return None
+    return None if new.comments[variant] == current else TextEdit(place.start, place.end, new.comments[variant])
 
 
 def _comment_above(text: str, block_start: int, record: Record) -> tuple[int, int] | None:

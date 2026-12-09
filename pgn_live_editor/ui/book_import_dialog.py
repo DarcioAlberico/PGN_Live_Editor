@@ -28,6 +28,7 @@ from ..core.book_import import (
     BookImportOptions,
     convert_book_text,
 )
+from ..core.diagram_merge import DiagramVerdict
 
 OPTION_LABELS: tuple[tuple[str, str], ...] = (
     ("map_symbols", "Converter os símbolos da fonte do livro (² ³ µ +– © ‚) em avaliações"),
@@ -56,6 +57,7 @@ class BookImportDialog(QDialog):
         #: `locale` sozinho nao serve de nome -- e um metodo de `QWidget`, e
         #: atribui-lo aqui o sobrescrevia neste dialogo.
         self.notation_locale = notation_locale
+        self._merged_diagrams: tuple[DiagramVerdict, ...] = ()
         self.setWindowTitle("Converter texto de livro")
         self.resize(880, 640)
 
@@ -120,8 +122,19 @@ class BookImportDialog(QDialog):
     def converted_text(self) -> str:
         return self.preview.toPlainText()
 
+    def merged_diagrams(self) -> tuple[DiagramVerdict, ...]:
+        """Os diagramas que os lances da propria partida confirmaram na previa que esta na tela.
+
+        Da mesma conversao que escreveu a previa, e nao de uma segunda: e o que permite ao
+        registro de cada um desses diagramas sair aceito quando a previa for aplicada, com a
+        posicao da partida no lance da marca. Reconverter aqui poderia aceitar um diagrama que
+        o texto aplicado nao confirma.
+        """
+        return self._merged_diagrams
+
     def _refresh_preview(self):
         report = convert_book_text(self.source_text, self.options())
+        self._merged_diagrams = report.merged_diagrams
         self.lbl_summary.setText(report.summary())
         if report.notes:
             self.lbl_notes.setText("Decisões sem certeza:\n• " + "\n• ".join(report.notes))

@@ -129,7 +129,7 @@ class MainWindow(QMainWindow):
         self.book = BookController(self, self.session, self.review)
         self.diagrams = PdfDiagramController(self, self.session)
         self.full_pdf = FullPdfController(self, self.session)
-        self.edits = EditCommands(self)
+        self.edits = EditCommands(self, self.session)
         self.exports = ExportController(self, self.session)
         self.reports = ReportsController(self, self.session)
         self.pdf_panel.dialog_directory = self.session.dialog_directory

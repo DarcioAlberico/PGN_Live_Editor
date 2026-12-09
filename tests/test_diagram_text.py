@@ -204,26 +204,38 @@ class AnchorTests(unittest.TestCase):
 
 
 class JoinedDiagramTests(unittest.TestCase):
-    """O diagrama que a propria partida confirmou nao tem bloco: ele e contado, e nao reescrito.
+    """O diagrama que a propria partida confirmou nao tem bloco: dele se reescreve o comentario.
 
     `diagram_merge` troca o bloco pela marca `{[#]}` e leva o comentario do diagrama com ela.
-    Nao ha FEN nem `[DiagramOCRReview]` no texto para seguir a revisao -- a posicao sai dos
-    lances --, e antes a passada saia daqui sem edicao, sem aviso e sem contagem.
+    Nao ha FEN nem `[DiagramOCRReview]` ali -- a posicao sai dos lances --, mas o comentario
+    continua dizendo "revisão necessária" ao lado de uma posicao ja decidida, e e o unico
+    lugar do texto que ainda fala deste diagrama.
     """
 
     def joined(self, record=READ) -> str:
         return f"1. e4 e5 {DIAGRAM_MARK} {diagram_comment(record, problems=True)}\n2. Nf3 *\n"
 
-    def test_the_review_of_a_joined_diagram_is_counted_apart(self):
+    def test_the_comment_of_a_joined_diagram_follows_the_review(self):
         sync = sync_reviewed_blocks(self.joined(), [(READ, BLACK)])
 
-        self.assertEqual(([], []), (sync.edits, sync.left_alone))
+        self.assertEqual([], sync.left_alone)
         self.assertEqual([BLACK], sync.merged)
+        self.assertEqual(self.joined(BLACK), apply_edits(self.joined(), sync.edits))
 
-    def test_the_text_of_a_joined_diagram_is_not_touched(self):
-        text = self.joined()
+    def test_the_mark_and_the_moves_around_the_comment_stay(self):
+        result = apply_edits(self.joined(), sync_reviewed_blocks(self.joined(), [(READ, BLACK)]).edits)
 
-        self.assertEqual(text, apply_edits(text, sync_reviewed_blocks(text, [(READ, BLACK)]).edits))
+        self.assertIn(f"1. e4 e5 {DIAGRAM_MARK} {{ Diagrama OCR 0:", result)
+        self.assertNotIn("revisão necessária", result)
+        self.assertIn("2. Nf3 *", result)
+
+    def test_a_comment_changed_by_hand_is_left_as_it_is(self):
+        text = self.joined().replace("confiança 100.0%", "confiança conferida a olho")
+
+        sync = sync_reviewed_blocks(text, [(READ, BLACK)])
+
+        self.assertEqual([], sync.edits)
+        self.assertEqual([BLACK], sync.merged)
 
     def test_a_diagram_with_a_block_is_rewritten_and_not_counted_as_joined(self):
         sync = sync_reviewed_blocks(full_pdf_text(READ), [(READ, BLACK)])
@@ -237,7 +249,7 @@ class JoinedDiagramTests(unittest.TestCase):
 
         sync = sync_reviewed_blocks(text, [(READ, BLACK), (neighbour, {**neighbour, "review": "accepted"})])
 
-        self.assertEqual(1, sync.updated)
+        self.assertEqual(2, sync.updated)
         self.assertEqual([BLACK], sync.merged)
 
 

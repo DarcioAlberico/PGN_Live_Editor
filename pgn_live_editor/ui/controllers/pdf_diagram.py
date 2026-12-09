@@ -374,8 +374,9 @@ class PdfDiagramController(Controller):
         estao, sao ditos numa caixa: sem isso o PGN exportado contradiria a revisao calado.
 
         O diagrama que a propria partida confirmou nao tem bloco -- a posicao dele sai dos
-        lances -- e tambem e dito, em vez de sair da conta. No Hansen eram 104 de 126
-        diagramas revisados dos quais a barra nao dizia uma palavra.
+        lances --, e o que se reescreve dele e o comentario da marca; ele e dito a parte, em
+        vez de sair da conta. No Hansen eram 104 de 126 diagramas revisados dos quais a barra
+        nao dizia uma palavra.
         """
         sync = sync_reviewed_blocks(self.editor.document_text(), changes)
         if sync.edits:
@@ -392,7 +393,7 @@ class PdfDiagramController(Controller):
             )
         parts = [f"{sync.updated} diagrama(s) atualizado(s) no texto."] if sync.updated else []
         if sync.merged:
-            parts.append(f"{len(sync.merged)} confirmado(s) pelos lances, sem bloco a reescrever.")
+            parts.append(f"{len(sync.merged)} confirmado(s) pelos lances: ali só há o comentário.")
         return " ".join(parts)
 
     def _apply_diagram_fen(self, fen: str):

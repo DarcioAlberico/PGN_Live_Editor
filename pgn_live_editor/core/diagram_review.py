@@ -8,7 +8,13 @@ from typing import Any, Literal
 import chess
 
 from ..chess_diagram_ocr.fen_utils import check_position
-from ..chess_diagram_ocr.provenance import DiagramProvenance, ReviewReason, review_reasons
+from ..chess_diagram_ocr.provenance import (
+    SIDE_SOURCE_MANUAL,
+    SIDE_SOURCE_MOVES,
+    DiagramProvenance,
+    ReviewReason,
+    review_reasons,
+)
 from ..chess_diagram_ocr.record_fields import as_float, as_int
 
 
@@ -69,13 +75,33 @@ def apply_manual_fen(record: dict[str, Any], fen: str) -> None:
     O estado de revisao sai da mesma politica que julgou a leitura: depois da pessoa, so a
     legalidade do FEN dela ainda segura o diagrama na fila.
     """
+    _apply_reviewed_fen(record, fen, SIDE_SOURCE_MANUAL)
+
+
+def apply_confirmed_fen(record: dict[str, Any], fen: str) -> None:
+    """A posicao a que os lances da partida chegaram substitui a lida, e a vez e a deles.
+
+    O mesmo caminho da revisao a mao, com outra fonte: ali quem conferiu foi a pessoa, aqui
+    foi a partida -- a colocacao de pecas do diagrama e exatamente a daquele lance
+    (`diagram_merge`). O que se mediu da leitura deixa de valer com isso (`CONFIRMED_SOURCES`),
+    e a politica da R-505 volta a julgar o registro: so a legalidade da posicao nova ainda o
+    segura na fila, e uma posicao a que os lances chegam e legal.
+
+    **A prova e so da colocacao de pecas.** A vez, o roque e o en passant vem da partida, que
+    e a melhor fonte que existe para eles, e nao de uma segunda coincidencia conferida.
+    """
+    _apply_reviewed_fen(record, fen, SIDE_SOURCE_MOVES)
+
+
+def _apply_reviewed_fen(record: dict[str, Any], fen: str, side_source: str) -> None:
+    """A posicao conferida no lugar da lida, e o estado de revisao julgado de novo."""
     position = check_position(fen)
     placement, side = fen.split()[:2]
     record.update(
         placement=placement,
         fen=fen,
         side_to_move=side,
-        side_source="manual",
+        side_source=side_source,
         side_conflicting=False,
         is_legal=position.is_legal,
         problems=list(position.problems),

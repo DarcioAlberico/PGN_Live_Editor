@@ -374,12 +374,13 @@ class ReviewedBlockTests(unittest.TestCase):
         self.assertIn('[DiagramOCRReview "0"]', _diagram_block(text))
         self.assertNotIn("revisão necessária", text)
 
-    def test_accepting_a_diagram_confirmed_by_the_moves_is_said_and_not_rewritten(self):
-        """Sem bloco no texto nao ha FEN a seguir a revisao, e a barra diz isso em vez de calar.
+    def test_accepting_a_diagram_confirmed_by_the_moves_rewrites_its_comment(self):
+        """Sem bloco no texto, o comentario da marca e o que segue a revisao -- e e dito.
 
-        `diagram_merge` troca o bloco do diagrama que a partida confirma pela marca `{[#]}`.
-        No Hansen eram 104 dos 126 diagramas revisados, e a passada pelo texto nao dizia uma
-        palavra sobre nenhum deles.
+        `diagram_merge` troca o bloco do diagrama que a partida confirma pela marca `{[#]}` e
+        leva o comentario com ela. Nao ha FEN nem `[DiagramOCRReview]` ali, mas o comentario
+        dizia "revisão necessária" depois de a pessoa aceitar. No Hansen eram 104 dos 126
+        diagramas revisados, e a passada pelo texto nao dizia uma palavra sobre nenhum deles.
         """
         record = _reading().to_record(pdf_path=str(self.book), page=10)
         self.window.project.state.diagram_records.append(record)
@@ -392,8 +393,9 @@ class ReviewedBlockTests(unittest.TestCase):
 
         self.review_in_queue(accept)
 
-        self.assertEqual(text, self.editor.document_text())
-        self.assertIn("1 confirmado(s) pelos lances, sem bloco a reescrever", self.window.statusBar().currentMessage())
+        accepted = diagram_comment({**record, "review": "accepted"}, problems=False)
+        self.assertEqual(f"1. e4 e5 {DIAGRAM_MARK} {accepted}\n2. Nf3 *\n", self.editor.document_text())
+        self.assertIn("1 confirmado(s) pelos lances: ali só há o comentário", self.window.statusBar().currentMessage())
 
     def test_a_diagram_reviewed_by_double_click_rewrites_its_block(self):
         self.editor.load_document_text("1. e4 e5 *", cursor_position=len("1. e4 e5 *"))

@@ -50,7 +50,7 @@ from .book_games import mark_games
 from .candidates import ENGLISH_PIECE_LETTERS, LOCALE_PIECE_MAPS
 from .delimiters import comment_spans, in_comment, structural_chars
 from .descriptive import FALLBACK_ORDER, LANGUAGES, parse_descriptive
-from .diagram_merge import merge_confirmed_diagrams
+from .diagram_merge import DiagramVerdict, merge_confirmed_diagrams
 from .fen_tools import DIAGRAM_MARK
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols
 from .normalizer import LiveTextNormalizer, comment_span_end
@@ -335,6 +335,14 @@ class BookImportReport:
     text: str
     stats: Counter = field(default_factory=Counter)
     notes: list[str] = field(default_factory=list)
+    merged_diagrams: tuple[DiagramVerdict, ...] = ()
+    """O veredito de cada diagrama que os lances da propria partida confirmaram.
+
+    Nao e contagem: cada um traz a ancora do diagrama e a posicao da partida no lance da
+    marca, que e o que `diagram_merge.accept_merged_diagrams` leva ao registro do projeto
+    quando a conversao e aplicada. So este relatorio liga as duas coisas -- o texto saiu sem
+    o bloco, e com ele sumiu o `[FEN]` por onde se chegaria ao registro.
+    """
 
     def summary(self) -> str:
         pieces = [
@@ -1305,6 +1313,7 @@ def _merge_diagrams(report: BookImportReport, options: BookImportOptions) -> Non
     """
     merge = merge_confirmed_diagrams(report.text, locale=options.locale)
     report.text = merge.text
+    report.merged_diagrams = merge.merged
     report.stats["merged_diagrams"] += len(merge.merged)
 
 

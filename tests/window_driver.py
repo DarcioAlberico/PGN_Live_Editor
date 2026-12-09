@@ -21,6 +21,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from pgn_live_editor.services.engine_service import ENGINE_ENV_VAR
+from pgn_live_editor.ui.book_import_dialog import BookImportDialog
 from pgn_live_editor.ui.preferences_dialog import PreferencesDialog
 
 # O relogio que a pessoa sente: a recuperacao e gravada a cada 30 s, e o OCR de
@@ -53,6 +54,12 @@ def import_file(window, path: Path) -> None:
         mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Discard),
     ):
         trigger(window, "Importar PGN ou texto...")
+
+
+def convert_book(window) -> None:
+    """Estrutura > Converter texto de livro..., aplicando a previa como o dialogo a mostra."""
+    with mock.patch.object(BookImportDialog, "exec", return_value=BookImportDialog.DialogCode.Accepted):
+        trigger(window, "Converter texto de livro...")
 
 
 def save_project_as(window, path: Path) -> None:
