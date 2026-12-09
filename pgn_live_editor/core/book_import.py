@@ -730,19 +730,32 @@ def _token_kind(match: re.Match) -> str:
     return "nag" if group == "nag" else "prose"
 
 
-def _split_at_guarded_number(match: re.Match) -> list[_Tok]:
-    """O atomo partido em numero de prosa + lance solto; vazio quando o numero dele e de lance mesmo.
+def _guarded_number_tokens(match: re.Match) -> list[_Tok]:
+    """O numero que a palavra antes dele nega, em prosa; vazio quando ele e numero de lance mesmo.
 
-    `diagrama 12 P4R` tem lance -- `P4R` --, mas nao tem numero de lance: o `12`
-    e o do diagrama, e e a guarda do normalizador que o diz. Inteiro, o atomo
-    chegava ao movetext como `12 P4R` e o diagrama virava o lance 12 da partida.
-    Partido, o numero volta a prosa e o lance fica solto, que e exatamente onde a
-    regra 3 decide por vizinhanca -- a guarda nega o numero, nao o lance.
+    Duas formas da pagina chegam aqui, e para as duas quem decide e a guarda do
+    normalizador -- uma lista de palavras so no programa.
 
-    So o numero **sem ponto** passa por aqui, como no normalizador: o do atomo
-    algebrico sempre tem ponto, e `12. P4R` nao e o que a pagina escreve depois
-    de "diagrama".
+    O numero **solto**, que o livro escreve com o ponto da frase colado:
+    `Chapter 6.`, `Final 9.`, `Game 11.`. Ele nao e lance nenhum, entao volta
+    inteiro a prosa. Lido como lance, ele chegava ao movetext **atras** do numero
+    corrente, e numero para tras o parser le como citacao: a citacao ia dali ate a
+    partida retomar e os lances que ela colhesse saiam da linha -- 57 num trecho
+    do *100 Finais*, 29 no *Stonewall*.
+
+    E o numero **sem ponto** grudado num lance descritivo: `diagrama 12 P4R` tem
+    lance -- `P4R` --, mas nao tem numero de lance. Inteiro, o atomo chegava ao
+    movetext como `12 P4R` e o diagrama virava o lance 12 da partida. Partido, o
+    numero volta a prosa e o lance fica solto, que e exatamente onde a regra 3
+    decide por vizinhanca -- a guarda nega o numero, nao o lance.
+
+    O numero **com** ponto grudado num lance nao passa por aqui, de proposito:
+    `Por exemplo 10.Nd4 11.c3` e `a variante 1.d4 d5` sao linhas de verdade, e nos
+    quatro livros da auditoria toda palavra de referencia antes de um numero assim
+    vinha de uma frase que o ponto anterior tinha fechado.
     """
+    if _matched_group(match) == "number":
+        return [_Tok("prose", match.group(0), match.start())] if _guarded_number(match.string, match.start()) else []
     number = match.group("dnum")
     if number is None or "." in number or not _is_a_move(match):
         return []
@@ -761,9 +774,9 @@ def _classify(text: str, locale: str) -> list[_Tok]:
         kind = _token_kind(match)
         if not kind:
             continue
-        split = _split_at_guarded_number(match)
-        if split:
-            tokens += split
+        guarded = _guarded_number_tokens(match)
+        if guarded:
+            tokens += guarded
         else:
             tokens.append(_Tok(kind, match.group(0), match.start()))
     return tokens

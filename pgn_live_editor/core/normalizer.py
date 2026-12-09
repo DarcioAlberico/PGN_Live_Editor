@@ -179,9 +179,18 @@ class LiveTextNormalizer:
         r")"
     )
     # Palavras que antecedem um numero que nao e de lance (`diagrama 23 ...`).
+    # `final`, `seção` e `parágrafo` entraram pelos quatro livros da auditoria: o
+    # *100 Finais* remete 18 vezes ao "Final 9." e nomeia cada "Seção 1.", e nos
+    # quatro nenhum numero de lance de verdade vem depois de uma delas (o que vem
+    # depois de "desse final." esta grudado no lance, e numero grudado em lance
+    # nao passa por esta tabela). `lance`, `move` e `variante` ficaram **fora**
+    # de proposito: a pagina tambem os escreve antes de um lance a jogar ("a
+    # variante 1.d4 d5", "Por exemplo 10.Nd4"), e uma palavra que quer dizer
+    # "lance" negando um numero de lance se contradiz.
     NOT_A_MOVE_NUMBER_BEFORE = re.compile(
         r"(?<![^\W\d_])(?:diagram|diagrama|dia|fig|figura|figure|page|p|pag|pág|página|pagina|no|n|nº|núm|num|número|numero"
-        r"|chapter|capítulo|capitulo|game|partida|ex|exercício|exercise|ejemplo|exemplo|example)\.?\s*$",
+        r"|chapter|capítulo|capitulo|game|partida|ex|exercício|exercise|ejemplo|exemplo|example"
+        r"|final|finais|finales|section|seção|secao|sección|seccion|paragraph|parágrafo|paragrafo|párrafo|parrafo)\.?\s*$",
         re.IGNORECASE,
     )
     # A maior palavra da lista tem 9 letras; a folga cobre ponto e espacos.

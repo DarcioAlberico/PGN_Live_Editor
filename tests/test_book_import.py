@@ -24,6 +24,7 @@ from pgn_live_editor.core.book_import import (
 )
 from pgn_live_editor.core.diagram_text import diagram_block
 from pgn_live_editor.core.game_splitter import split_games
+from pgn_live_editor.core.issues import CITATION_COLLECTED
 from pgn_live_editor.core.move_tree import render_game_movetext
 from pgn_live_editor.core.nag_table import (
     NAG_BY_CODE,
@@ -973,6 +974,57 @@ class MoveNumberRegressionTests(unittest.TestCase):
         report = convert_book_text("7.Qd2\nPlacing the queen on d2 in the 6.Bg5 Najdorf is less good here.")
         self.assertEqual(0, report.stats["regressions"])
         self.assertNotIn("(", report.text)
+
+
+class ReferenceNumberTests(unittest.TestCase):
+    """`Chapter 6.` e `Final 9.`: o numero e da referencia impressa, nao do lance.
+
+    O livro remete ao capitulo, ao final ou a partida pelo numero, e o ponto que
+    fecha a frase cola nele a forma de um numero de lance (`Chapter 6.`). Lido
+    como lance, ele chega ao movetext **atras** do numero corrente, e o parser le
+    numero para tras como citacao: a citacao vai dali ate a partida retomar, e o
+    que ela colhe sai da linha -- 57 lances num trecho do *100 Finais* em que o
+    tabuleiro ja estava dessincronizado, 29 no *Stonewall*.
+
+    A guarda e a `NOT_A_MOVE_NUMBER_BEFORE` do normalizador, a mesma que
+    `DiagramNumberTests` ja exercita pelo numero **sem** ponto: o conversor nunca a
+    perguntava pelo numero solto **com** ponto, que e justamente a forma que a
+    pagina imprime.
+    """
+
+    def test_the_number_after_a_chapter_word_stays_in_the_prose(self):
+        page = "7.Qd2 Be7 This is the position from Chapter 6. 8.O-O-O Nbd7"
+
+        report = convert_book_text(page)
+
+        self.assertEqual("7.Qd2 Be7 {This is the position from Chapter 6.} 8.O-O-O Nbd7", report.text)
+        self.assertEqual(0, report.stats["regressions"])
+
+    def test_the_reference_number_does_not_open_a_citation_in_the_parser(self):
+        """O dano se mede no parser: `Final 2.` atras do quarto lance era numero para tras, e numero para tras e citacao.
+
+        A citacao vai do numero ate a partida retomar, e o que ela colhe sai da
+        linha. Aqui a pagina retoma logo (`5.O-O`) e nenhum lance se perde; nos
+        livros, com o tabuleiro dessincronizado, ela chegou a engolir 57.
+        """
+        page = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 For the rest see Final 2. 5.O-O Be7 6.Re1 b5"
+
+        ast = parse(convert_book_text(page).text)
+
+        self.assertEqual([], [issue.code for issue in ast.issues if issue.code == CITATION_COLLECTED])
+        self.assertEqual(12, len(ast.moves))
+
+    def test_a_sentence_that_ends_in_a_reference_word_keeps_the_next_move_number(self):
+        """`final` fecha a frase e o lance comeca a proxima: o ponto esta entre os dois, nao entre lance e numero.
+
+        E o contra-exemplo que mantem a guarda estreita. "para a teoria desse
+        final. 1...Kd7 2.Bc6" e a pagina do *100 Finais*, e ali o `1...` e lance.
+        """
+        page = "Isto e importante para a teoria desse final. 1...Kd7 2.Bc6"
+
+        report = convert_book_text(page)
+
+        self.assertEqual("{Isto e importante para a teoria desse final.} 1...Kd7 2.Bc6", report.text)
 
 
 class OutlineTests(unittest.TestCase):
