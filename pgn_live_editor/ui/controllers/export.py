@@ -8,7 +8,7 @@ import chess
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from ...core.diagram_review import pending_only_for_side
-from ...core.diagram_text import rejected_diagram
+from ...core.diagram_text import place_in_text, rejected_diagram
 from ...core.move_reading import read_with_doubt
 from ...core.parser import iter_moves
 from ...services.diagram_generator import render_diagram_svg, write_png, write_svg
@@ -58,6 +58,26 @@ def diagram_preview(records: list[dict]) -> str:
     return ", ".join(f"pág. {record.get('page', '?')}/d.{record.get('diagram', '?')}" for record in records[:8])
 
 
+def split_by_the_mark(text: str, records: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Separa os diagramas que viraram marca `{[#]}` no texto dos que ainda tem bloco nele.
+
+    A quarentena le o cabecalho de cada partida (`diagram_text.rejected_diagram`), e o
+    diagrama que os lances da propria partida confirmaram nao tem mais cabecalho: o bloco saiu
+    do texto e a posicao dele virou marca dentro de uma partida que vai ao PGN inteira
+    (`core/diagram_merge`). Rejeitado, ele escapava calado da quarentena -- e o aviso ainda
+    dizia que a partida dele ficava fora do arquivo.
+
+    Sem posicao no texto -- bloco apagado a mao -- fica com os de bloco: nao e marca, e nao e
+    disso que o aviso trata.
+    """
+    marked: list[dict] = []
+    in_block: list[dict] = []
+    for record in records:
+        place = place_in_text(text, record)
+        (marked if place is not None and place.merged else in_block).append(record)
+    return marked, in_block
+
+
 def exportable(games: list[ExportGame]) -> list[ExportGame]:
     """As partidas que vão a arquivo: a do diagrama rejeitado na revisão fica de fora (quarentena)."""
     return [game for game in games if not rejected_diagram(dict(game.ast.headers))]
@@ -90,6 +110,10 @@ class ExportController(Controller):
         posicao e o FEN tambem vai, o rejeitado a pessoa olhou e reprovou e a partida dele fica
         fora (quarentena). O bloco continua no texto do editor com a decisao escrita nele; o que
         muda e o arquivo exportado.
+
+        O rejeitado conta como duas: a quarentena acha o bloco dele no texto, e nao a marca
+        `{[#]}` do que os lances da propria partida confirmaram. Esse ultimo vai ao PGN dentro
+        da partida, e e disso que o segundo aviso trata (`split_by_the_mark`).
         """
         pending = self._pending_diagrams()
         rejected = self._rejected_diagrams()
@@ -106,10 +130,18 @@ class ExportController(Controller):
             if side_only := sum(map(pending_only_for_side, pending)):
                 blocks.append(f"Destas, {side_only} só pelo lado a jogar, que a fila de revisão decide em lote.")
         if rejected:
-            blocks.append(
-                f"Há {len(rejected)} posição(ões) de diagrama rejeitada(s) na revisão; "
-                f"a partida de cada uma fica fora do PGN exportado.\n\n{diagram_preview(rejected)}"
-            )
+            confirmed, in_block = split_by_the_mark(self.editor.document_text(), rejected)
+            if in_block:
+                blocks.append(
+                    f"Há {len(in_block)} posição(ões) de diagrama rejeitada(s) na revisão; "
+                    f"a partida de cada uma fica fora do PGN exportado.\n\n{diagram_preview(in_block)}"
+                )
+            if confirmed:
+                blocks.append(
+                    f"Há {len(confirmed)} posição(ões) rejeitada(s) na revisão que os lances da "
+                    "partida confirmaram: a posição virou marca {[#]} e essas partidas vão ao "
+                    f"PGN.\n\n{diagram_preview(confirmed)}"
+                )
         if ignored:
             blocks.append(
                 f"Há {len(ignored)} posição(ões) de diagrama ignorada(s) na revisão; "
