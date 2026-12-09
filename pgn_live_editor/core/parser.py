@@ -284,6 +284,19 @@ def _same_line(tokens: list[Token], start: int) -> Iterator[Token]:
             yield token
 
 
+def _variation_pair_end(tokens: list[Token], open_index: int) -> int | None:
+    """O indice depois do `)` que fecha o `(` de `open_index`; `None` se ele nao fecha."""
+    depth = 0
+    for index in range(open_index, len(tokens)):
+        if tokens[index].type == "VARIANT_OPEN":
+            depth += 1
+        elif tokens[index].type == "VARIANT_CLOSE":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return None
+
+
 @dataclass
 class Frame:
     """A linha de fora, guardada enquanto uma variante dela esta aberta.
@@ -781,14 +794,30 @@ class TolerantParser:
         return (comment, end)
 
     def _citation_end(self, tokens: list[Token], start_index: int, active_list: list[MoveNode]) -> int:
-        """Onde a citacao que comeca em `start_index` termina (exclusivo)."""
-        for index in range(start_index, len(tokens)):
+        """Onde a citacao que comeca em `start_index` termina (exclusivo).
+
+        Um `(` dentro da citacao entra inteiro, com o `)` dele. Antes a varredura
+        era plana: ela engolia o `(` e parava no `)`, que chegava ao leitor sem
+        variante aberta e virava `UNBALANCED_PAREN` -- ou, pior, fechava calado
+        uma variante de verdade, e os lances seguintes saiam do tabuleiro errado.
+        Um `(` que nunca fecha termina a citacao antes dele: a alternativa seria
+        engolir o resto do texto.
+        """
+        index = start_index
+        while index < len(tokens):
             token = tokens[index]
+            if token.type == "VARIANT_OPEN":
+                after_pair = _variation_pair_end(tokens, index)
+                if after_pair is None:
+                    return index
+                index = after_pair
+                continue
             # O diagrama tambem fecha: ele e da partida, nao da linha citada.
             if token.type in {"VARIANT_CLOSE", "RESULT", "DIAGRAM"}:
                 return index
             if index > start_index and token.type == "MOVE_NUMBER" and self._resumes_game(active_list, tokens, index):
                 return index
+            index += 1
         return len(tokens)
 
     def _resumes_game(self, active_list: list[MoveNode], tokens: list[Token], index: int) -> bool:

@@ -11,7 +11,7 @@ import unittest
 
 import _isolation  # noqa: F401
 
-from pgn_live_editor.core.issues import CITATION_COLLECTED
+from pgn_live_editor.core.issues import CITATION_COLLECTED, UNBALANCED_PAREN, UNCLOSED_VARIATION
 from pgn_live_editor.core.move_tree import render_game_movetext
 from pgn_live_editor.core.normalizer import LiveTextNormalizer
 from pgn_live_editor.core.parser import TolerantParser
@@ -50,6 +50,38 @@ class CitationTests(unittest.TestCase):
         ast = parse("1. e4 e5 2. Nf3 (2. Bc4 Bc5 cf. 1. d4 d5) Nc6 3. Bb5")
 
         self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5"], [m.san for m in ast.moves])
+
+    def test_a_parenthesis_inside_the_citation_goes_in_whole(self):
+        # Antes a citacao engolia o `(` e terminava no `)`: o `)` chegava ao
+        # leitor sem variante aberta e virava UNBALANCED_PAREN.
+        ast = parse("1. e4 e5 2. Nf3 Nc6 cf. 1. d4 d5 (2. c4 e6) in another game. 3. Bb5 a6")
+
+        self.assertEqual([], [i.code for i in ast.issues if i.code == UNBALANCED_PAREN])
+        self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5", "a6"], [m.san for m in ast.moves])
+        self.assertEqual(
+            ["cf. 1. d4 d5 ( 2. c4 e6 ) in another game."],
+            ast.moves[3].comments_after,
+        )
+
+    def test_a_nested_parenthesis_inside_the_citation_goes_in_whole(self):
+        ast = parse("1. e4 e5 2. Nf3 Nc6 cf. 1. d4 d5 (2. c4 (2... Nf6) e6) later. 3. Bb5 a6")
+
+        movetext = render_game_movetext(ast)
+
+        self.assertEqual([], [i.code for i in ast.issues if i.code == UNBALANCED_PAREN])
+        self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5", "a6"], [m.san for m in ast.moves])
+        self.assertEqual(movetext.count("("), movetext.count(")"), movetext)
+
+    def test_a_parenthesis_that_never_closes_ends_the_citation_before_it(self):
+        # Levar o par inteiro nao pode virar "levar o resto do texto": sem o
+        # `)`, a citacao para no `(`, que fica como a variante aberta que e.
+        ast = parse("1. e4 e5 2. Nf3 Nc6 cf. 1. d4 d5 (2. c4 e6")
+
+        movetext = render_game_movetext(ast)
+
+        self.assertIn("{cf. 1. d4 d5}", movetext)
+        self.assertNotIn("d5 (", movetext)
+        self.assertIn(UNCLOSED_VARIATION, [i.code for i in ast.issues])
 
     def test_braces_inside_the_citation_do_not_break_the_comment(self):
         ast = parse("1. e4 e5 2. Nf3 Nc6 cf 1. d4 x}y 3. Bb5")
