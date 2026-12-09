@@ -64,6 +64,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 47 | `)` da variante sem âncora não acusado de novo; separador comprido; SPEC em dia | 4 commits | ✅ 2026-12-09 (branch `fase-47`) |
 | 48 | Ctrl+Z da conversão devolve os registros; marca com o PDF; reimpressão retoma a partida | 4 commits | ✅ 2026-12-09 (branch `fase-48`) |
 | 49 | Título do capítulo no `Event` de `FINAL N`; diagrama posicionado pela altura | 3 commits | ✅ 2026-12-09 (branch `fase-49`) |
+| 50 | Origem "da pergunta do livro"; número de prosa; promoção sem `=`; variante alternativa fecha | 6 commits | ✅ 2026-12-09 (branch `fase-50`) |
 
 ---
 
@@ -1820,8 +1821,9 @@ do dono de levar as Fases 45 a 50 até o merge.
 >   vai para o lance 1 (1 de 401). Adotar o impresso só quando a FEN está no lance 1 acertaria
 >   esse e erraria 5.
 > - Pronome sem lado ("Elas podem vencer?", 30 e tantas no *100 Finais*) e pergunta no passado
->   ("What did Black miss?") não decidem.
-> - `[DiagramOCRSide]` e `[DiagramOCRCastling]` vão para o PGN exportado.
+>   ("What did Black miss?") não decidem. Decisão do dono de 2026-12-09: o pronome continua sem decidir.
+> - `[DiagramOCRSide]` e `[DiagramOCRCastling]` vão para o PGN exportado. Decisão do dono de
+>   2026-12-09: manter.
 > - `semantics.infer_castling_rights` e `font_diagram.deduced_castling` são a mesma regra em
 >   dois lugares; `_first_move_number_after` (fonte) e `_printed_start_number` (PDF) leem o
 >   número impresso de formas diferentes.
@@ -1897,8 +1899,8 @@ com o custo medido das duas variantes na conversão, o dono decidiu "consertar o
 > O que ficou aberto:
 > - Os 44 `ORPHAN_VARIATION`: em 34 deles o bloco `[FEN]` do diagrama corta a partida no meio
 >   do parágrafo, e a variante seguinte perde o lance a que se ancorava.
-> - A vez decidida por pergunta se registra como `text` (`semantics._declared_source`), e
->   `"database"` está no vocabulário de `side_source` sem que nada a emita.
+> - ~~A vez decidida por pergunta se registra como `text` (`semantics._declared_source`)~~ (Fase 50),
+>   e `"database"` está no vocabulário de `side_source` sem que nada a emita.
 
 ---
 
@@ -1970,6 +1972,54 @@ na coluna dele ganha posição pela altura ("reserva por altura").
 > O que ficou aberto:
 > - `GameMarks.titles_without_headers` passou a significar "sem jogadores", e a nota da
 >   conversão ainda diz que essas partidas "ficaram só com o título".
+
+---
+
+## Fase 50 — A origem "da pergunta do livro", o número de prosa, a promoção sem `=` e a variante que fecha
+
+**Objetivo:** duas decisões do dono de 2026-12-09: a vez decidida pela pergunta ganha "origem
+própria", e o número de prosa é "corrigido na conversão". A segunda expôs dois defeitos antigos,
+e o dono mandou "consertar os dois" na mesma fase. Última fase do pedido de levar as Fases 45 a
+50 até o merge.
+
+> **Feita em 2026-12-09; 5 commits de código.**
+>
+> - **Origem `question` (`7da8ad7`, `5730784`):** `semantics._declared_source` trocava toda
+>   origem fora de `_TEXT_SOURCES` por `text`, e `question` não estava lá. Agora o registro e a
+>   tag gravam `question`. `side_source_label` é o lugar único dos rótulos (`moves`, o valor mais
+>   comum no Hansen, ganhou o seu). A fila mostra `w (da pergunta do livro)`, e a busca casa o
+>   valor cru e o rótulo. Toda regra de "a vez saiu da página?" já tratava `question` como as
+>   outras leituras. Hansen re-reconhecido: só `side_source` muda, em 45 registros. Registros
+>   antigos continuam `text`.
+> - **Número de prosa (`f2853bf`):** `Chapter 6.` e `Final 9.` abriam citação falsa (11 casos,
+>   91 lances). A guarda `_guarded_number` só era perguntada pelo número grudado num lance
+>   descritivo; `_guarded_number_tokens` a pergunta também pelo número solto com ponto.
+>   `NOT_A_MOVE_NUMBER_BEFORE` ganha final, section e paragraph. Dos 329 números soltos dos
+>   quatro livros, os 157 com palavra encostada são todos prosa.
+> - **Promoção sem `=` (`740b9e6`):** `e1N` ia para o comentário no conversor e virava `e1` + NAG
+>   `N` no tokenizador. Agora `[a-h](x[a-h])?[18][peça]` é promoção: peão nenhum chega à 1.ª ou
+>   à 8.ª fila sem promover, então `Re8N` continua sendo novidade. 48 grafias mudam de tipo, todas
+>   promoção.
+> - **Variante alternativa fecha (`0a19712`):** `_Spine` desempatava sempre a favor do nível mais
+>   fundo, e `21...Ke7` continua tanto `21.Re1` quanto `21.g4`. `_Level.holds` guarda o lance que
+>   a variante substitui e só a mantém aberta depois do ponto em que a linha de fora retoma. Há
+>   três exceções tipográficas, todas medidas (grupo de rótulos, trecho que começa por prosa,
+>   dois-pontos que anuncia continuação). `add_group` agora fecha variante, nunca abre. Partida
+>   110 do *Meu Sistema*: 2 → 75 lances.
+> - **Os quatro livros:** não reconhecidos 8 000 → 7 822 (19 377 no começo das Fases 43–50,
+>   −60 %); lances no PGN 23 764 → 24 197; linha principal 14 882 → 15 301; partidas que
+>   exportam limpas 816 → 830. Saídas em `testes-livros/fase-50/`.
+> - Suíte por commit 2 346 → 2 350 → 2 353 → 2 360 → 2 367, todas na 1.ª tentativa; portões verdes.
+>
+> O que ficou aberto:
+> - A marca de novidade grudada no lance (`2.Nf3N`) vira prosa na conversão: são 77 grafias
+>   diferentes no *Stonewall*.
+> - A promoção sai no PGN sem `=`, como o livro a escreve (python-chess lê; outros programas
+>   talvez não). `candidates.PROMOTION_RE` não traduz a promoção sem `=` de outro idioma (`e1C`).
+> - Uma alternativa continuada na linha de baixo sem dois-pontos fecha cedo (*Meu Sistema*,
+>   p. 152). `A) 5.Bf4!?` repete o lance da linha principal e sai duplicado.
+> - `lance`, `move` e `jugada` ficaram fora da tabela de palavras de referência (18 números
+>   soltos). O ponto opcional da tabela também nega o número depois de "desse final.".
 
 ---
 
