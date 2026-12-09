@@ -276,8 +276,17 @@ def _token_re(locale: str) -> re.Pattern[str]:
     )
 
 
+#: A forma do rotulo da Thinkers/Quality/Everyman sem o `)`: `A`, `C2`, `B1.2`.
+#: Vive sozinha porque dois leitores a consultam -- o rotulo na cabeca da linha
+#: (`LABEL_RE`) e o que o livro escreve no meio da frase
+#: (`_announced_by_a_label`) --, e tem de ser a mesma forma nos dois.
+_LABEL_BODY = r"[A-Z]\d*(?:\.\d+)*"
+
 #: Rotulo de variante da Thinkers/Quality/Everyman: `A)`, `C2)`, `B1.2)`.
-LABEL_RE = re.compile(r"^([A-Z]\d*(?:\.\d+)*)\)\s+")
+LABEL_RE = re.compile(rf"^({_LABEL_BODY})\)\s+")
+
+#: O rotulo sem o `)`, como um token sozinho: o `A` de `with A) 8.a4`.
+_LABEL_HEAD_RE = re.compile(_LABEL_BODY)
 
 _CHAPTER_HEADER_RE = re.compile(r"^Chapter\s+\d+$", re.IGNORECASE)
 _PART_HEADER_RE = re.compile(r"^Part\s+[IVXLC]+$", re.IGNORECASE)
@@ -744,6 +753,12 @@ class _Tok:
     #: Onde o token comeca no paragrafo -- e por onde a contagem de colchetes
     #: reencontra o `(` que `_brackets_to_parens` escreveu.
     start: int = 0
+    #: Parentese que o paragrafo nao casou: `wins a pawn, as the line in C)
+    #: above also shows.` e `the trap (see the diagram below.` -- as duas formas
+    #: que o livro imprime. Quem marca e `_settle_parens`, porque e ele que ja
+    #: faz a conta do par; e e por aqui que a regra de citacao reconhece o
+    #: rotulo escrito no meio da frase (`_announced_by_a_label`).
+    unpaired: bool = False
 
 
 #: A ordem importa: e a mesma da alternancia de `_token_re`. `lastgroup` nao
@@ -870,6 +885,7 @@ def _settle_parens(tokens: list[_Tok]) -> None:
         elif token.text == ")":
             if not opened:
                 to_prose.append(index)
+                tokens[index].unpaired = True
                 continue
             start = opened.pop()
             if not _holds_a_line(tokens, start, index):
@@ -877,6 +893,8 @@ def _settle_parens(tokens: list[_Tok]) -> None:
 
     for index in to_prose + opened:
         tokens[index].kind = "prose"
+    for index in opened:
+        tokens[index].unpaired = True
 
 
 def _holds_a_line(tokens: list[_Tok], start: int, end: int) -> bool:
@@ -1006,9 +1024,58 @@ def _settle_run(tokens: list[_Tok], index: int, started: list[bool], report: Boo
 
 
 def _is_citation(tokens: list[_Tok], index: int, end: int, line_started: bool) -> bool:
-    """Poucos lances com prosa dos dois lados, numa linha que ja comecou ou depois de uma frase inteira."""
+    """Lance anunciado por um rotulo no meio da frase, ou poucos lances com prosa dos dois lados."""
+    if _announced_by_a_label(tokens, index):
+        return True
     surrounded = index > 0 and end < len(tokens) and _in_a_sentence(tokens[index - 1]) and _in_a_sentence(tokens[end])
     return surrounded and end - index <= _CITATION_RUN_LIMIT and (line_started or _opened_by_prose(tokens, index))
+
+
+def _announced_by_a_label(tokens: list[_Tok], index: int) -> bool:
+    """O lance vem de um rotulo que o livro escreveu **no meio da frase**?
+
+    `Now we have a major branching point, with A) 8.a4, B) 8.Bb2 and C) 8.Ne5
+    all requiring attention.` -- a frase anuncia as secoes do capitulo e as
+    nomeia pelo lance de cada uma. O lance nao e para jogar ali: a linha dele
+    vem depois, debaixo do titulo que o livro lhe da na cabeca da linha
+    (`A) 8.a4`). Lido como lance, o anuncio enchia a linha de meios-lances do
+    mesmo numero -- `8.a4 8.Bb2 8.Ne5` e, logo abaixo, o `8.a4` do titulo, que e
+    o duplicado que o dono viu (pagina 224; a pagina 107 tem o mesmo com
+    `A) 5.Bf4!?`).
+
+    O rotulo e o que decide, e sozinho: nao o que vem depois do lance nem o
+    tamanho da corrida. Das 115 ocorrencias dos quatro livros, 53 tem palavra
+    depois do lance, 32 um ponto, 28 uma virgula, 1 um ponto-e-virgula e 1 um
+    parentese -- e nas 115 o lance nomeia uma secao. Pela virgula, a regra
+    geral de citacao nem pergunta: na pagina iberica ela separa o lance das
+    brancas do das pretas (`_in_a_sentence`), e e o rotulo que diz que aqui ela
+    e pontuacao de frase. O tamanho tambem nao serve: 112 trazem um lance so,
+    duas trazem dois e uma traz quatro (`A) 1.d4 e6 2.Nf3 f5`).
+
+    Duas condicoes contem a regra, e as duas vieram de contraexemplos do *Meu
+    Sistema*:
+
+    - o `)` e um que o paragrafo **nao abriu**, que e como o livro escreve o
+      rotulo no meio da frase. `(I) 1.f4 d5 2.Nf3 c5` tem o `(` ao lado, e o
+      `1.f4` depois dele e lance de verdade.
+    - o `)` tem **espaco** depois dele, que e o que `LABEL_RE` tambem exige na
+      cabeca da linha. O livro imprime `7.Rxg7+ Q(ou K)xg7`, e a coluna quebrou
+      no meio: o paragrafo de baixo comeca em `K)xg7 8.Rh1`, com o `(` na
+      pagina anterior -- entao ali o `)` nao tem par mesmo. O `xg7` colado nele
+      e o que diz que aquilo nao e rotulo, e sem esta condicao `xg7 8.Rh1` iam
+      os dois para o comentario.
+    """
+    if index < 2:
+        return False
+    closer, head = tokens[index - 1], tokens[index - 2]
+    return (
+        closer.kind == "prose"
+        and closer.text == ")"
+        and closer.unpaired
+        and tokens[index].start > closer.start + len(closer.text)
+        and head.kind == "prose"
+        and _LABEL_HEAD_RE.fullmatch(head.text) is not None
+    )
 
 
 #: Pontuacao que o livro poe **entre** lances, e nunca no fim de uma frase: o

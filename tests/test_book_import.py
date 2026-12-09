@@ -1067,6 +1067,66 @@ class ProseTests(unittest.TestCase):
         self.assertEqual("8.Bh4 {is met by the simple} 8...Nxe4", converted)
 
 
+class LabelInASentenceTests(unittest.TestCase):
+    """A frase que anuncia as secoes do capitulo nao joga os lances delas.
+
+    O livro de abertura abre o capitulo anunciando o que vem: `Now we have a
+    major branching point, with A) 8.a4, B) 8.Bb2 and C) 8.Ne5 all requiring
+    attention.`. O lance de cada rotulo nomeia uma secao, e a linha dela vem
+    depois, debaixo do titulo que o livro lhe da na cabeca da linha (`A) 8.a4`).
+    Lidos como lances a jogar, os tres anuncios enchiam a linha de meios-lances
+    do mesmo numero e o titulo logo abaixo repetia o primeiro: `8.a4 8.Bb2
+    8.Ne5 8.a4`, o duplicado que o dono viu (paginas 107 e 224 do *Playing the
+    Stonewall Dutch*).
+
+    Sao 115 anuncios nos quatro livros da auditoria, 114 no *Stonewall* e 1 no
+    *Meu Sistema*.
+    """
+
+    def test_the_sentence_that_announces_the_sections_does_not_play_their_moves(self):
+        page = "\n".join(
+            [
+                "7...Qe7",
+                "A major branching point, with A) 8.a4, B) 8.Bb2 and C) 8.Ne5.",
+                "A) 8.a4",
+                "B) 8.Bb2 0-0",
+            ]
+        )
+
+        report = convert_book_text(page)
+
+        self.assertEqual(
+            "7...Qe7 {A major branching point, with A) 8.a4, B) 8.Bb2 and C) 8.Ne5.} 8.a4 ( {B)} 8.Bb2 0-0 )",
+            report.text,
+        )
+
+    def test_the_external_reader_plays_the_announced_move_once(self):
+        """A conta que importa esta no leitor: um `8.a4` so na linha, e nao quatro oitavos das brancas."""
+        page = "7...Qe7\nA major branching point, with A) 8.a4 and B) 8.Bb2.\nA) 8.a4\n8...0-0"
+
+        report = convert_book_text(page)
+
+        position = '[SetUp "1"]\n[FEN "rnbqk2r/pp4pp/2pbpn2/3p1p2/2PP4/1P3NP1/P3PPBP/RNBQ1RK1 b kq - 0 7"]'
+        game = chess.pgn.read_game(io.StringIO(f"{position}\n\n{report.text} *"))
+        self.assertEqual([], game.errors)
+        self.assertEqual(["Qe7", "a4", "O-O"], [node.san() for node in game.mainline()])
+
+    def test_a_label_inside_a_parenthesis_the_book_opened_is_not_an_announcement(self):
+        """O contraexemplo do *Meu Sistema*: com o `(` ao lado, o `1.f4` depois do `)` e lance de verdade."""
+        converted = convert_book_text("(I) 1.f4 d5 2.Nf3 c5 3.d3 Nc6 4.Nc3").text
+        self.assertEqual("{(I)} 1.f4 d5 2.Nf3 c5 3.d3 Nc6 4.Nc3", converted)
+
+    def test_a_closing_parenthesis_glued_to_the_move_is_not_an_announcement(self):
+        """O outro contraexemplo: o livro escreve `7.Rxg7+ Q(ou K)xg7` e a coluna quebrou no meio.
+
+        O paragrafo de baixo comeca em `K)xg7 8.Rh1`, com o `(` na pagina
+        anterior: ali o `)` nao tem par mesmo, e o que diz que ele nao e rotulo
+        e o `xg7` colado nele -- `LABEL_RE` tambem exige espaco depois do `)`.
+        """
+        converted = convert_book_text("K)xg7 8.Rh1, ficando as brancas no").text
+        self.assertEqual("{K)} xg7 8.Rh1 {ficando as brancas no}", converted)
+
+
 class FurnitureTests(unittest.TestCase):
     def test_page_furniture_is_dropped(self):
         page = "\n".join(["Position after: 7.Qd2", "7...Be7", "Chapter 1", "10", "Show/Hide Solution", "8.0-0-0"])
