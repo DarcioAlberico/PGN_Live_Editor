@@ -61,6 +61,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 44 | Diagrama do meio da partida vira marca e sai aceito; lado a jogar deduzido do lance | 7 commits | ✅ 2026-12-09 (branch `fase-44`) |
 | 45 | Roque do diagrama deduzido da posição; a pergunta do livro diz o lado; número de lance impresso | 5 commits | ✅ 2026-12-09 (branch `fase-45`) |
 | 46 | Citação não engole parêntese; lado lido contrariado volta à revisão; rejeitado confirmado avisado | 4 commits | ✅ 2026-12-09 (branch `fase-46`) |
+| 47 | `)` da variante sem âncora não acusado de novo; separador comprido; SPEC em dia | 4 commits | ✅ 2026-12-09 (branch `fase-47`) |
 
 ---
 
@@ -1772,8 +1773,8 @@ sai "aceito sozinho" na revisão; a prévia mais lenta da conversão de livro é
 >   projeto com o mesmo par não se distinguem (o pior caso deixa de escrever um bloco).
 > - Diagrama rejeitado que virou marca não entra na quarentena da exportação.
 > - A prévia do diálogo de conversão: ~0,8 → ~5,9 s por clique no Stonewall (aceito pelo dono).
-> - `docs/SPEC_V3.md` 6.3/6.4 não lista `"moves"` nem `CONFIRMED_SOURCES` (o `"manual"` também
->   nunca esteve lá).
+> - ~~`docs/SPEC_V3.md` 6.3/6.4 não lista `"moves"` nem `CONFIRMED_SOURCES` (o `"manual"` também
+>   nunca esteve lá).~~ Fase 47.
 > - Casas marcadas viram peça (*100 Finais*, p. 41); 15 diagramas sem posição na página.
 
 ---
@@ -1857,12 +1858,44 @@ diagrama rejeitado que a partida confirma é "juntado e avisado".
 >   Saídas em `testes-livros/fase-46/`.
 >
 > O que ficou aberto:
-> - 44 `)` soltos do texto do PDF, fora de citação (decisão do dono: a conversão descarta; Fase 47).
+> - ~~44 `)` soltos do texto do PDF, fora de citação (decisão do dono: a conversão descarta; Fase 47).~~
+>   Fase 47: a premissa era falsa (o `(` existia); conserto no analisador.
 > - `_is_backward_reference` toma por citação um lance de partida quando o livro reimprime um
 >   número já passado (Hansen Game 8): a citação deveria pedir mais evidência que "número menor".
-> - `SPEC_V3.md` 5.4 (a citação e os parênteses) e 6.4 (`SIDE_CONTRADICTED`, `moves`) por pôr em dia.
+> - ~~`SPEC_V3.md` 5.4 (a citação e os parênteses) e 6.4 (`SIDE_CONTRADICTED`, `moves`) por pôr em dia.~~ Fase 47.
 > - O laudo `.report.txt` da exportação conta os rejeitados sem separar os que viraram marca.
 > - O lado contrariado custa +0,4 s (+7 %) na conversão do Stonewall.
+
+---
+
+## Fase 47 — O parêntese que o analisador desfazia, o separador comprido e a SPEC
+
+**Objetivo:** os 44 `UNBALANCED_PAREN` que a Fase 46 deixou nos quatro livros. O dono decidiu
+primeiro que "a conversão descarta" o `)` solto; a medição mostrou que a premissa era falsa e,
+com o custo medido das duas variantes na conversão, o dono decidiu "consertar o analisador".
+
+> **Feita em 2026-12-09; 3 commits.**
+>
+> - **`)` da variante sem âncora (`77d8acf`):** nos 44 casos o `(` existe e casa.
+>   `_open_variation` avisa `ORPHAN_VARIATION` sem empilhar quadro, e o `)` do mesmo par
+>   chegava a `_close_variation` com a pilha vazia. `_ParseState.ignored_opens` conta os `(`
+>   descartados, e o `)` deles é consumido calado. Quatro livros: `UNBALANCED_PAREN` 15/0/24/5
+>   → 0, com o PGN byte a byte igual. Descartar na conversão custaria 49 lances da linha
+>   principal (descartando o par) ou 28 lances ilegais (descartando só o `)`). 4 testes.
+> - **Separador comprido (`7d04977`):** `_continues_paragraph` não perguntava se a linha de
+>   cima era separador. Um `=== ... ===` que batesse na margem colava a linha de baixo, e as
+>   duas partidas saíam como uma. Latente: 0 de 285 separadores chegam ao limiar. 1 teste.
+> - **SPEC (`4ffd9ab`):** 5.4/R-204 (a citação e os parênteses), 5.8
+>   (`DIAGRAM_CASTLING_DEDUCED`), 6.3 (o roque deduzido; a SPEC dizia o contrário do código),
+>   6.4 (`SIDE_CONTRADICTED`, `castling_deduced`), 6.5 (a legalidade sobrepõe a declaração
+>   textual; a SPEC a punha como a mais fraca) e 6.6 nova (o número de lance impresso).
+> - Suíte por commit 2 305 → 2 306 → 2 306; portões verdes. Saídas em `testes-livros/fase-47/`.
+>
+> O que ficou aberto:
+> - Os 44 `ORPHAN_VARIATION`: em 34 deles o bloco `[FEN]` do diagrama corta a partida no meio
+>   do parágrafo, e a variante seguinte perde o lance a que se ancorava.
+> - A vez decidida por pergunta se registra como `text` (`semantics._declared_source`), e
+>   `"database"` está no vocabulário de `side_source` sem que nada a emita.
 
 ---
 
