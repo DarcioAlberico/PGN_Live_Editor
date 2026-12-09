@@ -1,0 +1,267 @@
+"""O diagrama que a propria partida confirma nao a corta mais em duas.
+
+O reconhecimento do PDF inteiro escreve cada diagrama como bloco de cabecalho PGN, e todo
+bloco depois de movetext abre partida nova. O diagrama impresso no meio de uma partida a
+cortava, e a segunda metade partia da FEN do bloco -- com o lado a jogar chutado, porque o
+leitor de diagrama supoe brancas. No Hansen eram 278 segmentos para 146 partidas.
+
+Aqui a colocacao de pecas do bloco e comparada com a posicao a que a partida chegou.
+Confere: o bloco vira `{[#]}` depois do lance que leva a posicao. Nao confere: o bloco fica
+e continua abrindo partida. As partidas e as frases sao inventadas; os blocos sao os que
+`diagram_text.diagram_header_block` escreve de verdade.
+"""
+
+from __future__ import annotations
+
+import unittest
+
+import _isolation  # noqa: F401
+import chess
+
+from pgn_live_editor.core.book_import import BookImportOptions, convert_book_text
+from pgn_live_editor.core.diagram_merge import (
+    MERGE_LOOKBACK_PLIES,
+    MERGED,
+    MISMATCH,
+    NO_MOVES,
+    SEPARATED,
+    UNREADABLE_FEN,
+    merge_confirmed_diagrams,
+)
+from pgn_live_editor.core.diagram_text import diagram_block, diagram_header_block
+from pgn_live_editor.core.game_splitter import split_games
+
+# 1.e4 e5 2.Nf3 Nc6 3.Bb5, a posicao mais citada que existe: e dela que partem os blocos.
+OPENING = "1.e4 e5 2.Nf3 Nc6 3.Bb5"
+AFTER_FIVE = "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R"
+#: Nove meio-lances depois de `3.Bb5`, nenhum deles reversivel: a janela alcanca `3.Bb5`
+#: daqui e nao de um lance mais adiante, e nenhuma posicao se repete para confundi-la.
+NINE_MORE_PLIES = "3...a6 4.Ba4 b5 5.Bb3 Nf6 6.d3 Bc5 7.Nc3 d6"
+
+READ = {
+    "pdf_path": "C:/livros/exemplo.pdf",
+    "page": 7,
+    "diagram": 0,
+    "fen": f"{AFTER_FIVE} w - - 0 1",
+    "min_confidence": 0.71,
+    "review": "pending",
+    "problems": [],
+}
+
+
+def block(**changes) -> str:
+    """O bloco de um diagrama como o leitor de PDF o escreve: comentario e cabecalho."""
+    return diagram_block({**READ, **changes})
+
+
+def document(*parts: str) -> str:
+    return "\n".join(parts)
+
+
+class MergeTests(unittest.TestCase):
+    def test_diagram_at_the_end_of_the_main_line_becomes_a_mark_in_one_game(self):
+        text = document(OPENING, block(), "3...a6 4.Ba4 Nf6 1-0")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([MERGED], [verdict.reason for verdict in result.verdicts])
+        self.assertEqual([0], [verdict.plies_back for verdict in result.merged])
+        self.assertNotIn("[FEN", result.text)
+        self.assertNotIn("[DiagramOCR", result.text)
+        self.assertIn("3.Bb5 {[#]}", result.text)
+        self.assertEqual(1, len(split_games(result.text)))
+
+    def test_the_comment_of_the_diagram_stays_in_the_text(self):
+        text = document(OPENING, block(), "3...a6 1-0")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertIn(
+            "{ Diagrama OCR 0: confiança 71.0% revisão necessária | problemas: nenhum | origem: página 7 }",
+            result.text,
+        )
+
+    def test_the_moves_of_both_halves_end_up_in_one_game(self):
+        text = document(OPENING, block(), "3...a6 4.Ba4 Nf6 1-0")
+
+        segments = split_games(merge_confirmed_diagrams(text).text)
+
+        self.assertEqual(1, len(segments))
+        self.assertIn("1.e4", segments[0].body)
+        self.assertIn("4.Ba4", segments[0].body)
+        self.assertIn("1-0", segments[0].body)
+
+    def test_the_mark_goes_after_the_move_that_reaches_the_position(self):
+        """O texto correu dois meio-lances alem do diagrama; a marca volta para o lance dele."""
+        text = document("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4", block(), "4...Nf6 1-0")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([2], [verdict.plies_back for verdict in result.merged])
+        self.assertIn("3.Bb5 {[#]} a6 4.Ba4", result.text)
+
+    def test_a_diagram_that_does_not_match_keeps_opening_a_game(self):
+        text = document("1.e4 e5 2.Nf3 Nc6 3.Bc4", block(), "3...Bc5 1-0")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([MISMATCH], [verdict.reason for verdict in result.verdicts])
+        self.assertEqual(text, result.text)
+        self.assertEqual(2, len(split_games(result.text)))
+
+    def test_the_position_the_block_reads_is_compared_only_by_its_placement(self):
+        """O lado a jogar e o roque do bloco sao chute do leitor; a colocacao e o que ele viu."""
+        text = document(OPENING, block(fen=f"{AFTER_FIVE} w KQkq - 0 1"), "3...a6 1-0")
+
+        self.assertEqual([MERGED], [verdict.reason for verdict in merge_confirmed_diagrams(text).verdicts])
+
+    def test_the_side_to_move_of_the_joined_game_comes_from_the_moves(self):
+        """O bloco dizia brancas no lance 1; depois de 3.Bb5 e a vez das pretas no lance 3."""
+        text = document(OPENING, block(), "3...a6 1-0")
+
+        body = split_games(merge_confirmed_diagrams(text).text)[0].body
+        board = chess.Board()
+        for move in ("e4", "e5", "Nf3", "Nc6", "Bb5"):
+            board.push_san(move)
+
+        self.assertIn("3...a6", body)
+        self.assertEqual(chess.BLACK, board.turn)
+        self.assertEqual(3, board.fullmove_number)
+
+    def test_a_chain_of_diagrams_joins_into_a_single_game(self):
+        text = document(
+            OPENING,
+            block(),
+            "3...a6 4.Ba4",
+            block(diagram=1, page=8, fen="r1bqkbnr/1ppp1ppp/p1n5/4p3/B3P3/5N2/PPPP1PPP/RNBQK2R b - - 0 4"),
+            "4...Nf6 1-0",
+        )
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([MERGED, MERGED], [verdict.reason for verdict in result.verdicts])
+        self.assertEqual(1, len(split_games(result.text)))
+        self.assertEqual(2, result.text.count("{[#]}"))
+
+    def test_a_diagram_whose_position_is_only_in_a_variation_keeps_opening_a_game(self):
+        """`4.Bc4` esta numa variante. A evidencia de uma linha lateral nao junta duas partidas."""
+        text = document(
+            "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 ( 3...Nf6 4.Bc4 ) 4.Ba4",
+            block(fen="r1bqkbnr/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b - - 0 4"),
+            "4...Nf6 1-0",
+        )
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([MISMATCH], [verdict.reason for verdict in result.verdicts])
+
+    def test_a_diagram_at_the_far_edge_of_the_window_still_becomes_a_mark(self):
+        text = document(f"{OPENING} {NINE_MORE_PLIES}", block(), "8.Bg5 1-0")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([MERGE_LOOKBACK_PLIES - 1], [verdict.plies_back for verdict in result.merged])
+        self.assertIn("3.Bb5 {[#]} 3...a6", result.text)
+
+    def test_a_diagram_one_ply_past_the_window_keeps_opening_a_game(self):
+        text = document(f"{OPENING} {NINE_MORE_PLIES} 8.Bg5", block(), "8...h6 1-0")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([MISMATCH], [verdict.reason for verdict in result.verdicts])
+
+    def test_a_diagram_with_no_moves_before_it_keeps_opening_a_game(self):
+        text = document("{ Prosa do capítulo, sem lance nenhum. }", block(), "1.e4 1-0")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([NO_MOVES], [verdict.reason for verdict in result.verdicts])
+        self.assertEqual(text, result.text)
+
+    def test_a_diagram_that_opens_the_document_keeps_opening_it(self):
+        """Nada antes dele: o diagrama e a posicao inicial da partida, e nao confirmacao de lance."""
+        text = document(block(), "1.e4 e5 1-0")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([NO_MOVES], [verdict.reason for verdict in result.verdicts])
+        self.assertEqual(text, result.text)
+
+    def test_a_separator_line_before_the_block_keeps_the_games_apart(self):
+        """Quem escreveu `=== Partida 2 ===` disse que ali comeca outra partida."""
+        text = document(OPENING, "=== Partida 2 ===", diagram_header_block(READ), "3...a6 1-0")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([SEPARATED], [verdict.reason for verdict in result.verdicts])
+        self.assertIn("=== Partida 2 ===", result.text)
+
+    def test_an_unreadable_fen_is_said_and_not_compared(self):
+        text = document(OPENING, block(fen="nao e posicao"), "3...a6 1-0")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([UNREADABLE_FEN], [verdict.reason for verdict in result.verdicts])
+        self.assertEqual(text, result.text)
+
+    def test_a_header_block_without_the_diagram_tag_is_left_alone(self):
+        """Um `[FEN]` posto a mao numa partida qualquer nao e diagrama lido de PDF."""
+        text = document(OPENING, f'[SetUp "1"]\n[FEN "{AFTER_FIVE} b - - 0 3"]', "3...a6 1-0")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual((), result.verdicts)
+        self.assertEqual(text, result.text)
+
+    def test_text_without_any_diagram_block_is_returned_as_it_is(self):
+        text = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 1-0"
+
+        self.assertEqual(text, merge_confirmed_diagrams(text).text)
+
+
+class LocaleTests(unittest.TestCase):
+    def test_a_book_in_portuguese_notation_confirms_its_diagram(self):
+        text = document("1.e4 e5 2.Cf3 Cc6 3.Bb5", block(), "3...a6 4.Ba4 1-0")
+
+        self.assertEqual([MERGED], [v.reason for v in merge_confirmed_diagrams(text, locale="pt").verdicts])
+
+    def test_the_wrong_locale_does_not_read_the_moves_and_keeps_the_game_apart(self):
+        text = document("1.e4 e5 2.Cf3 Cc6 3.Bb5", block(), "3...a6 4.Ba4 1-0")
+
+        self.assertEqual([MISMATCH], [v.reason for v in merge_confirmed_diagrams(text, locale="en").verdicts])
+
+
+class ConversionTests(unittest.TestCase):
+    """A juncao entra no fim de `convert_book_text`, que e onde os lances ficam legiveis."""
+
+    def test_converting_a_book_page_joins_the_diagram_into_the_game(self):
+        text = document(
+            "{ PDF página 7 }",
+            OPENING,
+            block(),
+            "Como as pretas seguem? 3...a6 4.Ba4 Nf6 1-0",
+        )
+
+        report = convert_book_text(text, BookImportOptions(locale="en"))
+
+        self.assertEqual(1, report.stats["merged_diagrams"])
+        self.assertEqual(1, len(split_games(report.text)))
+        self.assertIn("3.Bb5 {[#]}", report.text)
+        self.assertIn("{Como as pretas seguem?}", report.text)
+
+    def test_the_summary_says_how_many_diagrams_the_moves_confirmed(self):
+        text = document(OPENING, block(), "3...a6 1-0")
+
+        summary = convert_book_text(text, BookImportOptions(locale="en")).summary()
+
+        self.assertIn("1 diagrama(s) confirmado(s) pelos lances da própria partida", summary)
+
+    def test_a_book_without_diagram_blocks_says_nothing_about_them(self):
+        report = convert_book_text("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 1-0", BookImportOptions(locale="en"))
+
+        self.assertEqual(0, report.stats["merged_diagrams"])
+        self.assertNotIn("confirmado", report.summary())
+
+
+if __name__ == "__main__":
+    unittest.main()

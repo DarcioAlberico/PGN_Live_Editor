@@ -50,6 +50,7 @@ from .book_games import mark_games
 from .candidates import ENGLISH_PIECE_LETTERS, LOCALE_PIECE_MAPS
 from .delimiters import comment_spans, in_comment, structural_chars
 from .descriptive import FALLBACK_ORDER, LANGUAGES, parse_descriptive
+from .diagram_merge import merge_confirmed_diagrams
 from .fen_tools import DIAGRAM_MARK
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols
 from .normalizer import LiveTextNormalizer, comment_span_end
@@ -344,6 +345,7 @@ class BookImportReport:
             ("citations", "{n} lance(s) citado(s) na frase devolvido(s) à prosa"),
             ("furniture", "{n} linha(s) de página descartada(s)"),
             ("diagrams", "{n} marcador(es) de diagrama"),
+            ("merged_diagrams", "{n} diagrama(s) confirmado(s) pelos lances da própria partida"),
             ("exercises", "{n} exercício(s) viraram partidas"),
             ("games", "{n} partida(s) abertas pelo título"),
             ("results", "{n} partida(s) encerradas pelo resultado"),
@@ -1283,7 +1285,27 @@ def convert_book_text(text: str, options: BookImportOptions | None = None) -> Bo
         for region in _split_regions(marked)
     ]
     report.text = "\n".join(piece for piece in pieces if piece)
+    _merge_diagrams(report, options)
     return report
+
+
+def _merge_diagrams(report: BookImportReport, options: BookImportOptions) -> None:
+    """O diagrama que os lances da partida confirmam vira `{[#]}` e nao a corta em duas.
+
+    Depois da conversao, e nao antes: e aqui que os lances estao legiveis. No texto
+    como a pagina o trouxe, `A)` ainda nao e parentese e a prosa ainda nao esta em
+    `{}` -- medido no Hansen, a comparacao no texto cru confirma 3 diagramas dos 126,
+    contra 107 depois da conversao, porque antes dela quase nenhuma partida tem
+    linha principal que chegue ao diagrama.
+
+    Nao tem interruptor proprio em `BookImportOptions`. Bloco de diagrama so existe
+    em texto que o leitor de PDF escreveu, e la nao ha escolha a oferecer: o corte
+    no meio da partida nunca foi o que alguem queria. Sem bloco nenhum no texto, a
+    passada custa um `split_games` e nada mais.
+    """
+    merge = merge_confirmed_diagrams(report.text, locale=options.locale)
+    report.text = merge.text
+    report.stats["merged_diagrams"] += len(merge.merged)
 
 
 def _mark_games(text: str, report: BookImportReport) -> str:
