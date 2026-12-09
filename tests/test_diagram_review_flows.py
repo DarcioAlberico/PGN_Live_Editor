@@ -21,6 +21,8 @@ from window_driver import trigger
 
 from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance
 from pgn_live_editor.core.diagram_review import record_review_reasons
+from pgn_live_editor.core.diagram_text import diagram_comment
+from pgn_live_editor.core.fen_tools import DIAGRAM_MARK
 from pgn_live_editor.services.diagram_ocr import DiagramRecognition
 from pgn_live_editor.services.export_service import build_book_pgn
 from pgn_live_editor.services.parse_worker import build_games_for_export
@@ -371,6 +373,27 @@ class ReviewedBlockTests(unittest.TestCase):
         self.assertIn(f'[FEN "{FEN}"]', _diagram_block(text))
         self.assertIn('[DiagramOCRReview "0"]', _diagram_block(text))
         self.assertNotIn("revisão necessária", text)
+
+    def test_accepting_a_diagram_confirmed_by_the_moves_is_said_and_not_rewritten(self):
+        """Sem bloco no texto nao ha FEN a seguir a revisao, e a barra diz isso em vez de calar.
+
+        `diagram_merge` troca o bloco do diagrama que a partida confirma pela marca `{[#]}`.
+        No Hansen eram 104 dos 126 diagramas revisados, e a passada pelo texto nao dizia uma
+        palavra sobre nenhum deles.
+        """
+        record = _reading().to_record(pdf_path=str(self.book), page=10)
+        self.window.project.state.diagram_records.append(record)
+        text = f"1. e4 e5 {DIAGRAM_MARK} {diagram_comment(record, problems=False)}\n2. Nf3 *\n"
+        self.editor.load_document_text(text, cursor_position=0)
+
+        def accept(dialog):
+            dialog.table.selectRow(0)
+            dialog.btn_accept.click()
+
+        self.review_in_queue(accept)
+
+        self.assertEqual(text, self.editor.document_text())
+        self.assertIn("1 confirmado(s) pelos lances, sem bloco a reescrever", self.window.statusBar().currentMessage())
 
     def test_a_diagram_reviewed_by_double_click_rewrites_its_block(self):
         self.editor.load_document_text("1. e4 e5 *", cursor_position=len("1. e4 e5 *"))

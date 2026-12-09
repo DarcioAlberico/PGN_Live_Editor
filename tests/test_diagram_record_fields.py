@@ -30,7 +30,7 @@ import pytest
 
 from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance, ReviewReason
 from pgn_live_editor.core.diagram_review import record_key, record_review_reasons
-from pgn_live_editor.core.diagram_text import diagram_block, has_block, sync_reviewed_blocks
+from pgn_live_editor.core.diagram_text import diagram_block, place_in_text, sync_reviewed_blocks
 from pgn_live_editor.services.diagram_ocr import DiagramRecognition
 from pgn_live_editor.ui.controllers.full_pdf import full_pdf_document
 
@@ -185,8 +185,8 @@ def test_the_anchor_of_a_torn_record_still_finds_its_own_block(value: object):
     torn = record(page=value, min_confidence=value, review="pending")
     block = diagram_block(torn)
 
-    assert has_block(block, torn)
-    assert not has_block("", torn)
+    assert place_in_text(block, torn) is not None
+    assert place_in_text("", torn) is None
     # O caminho inteiro: o comentario, o `FEN` e a marca do bloco seguem a revisao.
     assert sync_reviewed_blocks(block, [(torn, {**torn, "review": "accepted"})]).updated == 1
 

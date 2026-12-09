@@ -22,7 +22,8 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 from window_driver import status_messages, trigger
 
 from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance
-from pgn_live_editor.core.diagram_text import has_block
+from pgn_live_editor.core.diagram_text import diagram_block, diagram_comment, place_in_text
+from pgn_live_editor.core.fen_tools import DIAGRAM_MARK
 from pgn_live_editor.services.diagram_ocr import DiagramRecognition
 from pgn_live_editor.ui.main_window import MainWindow
 
@@ -149,37 +150,139 @@ class DoubleClickDestinationTests(unittest.TestCase):
         self.assertEqual(after_first, self.editor.document_text())
 
 
-class HasBlockTests(unittest.TestCase):
-    """`has_block` acha o bloco pela ancora -- e cala quando o texto nao a tem.
+class PlaceInTextTests(unittest.TestCase):
+    """`place_in_text` acha o bloco pela ancora, a marca pelo comentario -- e cala sem os dois.
 
     O livro real de finais tem blocos de diagrama com o `[Site]` apagado e outros com ele
     reescrito a mao: nenhum deles diz de que diagrama e, e nenhum pode levar um FEN.
     """
 
-    record = {"pdf_path": r"C:\livros\livro.pdf", "page": 7, "diagram": 2, "fen": FEN}
+    record = {"pdf_path": r"C:\livros\livro.pdf", "page": 7, "diagram": 2, "fen": FEN, "problems": []}
 
     def block(self, *lines: str) -> str:
         return "\n".join(('[Event "PDF Diagram OCR"]', *lines, f'[FEN "{FEN}"]', '[DiagramOCRReview "0"]')) + "\n"
 
+    def comment(self) -> str:
+        return diagram_comment(self.record, problems=True)
+
+    def merged(self, text: str) -> bool | None:
+        """O lugar deste diagrama no texto e a marca (True), o bloco (False) ou nenhum (None)."""
+        place = place_in_text(text, self.record)
+        return None if place is None else place.merged
+
     def test_the_block_of_this_diagram_is_found_by_its_site_and_index(self):
         text = self.block('[Site "livro.pdf - página 7"]', '[DiagramOCR "2"]')
 
-        self.assertTrue(has_block(text, self.record))
+        self.assertIs(False, self.merged(text))
 
     def test_another_page_is_not_this_diagram(self):
         text = self.block('[Site "livro.pdf - página 8"]', '[DiagramOCR "2"]')
 
-        self.assertFalse(has_block(text, self.record))
+        self.assertIsNone(place_in_text(text, self.record))
 
     def test_a_block_whose_site_was_deleted_by_hand_holds_no_diagram(self):
         text = self.block('[DiagramOCR "2"]')
 
-        self.assertFalse(has_block(text, self.record))
+        self.assertIsNone(place_in_text(text, self.record))
 
     def test_a_block_with_two_sites_says_nothing_about_which_diagram_it_is(self):
         text = self.block('[Site "livro.pdf - página 7"]', '[Site "Nurnberg"]', '[DiagramOCR "2"]')
 
-        self.assertFalse(has_block(text, self.record))
+        self.assertIsNone(place_in_text(text, self.record))
+
+    def test_the_mark_of_a_joined_diagram_is_its_place_in_the_text(self):
+        text = f"1. e4 e5 {DIAGRAM_MARK} {self.comment()}\n2. Nf3 *\n"
+
+        place = place_in_text(text, self.record)
+
+        self.assertIs(True, self.merged(text))
+        assert place is not None
+        self.assertEqual(self.comment(), text[place.start : place.end])
+
+    def test_the_comment_above_a_block_that_lost_its_site_is_not_a_joined_diagram(self):
+        """O bloco mutilado continua sendo o bloco deste diagrama, e ainda precisa de um FEN."""
+        text = self.comment() + "\n" + self.block('[DiagramOCR "2"]')
+
+        self.assertIsNone(place_in_text(text, self.record))
+
+    def test_the_comment_of_another_diagram_is_not_this_ones_place(self):
+        text = f"1. e4 e5 {DIAGRAM_MARK} {diagram_comment({**self.record, 'page': 8}, problems=True)}\n"
+
+        self.assertIsNone(place_in_text(text, self.record))
+
+
+class JoinedDiagramClickTests(unittest.TestCase):
+    """O duplo clique num diagrama que a propria partida confirmou nao reintroduz o corte.
+
+    `diagram_merge` troca o bloco do diagrama confirmado pela marca `{[#]}`. Perguntando so
+    pelo bloco, o clique escrevia uma **segunda** copia do cabecalho no cursor, e ela cortava
+    em duas a partida que a pessoa estava editando -- no Hansen, 107 dos 126 diagramas.
+    """
+
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp.cleanup)
+        self.book = write_pdf(Path(self._temp.name) / "livro.pdf", [["Diagrama 1"]])
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            self.window = MainWindow()
+        self.addCleanup(self.window.deleteLater)
+        self.addCleanup(self.window.pdf_panel.close_pdf)
+        self.addCleanup(mock.patch.stopall)
+        self.window.pdf_panel.open_pdf(self.book)
+        self.editor = self.window.editor_panel
+        self.record = {
+            "pdf_path": str(self.book),
+            "page": 1,
+            "diagram": 1,
+            "fen": FEN,
+            "min_confidence": 0.99,
+            "review": "accepted",
+            "is_legal": True,
+            "problems": [],
+            "bbox_pdf": [10.0, 10.0, 200.0, 200.0],
+        }
+        self.window.project.state.diagram_records.append(self.record)
+
+    def comment(self) -> str:
+        return diagram_comment(self.record, problems=True)
+
+    def double_click(self) -> list:
+        """O duplo clique no diagrama, dizendo quais posicoes foram postas no tabuleiro a FEN."""
+        shown: list[str] = []
+        with mock.patch.object(self.window.chess_panel, "show_fen_position", side_effect=shown.append):
+            self.window.pdf_panel.diagram_clicked_signal.emit(0, 50.0, 50.0)
+        return shown
+
+    def test_clicking_a_joined_diagram_writes_nothing_and_keeps_one_game(self):
+        text = f"1. e4 e5 {DIAGRAM_MARK} {self.comment()}\n2. Nf3 Nc6 *\n"
+        self.editor.load_document_text(text, cursor_position=0)
+        messages = status_messages(self.window)
+
+        self.double_click()
+
+        self.assertEqual(text, self.editor.document_text())
+        self.assertEqual(1, len(self.editor.segments()))
+        self.assertIn("Diagrama 1: a própria partida confirma a posição, na marca do texto.", messages)
+
+    def test_clicking_a_joined_diagram_takes_the_cursor_to_the_mark_and_not_the_read_fen(self):
+        """A posicao da marca vem dos lances. A FEN lida tem o lado a jogar chutado pelo leitor."""
+        text = f"1. e4 e5 {DIAGRAM_MARK} {self.comment()}\n2. Nf3 Nc6 *\n"
+        self.editor.load_document_text(text, cursor_position=0)
+
+        shown = self.double_click()
+
+        self.assertEqual([], shown, "a FEN lida nao vai ao tabuleiro de um diagrama juntado")
+        self.assertEqual(text.index(self.comment()) + len(self.comment()), self.editor.cursor_position())
+
+    def test_clicking_a_diagram_that_still_has_its_block_shows_the_read_fen(self):
+        """Projeto de antes da juncao: o bloco esta no texto e nada muda no que a pessoa ve."""
+        text = GAME + diagram_block(self.record)
+        self.editor.load_document_text(text, cursor_position=0)
+
+        shown = self.double_click()
+
+        self.assertEqual(text, self.editor.document_text())
+        self.assertEqual([FEN], shown)
 
 
 if __name__ == "__main__":

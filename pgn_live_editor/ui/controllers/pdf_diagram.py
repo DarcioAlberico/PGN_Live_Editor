@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QMessageBox
 
 from ...chess_diagram_ocr.record_fields import as_bbox, as_int
 from ...core.diagram_review import apply_manual_fen, record_key, upsert_record
-from ...core.diagram_text import diagram_block, has_block, sync_reviewed_blocks
+from ...core.diagram_text import DiagramPlace, diagram_block, place_in_text, sync_reviewed_blocks
 from ...core.revision import SpanRef
 from ...core.text_ops import OperationResult
 from ...services import ocr_warm_up
@@ -229,23 +229,37 @@ class PdfDiagramController(Controller):
             apply_manual_fen(record, fen)
             self.session.mark_dirty(retitle=False)
             self._sync_blocks([(before, record)])
-        self.window.report(self._ensure_block(record, destination))
-        self.window.chess_panel.show_fen_position(fen)
+        place = place_in_text(self.editor.document_text(), record)
+        self.window.report(self._ensure_block(record, destination, place))
+        if place is not None and place.merged:
+            # A posicao deste diagrama nao esta escrita em lugar nenhum: ela e a dos lances
+            # na marca `{[#]}`. O tabuleiro segue o cursor, e e para la que ele vai -- mostrar
+            # a FEN lida aqui seria mostrar o lado a jogar chutado pelo leitor de diagrama.
+            self.editor.focus_span(place.start, place.end)
+        else:
+            self.window.chess_panel.show_fen_position(fen)
         self.window.report(f"Diagrama {record.get('diagram', '')} aberto no tabuleiro.")
 
-    def _ensure_block(self, record: dict[str, object], destination: DiagramDestination | None) -> str:
-        """O bloco deste diagrama no texto, escrito quando ainda nao esta la.
+    def _ensure_block(
+        self, record: dict[str, object], destination: DiagramDestination | None, place: DiagramPlace | None
+    ) -> str:
+        """O bloco deste diagrama no texto, escrito quando ele ainda nao tem lugar nenhum la.
 
         A posicao de um diagrama entra no texto so como o bloco dele, com a ancora (`Site` e
         `DiagramOCR`) de que a revisao precisa depois. Na partida sob o cursor ela seria um FEN
         sem dono, numa partida que a pessoa nao pediu para mudar. Com o bloco la -- lido em lote
         ou por um clique antes -- nada muda: `sync_reviewed_blocks` e quem o mantem em dia.
+
+        O diagrama que os lances da partida confirmaram tambem ja tem o lugar dele, a marca
+        `{[#]}`: escrever o bloco ali seria cortar em duas a partida que a pessoa edita.
         """
-        if has_block(self.editor.document_text(), record):
-            return ""
-        self._insert_blocks(destination, diagram_block(record))
-        self.session.mark_dirty(retitle=False)
-        return f"Diagrama {record.get('diagram', '')} escrito no texto como partida própria."
+        if place is None:
+            self._insert_blocks(destination, diagram_block(record))
+            self.session.mark_dirty(retitle=False)
+            return f"Diagrama {record.get('diagram', '')} escrito no texto como partida própria."
+        if place.merged:
+            return f"Diagrama {record.get('diagram', '')}: a própria partida confirma a posição, na marca do texto."
+        return ""
 
     def on_diagrams_read(self, payload):
         page_index, results = payload
@@ -358,6 +372,10 @@ class PdfDiagramController(Controller):
 
         Devolve o resumo para a barra de status; os blocos mudados a mao, que ficam como
         estao, sao ditos numa caixa: sem isso o PGN exportado contradiria a revisao calado.
+
+        O diagrama que a propria partida confirmou nao tem bloco -- a posicao dele sai dos
+        lances -- e tambem e dito, em vez de sair da conta. No Hansen eram 104 de 126
+        diagramas revisados dos quais a barra nao dizia uma palavra.
         """
         sync = sync_reviewed_blocks(self.editor.document_text(), changes)
         if sync.edits:
@@ -372,7 +390,10 @@ class PdfDiagramController(Controller):
                 f"(FEN, revisão ou comentário mudados à mão) e ficaram como estavam: {listed}{more}.\n\n"
                 "A revisão vale no projeto. Confira o FEN desses blocos antes de exportar.",
             )
-        return f"{sync.updated} diagrama(s) atualizado(s) no texto." if sync.updated else ""
+        parts = [f"{sync.updated} diagrama(s) atualizado(s) no texto."] if sync.updated else []
+        if sync.merged:
+            parts.append(f"{len(sync.merged)} confirmado(s) pelos lances, sem bloco a reescrever.")
+        return " ".join(parts)
 
     def _apply_diagram_fen(self, fen: str):
         """Poe a posicao de um diagrama da fila como inicio da partida sob o cursor.

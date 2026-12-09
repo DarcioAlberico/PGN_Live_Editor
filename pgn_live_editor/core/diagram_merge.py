@@ -9,9 +9,15 @@ bloco -- com o lado a jogar chutado, porque o leitor de diagrama supoe brancas.
 Aqui a colocacao de pecas da FEN e comparada com a posicao a que a partida chegou.
 
 Confere: o bloco sai do texto, `{[#]}` entra depois do lance que leva aquela
-posicao, e a partida segue inteira -- o lado a jogar passa a sair dos lances, que
-e a unica fonte confiavel que existe para ele. Nao confere: o bloco fica onde
-esta e continua abrindo partida, que e o que ele fazia antes desta fase.
+posicao levando o comentario do diagrama consigo, e a partida segue inteira -- o
+lado a jogar passa a sair dos lances, que e a unica fonte confiavel que existe
+para ele. Nao confere: o bloco fica onde esta e continua abrindo partida, que e o
+que ele fazia antes desta fase.
+
+O comentario e o que resta da ancora do diagrama. Sem o bloco, `Site` e
+`DiagramOCR` nao estao mais no texto, e era por eles que a revisao reconhecia um
+diagrama ja escrito: o duplo clique num diagrama juntado escrevia uma **segunda**
+copia do bloco, que cortava em duas a partida sendo editada.
 
 **So a colocacao de pecas e comparada.** O lado a jogar e o roque do bloco vem de
 heuristica (`side_to_move`, `font_diagram.deduced_castling`) e nao provam nada.
@@ -32,17 +38,13 @@ from functools import partial
 
 import chess
 
+from .diagram_text import DIAGRAM_TAG, trailing_comment
 from .fen_tools import DIAGRAM_MARK, is_valid_fen, start_fen_of
 from .game_splitter import GameSegment, split_games
 from .normalizer import LiveTextNormalizer
 from .parser import MoveNode, TolerantParser
 from .text_ops import nag_end_of
 from .tokenizer import PGNTokenizer
-
-#: A tag que faz de um bloco de cabecalho o bloco de um diagrama lido do PDF. Sem
-#: ela o bloco e de uma partida qualquer, e um `[FEN]` posto a mao nao e disto que
-#: se trata (a mesma leitura de `diagram_text.rejected_diagram`).
-DIAGRAM_TAG = "DiagramOCR"
 
 #: Quantos meio-lances da linha principal o diagrama ainda pode estar atras do fim
 #: do texto da partida. O livro imprime o diagrama ao lado do lance que leva a ele,
@@ -152,9 +154,32 @@ class _Game:
         )
 
     def absorb(self, raw_text: str, segment: GameSegment, at: int) -> None:
-        """O bloco de cabecalho do diagrama sai, `{[#]}` entra em `at`, o corpo entra no fim."""
+        """O bloco de cabecalho do diagrama sai, `{[#]}` entra em `at` com o comentario, o corpo no fim.
+
+        O comentario vai junto da marca, e nao fica onde o bloco estava. Ele e a unica coisa
+        que diz de que diagrama a marca e -- e a ancora pela qual a revisao reconhece que
+        este diagrama ja tem lugar no texto (`diagram_text.place_in_text`) -- e ali ele
+        tambem passa a estar ao lado do lance que leva a posicao, e nao ate dez meio-lances
+        adiante, onde a pagina extraida por acaso trouxe o bloco.
+        """
         body = raw_text[segment.raw_offset : segment.end_offset]
-        self.text = f"{self.text[:at]} {DIAGRAM_MARK}{self.text[at:]}{body}"
+        head, comment = _without_trailing_comment(self.text)
+        self.text = f"{head[:at]} {DIAGRAM_MARK}{comment}{head[at:]}{body}"
+
+
+def _without_trailing_comment(text: str) -> tuple[str, str]:
+    """O texto sem o comentario de diagrama que o termina, e esse comentario para ir com a marca.
+
+    O comentario esta no fim porque e a linha de cima do bloco, que e onde o editor o
+    escreve. Nao escrito -- a leitura de uma pagina pode inserir so o cabecalho -- nao ha o
+    que mover, e a marca entra sozinha. O indice do lance e de antes do corte e continua
+    valendo: o `rstrip` so tira o espaco que separava o comentario do ultimo lance.
+    """
+    span = trailing_comment(text)
+    if span is None:
+        return text, ""
+    start, end = span
+    return text[:start].rstrip() + text[end:], f" {text[start:end]}"
 
 
 # ---------------------------------------------------------------------------

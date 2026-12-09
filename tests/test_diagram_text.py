@@ -11,6 +11,7 @@ import unittest
 import _isolation  # noqa: F401
 
 from pgn_live_editor.core.diagram_text import diagram_comment, diagram_header_block, sync_reviewed_blocks
+from pgn_live_editor.core.fen_tools import DIAGRAM_MARK
 from pgn_live_editor.core.text_ops import apply_edits
 
 # Lido com as brancas jogando por padrao; a pessoa decide que sao as pretas.
@@ -199,7 +200,45 @@ class AnchorTests(unittest.TestCase):
     def test_a_record_without_a_block_in_the_text_changes_nothing(self):
         sync = sync_reviewed_blocks("1. e4 e5 *", [(READ, BLACK)])
 
+        self.assertEqual(([], [], []), (sync.edits, sync.left_alone, sync.merged))
+
+
+class JoinedDiagramTests(unittest.TestCase):
+    """O diagrama que a propria partida confirmou nao tem bloco: ele e contado, e nao reescrito.
+
+    `diagram_merge` troca o bloco pela marca `{[#]}` e leva o comentario do diagrama com ela.
+    Nao ha FEN nem `[DiagramOCRReview]` no texto para seguir a revisao -- a posicao sai dos
+    lances --, e antes a passada saia daqui sem edicao, sem aviso e sem contagem.
+    """
+
+    def joined(self, record=READ) -> str:
+        return f"1. e4 e5 {DIAGRAM_MARK} {diagram_comment(record, problems=True)}\n2. Nf3 *\n"
+
+    def test_the_review_of_a_joined_diagram_is_counted_apart(self):
+        sync = sync_reviewed_blocks(self.joined(), [(READ, BLACK)])
+
         self.assertEqual(([], []), (sync.edits, sync.left_alone))
+        self.assertEqual([BLACK], sync.merged)
+
+    def test_the_text_of_a_joined_diagram_is_not_touched(self):
+        text = self.joined()
+
+        self.assertEqual(text, apply_edits(text, sync_reviewed_blocks(text, [(READ, BLACK)]).edits))
+
+    def test_a_diagram_with_a_block_is_rewritten_and_not_counted_as_joined(self):
+        sync = sync_reviewed_blocks(full_pdf_text(READ), [(READ, BLACK)])
+
+        self.assertEqual(1, sync.updated)
+        self.assertEqual([], sync.merged)
+
+    def test_the_two_kinds_are_counted_side_by_side(self):
+        neighbour = {**READ, "diagram": 1}
+        text = self.joined() + full_pdf_text(neighbour)
+
+        sync = sync_reviewed_blocks(text, [(READ, BLACK), (neighbour, {**neighbour, "review": "accepted"})])
+
+        self.assertEqual(1, sync.updated)
+        self.assertEqual([BLACK], sync.merged)
 
 
 if __name__ == "__main__":

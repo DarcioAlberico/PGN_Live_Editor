@@ -27,6 +27,15 @@ _HEADER_BLOCK_RE = re.compile(
 )
 _TAG_LINE_RE = re.compile(r'^\[(?P<tag>[A-Za-z0-9_]+)[ \t]+"(?P<value>(?:[^"\\\n]|\\.)*)"\]', re.MULTILINE)
 _COMMENT_PREFIX = "{ Diagrama OCR "
+#: O comentario de um diagrama qualquer, para quem o procura sem ter o registro em maos
+#: (`diagram_merge`). O miolo nao tem chave -- `_comment_safe` troca as duas --, entao a
+#: primeira depois do rotulo e a que fecha o comentario.
+_COMMENT_RE = re.compile(re.escape(_COMMENT_PREFIX) + r"[^{}]*\| origem: página \d+ \}")
+
+#: A tag que faz de um bloco de cabecalho o bloco de um diagrama lido do PDF. Sem ela o
+#: bloco e de uma partida qualquer, e um `[FEN]` posto a mao nao e disto que se trata
+#: (`rejected_diagram`, `diagram_merge`).
+DIAGRAM_TAG = "DiagramOCR"
 
 # O que cada decisao da fila escreve em `[DiagramOCRReview]`. "1" e "0" sao a pergunta
 # binaria de sempre -- pede olho humano ou nao. Rejeitar e ignorar nao sao nenhuma das duas:
@@ -78,7 +87,7 @@ def rejected_diagram(headers: Mapping[str, str]) -> BlockDiagram | None:
     """
     if headers.get("DiagramOCRReview") != _REVIEW_FLAGS["rejected"]:
         return None
-    diagram = headers.get("DiagramOCR")
+    diagram = headers.get(DIAGRAM_TAG)
     return None if diagram is None else BlockDiagram(headers.get("Site", ""), diagram)
 
 
@@ -173,7 +182,7 @@ def diagram_header_block(record: Record) -> str:
             '[Result "*"]',
             '[SetUp "1"]',
             f'[FEN "{fen}"]',
-            f'[DiagramOCR "{diagram}"]',
+            f'[{DIAGRAM_TAG} "{diagram}"]',
             f'[{DIAGRAM_SIDE_TAG} "{side_source}"]',
             f'[DiagramOCRConfidence "{_confidence(record):.4f}"]',
             f'[DiagramOCRReview "{_review_flag(record)}"]',
@@ -201,15 +210,66 @@ def diagram_block(record: Record) -> str:
     return diagram_comment(record, problems=True) + "\n" + diagram_header_block(record) + "\n"
 
 
-def has_block(text: str, record: Record) -> bool:
-    """O texto ja tem o bloco deste diagrama, achado pela ancora de `sync_reviewed_blocks`.
+def trailing_comment(text: str) -> tuple[int, int] | None:
+    """O comentario de diagrama com que este texto termina, se ele termina num.
 
-    E o que decide se o FEN de um diagrama ja tem onde morar no texto. Sem isto, o duplo
-    clique gravava a posicao na partida sob o cursor -- outra partida, e sem a ancora que
-    liga o FEN ao diagrama, entao nenhuma revisao depois chegava nele.
+    `diagram_merge` o leva junto com a marca `{[#]}` ao juntar a partida. Separados, nenhum
+    dos dois e ancora: a marca nao diz de que diagrama e, e o comentario, que ficava onde o
+    bloco estava, nao diz onde esta a posicao.
     """
+    stripped = text.rstrip()
+    start = stripped.rfind(_COMMENT_PREFIX)
+    if start < 0:
+        return None
+    match = _COMMENT_RE.match(stripped, start)
+    return (start, match.end()) if match is not None and match.end() == len(stripped) else None
+
+
+@dataclass(frozen=True)
+class DiagramPlace:
+    """Onde a posicao de um diagrama mora no texto, e o que ela e ali.
+
+    Dois lugares, e so dois. O bloco de cabecalho, com o `[FEN]` que a revisao reescreve. E
+    a marca `{[#]}` que `diagram_merge` poe no lugar do bloco quando os lances da propria
+    partida confirmam a posicao: ali nao ha FEN nenhum -- a posicao sai dos lances -- e quem
+    diz de que diagrama e a marca e o comentario que veio com ela, que e este trecho.
+    """
+
+    start: int
+    end: int
+    merged: bool
+
+
+def place_in_text(text: str, record: Record) -> DiagramPlace | None:
+    """Onde este diagrama ja esta no texto; `None` quando a posicao dele nao esta la.
+
+    E o que decide se o FEN de um diagrama ja tem onde morar. Sem isto, o duplo clique
+    gravava a posicao na partida sob o cursor -- outra partida, e sem a ancora que liga o FEN
+    ao diagrama, entao nenhuma revisao depois chegava nele. Perguntar so pelo bloco devolvia
+    essa resposta de novo para o diagrama que a partida confirma: o bloco dele nao existe
+    mais, e o clique escrevia uma segunda copia que cortava em duas a partida sendo editada.
+    """
+    blocks = _diagram_blocks(text)
     anchor = (_site(record), str(record.get("diagram", "?")))
-    return any(found[0] == anchor for block in _HEADER_BLOCK_RE.finditer(text) if (found := _block_anchor(text, block)))
+    for block, tags in blocks:
+        if _anchor_of(tags) == anchor:
+            return DiagramPlace(block.start(), block.end(), merged=False)
+    return _merged_place(text, record, blocks)
+
+
+def _merged_place(text: str, record: Record, blocks: list[_Block]) -> DiagramPlace | None:
+    """O comentario deste diagrama sem bloco dele embaixo: o que `diagram_merge` deixa no texto.
+
+    Sem bloco **deste** diagrama, e nao sem bloco nenhum: o bloco com o `[Site]` apagado a
+    mao continua sendo o bloco dele -- nao ha ancora para levar o FEN, e e por isso que o
+    clique ainda tem de escrever o bloco ali (o livro de finais do dono tem desses).
+    """
+    number = str(record.get("diagram", "?"))
+    attached = {block.start() for block, tags in blocks if number in _declared_diagrams(tags)}
+    for start, end in _comment_spans(text, record):
+        if end + 1 not in attached:
+            return DiagramPlace(start, end, merged=True)
+    return None
 
 
 @dataclass(frozen=True)
@@ -236,11 +296,18 @@ class _Generated:
 
 @dataclass(frozen=True)
 class BlockSync:
-    """O que levar a revisao ao texto pede: uma edicao por bloco, e os blocos que ficam como estao."""
+    """O que levar a revisao ao texto pede: uma edicao por bloco, e os blocos que nao recebem uma."""
 
     edits: list[TextEdit]
     left_alone: list[Record]
     """O registro revisado de cada bloco deixado como estava."""
+    merged: list[Record]
+    """O registro revisado de cada diagrama que virou marca `{[#]}`: nao ha FEN para reescrever.
+
+    Eram o silencio desta passada. No Hansen, 104 dos 126 diagramas nao tinham bloco nenhum
+    no texto depois de `diagram_merge`, e a revisao de todos eles saia daqui sem edicao, sem
+    aviso e sem contagem -- a barra dizia "19 diagrama(s) atualizado(s)" e mais nada.
+    """
 
     @property
     def updated(self) -> int:
@@ -256,18 +323,25 @@ def sync_reviewed_blocks(text: str, changes: Iterable[tuple[Record, Record]]) ->
     so mudam se cada um ainda diz o que o registro de antes gerou (ou ja diz o de depois); se
     a pessoa mexeu num deles, o bloco inteiro fica como esta e volta em `left_alone`. Os
     outros cabecalhos e os lances do bloco nunca sao tocados. Rodar de novo nao muda nada.
+
+    O diagrama que a partida confirmou nao tem bloco: ele volta em `merged`, para ser dito e
+    nao reescrito. O que nao esta no texto de jeito nenhum nao volta em lista alguma -- nao
+    ha o que dizer sobre um diagrama que o texto nunca recebeu.
     """
     by_anchor = _changed_by_anchor(changes)
     edits: list[TextEdit] = []
     left_alone: list[Record] = []
     if not by_anchor:
-        return BlockSync(edits, left_alone)
+        return BlockSync(edits, left_alone, [])
 
-    for block in _HEADER_BLOCK_RE.finditer(text):
-        found = _block_reviews(text, block, by_anchor)
-        if found is None:
+    blocks = _diagram_blocks(text)
+    with_block: set[tuple[str, str]] = set()
+    for block, tags in blocks:
+        anchor = _anchor_of(tags)
+        reviews = by_anchor.get(anchor) if anchor is not None else None
+        if anchor is None or reviews is None:
             continue
-        tags, reviews = found
+        with_block.add(anchor)
         # Dois registros com o mesmo cabecalho (o mesmo nome de PDF em pastas diferentes):
         # nada no texto diz de qual deles e o bloco.
         replacement = _rewrite(text, block.start(), tags, *reviews[0]) if len(reviews) == 1 else None
@@ -275,12 +349,73 @@ def sync_reviewed_blocks(text: str, changes: Iterable[tuple[Record, Record]]) ->
             left_alone.append(reviews[0][2])
         elif replacement.replacement != text[replacement.start : replacement.end]:
             edits.append(replacement)
-    return BlockSync(edits, left_alone)
+    merged = [
+        after
+        for anchor, reviews in by_anchor.items()
+        if anchor not in with_block
+        for *_rest, after in reviews
+        if _merged_place(text, after, blocks) is not None
+    ]
+    return BlockSync(edits, left_alone, merged)
 
 
 # (o que o registro de antes gerou, o que o de depois gera, o registro de depois)
 _Review = tuple[_Generated, _Generated, Record]
 _Tags = dict[str, list[re.Match[str]]]
+#: Um bloco de cabecalho de diagrama do texto, com as linhas de cabecalho dele ja lidas.
+_Block = tuple[re.Match[str], _Tags]
+
+
+def _diagram_blocks(text: str) -> list[_Block]:
+    """Os blocos de cabecalho de diagrama do texto, com os cabecalhos de cada um, numa passada so.
+
+    Uma passada: quem revisa pergunta pelo lugar de cada um de 126 diagramas, e varrer o
+    documento inteiro por pergunta e o custo que isso tem.
+    """
+    blocks: list[_Block] = []
+    for block in _HEADER_BLOCK_RE.finditer(text):
+        if f'[{DIAGRAM_TAG} "' not in block.group():
+            continue
+        tags: _Tags = {}
+        for line in _TAG_LINE_RE.finditer(text, block.start(), block.end()):
+            tags.setdefault(line["tag"], []).append(line)
+        blocks.append((block, tags))
+    return blocks
+
+
+def _anchor_of(tags: _Tags) -> tuple[str, str] | None:
+    """A ancora (`Site`, `DiagramOCR`) deste bloco; None se ele nao diz de que diagrama e."""
+    sites, diagrams = tags.get("Site", []), tags.get(DIAGRAM_TAG, [])
+    if len(sites) != 1 or len(diagrams) != 1:
+        return None
+    # O valor chega do texto com o escape que `diagram_header_block` escreveu; a
+    # ancora que o registro monta nao tem escape nenhum.
+    return unescape_tag_value(sites[0]["value"]), unescape_tag_value(diagrams[0]["value"])
+
+
+def _declared_diagrams(tags: _Tags) -> set[str]:
+    """Os numeros de diagrama que este bloco declara -- mesmo o que perdeu o `Site` a mao."""
+    return {unescape_tag_value(line["value"]) for line in tags.get(DIAGRAM_TAG, [])}
+
+
+def _comment_spans(text: str, record: Record) -> list[tuple[int, int]]:
+    """Cada comentario deste diagrama no texto, do `{` ao `}`."""
+    label = _diagram_label(record)
+    spans: list[tuple[int, int]] = []
+    start = text.find(label)
+    while start >= 0:
+        end = _comment_end(text, record, start)
+        if end is not None:
+            spans.append((start, end))
+        start = text.find(label, start + len(label))
+    return spans
+
+
+def _comment_end(text: str, record: Record, start: int) -> int | None:
+    """O fim do comentario deste diagrama que comeca em `start`, se e que comeca um ali."""
+    close = text.find("}", start)
+    origin = f"| origem: página {_page(record)} }}"
+    return close + 1 if close >= 0 and text.endswith(origin, start, close + 1) else None
 
 
 def _changed_by_anchor(changes: Iterable[tuple[Record, Record]]) -> dict[tuple[str, str], list[_Review]]:
@@ -291,33 +426,6 @@ def _changed_by_anchor(changes: Iterable[tuple[Record, Record]]) -> dict[tuple[s
         if old != new:
             by_anchor.setdefault((_site(after), str(after.get("diagram", "?"))), []).append((old, new, after))
     return by_anchor
-
-
-def _block_anchor(text: str, block: re.Match[str]) -> tuple[tuple[str, str], _Tags] | None:
-    """A ancora (`Site`, `DiagramOCR`) do bloco e os cabecalhos dele; None se ele nao e de um diagrama."""
-    if '[DiagramOCR "' not in block.group():
-        return None
-    tags: _Tags = {}
-    for line in _TAG_LINE_RE.finditer(text, block.start(), block.end()):
-        tags.setdefault(line["tag"], []).append(line)
-    sites, diagrams = tags.get("Site", []), tags.get("DiagramOCR", [])
-    if len(sites) != 1 or len(diagrams) != 1:
-        return None
-    # O valor chega do texto com o escape que `diagram_header_block` escreveu; a
-    # ancora que o registro monta nao tem escape nenhum.
-    return (unescape_tag_value(sites[0]["value"]), unescape_tag_value(diagrams[0]["value"])), tags
-
-
-def _block_reviews(
-    text: str, block: re.Match[str], by_anchor: dict[tuple[str, str], list[_Review]]
-) -> tuple[_Tags, list[_Review]] | None:
-    """Os cabecalhos do bloco e as revisoes do diagrama dele; None se o bloco nao e de um diagrama revisado."""
-    found = _block_anchor(text, block)
-    if found is None:
-        return None
-    anchor, tags = found
-    reviews = by_anchor.get(anchor)
-    return None if reviews is None else (tags, reviews)
 
 
 def _rewrite(
@@ -373,5 +481,4 @@ def _comment_above(text: str, block_start: int, record: Record) -> tuple[int, in
     end = block_start - 1
     line_start = text.rfind("\n", 0, end) + 1
     start = text.rfind(_diagram_label(record), line_start, end)
-    origin = f"| origem: página {_page(record)} }}"
-    return (start, end) if start >= 0 and text.endswith(origin, start, end) else None
+    return (start, end) if start >= 0 and _comment_end(text, record, start) == end else None

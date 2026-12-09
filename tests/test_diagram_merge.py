@@ -28,7 +28,13 @@ from pgn_live_editor.core.diagram_merge import (
     UNREADABLE_FEN,
     merge_confirmed_diagrams,
 )
-from pgn_live_editor.core.diagram_text import diagram_block, diagram_header_block
+from pgn_live_editor.core.diagram_text import (
+    diagram_block,
+    diagram_comment,
+    diagram_header_block,
+    place_in_text,
+)
+from pgn_live_editor.core.fen_tools import DIAGRAM_MARK
 from pgn_live_editor.core.game_splitter import split_games
 
 # 1.e4 e5 2.Nf3 Nc6 3.Bb5, a posicao mais citada que existe: e dela que partem os blocos.
@@ -54,6 +60,11 @@ def block(**changes) -> str:
     return diagram_block({**READ, **changes})
 
 
+def mark(**changes) -> str:
+    """O que a juncao deixa no lugar do bloco: a marca e, com ela, o comentario do diagrama."""
+    return f"{DIAGRAM_MARK} {diagram_comment({**READ, **changes}, problems=True)}"
+
+
 def document(*parts: str) -> str:
     return "\n".join(parts)
 
@@ -71,15 +82,33 @@ class MergeTests(unittest.TestCase):
         self.assertIn("3.Bb5 {[#]}", result.text)
         self.assertEqual(1, len(split_games(result.text)))
 
-    def test_the_comment_of_the_diagram_stays_in_the_text(self):
+    def test_the_comment_of_the_diagram_goes_with_the_mark(self):
+        """Sem o bloco, o comentario e o unico lugar do texto que diz de que diagrama a marca e."""
         text = document(OPENING, block(), "3...a6 1-0")
 
         result = merge_confirmed_diagrams(text)
 
-        self.assertIn(
-            "{ Diagrama OCR 0: confiança 71.0% revisão necessária | problemas: nenhum | origem: página 7 }",
-            result.text,
-        )
+        self.assertIn(f"3.Bb5 {mark()}", result.text)
+        self.assertEqual(1, result.text.count("Diagrama OCR 0:"), f"o comentario e um so:\n{result.text}")
+
+    def test_the_joined_diagram_is_found_in_the_text_as_confirmed_by_the_moves(self):
+        """Quem revisa reconhece o diagrama juntado: a posicao dele ja tem lugar no texto."""
+        text = document(OPENING, block(), "3...a6 1-0")
+
+        place = place_in_text(merge_confirmed_diagrams(text).text, READ)
+
+        self.assertIsNotNone(place)
+        assert place is not None
+        self.assertTrue(place.merged)
+
+    def test_a_diagram_that_does_not_match_is_still_found_by_its_block(self):
+        text = document("1.e4 e5 2.Nf3 Nc6 3.Bc4", block(), "3...Bc5 1-0")
+
+        place = place_in_text(merge_confirmed_diagrams(text).text, READ)
+
+        self.assertIsNotNone(place)
+        assert place is not None
+        self.assertFalse(place.merged)
 
     def test_the_moves_of_both_halves_end_up_in_one_game(self):
         text = document(OPENING, block(), "3...a6 4.Ba4 Nf6 1-0")
@@ -98,7 +127,7 @@ class MergeTests(unittest.TestCase):
         result = merge_confirmed_diagrams(text)
 
         self.assertEqual([2], [verdict.plies_back for verdict in result.merged])
-        self.assertIn("3.Bb5 {[#]} a6 4.Ba4", result.text)
+        self.assertIn(f"3.Bb5 {mark()} a6 4.Ba4", result.text)
 
     def test_a_diagram_that_does_not_match_keeps_opening_a_game(self):
         text = document("1.e4 e5 2.Nf3 Nc6 3.Bc4", block(), "3...Bc5 1-0")
@@ -161,7 +190,7 @@ class MergeTests(unittest.TestCase):
         result = merge_confirmed_diagrams(text)
 
         self.assertEqual([MERGE_LOOKBACK_PLIES - 1], [verdict.plies_back for verdict in result.merged])
-        self.assertIn("3.Bb5 {[#]} 3...a6", result.text)
+        self.assertIn(f"3.Bb5 {mark()} 3...a6", result.text)
 
     def test_a_diagram_one_ply_past_the_window_keeps_opening_a_game(self):
         text = document(f"{OPENING} {NINE_MORE_PLIES} 8.Bg5", block(), "8...h6 1-0")

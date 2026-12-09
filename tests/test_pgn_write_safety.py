@@ -28,7 +28,7 @@ from pgn_live_editor.core.diagram_text import (
     diagram_block,
     diagram_comment,
     diagram_header_block,
-    has_block,
+    place_in_text,
     sync_reviewed_blocks,
 )
 from pgn_live_editor.core.pgn_headers import SEVEN_TAG_ROSTER, extract_pgn_headers, upsert_headers
@@ -143,7 +143,7 @@ class DiagramCommentTests(unittest.TestCase):
         text = "1. e4 e5\n" + diagram_block(RECORD)
         accepted = {**RECORD, "review": "accepted"}
 
-        self.assertTrue(has_block(text, RECORD))
+        self.assertIsNotNone(place_in_text(text, RECORD))
         result = apply_edits(text, sync_reviewed_blocks(text, [(RECORD, accepted)]).edits)
 
         self.assertIn('[DiagramOCRReview "0"]', result)
@@ -154,7 +154,7 @@ class DiagramCommentTests(unittest.TestCase):
         text = "1. e4 e5\n" + diagram_block(record)
         accepted = {**record, "review": "accepted"}
 
-        self.assertTrue(has_block(text, record))
+        self.assertIsNotNone(place_in_text(text, record))
         result = apply_edits(text, sync_reviewed_blocks(text, [(record, accepted)]).edits)
 
         self.assertIn('[DiagramOCRReview "0"]', result)
@@ -201,7 +201,7 @@ class DiagramTagValueTests(unittest.TestCase):
         text = "1. e4 e5\n" + diagram_block(self.QUOTED)
         accepted = {**self.QUOTED, "review": "accepted"}
 
-        self.assertTrue(has_block(text, self.QUOTED))
+        self.assertIsNotNone(place_in_text(text, self.QUOTED))
         result = apply_edits(text, sync_reviewed_blocks(text, [(self.QUOTED, accepted)]).edits)
 
         self.assertIn('[DiagramOCRReview "0"]', result)
@@ -211,7 +211,7 @@ class DiagramTagValueTests(unittest.TestCase):
         text = "1. e4 e5\n" + diagram_block(self.BACKSLASHED)
         fixed = {**self.BACKSLASHED, "fen": RECORD["fen"], "review": "accepted"}
 
-        self.assertTrue(has_block(text, self.BACKSLASHED))
+        self.assertIsNotNone(place_in_text(text, self.BACKSLASHED))
         result = apply_edits(text, sync_reviewed_blocks(text, [(self.BACKSLASHED, fixed)]).edits)
 
         headers, _body, _consumed = extract_pgn_headers(result[result.index("[Event") :])
