@@ -1167,6 +1167,32 @@ class ReferenceNumberTests(unittest.TestCase):
         self.assertEqual([], [issue.code for issue in ast.issues if issue.code == CITATION_COLLECTED])
         self.assertEqual(12, len(ast.moves))
 
+    def test_the_number_after_a_move_word_stays_in_the_prose(self):
+        """`apos o lance 3.` remete a um lance ja jogado; a palavra "lance" nao traz lance nenhum atras dela.
+
+        Sao 18 numeros assim nos quatro livros da auditoria -- "apos o lance
+        9.", "no lance 33.", "won on move 88." --, e nenhum e numero de lance.
+        """
+        page = "7.Qd2 Be7 Alcancamos a posicao apos o lance 3. 8.O-O-O Nbd7"
+
+        report = convert_book_text(page)
+
+        self.assertEqual("7.Qd2 Be7 {Alcancamos a posicao apos o lance 3.} 8.O-O-O Nbd7", report.text)
+        self.assertEqual(0, report.stats["regressions"])
+
+    def test_the_number_after_the_english_move_word_does_not_open_a_citation(self):
+        """A mesma palavra em ingles, do *Stonewall* ("won on move 88."), e o dano medido no parser.
+
+        O numero que a prosa cita e para tras do lance corrente, e numero para
+        tras o parser le como citacao -- dali ate a partida retomar.
+        """
+        page = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 Black had won a pawn on move 2. 5.O-O Be7 6.Re1 b5"
+
+        ast = parse(convert_book_text(page).text)
+
+        self.assertEqual([], [issue.code for issue in ast.issues if issue.code == CITATION_COLLECTED])
+        self.assertEqual(12, len(ast.moves))
+
     def test_a_sentence_that_ends_in_a_reference_word_keeps_the_next_move_number(self):
         """`final` fecha a frase e o lance comeca a proxima: o ponto esta entre os dois, nao entre lance e numero.
 

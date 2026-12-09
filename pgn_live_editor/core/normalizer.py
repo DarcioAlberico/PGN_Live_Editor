@@ -183,13 +183,18 @@ class LiveTextNormalizer:
     # *100 Finais* remete 18 vezes ao "Final 9." e nomeia cada "Seção 1.", e nos
     # quatro nenhum numero de lance de verdade vem depois de uma delas (o que vem
     # depois de "desse final." esta grudado no lance, e numero grudado em lance
-    # nao passa por esta tabela). `lance`, `move` e `variante` ficaram **fora**
-    # de proposito: a pagina tambem os escreve antes de um lance a jogar ("a
-    # variante 1.d4 d5", "Por exemplo 10.Nd4"), e uma palavra que quer dizer
-    # "lance" negando um numero de lance se contradiz.
+    # nao passa por esta tabela).
+    #
+    # `lance`, `move` e `jugada` entraram pelos 18 numeros soltos que os quatro
+    # livros escrevem assim -- "apos o lance 9.", "no lance 33.", "won on move
+    # 88." --, todos prosa, nenhum lance. O plural ficou fora porque a pagina so
+    # o escreve fechando frase ("em tres lances. 2...Ke7"). `variante`/`variation`
+    # continuam fora: a pagina as escreve antes de um lance a jogar ("a variante
+    # 1.d4 d5").
     NOT_A_MOVE_NUMBER_BEFORE = re.compile(
         r"(?<![^\W\d_])(?:diagram|diagrama|dia|fig|figura|figure|page|p|pag|pág|página|pagina|no|n|nº|núm|num|número|numero"
         r"|chapter|capítulo|capitulo|game|partida|ex|exercício|exercise|ejemplo|exemplo|example"
+        r"|lance|move|jugada"
         r"|final|finais|finales|section|seção|secao|sección|seccion|paragraph|parágrafo|paragrafo|párrafo|parrafo)\.?\s*$",
         re.IGNORECASE,
     )
