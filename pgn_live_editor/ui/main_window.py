@@ -192,6 +192,7 @@ class MainWindow(QMainWindow):
         self.session.leaving.connect(self.diagrams.forget_request)
         self.session.leaving.connect(self.full_pdf_recognition.cancel)
         self.session.leaving.connect(self.engine.forget_findings)
+        self.session.leaving.connect(self.edits.record_undo.forget)
         self.session.switched.connect(self.diagrams.restore_pdf)
         self.session.recent_changed.connect(self.menus.rebuild_recent)
 

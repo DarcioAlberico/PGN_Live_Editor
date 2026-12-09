@@ -16,7 +16,9 @@ e a unica coisa que nao e sobreposta.
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import _isolation  # noqa: F401
@@ -25,12 +27,13 @@ import chess
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402
-from window_driver import convert_book, trigger  # noqa: E402
+from window_driver import convert_book, save_project_as, trigger, type_text  # noqa: E402
 
 from pgn_live_editor.core.book_import import BookImportOptions, convert_book_text  # noqa: E402
 from pgn_live_editor.core.diagram_merge import apply_diagram_verdicts  # noqa: E402
 from pgn_live_editor.core.diagram_review import pending_records  # noqa: E402
 from pgn_live_editor.core.diagram_text import diagram_block, place_in_text  # noqa: E402
+from pgn_live_editor.services.project_service import load_project  # noqa: E402
 from pgn_live_editor.ui.main_window import MainWindow  # noqa: E402
 
 _app = QApplication.instance() or QApplication([])
@@ -211,8 +214,8 @@ class HumanDecisionTests(unittest.TestCase):
         self.assertEqual((records[0],), accept.kept)
 
 
-class WindowTests(unittest.TestCase):
-    """O caminho real: Estrutura > Converter texto de livro..., com os registros no projeto."""
+class WindowCase(unittest.TestCase):
+    """A janela com a pagina lida no editor e o registro do diagrama no projeto."""
 
     def setUp(self):
         with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
@@ -224,6 +227,10 @@ class WindowTests(unittest.TestCase):
     @property
     def records(self) -> list[dict]:
         return self.window.project.state.diagram_records
+
+
+class WindowTests(WindowCase):
+    """O caminho real: Estrutura > Converter texto de livro..., com os registros no projeto."""
 
     def test_converting_the_book_takes_the_diagram_out_of_the_review_queue(self):
         convert_book(self.window)
@@ -255,20 +262,78 @@ class WindowTests(unittest.TestCase):
         warned.assert_not_called()
         save_dialog.assert_called_once()
 
-    def test_undoing_the_conversion_gives_the_text_back_in_one_step(self):
-        """O registro aceito nao volta com ele: decisao de revisao nao esta na pilha de desfazer.
 
-        Como no resto da revisao (`PdfDiagramController._sync_blocks`), o texto e desfazivel e
-        o registro do projeto nao. Desfazer devolve o bloco com `[DiagramOCRReview "1"]` ao
-        texto, e o registro segue aceito ate a proxima conversao reescrever o comentario.
-        """
-        original = self.window.editor_panel.document_text()
+class UndoTests(WindowCase):
+    """Um Ctrl+Z desfaz a conversao inteira: o texto dela e o que ela fez aos registros.
 
+    O aceite nao e decisao de pessoa -- e parte do gesto, como o texto convertido
+    (`DiagramRecordUndo`). Deixado fora da pilha, ele sobrevivia ao Ctrl+Z: o diagrama nao
+    voltava para a fila, a exportacao nao avisava mais dele e o `.plez` salvo depois guardava
+    um aceite que a pessoa acabara de desfazer.
+    """
+
+    def undone(self) -> None:
         convert_book(self.window)
         self.window.editor_panel.text_edit.undo()
 
+    def test_undoing_gives_the_text_back_in_one_step(self):
+        original = self.window.editor_panel.document_text()
+
+        self.undone()
+
         self.assertEqual(original, self.window.editor_panel.document_text())
+
+    def test_undoing_puts_the_diagram_back_in_the_review_queue(self):
+        self.undone()
+
+        self.assertEqual("pending", self.records[0]["review"])
+        self.assertEqual([self.records[0]], pending_records(self.records))
+
+    def test_undoing_gives_the_record_the_position_the_reading_had(self):
+        """O FEN da partida sai com o aceite: a vez volta a ser a suposta pelo leitor."""
+        self.undone()
+
+        self.assertEqual(f"{AFTER_FIVE} w - - 0 1", self.records[0]["fen"])
+        self.assertEqual("default", self.records[0]["side_source"])
+
+    def test_exporting_after_the_undo_warns_about_the_pending_diagram_again(self):
+        self.undone()
+
+        with (
+            mock.patch.object(QMessageBox, "warning", return_value=QMessageBox.StandardButton.No) as warned,
+            mock.patch.object(QFileDialog, "getSaveFileName", return_value=("", "")) as save_dialog,
+        ):
+            trigger(self.window, "Exportar o livro num arquivo...")
+
+        self.assertIn("1 posição(ões) de diagrama ainda pendente(s) de revisão", warned.call_args.args[2])
+        save_dialog.assert_not_called()
+
+    def test_the_project_saved_after_the_undo_keeps_the_record_pending(self):
+        """O `.plez` e o que sobrevive a sessao, e era nele que o aceite desfeito ficava."""
+        self.undone()
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "projeto.plez"
+            save_project_as(self.window, path)
+            reopened = load_project(path)
+
+        self.assertEqual(["pending"], [str(record["review"]) for record in reopened.state.diagram_records])
+
+    def test_redoing_accepts_the_diagram_again(self):
+        self.undone()
+        self.window.editor_panel.text_edit.redo()
+
         self.assertEqual("accepted", self.records[0]["review"])
+        self.assertEqual(game_fen(), self.records[0]["fen"])
+        self.assertEqual([], pending_records(self.records))
+
+    def test_typing_after_the_undo_takes_the_redo_away_from_the_record_too(self):
+        """O Qt corta o topo da pilha dele, e o aceite nao pode voltar por um Ctrl+Y que nao existe."""
+        self.undone()
+        type_text(self.window, " 1-0")
+        self.window.editor_panel.text_edit.redo()
+
+        self.assertEqual("pending", self.records[0]["review"])
 
 
 if __name__ == "__main__":

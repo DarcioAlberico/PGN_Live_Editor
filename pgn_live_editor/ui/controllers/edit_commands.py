@@ -19,6 +19,7 @@ from ..comment_editor_dialog import CommentEditorDialog
 from ..legal_move_dialog import LegalMoveDialog
 from ..search_dialog import SearchDialog
 from .base import Controller
+from .record_undo import DiagramRecordUndo
 
 
 class EditCommands(Controller):
@@ -27,6 +28,10 @@ class EditCommands(Controller):
     def __init__(self, window, session):
         super().__init__(window, session)
         self.board = window.chess_panel
+        #: Os registros de diagrama que a conversao de livro muda, no Ctrl+Z do texto com ela.
+        self.record_undo = DiagramRecordUndo(
+            self.editor.text_edit.document(), lambda: session.project.state.diagram_records
+        )
 
     def run(self, action, *args) -> None:
         """Um gesto do editor que devolve o aviso para a barra de status."""
@@ -225,12 +230,15 @@ class EditCommands(Controller):
         cujo lance seguinte e do outro lado volta para a fila, com a posicao como esta.
 
         Num Ctrl+Z so: o comentario de cada marca ja entra reescrito no texto que e aplicado,
-        e nao numa segunda edicao em cima dele. O registro, como toda decisao de revisao
-        (`PdfDiagramController._sync_blocks`), fica fora da pilha de desfazer -- desfazer a
-        conversao devolve o bloco ao texto e deixa o registro aceito.
+        e nao numa segunda edicao em cima dele. E o registro vai no mesmo passo
+        (`record_undo`): desfazer a conversao devolve ao texto o bloco pendente e ao projeto o
+        registro pendente, e refazer traz os dois de volta. Decisao de revisao continua fora da
+        pilha (`PdfDiagramController._sync_blocks`) -- esta aqui nao e decisao de pessoa, e
+        parte do gesto que desfazer desfaz.
         """
-        acceptance = apply_diagram_verdicts(converted, self.session.project.state.diagram_records, verdicts)
-        notes = [self.editor.action_convert_book_text(options, acceptance.text)]
+        with self.record_undo.tracking():
+            acceptance = apply_diagram_verdicts(converted, self.session.project.state.diagram_records, verdicts)
+            notes = [self.editor.action_convert_book_text(options, acceptance.text)]
         if acceptance.accepted:
             self.session.mark_dirty(retitle=False)
             notes.append(f"{len(acceptance.accepted)} diagrama(s) confirmado(s) pelos lances e aceito(s).")
