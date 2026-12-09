@@ -63,7 +63,7 @@ from typing import Literal
 import chess
 import pymupdf as fitz
 
-from ..core.side_to_move import SideDeclaration, decide, exercise_prompt, stated_side
+from ..core.side_to_move import SideDeclaration, asked_side, decide, exercise_prompt, stated_side
 from .pdf_io import PdfSource
 from .semantics import CaptionMove, parse_caption_move
 
@@ -71,9 +71,10 @@ logger = logging.getLogger(__name__)
 
 Placement = Literal["above", "below", "left", "right", "overlapping"]
 
-SideOrigin = Literal["text", "symbol", "text-page-scope"]
+SideOrigin = Literal["text", "symbol", "question", "text-page-scope"]
 """De onde veio a declaração: frase da legenda do diagrama, pergunta de exercício `□ 1.?` na
-legenda (`core.side_to_move`), ou a faixa de margem que vale para a página inteira (`LAS
+legenda, enunciado interrogativo que nomeia quem joga (`How should Black best continue?`, os
+três em `core.side_to_move`), ou a faixa de margem que vale para a página inteira (`LAS
 BLANCAS JUEGAN PRIMERO` no topo do `Reinfeld`) -- esta vale menos que uma legenda e mais que
 o padrão "brancas"."""
 
@@ -791,6 +792,9 @@ def _side_from_line(text: str, *, caption_like: bool) -> SideDeclaration | None:
 
     Símbolo só decide quando a linha inteira é a pergunta de exercício (`□ 1.?`): solto numa
     legenda, `□` é o sinal de lance único (O-01).
+
+    O enunciado interrogativo (`How should Black best continue?`) não entra aqui: ele não
+    cabe numa linha, e por isso é lido por grupo, em `_asked_sides`.
     """
     return exercise_prompt(text) or stated_side(text, opening_only=not caption_like)
 
@@ -806,6 +810,40 @@ class _ParsedLine:
     primary: bool
     """Veio da legenda deste diagrama, e não de um vizinho que passou perto."""
 
+    group_id: int = 0
+    """Grupo de legenda de onde a linha veio. Ver `_asked_sides`."""
+
+    top: float = 0.0
+    """Topo da linha na página. Só serve para remontar o grupo na ordem de leitura."""
+
+
+def _asked_sides(lines: Sequence[_ParsedLine]) -> list[SideDeclaration]:
+    """O lado que o enunciado interrogativo de cada grupo de legenda nomeia.
+
+    O grupo, e não a linha, porque a pergunta impressa não cabe numa: no `Hansen` p. 19 ela
+    sai como `White's piece coordination is rather random. How can Black best take advantage
+    of this before` e `White is able to launch a kingside attack?`. Linha a linha, a primeira
+    não tem `?` e a segunda é uma pergunta cujo sujeito aparente são as **brancas** -- o
+    contrário do que a página pede. Remontado o grupo, a oração é uma só e nomeia as pretas.
+
+    A ordem é a de leitura (`top`), e não a do balde: grupo acima do diagrama chega com a
+    última linha na frente, porque é ela a mais próxima.
+
+    Só grupo em formato de legenda decide. Medido no `Hansen`, as três perguntas que moram em
+    bloco de prosa são todas do tipo "What did Black miss?", que não decide de qualquer forma.
+    """
+    groups: dict[int, list[_ParsedLine]] = {}
+    for line in lines:
+        if line.caption_like:
+            groups.setdefault(line.group_id, []).append(line)
+
+    found: list[SideDeclaration] = []
+    for group in groups.values():
+        text = " ".join(line.text for line in sorted(group, key=lambda line: line.top))
+        if (declaration := asked_side(text)) is not None:
+            found.append(declaration)
+    return found
+
 
 def _side_from_tier(lines: Sequence[_ParsedLine]) -> SideDeclaration | None:
     """Lado a jogar deste conjunto de linhas, ou `None` se ele disser as duas coisas.
@@ -814,13 +852,47 @@ def _side_from_tier(lines: Sequence[_ParsedLine]) -> SideDeclaration | None:
     separa legenda de vizinhança. Uma página de soluções que lista `11: Brancas jogam` e
     `12: Pretas jogam` na mesma legenda não tem resposta; já uma legenda que diz "brancas"
     ao lado do comentário de *outro* diagrama que diz "pretas" tem, e é a da legenda. Dentro
-    do conjunto a frase vence o símbolo (`core.side_to_move.decide`).
+    do conjunto a frase vence o símbolo, e os dois vencem a pergunta
+    (`core.side_to_move.decide`).
     """
-    return decide(
+    declared = [
         declaration
         for line in lines
         if (declaration := _side_from_line(line.text, caption_like=line.caption_like)) is not None
-    )
+    ]
+    return decide([*declared, *_asked_sides(lines)])
+
+
+def _unless_caption_move_says_otherwise(
+    decision: SideDeclaration | None,
+    caption_move: CaptionMove | None,
+) -> SideDeclaration | None:
+    """Apaga a decisão quando ela veio de uma pergunta e o lance da legenda diz o contrário.
+
+    A pergunta nomeia **quem a página está mandando jogar**, e isso não é sempre quem está na
+    vez: medido no `Hansen`, duas das nove perguntas que caem sobre uma legenda com lance
+    numerado nomeiam o lado que joga em **segundo** -- "Here White played 15.Qb3 ...; how
+    should Black meet that idea?" (o diagrama é antes do 15.Qb3) e "How should White now meet
+    14...Nxe3, 15.Qxe3 or 15.fxe3?" (é antes do 14...Nxe3). Nas duas, a vez certa é a que o
+    lance numerado da legenda dá, e nas outras sete os dois concordam.
+
+    Não há no texto o que separe uma da outra: `Black has just played 11...g5; how should
+    White best react?` tem a mesma forma e a vez é das brancas mesmo. O que separa é a
+    **evidência**: o lance numerado é um lance que parte desta posição (e `semantics` ainda o
+    confere contra as peças), enquanto o sujeito da pergunta é redação. Por isso a pergunta
+    preenche o silêncio, mas não desmente o lance.
+
+    Uma frase declarativa (`Black to move`) continua vencendo o lance numerado: ela **diz** a
+    vez, não pergunta por ela.
+
+    O custo medido é 1 leitura em 126: aqui não há as peças, então um lance de legenda que
+    `semantics` vai descartar por ser ilegal nesta posição cala a pergunta do mesmo jeito
+    (`Hansen` p. 33 d.1, `Black has just played 11...g5 ...; how should White best react?`, que
+    sozinha acertava). Separar os dois casos pede a legalidade, e a legalidade mora lá.
+    """
+    if decision is None or decision.source != "question" or caption_move is None:
+        return decision
+    return None if caption_move.color != decision.color else decision
 
 
 def _parse_lines(lines: Sequence[_ParsedLine], *, page_number: int | None) -> DiagramContext:
@@ -838,6 +910,7 @@ def _parse_lines(lines: Sequence[_ParsedLine], *, page_number: int | None) -> Di
         (move for item in primary if item.caption_like and (move := parse_caption_move(item.text)) is not None),
         None,
     )
+    decision = _unless_caption_move_says_otherwise(decision, caption_move)
 
     captions = [item.text for item in [*primary, *secondary] if item.caption_like]
 
@@ -893,6 +966,8 @@ def context_from_lines(nearby: Sequence[NearbyLine], *, page_number: int | None 
                 text=item.text,
                 caption_like=item.line.is_caption_like,
                 primary=item.primary or not has_primary,
+                group_id=item.line.group_id,
+                top=item.line.bbox[1],
             )
             for item in nearby
         ],

@@ -11,7 +11,14 @@ import pytest
 
 from pgn_live_editor.core.book_import import convert_book_text
 from pgn_live_editor.core.nag_table import NAG_TABLE
-from pgn_live_editor.core.side_to_move import SideDeclaration, decide, exercise_prompt, fold, stated_side
+from pgn_live_editor.core.side_to_move import (
+    SideDeclaration,
+    asked_side,
+    decide,
+    exercise_prompt,
+    fold,
+    stated_side,
+)
 
 
 def _side(declaration: SideDeclaration | None) -> tuple[chess.Color, str] | None:
@@ -67,6 +74,79 @@ def test_the_evidence_is_the_phrase_that_decided():
 def test_fold_drops_accents_case_spacing_and_dashes():
     assert fold("Weiß  am   ZUG") == "weiss am zug"
     assert fold("Morphy – De Riviere") == "morphy - de riviere"
+
+
+def test_fold_straightens_the_typographic_apostrophe():
+    assert fold("White’s best move") == "white's best move"
+
+
+# ------------------------------------------------- a pergunta impressa ao lado do diagrama
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("How should White continue?", chess.WHITE),
+        ("How should Black best continue?", chess.BLACK),
+        ("How can Black best use the open file?", chess.BLACK),
+        ("Can White save the pawn on h4?", chess.WHITE),
+        ("Why can’t Black take the knight?", chess.BLACK),
+        ("Does Black have anything better here?", chess.BLACK),
+        ("What is White’s best move?", chess.WHITE),
+        ("What is Black's strongest continuation?", chess.BLACK),
+        ("Which is the best plan for Black?", chess.BLACK),
+        ("Como as brancas devem seguir daqui?", chess.WHITE),
+        ("Como podem as pretas salvar o bispo?", chess.BLACK),
+        ("Qual é o melhor lance das negras?", chess.BLACK),
+        ("¿Cómo pueden las blancas ganar el peón?", chess.WHITE),
+    ],
+)
+def test_a_question_that_names_who_plays_decides_the_side(text, expected):
+    assert _side(asked_side(text)) == (expected, "question")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "What did Black miss here?",
+        "What did he overlook?",
+        "This is a blunder - can you find the refutation?",
+        "Why is this move a mistake?",
+        "Which move is best, 12.Qe2 or 12.Bc2?",
+        "Does this endgame hold?",
+        "Does Black have a defence, and how should White punish it?",
+        "As pretas podem ser salvas?",
+        "O que você deve jogar e com qual resultado?",
+    ],
+)
+def test_a_question_that_does_not_name_who_plays_decides_nothing(text):
+    assert asked_side(text) is None
+
+
+def test_the_statement_before_the_question_is_not_part_of_it():
+    """A oração que decide é a interrogativa, e só ela."""
+    text = "Black pushes forward on the queenside. How should White meet the plan?"
+
+    found = asked_side(text)
+
+    assert (found.color, found.evidence) == (chess.WHITE, "how should white meet the plan?")
+
+
+def test_prose_about_a_variation_is_not_a_question():
+    """`?` em livro de xadrez e sinal de lance ruim, e nao sinal de pergunta."""
+    assert asked_side("Of course White should avoid 16.dxe5? Bxe5 17.Bxe5 and Black is fine.") is None
+    assert asked_side("16.Nd5 is White's best move.") is None
+    assert asked_side("As brancas podem ganhar com 23.Rd8?") is None
+
+
+def test_only_the_interrogative_word_order_decides():
+    """Em ingles o que marca a pergunta e a inversao: `should White`, e nao `White should`."""
+    assert asked_side("What happens if White can hold the d-file?") is None
+    assert _side(asked_side("What happens if it is bad -- can White hold the d-file?")) == (chess.WHITE, "question")
+
+
+def test_a_hypothesis_decides_nothing():
+    assert asked_side("Não está claro quando podem as pretas avançar no centro?") is None
 
 
 # --------------------------------------------------------- simbolo so no formato ancorado
@@ -136,6 +216,14 @@ def test_the_symbol_decides_when_no_phrase_does():
 
 def test_contradictory_phrases_are_not_settled_by_a_symbol():
     assert decide([_text(chess.WHITE), _text(chess.BLACK), _symbol(chess.WHITE)]) is None
+
+
+def test_the_question_is_the_weakest_of_the_three_sources():
+    asked = SideDeclaration(color=chess.BLACK, evidence="how should black continue?", source="question")
+
+    assert _side(decide([asked, _text(chess.WHITE)])) == (chess.WHITE, "text")
+    assert _side(decide([asked, _symbol(chess.WHITE)])) == (chess.WHITE, "symbol")
+    assert _side(decide([asked])) == (chess.BLACK, "question")
 
 
 def test_nothing_declared_decides_nothing():

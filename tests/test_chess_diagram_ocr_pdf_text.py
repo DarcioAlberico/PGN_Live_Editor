@@ -322,6 +322,71 @@ def test_a_line_beyond_the_search_radius_is_ignored():
     assert assign_lines_to_diagrams([_line("Bremen 1998", 10, 10, 90, 22)], [far]) == [[]]
 
 
+# ---------------------------------------------- o enunciado interrogativo do exercicio
+
+
+def test_the_question_printed_below_the_diagram_decides_its_side():
+    """A forma dos livros de exercicio: o enunciado abre o paragrafo sob o diagrama."""
+    context = _context_for(_line("How should Black best continue?", 10, 243, 150, 255))
+
+    assert (context.side_to_move, context.side_to_move_origin) == (chess.BLACK, "question")
+
+
+def test_a_question_broken_across_two_lines_is_read_as_one():
+    """Sozinha, a segunda linha e uma pergunta cujo sujeito aparente e o outro lado."""
+    lines = [
+        _line("The pieces are loose. How can Black take", 10, 243, 190, 255, group=7),
+        _line("advantage before White attacks the king?", 10, 256, 190, 268, group=7),
+    ]
+
+    assert _context_for(*lines).side_to_move == chess.BLACK
+
+
+def test_a_question_in_a_group_above_is_read_in_reading_order():
+    """Acima do diagrama a ordem de distancia inverte as linhas, e a oracao se desmontaria."""
+    lines = [
+        _line("The pieces are loose. How can Black take", 10, 10, 190, 22, group=7),
+        _line("advantage before White attacks the king?", 10, 23, 190, 35, group=7),
+    ]
+
+    assert _context_for(*lines).side_to_move == chess.BLACK
+
+
+def test_each_diagram_keeps_its_own_question():
+    lines = [
+        _line("How should Black best continue?", 10, 243, 150, 255, group=0),
+        _line("What is White's best move?", 10, 480, 150, 492, group=1),
+    ]
+    diagrams = [DIAGRAM, (10.0, 280.0, 200.0, 470.0)]
+
+    buckets = assign_lines_to_diagrams(lines, diagrams)
+
+    assert [context_from_lines(bucket).side_to_move for bucket in buckets] == [chess.BLACK, chess.WHITE]
+
+
+def test_a_question_in_a_paragraph_decides_nothing():
+    """Enunciado mora em bloco curto. Em prosa, `?` e quase sempre sinal de lance ruim."""
+    paragraph = _line("Of course Black should avoid 16.dxe5? Bxe5", 10, 243, 190, 255, block_words=90)
+
+    assert _context_for(paragraph).side_to_move is None
+
+
+def test_the_question_does_not_contradict_the_numbered_move_of_the_caption():
+    """Medido no `Hansen`: a pergunta nomeia quem joga em segundo em 2 das 9 legendas assim."""
+    caption = _line("Here White played 15.Qb3; how should Black meet that idea?", 10, 243, 190, 255)
+
+    context = _context_for(caption)
+
+    assert context.side_to_move is None
+    assert context.caption_move.text == "15.Qb3"
+
+
+def test_the_question_still_decides_when_the_caption_move_agrees():
+    caption = _line("How should Black continue, 15...Nc4 or 15...Rc8?", 10, 243, 190, 255)
+
+    assert _context_for(caption).side_to_move == chess.BLACK
+
+
 # ------------------------------------------------------------ texto da pagina real
 
 
