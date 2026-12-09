@@ -1256,15 +1256,50 @@ def _continues(previous: tuple[int, bool] | None, candidate: tuple[int, bool] | 
     """
     if previous is None or candidate is None:
         return True
+    return _ply_order(candidate) > _ply_order(previous)
 
-    number, is_white = candidate
-    last_number, last_is_white = previous
-    if number > last_number:
-        return True
-    if number < last_number:
-        return False
-    # Mesmo numero: so as pretas continuam depois das brancas.
-    return last_is_white and not is_white
+
+def _ply_order(move: tuple[int, bool]) -> int:
+    """Onde o meio-lance entra na ordem da linha: `8.` antes de `8...`, que vem antes de `9.`.
+
+    So serve para comparar. O indice de meio-lance que `_line_plies` e
+    `_split_after_ply` contam e outro -- ele conta a partir do primeiro lance do
+    texto, e e por ele que `_split_after_ply` acha o lance no movetext.
+    """
+    number, is_white = move
+    return 2 * number + (0 if is_white else 1)
+
+
+def _next_ply(move: tuple[int, bool]) -> tuple[int, bool]:
+    """O meio-lance seguinte: depois do lance das brancas vem o das pretas."""
+    number, is_white = move
+    return (number, False) if is_white else (number + 1, True)
+
+
+def _opens_with_prose(text: str) -> bool:
+    """O trecho comeca por prosa, e por isso continua a frase do trecho de cima?
+
+    Aqui o trecho ja e movetext, e toda prosa dele esta em `{}` (regra 3): a
+    primeira chave e o teste. Quem decide o que e prosa continua sendo
+    `_wrap_prose`, um lugar so (R-806).
+    """
+    return text.lstrip().startswith("{")
+
+
+def _announces_more(text: str) -> bool:
+    """O trecho acaba em dois-pontos, anunciando que a continuacao vem na linha de baixo?
+
+    E o livro dizendo de qual linha e o lance seguinte, e so ele sabe: `Black
+    should have played 14...Nd4 and now:` numa linha e `15.Qxd7+ Rxd7 16.Nxd4`
+    na outra -- o `15.` e o ponto em que a linha de fora retomaria, e sem ler o
+    anuncio a alternativa fechava ali e levava os lances dela para a linha
+    principal. Nimzovitsch escreve `Ao qual seguiu:` do mesmo jeito. Medido nos
+    quatro livros da fase 49: 35 lances a mais na linha principal e as 17
+    leituras que o *Catastrophes 9* perdia sem isso.
+
+    O dois-pontos fica no fim da prosa, e a prosa, em `{}`.
+    """
+    return text.rstrip().removesuffix("}").rstrip().endswith(":")
 
 
 # ----------------------------------------------------------------------
@@ -1687,20 +1722,75 @@ def _split_at_final_result(text: str) -> tuple[str, str]:
 
 
 @dataclass
+class _Level:
+    """Um nivel aberto da espinha: a linha principal, ou uma variante que a regra 6 abriu."""
+
+    #: O ultimo numero de lance que o nivel viu. E o que permite saber, quando um
+    #: trecho reaparece, a qual linha ele esta voltando -- `8...b5` depois de uma
+    #: variante que chegou ao lance 19 nao continua a variante, volta a principal.
+    last: tuple[int, bool] | None = None
+    #: O lance que a variante substitui, e por isso o ponto de onde ela saiu.
+    #: `None` na linha principal, que nao saiu de nenhuma.
+    branch: tuple[int, bool] | None = None
+    #: O resto do paragrafo que a regressao interrompeu (`d6 3.d4 cxd4`): ele
+    #: volta logo depois do `)` (R-211).
+    tail: str = ""
+    #: O ultimo trecho do nivel acabou em dois-pontos: o livro anunciou que a
+    #: continuacao vem na linha de baixo, e ela e deste nivel.
+    announced: bool = False
+
+    def holds(self, candidate: tuple[int, bool], *, resumes: bool) -> bool:
+        """O trecho que comeca em `candidate` ainda e deste nivel?
+
+        Continuar a linha do nivel e a primeira pergunta, e sozinha ela nao
+        basta -- e a Fase 50 inteira. A variante que a regra 6 abre substitui
+        **um** lance da linha de fora, e por isso o meio-lance seguinte ao que
+        ela substitui continua as duas por numeracao: depois de `21.Re1? (
+        21.g4`, o `21...Ke7` e tanto a resposta a `21.g4` quanto a resposta a
+        `21.Re1?` que o livro imprimiu. Lido sempre como continuacao da
+        variante, o resto da pagina inteiro entrava nela -- a partida 110 do
+        *Meu Sistema* saia com 2 lances na linha principal onde o livro imprime
+        75. O ponto de retomada da linha de fora e onde a variante fecha.
+
+        Quem passa **do** ponto de retomada segue dentro: a variante que o livro
+        continua de verdade (`( 21.g4 Ke7 22.g5`) chega ao paragrafo seguinte
+        com numero maior que o da retomada.
+
+        Tres coisas tiram a retomada de cena, e em todas e a pagina que decide.
+
+        `resumes` e falso para o grupo de rotulos: `A)`, `B)`, `C)` sao a arvore
+        **do** lance impresso logo acima deles, e esse lance costuma ser o da
+        retomada -- depois de `( 7...h6`, o grupo `A) 8.Be3 Ng4` e a continuacao
+        de `7...h6` e nao a volta a linha de fora (corpus `najdorf_bg5_7qd2`).
+
+        `resumes` e falso tambem para o trecho que comeca por prosa, que
+        continua a frase do trecho de cima. Na coluna estreita cada linha
+        impressa e um trecho, e a frase que fala da alternativa atravessa duas:
+        `Com 9.Qe2 tambem se defenderia,` numa, `pois sobreviria a troca
+        9...fxe5 10.Nxe5` na outra (*Meu Sistema*, pagina 139).
+
+        `announced` e o anuncio do proprio livro: o trecho acabou em
+        dois-pontos, e o que vem na linha de baixo e dele -- `Black should have
+        played 14...Nd4 and now:` seguido de `15.Qxd7+ Rxd7 16.Nxd4`.
+
+        Pelo `_continues` os tres ainda fecham a variante que deixaram para
+        tras: o que muda e so a retomada no meio-lance seguinte ao do ramo.
+        """
+        if not _continues(self.last, candidate):
+            return False
+        if not resumes or self.announced or self.branch is None:
+            return True
+        return _continues(_next_ply(self.branch), candidate)
+
+
+@dataclass
 class _Spine:
     """O documento em montagem: as partidas prontas e os trechos da partida aberta."""
 
     report: BookImportReport
     documents: list[str] = field(default_factory=list)
     pieces: list[str] = field(default_factory=list)
-    #: Cada nivel aberto guarda o ultimo numero de lance que viu. E o que
-    #: permite saber, quando um paragrafo sem rotulo reaparece, a qual linha
-    #: ele esta voltando -- `8...b5` depois de uma variante que chegou ao
-    #: lance 19 nao continua a variante, volta a linha principal.
-    open_levels: list[tuple[int, bool] | None] = field(default_factory=lambda: [None])
-    #: O resto do paragrafo que a regressao interrompeu (`d6 3.d4 cxd4`), um por
-    #: nivel aberto: ele volta logo depois do `)` (R-211).
-    tails: list[str] = field(default_factory=list)
+    levels: list[_Level] = field(default_factory=lambda: [_Level()])
 
     def separate(self, separator: str) -> None:
         """Fecha a partida aberta; o separador abre a proxima."""
@@ -1709,9 +1799,8 @@ class _Spine:
 
     def regress(self, text: str, candidate: tuple[int, bool]) -> None:
         """O paragrafo repete um lance: volta ao nivel que ele continua ou abre uma variante nova."""
-        while len(self.open_levels) > 1 and not _continues(self.open_levels[-1], candidate):
-            self._close_level()
-        if _continues(self.open_levels[-1], candidate):
+        self._return_to_the_line(candidate, resumes=not _opens_with_prose(text))
+        if _continues(self.levels[-1].last, candidate):
             return
         # A variante vem logo depois do lance que ela repete -- o lugar
         # padrao do PGN. Antes o `(` ia para o fim do paragrafo
@@ -1723,12 +1812,16 @@ class _Spine:
         if split is not None:
             self.pieces[-1], rest = split
         self.pieces.append("(")
-        self.open_levels.append(None)
-        self.tails.append(rest)
+        self.levels.append(_Level(branch=candidate, tail=rest))
         self.report.stats["regressions"] += 1
         self.report.notes.append(
             f"{_quoted_head(text)} repete o lance {number}: lido como alternativa, não como continuação."
         )
+
+    def _return_to_the_line(self, candidate: tuple[int, bool], *, resumes: bool) -> None:
+        """Fecha as variantes que o trecho deixou para tras; a linha principal nunca fecha."""
+        while len(self.levels) > 1 and not self.levels[-1].holds(candidate, resumes=resumes):
+            self._close_level()
 
     def add_paragraph(self, text: str) -> None:
         line, result = _split_at_final_result(text)
@@ -1743,12 +1836,27 @@ class _Spine:
             # inteiro exportava `[Result "*"]` com o `1-0` escrito no texto.
             self._close_open_levels()
             self.pieces.append(result)
-        self.open_levels[-1] = _last_move_number(text) or self.open_levels[-1]
+        self.levels[-1].last = _last_move_number(text) or self.levels[-1].last
+        self.levels[-1].announced = _announces_more(text)
 
     def add_group(self, rendered: str, tail: tuple[int, bool] | None) -> None:
-        if rendered:
-            self.pieces.append(rendered)
-            self.open_levels[-1] = tail or self.open_levels[-1]
+        """O grupo de rotulos entra no nivel a que a numeracao dele pertence.
+
+        A pergunta e a que `regress` faz pelo paragrafo sem rotulo, e o grupo
+        nao a fazia: a variante aberta continuava aberta debaixo dele e engolia
+        o resto da pagina. No *Stonewall* o livro escreve a alternativa (`5.Nh3
+        is an important option`) e retoma a linha pelo proprio rotulo (`A)
+        5.Bf4!?`) -- a partida 131 saia com um lance na linha principal. O grupo
+        so **fecha** variante: abri-la e da regra 6, e o rotulo ja traz a arvore
+        que o livro escreveu.
+        """
+        if not rendered:
+            return
+        candidate = _first_move_number(rendered)
+        if candidate is not None:
+            self._return_to_the_line(candidate, resumes=False)
+        self.pieces.append(rendered)
+        self.levels[-1].last = tail or self.levels[-1].last
 
     def finish(self) -> str:
         self._end_game()
@@ -1760,16 +1868,15 @@ class _Spine:
         if self.pieces:
             self.documents.append(_balance_parens(" ".join(self.pieces)))
             self.pieces = []
-        self.open_levels = [None]
+        self.levels = [_Level()]
 
     def _close_open_levels(self) -> None:
-        while len(self.open_levels) > 1:
+        while len(self.levels) > 1:
             self._close_level()
 
     def _close_level(self) -> None:
-        self.open_levels.pop()
         self.pieces.append(")")
-        rest = self.tails.pop().strip()
+        rest = self.levels.pop().tail.strip()
         if rest:
             self.pieces.append(rest)
 

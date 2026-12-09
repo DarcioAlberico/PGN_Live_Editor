@@ -1009,6 +1009,108 @@ class MoveNumberRegressionTests(unittest.TestCase):
         self.assertEqual("8.0-0-0 8...b5 9.Bd3", report.text)
         self.assertEqual(0, report.stats["regressions"])
 
+    def test_the_alternative_closes_where_the_book_resumes_the_line_it_left(self):
+        """A variante que a regra 6 abre substitui **um** lance, e acaba onde o livro volta.
+
+        `21...Ke7` continua `21.g4` e `21.Re1?` pela numeracao -- as duas estao
+        no lance 21 das brancas. Lido sempre como continuacao da variante, o
+        resto da pagina entrava nela: a partida 110 do *Meu Sistema* caia de 51
+        lances na linha principal para 2 (Nimzovitsch, pagina 104).
+        """
+        page = "21.Re1?\nTeria sido correto 21.g4.\n21...Ke7 22.Bc3 Nd5"
+
+        report = convert_book_text(page, BookImportOptions(locale="pt"))
+
+        self.assertEqual("21.Re1? ( {Teria sido correto} 21.g4 ) 21...Ke7 22.Bc3 Nd5", report.text)
+        self.assertEqual(1, report.stats["regressions"])
+
+    def test_an_external_reader_gets_the_whole_line_back(self):
+        """A conta que importa esta no leitor: os lances depois da variante voltam a linha principal."""
+        page = "21.Re1?\nTeria sido correto 21.g4.\n21...Ke7 22.Bc3 Nd5"
+
+        report = convert_book_text(page, BookImportOptions(locale="pt"))
+
+        position = '[FEN "8/5kpp/4pn2/8/8/8/1B3PPP/5RK1 w - - 0 21"]'
+        game = chess.pgn.read_game(io.StringIO(f"{position}\n\n{report.text} *"))
+        self.assertEqual([], game.errors)
+        self.assertEqual(["Re1", "Ke7", "Bc3", "Nd5"], [node.san() for node in game.mainline()])
+        self.assertEqual("g4", game.variations[1].san())
+
+    def test_the_alternative_the_book_itself_continues_stays_open(self):
+        """`22...h6` passa do ponto de retomada (`21...`), logo e da alternativa."""
+        page = "21.Re1?\nTeria sido correto 21.g4 Ke7 22.g5.\n22...h6 23.h4"
+
+        report = convert_book_text(page, BookImportOptions(locale="pt"))
+
+        self.assertEqual("21.Re1? ( {Teria sido correto} 21.g4 Ke7 22.g5 22...h6 23.h4 )", report.text)
+
+    def test_a_line_that_starts_in_prose_stays_in_the_alternative(self):
+        """A coluna estreita quebra a frase da alternativa, e a linha de baixo e dela.
+
+        O livro escreve `Com 9.Qe2 também se defenderia` numa linha e `pois
+        sobreviria a troca 9...fxe5 10.Nxe5` na seguinte -- a mesma frase, a
+        mesma alternativa. Pelo numero, `9...fxe5` e o ponto em que a linha de
+        fora retomaria; fechada ali, a variante perdia os quatro lances que o
+        proprio livro deu a ela e a linha principal (`9...Be7`) virava variante
+        (*Meu Sistema*, pagina 139).
+        """
+        page = "9.b4!\nCom 9.Qe2 também se defenderia,\npois sobreviria a troca 9...fxe5 10.Nxe5 Nxe5\n9...Be7 10.Bf4"
+
+        report = convert_book_text(page, BookImportOptions(locale="pt"))
+
+        self.assertEqual(
+            "9.b4! ( {Com} 9.Qe2 {também se defenderia,} {pois sobreviria a troca} "
+            "9...fxe5 10.Nxe5 Nxe5 ) 9...Be7 10.Bf4",
+            report.text,
+        )
+
+    def test_the_book_announcing_the_continuation_keeps_the_alternative_open(self):
+        """Quem diz de qual linha e o lance seguinte e o livro, e ele diz com dois-pontos.
+
+        `Black should have played 14...Nd4 and now:` e, na linha de baixo,
+        `15.Qxd7+ Rxd7 16.Nxd4` -- a continuacao da alternativa. Pelo numero,
+        `15.` e o ponto em que a linha de fora retomaria: fechada ali, a
+        alternativa perdia os lances que o livro deu a ela (Hansen,
+        *Catastrophes 9*, pagina 15).
+        """
+        page = "14...Ncxe5?\n14...Nd4 and now:\n15.Qxd7+ Rxd7 16.Nxd4\n15.Qd1 Bxe4"
+
+        report = convert_book_text(page)
+
+        self.assertEqual(
+            "14...Ncxe5? ( 14...Nd4 {and now:} 15.Qxd7+ Rxd7 16.Nxd4 ) 15.Qd1 Bxe4",
+            report.text,
+        )
+
+    def test_a_label_group_closes_the_alternative_it_left_behind(self):
+        """O grupo de rotulos tambem volta a linha: `A) 5.Bf4!?` nao e continuacao de `5.Nh3`.
+
+        O grupo nao fazia a pergunta: a variante ficava aberta debaixo dele e
+        engolia o resto da pagina -- partida 131 do *Playing the Stonewall
+        Dutch* (pagina 107), um lance na linha principal.
+        """
+        page = "5.Bf4!?\n5.Nh3 is an important option, covered in Chapter 6.\nA) 5.Bf4!?\n5...Be7 6.0-0"
+
+        report = convert_book_text(page)
+
+        self.assertEqual(
+            "5.Bf4!? ( 5.Nh3 {is an important option, covered in Chapter 6.} ) 5.Bf4!? 5...Be7 6.0-0", report.text
+        )
+
+    def test_a_label_group_continues_the_alternative_it_belongs_to(self):
+        """E o grupo **nao** retoma a linha de fora, porque ele e a arvore do lance acima dele.
+
+        `A)`, `B)`, `C)` sao as alternativas do lance que o livro imprimiu logo
+        acima, e esse lance e justamente o da retomada. Lido como volta a linha
+        principal, a pagina do *Najdorf Bg5* perdia a arvore de `7...h6` inteira
+        (corpus `najdorf_bg5_7qd2`).
+        """
+        page = "7...Be7\n7...h6\nA) 8.Be3 Ng4 9.0-0-0\nB) 8.Bh4? Nxe4\n8.0-0-0"
+
+        report = convert_book_text(page)
+
+        self.assertEqual("7...Be7 ( 7...h6 8.Be3 ( {B)} 8.Bh4? Nxe4 ) Ng4 9.0-0-0 ) 8.0-0-0", report.text)
+
     def test_the_result_ends_the_game_outside_the_variation_the_numbering_opened(self):
         """O resultado e o **termino** da partida, e em PGN o termino vem depois
         de toda variante fechada. A regra 6 abre variante pela numeracao, e o
