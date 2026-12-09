@@ -29,7 +29,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 import chess
 
@@ -53,7 +53,16 @@ SideSource = Literal[
     "default",
 ]
 
-_SOURCE_LABELS: dict[SideSource, str] = {
+RecordedSideSource = SideSource | Literal["moves"]
+"""Tudo que o `side_source` de um registro pode dizer, e portanto tudo que a fila pode mostrar.
+
+`moves` fica fora da `SideSource` de propósito -- aquele vocabulário é o da leitura do PDF, e
+esta vez veio de a partida do livro chegar à colocação de peças do diagrama
+(`provenance.SIDE_SOURCE_MOVES`). Mas ela precisa de rótulo como as outras, e medido nos
+quatro livros de teste é o valor mais comum da fila: 105 dos 126 registros do Hansen.
+"""
+
+_SOURCE_LABELS: dict[RecordedSideSource, str] = {
     "text": "declarado no texto do PDF",
     "symbol": "pergunta de exercício na legenda (□ 1.? / ■ 1...?)",
     "question": "da pergunta do livro",
@@ -62,9 +71,11 @@ _SOURCE_LABELS: dict[SideSource, str] = {
     "legality": "deduzido da legalidade da posição",
     "database": "da partida que a base casou",
     "manual": "declarado à mão na galeria",
+    "moves": "confirmado pelos lances da partida do livro",
     "impossible": "nenhuma das vezes é legal: a posição lida é impossível",
     "default": "assumido (nada no PDF diz de quem é a vez)",
 }
+
 
 _TEXT_SOURCES: frozenset[str] = frozenset({"text", "symbol", "question", "text-page-scope"})
 """As procedências que vêm do texto do PDF. A cascata as trata igual -- o que muda é só o
@@ -74,6 +85,20 @@ Tem de listar **toda** a `pdf_text.SideOrigin`: a origem que falta aqui não dei
 a vez, ela sai registrada como `text` e o registro passa a mentir de onde a vez veio. Foi o
 que a Fase 45 custou ao acrescentar a pergunta (`question`) só de um lado -- e o que o teste
 `test_every_declared_origin_keeps_its_own_name` impede de voltar a acontecer."""
+
+
+def side_source_label(source: str) -> str:
+    """O rótulo em português desta procedência, para quem lê a fila e o diálogo de revisão.
+
+    O vocabulário tem um lugar só, que é este, e quem o mostra chama esta função em vez de
+    repetir as palavras. O que a tag `[DiagramOCRSide]` escreve no texto continua sendo o
+    valor cru, que é dado e não frase.
+
+    Procedência que não está no vocabulário sai como ela está escrita: registro gravado por
+    uma versão anterior, ou campo que alguém editou à mão, aparece na fila do mesmo jeito.
+    Traduzir o que não se conhece seria inventar, e esconder a linha seria pior.
+    """
+    return _SOURCE_LABELS.get(cast("RecordedSideSource", source), source)
 
 
 @dataclass(frozen=True)
@@ -105,7 +130,7 @@ class SideToMove:
 
     @property
     def source_label(self) -> str:
-        return _SOURCE_LABELS[self.source]
+        return side_source_label(self.source)
 
 
 @dataclass(frozen=True)

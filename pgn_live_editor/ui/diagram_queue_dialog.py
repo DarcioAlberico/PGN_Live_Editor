@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..chess_diagram_ocr.provenance import ReviewReason, record_fen
+from ..chess_diagram_ocr.semantics import side_source_label
 from ..core.diagram_review import (
     apply_manual_fen,
     pending_only_for_side,
@@ -36,10 +37,15 @@ _SEARCHED_FIELDS = ("pdf_path", "page", "diagram", "side_to_move", "side_source"
 
 
 def _side_label(record: dict) -> str:
-    """O lado a jogar e de onde ele veio (R-504), como "b (legality)"."""
+    """O lado a jogar e de onde ele veio (R-504), como "b (da pergunta do livro)".
+
+    A fila é para pessoa, então a procedência aparece por extenso
+    (`semantics.side_source_label`). O valor cru -- `question`, `legality` -- é o que a tag
+    `[DiagramOCRSide]` leva ao texto, e continua encontrável pela busca da fila (`_haystack`).
+    """
     side = str(record.get("side_to_move", "?"))
     source = str(record.get("side_source", ""))
-    return f"{side} ({source})" if source else side
+    return f"{side} ({side_source_label(source)})" if source else side
 
 
 def _reason_labels(record: dict) -> list[str]:
@@ -48,8 +54,16 @@ def _reason_labels(record: dict) -> list[str]:
 
 
 def _haystack(record: dict) -> str:
-    """O texto em que a busca da fila procura, motivos inclusive."""
-    return " ".join([str(record.get(field, "")) for field in _SEARCHED_FIELDS] + _reason_labels(record)).casefold()
+    """O texto em que a busca da fila procura, motivos e rótulo da procedência inclusive.
+
+    A procedência entra duas vezes de propósito: `side_source` cru, porque é o que a tag
+    `[DiagramOCRSide]` escreve no texto e o que um relatório cita, e o rótulo, porque é o que
+    a linha da fila mostra. Buscar o que se está lendo tem de funcionar, e quem já buscava
+    `question` não perde nada.
+    """
+    fields = [str(record.get(field, "")) for field in _SEARCHED_FIELDS]
+    source = side_source_label(str(record.get("side_source", "")))
+    return " ".join([*fields, source, *_reason_labels(record)]).casefold()
 
 
 class DiagramQueueDialog(QDialog):

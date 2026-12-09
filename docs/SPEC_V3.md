@@ -580,9 +580,9 @@ livros: 12 diagramas voltam à fila (1/1/0/10), 8 deles saindo de aceito pela m�
   - `impossible`: os dois reis em xeque. Não é falta de evidência sobre a vez, é prova de que
     a leitura errou (O-08). O FEN precisa de uma vez, e a fonte diz que nenhuma serve.
   - `default`: padrão-brancas, que **sempre** pede revisão.
-- **A pergunta é uma procedência própria (Fase 50).** O registro grava `question`, a fila
-  mostra `question` e a tag sai `[DiagramOCRSide "question"]`; o rótulo é "da pergunta do
-  livro". Da Fase 45 até aqui gravava-se `text`, porque `semantics._TEXT_SOURCES` não
+- **A pergunta é uma procedência própria (Fase 50).** O registro grava `question` e a tag sai
+  `[DiagramOCRSide "question"]`, que é dado. A fila mostra "da pergunta do livro", que é
+  frase. Da Fase 45 até aqui gravava-se `text`, porque `semantics._TEXT_SOURCES` não
   listava `question` e `_declared_source` devolve `text` para a origem que não conhece: o
   registro dizia que o livro declarou a vez num livro que só a perguntou. Registro já
   gravado não muda, e continua dizendo `text`.
@@ -597,6 +597,14 @@ livros: 12 diagramas voltam à fila (1/1/0/10), 8 deles saindo de aceito pela m�
   pergunta. A etapa de conversão repete os mesmos 170 segmentos, 4 616 lances, 163 partidas
   e 18 pendentes; no PGN mudam 10 linhas, as 10 tags `[DiagramOCRSide]` dos blocos
   exportados.
+- **Valor cru para máquina, rótulo para pessoa (Fase 50).** `semantics.side_source_label` é o
+  único lugar do vocabulário, e `semantics._SOURCE_LABELS` a tabela. A fila mostra o rótulo na
+  coluna "Lado" (`w (confirmado pelos lances da partida do livro)`), e a busca dela casa com o
+  rótulo **e** com o valor cru, porque é o cru que a tag escreve no texto e que um relatório
+  cita. Procedência fora do vocabulário aparece como está escrita, sem tradução e sem sumir da
+  fila. A tabela cobre também `"moves"`, que fica fora da `SideSource` de propósito (§6.3) e é
+  o valor mais comum da fila: medido, 105 dos 126 registros do Hansen e 10 a 37 em cada um dos
+  outros três livros.
 - `semantics.SideSource` também declara `"database"` ("da partida que a base casou"), que
   nada emite hoje: não existe casamento com base de partidas no programa.
 - Teste cruzado: nenhum glifo de `nag_table` decide lado fora do formato ancorado.

@@ -563,5 +563,5 @@ def test_every_declared_origin_keeps_its_own_name(origin):
     )
 
     assert side.source == origin
-    # `source_label` e um `dict[SideSource, str]` indexado: origem sem rotulo levanta `KeyError`.
-    assert side.source_label
+    # Origem sem rotulo proprio sai da `side_source_label` como ela entrou, com o nome cru.
+    assert side.source_label != origin

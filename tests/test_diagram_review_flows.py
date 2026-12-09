@@ -179,14 +179,52 @@ class ReviewDialogTests(unittest.TestCase):
         self.assertEqual("4k2r/8/8/8/8/8/8/R3K2R w KQk - 0 20", dialog.reviewed_fen())
 
 
+def _from_question() -> DiagramProvenance:
+    """A leitura cuja vez saiu da pergunta impressa ao lado do diagrama (Fase 50)."""
+    return DiagramProvenance.from_record({"fen": FEN, "side_source": "question", "orientation_margin": 0.9})
+
+
+def _cell(dialog: DiagramQueueDialog, row: int, header: str) -> str:
+    """O texto da celula desta linha na coluna com este titulo."""
+    headers = [dialog.table.horizontalHeaderItem(column).text() for column in range(dialog.table.columnCount())]
+    return dialog.table.item(row, headers.index(header)).text()
+
+
 class QueueReasonsTests(unittest.TestCase):
     def test_the_queue_says_why_each_diagram_waits(self):
         record = _reading().to_record(pdf_path="livro.pdf", page=10)
         dialog = DiagramQueueDialog([record])
         self.addCleanup(dialog.deleteLater)
 
-        headers = [dialog.table.horizontalHeaderItem(column).text() for column in range(dialog.table.columnCount())]
-        self.assertEqual("lado a jogar incerto", dialog.table.item(0, headers.index("Motivos")).text())
+        self.assertEqual("lado a jogar incerto", _cell(dialog, 0, "Motivos"))
+
+    def test_the_queue_names_where_the_side_came_from_in_words(self):
+        """A fila e para pessoa: ela le o rotulo, e nao o `question` que a tag leva ao texto."""
+        record = _reading(provenance=_from_question()).to_record(pdf_path="livro.pdf", page=10)
+        dialog = DiagramQueueDialog([{**record, "review": "pending"}])
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertEqual("w (da pergunta do livro)", _cell(dialog, 0, "Lado"))
+
+    def test_a_source_outside_the_vocabulary_shows_the_value_that_is_written(self):
+        """Registro de uma versao anterior, ou campo editado a mao: a linha aparece como esta."""
+        record = _reading().to_record(pdf_path="livro.pdf", page=10)
+        dialog = DiagramQueueDialog([{**record, "side_source": "inventado"}])
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertEqual("w (inventado)", _cell(dialog, 0, "Lado"))
+
+    def test_the_queue_is_searched_by_the_label_and_by_the_raw_value_alike(self):
+        """Busca-se o que se le na linha, e tambem o que a tag escreve no texto."""
+        question = _reading(provenance=_from_question()).to_record(pdf_path="livro.pdf", page=10)
+        records = [{**question, "review": "pending"}, _reading().to_record(pdf_path="livro.pdf", page=11)]
+        dialog = DiagramQueueDialog(records)
+        self.addCleanup(dialog.deleteLater)
+
+        for query in ("da pergunta do livro", "pergunta", "question"):
+            with self.subTest(query=query):
+                dialog.txt_filter.setText(query)
+                self.assertEqual(["10"], [dialog.table.item(row, 1).text() for row in range(dialog.table.rowCount())])
 
     def test_the_queue_can_be_searched_by_reason(self):
         legal = _reading(provenance=DiagramProvenance.from_record({"fen": FEN, "side_source": "caption-move"}))
@@ -371,6 +409,17 @@ class ReviewedBlockTests(unittest.TestCase):
     def review_in_queue(self, action):
         _when_modal_opens(action)
         trigger(self.window, "Fila de revisão de diagramas...")
+
+    def test_the_queue_opened_from_the_window_names_the_side_source_in_words(self):
+        """Pela janela, como a pessoa abre: a linha diz de onde veio a vez, por extenso."""
+        self.whole_pdf()
+        record = _reading(provenance=_from_question()).to_record(pdf_path=str(self.book), page=10)
+        self.window.project.state.diagram_records = [{**record, "review": "pending"}]
+        seen: list[str] = []
+
+        self.review_in_queue(lambda dialog: seen.append(_cell(dialog, 0, "Lado")))
+
+        self.assertEqual(["w (da pergunta do livro)"], seen)
 
     def test_black_decided_in_bulk_reaches_the_text_and_the_exported_pgn(self):
         loaded = self.whole_pdf()
