@@ -62,6 +62,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 45 | Roque do diagrama deduzido da posição; a pergunta do livro diz o lado; número de lance impresso | 5 commits | ✅ 2026-12-09 (branch `fase-45`) |
 | 46 | Citação não engole parêntese; lado lido contrariado volta à revisão; rejeitado confirmado avisado | 4 commits | ✅ 2026-12-09 (branch `fase-46`) |
 | 47 | `)` da variante sem âncora não acusado de novo; separador comprido; SPEC em dia | 4 commits | ✅ 2026-12-09 (branch `fase-47`) |
+| 48 | Ctrl+Z da conversão devolve os registros; marca com o PDF; reimpressão retoma a partida | 4 commits | ✅ 2026-12-09 (branch `fase-48`) |
 
 ---
 
@@ -1765,13 +1766,13 @@ sai "aceito sozinho" na revisão; a prévia mais lenta da conversão de livro é
 > - ~~**Frase que diz o lado:** "How should White best continue?" e "What is Black's best
 >   continuation?" desempatam os 6 erros da dedução, mas `core/side_to_move.py` só conhece
 >   "Black to move".~~ Fase 45.
-> - **Lado lido e contrariado pelo lance:** 33 de 268 diagramas não `default`; ficam calados.
-> - **Desfazer** a conversão devolve o texto e deixa o registro aceito (decisão de revisão nunca
+> - ~~**Lado lido e contrariado pelo lance:** 33 de 268 diagramas não `default`; ficam calados.~~ Fase 46.
+> - ~~**Desfazer** a conversão devolve o texto e deixa o registro aceito (decisão de revisão nunca
 >   esteve na pilha de desfazer). 8 registros já aceitos pela política da leitura não recebem a
->   FEN da partida; `castling_source` fica como a leitura o deixou.
-> - **Âncora da marca** é (página, número) do comentário, sem o nome do PDF: dois PDFs no mesmo
->   projeto com o mesmo par não se distinguem (o pior caso deixa de escrever um bloco).
-> - Diagrama rejeitado que virou marca não entra na quarentena da exportação.
+>   FEN da partida; `castling_source` fica como a leitura o deixou.~~ Fase 48 (o desfazer).
+> - ~~**Âncora da marca** é (página, número) do comentário, sem o nome do PDF: dois PDFs no mesmo
+>   projeto com o mesmo par não se distinguem (o pior caso deixa de escrever um bloco).~~ Fase 48.
+> - ~~Diagrama rejeitado que virou marca não entra na quarentena da exportação.~~ Fase 46.
 > - A prévia do diálogo de conversão: ~0,8 → ~5,9 s por clique no Stonewall (aceito pelo dono).
 > - ~~`docs/SPEC_V3.md` 6.3/6.4 não lista `"moves"` nem `CONFIRMED_SOURCES` (o `"manual"` também
 >   nunca esteve lá).~~ Fase 47.
@@ -1860,8 +1861,8 @@ diagrama rejeitado que a partida confirma é "juntado e avisado".
 > O que ficou aberto:
 > - ~~44 `)` soltos do texto do PDF, fora de citação (decisão do dono: a conversão descarta; Fase 47).~~
 >   Fase 47: a premissa era falsa (o `(` existia); conserto no analisador.
-> - `_is_backward_reference` toma por citação um lance de partida quando o livro reimprime um
->   número já passado (Hansen Game 8): a citação deveria pedir mais evidência que "número menor".
+> - ~~`_is_backward_reference` toma por citação um lance de partida quando o livro reimprime um
+>   número já passado (Hansen Game 8): a citação deveria pedir mais evidência que "número menor".~~ Fase 48.
 > - ~~`SPEC_V3.md` 5.4 (a citação e os parênteses) e 6.4 (`SIDE_CONTRADICTED`, `moves`) por pôr em dia.~~ Fase 47.
 > - O laudo `.report.txt` da exportação conta os rejeitados sem separar os que viraram marca.
 > - O lado contrariado custa +0,4 s (+7 %) na conversão do Stonewall.
@@ -1896,6 +1897,45 @@ com o custo medido das duas variantes na conversão, o dono decidiu "consertar o
 >   do parágrafo, e a variante seguinte perde o lance a que se ancorava.
 > - A vez decidida por pergunta se registra como `text` (`semantics._declared_source`), e
 >   `"database"` está no vocabulário de `side_source` sem que nada a emita.
+
+---
+
+## Fase 48 — O Ctrl+Z da conversão, a âncora com o PDF e a partida retomada
+
+**Objetivo:** três itens abertos das Fases 44 e 46, sem decisão nova do dono: o Ctrl+Z da
+conversão de livro não devolvia os registros de diagrama, a marca `{[#]}` não sabia de que PDF
+era, e a reimpressão de lances já jogados virava citação.
+
+> **Feita em 2026-12-09; 3 commits de código.**
+>
+> - **Ctrl+Z da conversão (`c4089a8`):** o editor desfaz pelo `QTextDocument`, que não tem onde
+>   guardar mudança fora do texto. `ui/controllers/record_undo.DiagramRecordUndo` pendura a
+>   mudança dos registros na altura da pilha do texto (`availableUndoSteps`): cair abaixo dela
+>   desfaz, subir de volta refaz, e `undoCommandAdded` descarta o refazer. Trocar de projeto
+>   esquece a pilha. Decisão manual de revisão continua fora. 7 testes pela janela real; custo
+>   de 38 ms por conversão no Stonewall.
+> - **Âncora com o PDF (`5d5e2bd`):** pior que o previsto. Com dois PDFs no mesmo (página,
+>   número), a junção emitia duas edições no mesmo trecho e `apply_edits` comia lances entre as
+>   marcas. O comentário da marca leva o PDF na origem (`mark_comment`, `with_pdf_in_origin`,
+>   tirado do `[Site]` do bloco). O comentário do bloco não leva: escrito antes da conversão,
+>   ele entra na largura de coluna que `join_wrapped_lines` infere (`max(len(line))`), e o
+>   nome longo do Hansen mudava a remontagem dos parágrafos (medido: 105 juntados em vez de
+>   108). Marca antiga casa pela página. Os quatro livros têm os mesmos números; só o `.pgn`
+>   cresce pelo nome.
+> - **Partida retomada (`79b8ed7`):** o número reimpresso nomeia um meio-lance da linha ativa,
+>   o trecho repete a linha até o último lance jogado e o lance seguinte é legal: é retomada, a
+>   repetição vira comentário com o alerta `info` novo `GAME_RESUMED`. Repetir só parte da
+>   linha continua sendo citação (alternativa). Das 736 citações dos quatro livros, as 25 que
+>   repetem lance foram conferidas uma a uma: 10 retomadas, 15 alternativas. Lances no PGN
+>   23 644 → 23 671. O teste da R-704 trocou a entrada (a forma antiga é a da retomada).
+> - Suíte por commit 2 312 → 2 323 → 2 328; portões verdes. Saídas em `testes-livros/fase-48/`.
+>
+> O que ficou aberto:
+> - `join_wrapped_lines` conta na largura da coluna as linhas que o próprio programa escreveu.
+> - Texto antigo com dois PDFs no mesmo (página, número): nenhuma das marcas é reescrita.
+> - Retomada depois de análise que entrou na linha principal (Stonewall seg. 110, Hansen
+>   seg. 14): a repetição não chega ao fim da linha. A raiz é a variante irmã impressa sem `(`.
+> - `GAME_RESUMED` fora da tabela de alertas da SPEC (5.8).
 
 ---
 
