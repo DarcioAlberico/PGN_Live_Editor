@@ -385,6 +385,8 @@ _Review = tuple[_Generated, _Generated, Record]
 _Tags = dict[str, list[re.Match[str]]]
 #: Um bloco de cabecalho de diagrama do texto, com as linhas de cabecalho dele ja lidas.
 _Block = tuple[re.Match[str], _Tags]
+#: Um trecho do texto a trocar pelo que o registro revisado gera: do `start` ao `end`, este valor.
+_Swap = tuple[int, int, str]
 
 
 def _diagram_blocks(text: str) -> list[_Block]:
@@ -452,33 +454,28 @@ def _changed_by_anchor(changes: Iterable[tuple[Record, Record]]) -> dict[tuple[s
 def _rewrite(
     text: str, block_start: int, tags: _Tags, old: _Generated, new: _Generated, after: Record
 ) -> TextEdit | None:
-    """O bloco com o FEN, a marca e o comentario do registro revisado; None se a pessoa os mudou."""
+    """O bloco com o FEN, a marca e o comentario do registro revisado; None se a pessoa os mudou.
+
+    FEN e marca de revisao tem de estar ali uma vez so: sem uma delas este nao e mais o bloco
+    que o registro gerou, e nao ha o que reescrever.
+    """
     fens, flags = tags.get("FEN", []), tags.get("DiagramOCRReview", [])
     if len(fens) != 1 or len(flags) != 1:
         return None
-    fen, flag = fens[0], flags[0]
-    # O FEN esta escapado no texto e cru no registro, nos dois sentidos. A marca
-    # de revisao sai de `_REVIEW_FLAGS` e nao tem o que escapar.
-    if unescape_tag_value(fen["value"]) not in (old.fen, new.fen) or flag["value"] not in (old.flag, new.flag):
-        return None
-    swaps = [(*fen.span("value"), escape_tag_value(new.fen)), (*flag.span("value"), new.flag)]
-    # A origem do lado anda junto do FEN: a revisao a mao troca os dois de uma vez
-    # (`diagram_review.apply_manual_fen`), e deixada em `default` ela faria o parser deduzir a
-    # vez de um bloco ja conferido. Bloco sem a tag -- escrito por uma versao anterior -- segue
-    # valendo como esta: exigi-la aqui tiraria a revisao de todo projeto antigo.
-    sides = tags.get(DIAGRAM_SIDE_TAG, [])
-    if len(sides) == 1:
-        side = sides[0]
-        if unescape_tag_value(side["value"]) not in (old.side_source, new.side_source):
+    swaps: list[_Swap] = []
+    for part in (
+        _tag_swaps(fens, old.fen, new.fen),
+        _tag_swaps(flags, old.flag, new.flag),
+        # A origem do lado anda junto do FEN: a revisao a mao troca os dois de uma vez
+        # (`diagram_review.apply_manual_fen`), e deixada em `default` ela faria o parser deduzir a
+        # vez de um bloco ja conferido. Bloco sem a tag -- escrito por uma versao anterior -- segue
+        # valendo como esta: exigi-la aqui tiraria a revisao de todo projeto antigo.
+        _tag_swaps(tags.get(DIAGRAM_SIDE_TAG, []), old.side_source, new.side_source),
+        _comment_swaps(text, _comment_above(text, block_start, after), old, new),
+    ):
+        if part is None:
             return None
-        swaps.append((*side.span("value"), escape_tag_value(new.side_source)))
-    comment = _comment_above(text, block_start, after)
-    if comment is not None:
-        start, end = comment
-        variant = 1 if " | problemas: " in text[start:end] else 0
-        if text[start:end] not in (old.comments[variant], new.comments[variant]):
-            return None
-        swaps.append((start, end, new.comments[variant]))
+        swaps += part
     # Uma edicao so, do primeiro trecho trocado ao ultimo: o que fica entre eles vai como esta.
     swaps.sort()
     first, last = swaps[0][0], swaps[-1][1]
@@ -490,6 +487,40 @@ def _rewrite(
     return TextEdit(first, last, "".join(pieces))
 
 
+def _tag_swaps(lines: list[re.Match[str]], old: str, new: str) -> list[_Swap] | None:
+    """A troca do valor desta tag por `new`; None se a pessoa o mudou (nao e nem `old` nem `new`).
+
+    Nenhuma troca -- e nada que impeca a reescrita do resto do bloco -- quando a tag nao esta
+    ali uma vez so: e o caso da tag do lado, que bloco de versao anterior nao traz.
+
+    O valor esta escapado no texto e cru no registro, nos dois sentidos. A marca de revisao sai
+    de `_REVIEW_FLAGS` e nao tem o que escapar: passa pelos dois sem mudar.
+    """
+    if len(lines) != 1:
+        return []
+    line = lines[0]
+    if unescape_tag_value(line["value"]) not in (old, new):
+        return None
+    return [(*line.span("value"), escape_tag_value(new))]
+
+
+def _comment_swaps(text: str, span: tuple[int, int] | None, old: _Generated, new: _Generated) -> list[_Swap] | None:
+    """A troca do comentario que mora em `span` pelo do registro revisado; None se a pessoa o mudou.
+
+    Nenhuma troca quando `span` e None: nao ha comentario deste diagrama onde se o procura, e o
+    resto do bloco segue valendo. A lista de problemas esta nele ou nao, e o que o editor escreveu
+    diz qual dos dois comentarios o registro gerou.
+    """
+    if span is None:
+        return []
+    start, end = span
+    current = text[start:end]
+    variant = 1 if " | problemas: " in current else 0
+    if current not in (old.comments[variant], new.comments[variant]):
+        return None
+    return [(start, end, new.comments[variant])]
+
+
 def _rewrite_comment(text: str, place: DiagramPlace, old: _Generated, new: _Generated) -> TextEdit | None:
     """O comentario da marca `{[#]}` com o que o registro revisado gera; None se nao ha o que trocar.
 
@@ -498,11 +529,11 @@ def _rewrite_comment(text: str, place: DiagramPlace, old: _Generated, new: _Gene
     diz o que o registro de antes gerou (ou ja diz o de depois) --, e por isso o comentario
     mudado a mao fica como esta.
     """
-    current = text[place.start : place.end]
-    variant = 1 if " | problemas: " in current else 0
-    if current not in (old.comments[variant], new.comments[variant]):
+    swaps = _comment_swaps(text, (place.start, place.end), old, new)
+    if not swaps:
         return None
-    return None if new.comments[variant] == current else TextEdit(place.start, place.end, new.comments[variant])
+    start, end, value = swaps[0]
+    return None if value == text[start:end] else TextEdit(start, end, value)
 
 
 def _comment_above(text: str, block_start: int, record: Record) -> tuple[int, int] | None:
