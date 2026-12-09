@@ -59,6 +59,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 42 | As decisões do dono: exportação com a regra do conversor, diagramas seguidos esperam, roque deduzido avisa | 4 commits | ✅ 2026-12-07 (branch `fase-42`) |
 | 43 | Livros reais: o diagrama no ponto dele na página, o livro dividido em partidas | 5 commits | ✅ 2026-12-08 (branch `fase-43`) |
 | 44 | Diagrama do meio da partida vira marca e sai aceito; lado a jogar deduzido do lance | 7 commits | ✅ 2026-12-09 (branch `fase-44`) |
+| 45 | Roque do diagrama deduzido da posição; a pergunta do livro diz o lado; número de lance impresso | 5 commits | ✅ 2026-12-09 (branch `fase-45`) |
 
 ---
 
@@ -1757,11 +1758,11 @@ sai "aceito sozinho" na revisão; a prévia mais lenta da conversão de livro é
 >   portões verdes, CRAP incluído.
 >
 > O que ficou aberto:
-> - **Roque:** todo diagrama lido sai com roque `-` (`infer_castling_rights` do OCR), então `O-O`
->   depois de um diagrama é ilegal. Defeito à parte.
-> - **Frase que diz o lado:** "How should White best continue?" e "What is Black's best
+> - ~~**Roque:** todo diagrama lido sai com roque `-` (`infer_castling_rights` do OCR), então `O-O`
+>   depois de um diagrama é ilegal.~~ Fase 45.
+> - ~~**Frase que diz o lado:** "How should White best continue?" e "What is Black's best
 >   continuation?" desempatam os 6 erros da dedução, mas `core/side_to_move.py` só conhece
->   "Black to move". Pôr a forma interrogativa lá resolve na origem.
+>   "Black to move".~~ Fase 45.
 > - **Lado lido e contrariado pelo lance:** 33 de 268 diagramas não `default`; ficam calados.
 > - **Desfazer** a conversão devolve o texto e deixa o registro aceito (decisão de revisão nunca
 >   esteve na pilha de desfazer). 8 registros já aceitos pela política da leitura não recebem a
@@ -1773,6 +1774,52 @@ sai "aceito sozinho" na revisão; a prévia mais lenta da conversão de livro é
 > - `docs/SPEC_V3.md` 6.3/6.4 não lista `"moves"` nem `CONFIRMED_SOURCES` (o `"manual"` também
 >   nunca esteve lá).
 > - Casas marcadas viram peça (*100 Finais*, p. 41); 15 diagramas sem posição na página.
+
+---
+
+## Fase 45 — O roque do diagrama, a pergunta que diz o lado e o número de lance
+
+**Objetivo:** duas pendências da Fase 44, com duas decisões do dono de 2026-12-09: o roque do
+diagrama de PDF é "deduzido da posição" (com aviso, como o diagrama de fonte da Fase 42), e a
+partida que parte de um diagrama "adota o número impresso" de lance. Primeira fase do pedido
+do dono de levar as Fases 45 a 50 até o merge.
+
+> **Feita em 2026-12-09; 4 commits de código.**
+>
+> - **A pergunta diz o lado (`cfefefe`):** `side_to_move.asked_side`, fonte `question` (a mais
+>   fraca): só oração terminada em `?` com o lado como sujeito de quem vai jogar ("How should
+>   Black best continue?", "What is White's best move?", "Como as brancas devem...?"). Lida por
+>   grupo de legenda; não desmente lance numerado da legenda. Hansen re-reconhecido: `default`
+>   61 → 23; régua da vez verdadeira 83 certas/26 erradas → 99/10, nenhuma certa virou errada;
+>   48 disparos em 39 651 linhas dos quatro livros, todos do grupo do próprio diagrama. 25 testes.
+> - **Roque deduzido (`1dbfdd8`, `92db2fe`):** a FEN do registro leva o roque inferido
+>   (`provenance.castling_deduced`; `fen_castling`, da O-04, saiu); o bloco ganha
+>   `[DiagramOCRCastling "1"]` e o parser avisa `DIAGRAM_CASTLING_DEDUCED`. Revisão humana cala
+>   a tag. `record_fen` dá o roque também ao registro já gravado, sem reler o PDF. 275 avisos;
+>   roques não reconhecidos logo depois de diagrama 270 → 145 (os 145 restantes têm casas
+>   ocupadas ou vez trocada); contra as partidas do próprio livro, 91 de 93 deduções iguais.
+> - **Número impresso (`999cbb1`):** `_renumbered_start` decide sozinho "pegar o número impresso
+>   se a vez confere", para a vez deduzida da Fase 44 e para todo `[FEN]` com tag `DiagramOCR`.
+>   `[FEN]` posto à mão e a posição inicial padrão não renumeram; sem aviso (só o contador muda).
+>   A partida no lance 1 lia as citações seguintes como continuação. 401 de 1 360 partidas de
+>   diagrama renumeradas, todas só no número. 14 testes.
+> - **Os quatro livros:** não reconhecidos 10 218 → 8 675 (19 377 no começo, −55 %); lances no
+>   PGN 23 658 → 24 198. Saídas em `testes-livros/fase-45/`.
+> - Suíte por commit 2 229 → 2 249 → 2 256 → 2 271, todas na 1.ª tentativa; portões verdes, CRAP
+>   incluído.
+>
+> O que ficou aberto:
+> - Citação coletada engole `(` e deixa o `)` sem variante: `UNBALANCED_PAREN` +11 nos quatro
+>   livros (`_citation_end`).
+> - Stonewall p. 489: o diagrama no lance 20 seguido de uma conclusão que recomeça em `1.d4`
+>   vai para o lance 1 (1 de 401). Adotar o impresso só quando a FEN está no lance 1 acertaria
+>   esse e erraria 5.
+> - Pronome sem lado ("Elas podem vencer?", 30 e tantas no *100 Finais*) e pergunta no passado
+>   ("What did Black miss?") não decidem.
+> - `[DiagramOCRSide]` e `[DiagramOCRCastling]` vão para o PGN exportado.
+> - `semantics.infer_castling_rights` e `font_diagram.deduced_castling` são a mesma regra em
+>   dois lugares; `_first_move_number_after` (fonte) e `_printed_start_number` (PDF) leem o
+>   número impresso de formas diferentes.
 
 ---
 
