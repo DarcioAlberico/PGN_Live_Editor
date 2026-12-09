@@ -343,19 +343,29 @@ def sync_reviewed_blocks(text: str, changes: Iterable[tuple[Record, Record]]) ->
     nunca recebeu.
     """
     by_anchor = _changed_by_anchor(changes)
+    if not by_anchor:
+        return BlockSync([], [], [])
+    blocks = _diagram_blocks(text)
+    edits, left_alone = _block_sync(text, blocks, by_anchor)
+    mark_edits, merged = _mark_sync(text, blocks, _reviews_without_block(by_anchor, blocks))
+    return BlockSync(edits + mark_edits, left_alone, merged)
+
+
+def _block_sync(
+    text: str, blocks: list[_Block], by_anchor: dict[tuple[str, str], list[_Review]]
+) -> tuple[list[TextEdit], list[Record]]:
+    """A edicao de cada bloco revisado, e o registro de cada bloco deixado como estava.
+
+    Uma passada pelos blocos que o texto ja tem: o bloco cuja ancora nenhuma revisao desta
+    passada nomeia nao e tocado nem contado.
+    """
     edits: list[TextEdit] = []
     left_alone: list[Record] = []
-    if not by_anchor:
-        return BlockSync(edits, left_alone, [])
-
-    blocks = _diagram_blocks(text)
-    with_block: set[tuple[str, str]] = set()
     for block, tags in blocks:
         anchor = _anchor_of(tags)
         reviews = by_anchor.get(anchor) if anchor is not None else None
-        if anchor is None or reviews is None:
+        if reviews is None:
             continue
-        with_block.add(anchor)
         # Dois registros com o mesmo cabecalho (o mesmo nome de PDF em pastas diferentes):
         # nada no texto diz de qual deles e o bloco.
         replacement = _rewrite(text, block.start(), tags, *reviews[0]) if len(reviews) == 1 else None
@@ -363,10 +373,33 @@ def sync_reviewed_blocks(text: str, changes: Iterable[tuple[Record, Record]]) ->
             left_alone.append(reviews[0][2])
         elif replacement.replacement != text[replacement.start : replacement.end]:
             edits.append(replacement)
+    return edits, left_alone
+
+
+def _reviews_without_block(
+    by_anchor: dict[tuple[str, str], list[_Review]], blocks: list[_Block]
+) -> list[list[_Review]]:
+    """As revisoes cuja ancora nenhum bloco do texto declara: delas so restou a marca `{[#]}`.
+
+    Agrupadas por ancora como vieram: e o grupo que diz que duas revisoes caem no mesmo lugar,
+    e nessa hora nao ha edicao a fazer.
+    """
+    # O bloco que nao diz de que diagrama e entra como `None`, que ancora nenhuma iguala.
+    with_block = {_anchor_of(tags) for _block, tags in blocks}
+    return [reviews for anchor, reviews in by_anchor.items() if anchor not in with_block]
+
+
+def _mark_sync(
+    text: str, blocks: list[_Block], without_block: list[list[_Review]]
+) -> tuple[list[TextEdit], list[Record]]:
+    """A edicao do comentario da marca `{[#]}` de cada diagrama revisado sem bloco, e o registro dele.
+
+    O registro volta mesmo sem edicao nenhuma: o que nao esta no texto de jeito algum e que nao
+    volta em lista nenhuma.
+    """
+    edits: list[TextEdit] = []
     merged: list[Record] = []
-    for anchor, reviews in by_anchor.items():
-        if anchor in with_block:
-            continue
+    for reviews in without_block:
         for old, new, after in reviews:
             place = _merged_place(text, after, blocks)
             if place is None:
@@ -377,7 +410,7 @@ def sync_reviewed_blocks(text: str, changes: Iterable[tuple[Record, Record]]) ->
             comment = _rewrite_comment(text, place, old, new) if len(reviews) == 1 else None
             if comment is not None:
                 edits.append(comment)
-    return BlockSync(edits, left_alone, merged)
+    return edits, merged
 
 
 # (o que o registro de antes gerou, o que o de depois gera, o registro de depois)
