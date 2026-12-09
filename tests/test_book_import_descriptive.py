@@ -132,6 +132,19 @@ class DiagramNumberTests(unittest.TestCase):
 
         self.assertEqual("{Veja o diagrama 12} P4R P4AD 2. C3AR", converted(page, "pt"))
 
+    def test_the_dot_that_ends_a_sentence_does_not_hand_the_word_to_the_next_move(self):
+        """`desse final. 2 P-K4` e a pagina do *100 Finais*: o ponto fechou a frase, e o `2` e do lance.
+
+        Sem essa separacao a frase levava o lance inteiro com ela -- a guarda
+        negava o numero, o numero negado deixava `P-K4 P-K4` solto, e a linha
+        toda saia dentro do comentario.
+        """
+        page = "Isto decide esse final. 2 P-K4 P-K4"
+
+        report = convert_book_text(page, BookImportOptions(locale="en"))
+
+        self.assertEqual("{Isto decide esse final.} 2 P-K4 P-K4", report.text)
+
     def test_a_number_after_a_diagram_word_does_not_open_a_variation(self):
         """A regra 6 lê o mesmo número: sem a guarda, `diagrama 2` repetia o lance 2 e abria uma variante.
 

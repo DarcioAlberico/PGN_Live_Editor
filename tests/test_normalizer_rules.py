@@ -139,6 +139,25 @@ def test_a_caption_word_at_the_very_start_of_the_text_still_blocks_a_move_number
     assert NORMALIZER.normalize("23 P-K4") == "23. P-K4"
 
 
+def test_the_dot_that_ends_a_sentence_does_not_hand_the_word_to_the_next_number():
+    # "para a teoria desse final. 2 P-K4" e a pagina do *100 Finais*: o ponto
+    # esta entre a palavra e o numero, entao fechou a frase e o numero e o do
+    # lance que comeca a proxima. Sao 92 numeros assim nos quatro livros da
+    # auditoria. A palavra que o numero rotula vem encostada nele, sem ponto.
+    assert NORMALIZER.normalize("a teoria desse final. 2 P-K4") == "a teoria desse final. 2. P-K4"
+    assert NORMALIZER.normalize("a teoria desse final 2 P-K4") == "a teoria desse final 2 P-K4"
+    assert NORMALIZER.normalize("with a complicated game. 2 P-K4") == "with a complicated game. 2. P-K4"
+    assert NORMALIZER.normalize("em tres lances. 2 P-K4") == "em tres lances. 2. P-K4"
+
+
+def test_an_abbreviation_keeps_the_dot_that_is_part_of_the_word():
+    # `p. 7`, `fig. 3`, `nº 5`: ali o ponto e da abreviatura, nao da frase, e
+    # nenhuma delas e palavra que termina frase.
+    assert NORMALIZER.normalize("veja a pág. 23 P-K4") == "veja a pág. 23 P-K4"
+    assert NORMALIZER.normalize("veja a p. 23 P-K4") == "veja a p. 23 P-K4"
+    assert NORMALIZER.normalize("veja num. 23 P-K4") == "veja num. 23 P-K4"
+
+
 def test_the_descriptive_origin_only_takes_a_dash_before_a_destination_square():
     # `N(Q2)-B3` e lance para casa; `N(Q2)xP` e captura, e ali o traco sobraria.
     assert NORMALIZER.normalize("N(Q2)-B3") == "N/Q2-B3"

@@ -179,11 +179,18 @@ class LiveTextNormalizer:
         r")"
     )
     # Palavras que antecedem um numero que nao e de lance (`diagrama 23 ...`).
-    # `final`, `seção` e `parágrafo` entraram pelos quatro livros da auditoria: o
-    # *100 Finais* remete 18 vezes ao "Final 9." e nomeia cada "Seção 1.", e nos
-    # quatro nenhum numero de lance de verdade vem depois de uma delas (o que vem
-    # depois de "desse final." esta grudado no lance, e numero grudado em lance
-    # nao passa por esta tabela).
+    #
+    # Sao duas formas de palavra, e o que as separa e o **ponto**. O substantivo
+    # de referencia nomeia o que o numero rotula e fica encostado nele:
+    # `diagrama 12`, `Chapter 6.`, `o lance 40`, `on move 88`. Entre ele e o
+    # numero nao cabe ponto, porque um ponto ali fechou a frase e o numero
+    # depois dele pertence a oracao seguinte -- "para a teoria desse final.
+    # 1...Kd7", "with a complicated game. 13.Ne5", "em tres lances. 2...Ke7".
+    # Sao 92 numeros de lance de verdade nos quatro livros da auditoria com uma
+    # palavra desta tabela e o ponto da frase atras deles, e so nao viram prosa
+    # porque estao grudados no lance, forma que esta tabela nao julga. A
+    # abreviatura, ao contrario, traz o ponto dentro de si (`p. 7`, `fig. 3`,
+    # `nº 5`) e nenhuma delas termina frase: so para ela o ponto e opcional.
     #
     # `lance`, `move` e `jugada` entraram pelos 18 numeros soltos que os quatro
     # livros escrevem assim -- "apos o lance 9.", "no lance 33.", "won on move
@@ -191,11 +198,15 @@ class LiveTextNormalizer:
     # o escreve fechando frase ("em tres lances. 2...Ke7"). `variante`/`variation`
     # continuam fora: a pagina as escreve antes de um lance a jogar ("a variante
     # 1.d4 d5").
-    NOT_A_MOVE_NUMBER_BEFORE = re.compile(
-        r"(?<![^\W\d_])(?:diagram|diagrama|dia|fig|figura|figure|page|p|pag|pág|página|pagina|no|n|nº|núm|num|número|numero"
-        r"|chapter|capítulo|capitulo|game|partida|ex|exercício|exercise|ejemplo|exemplo|example"
+    _REFERENCE_NOUN = (
+        r"diagram|diagrama|figura|figure|page|página|pagina|número|numero"
+        r"|chapter|capítulo|capitulo|game|partida|exercício|exercise|ejemplo|exemplo|example"
         r"|lance|move|jugada"
-        r"|final|finais|finales|section|seção|secao|sección|seccion|paragraph|parágrafo|paragrafo|párrafo|parrafo)\.?\s*$",
+        r"|final|finais|finales|section|seção|secao|sección|seccion|paragraph|parágrafo|paragrafo|párrafo|parrafo"
+    )
+    _REFERENCE_ABBREVIATION = r"dia|fig|p|pag|pág|no|n|nº|núm|num|ex"
+    NOT_A_MOVE_NUMBER_BEFORE = re.compile(
+        rf"(?<![^\W\d_])(?:{_REFERENCE_NOUN}|(?:{_REFERENCE_ABBREVIATION})\.?)\s*$",
         re.IGNORECASE,
     )
     # A maior palavra da lista tem 9 letras; a folga cobre ponto e espacos.
