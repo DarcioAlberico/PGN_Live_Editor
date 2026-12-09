@@ -9,6 +9,8 @@ hora com o PyMuPDF; as legendas soltas passam por `context_from_lines`, que e o 
 
 from __future__ import annotations
 
+from typing import get_args
+
 import _isolation  # noqa: F401
 import chess
 import pytest
@@ -19,7 +21,9 @@ pymupdf = pytest.importorskip("pymupdf")
 
 from pgn_live_editor.chess_diagram_ocr.pdf_text import (  # noqa: E402
     DEFAULT_RADIUS_PT,
+    DiagramContext,
     NearbyLine,
+    SideOrigin,
     TextLine,
     assign_lines_to_diagrams,
     context_from_lines,
@@ -29,6 +33,7 @@ from pgn_live_editor.chess_diagram_ocr.pdf_text import (  # noqa: E402
     page_text_lines,
     running_page_number,
 )
+from pgn_live_editor.chess_diagram_ocr.semantics import infer_side_to_move  # noqa: E402
 
 PAGE_HEIGHT = 842.0
 
@@ -537,3 +542,26 @@ def test_the_pdf_page_is_read_by_path_and_the_page_number_is_not_an_exercise(tmp
     assert (context.side_to_move, context.exercise_number) == (chess.BLACK, None)
     with pytest.raises(ValueError):
         contexts_for_pdf_page(path, 5, [(100.0, 140.0, 400.0, 300.0)])
+
+
+# ---------------------------------------------- o vocabulario das origens, nas duas pontas
+
+
+@pytest.mark.parametrize("origin", get_args(SideOrigin))
+def test_every_declared_origin_keeps_its_own_name(origin):
+    """A origem que o texto declarou chega ao registro por nome, e com rotulo proprio.
+
+    A Fase 45 acrescentou `question` a `SideOrigin` sem acrescenta-la a
+    `semantics._TEXT_SOURCES`, e a vez lida da pergunta saiu gravada como `text`: o registro
+    passou a dizer que o livro declarou a vez num livro que so a perguntou. O defeito nao e
+    de uma origem, e da lista repetida nas duas pontas -- entao o que se confere aqui e a
+    lista inteira, e nao mais um caso.
+    """
+    # As duas vezes sao legais: so a declaracao do texto decide, e e ela que se mede.
+    side = infer_side_to_move(
+        "4k3/8/8/8/8/8/8/4K3", DiagramContext(side_to_move=chess.BLACK, side_to_move_origin=origin)
+    )
+
+    assert side.source == origin
+    # `source_label` e um `dict[SideSource, str]` indexado: origem sem rotulo levanta `KeyError`.
+    assert side.source_label

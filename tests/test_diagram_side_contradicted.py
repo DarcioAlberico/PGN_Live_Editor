@@ -125,6 +125,10 @@ class EvidenceTests(unittest.TestCase):
         """`default` e o unico lado que o parser troca sozinho, e avisa (Fase 44)."""
         self.assertFalse(verdict_of({**READ, "side_source": "default"}, "3...Nd4").side_contradicted)
 
+    def test_a_side_read_from_the_question_is_contradicted_like_any_other_reading(self):
+        """A pergunta do livro é leitura de página: o lance seguinte a desmente como a qualquer uma."""
+        self.assertTrue(verdict_of({**READ, "side_source": "question"}, "3...Nd4").side_contradicted)
+
     def test_a_side_the_person_decided_is_not_contradicted(self):
         """Revisada a mao, a FEN e decisao da pessoa: nao ha leitura a desmentir."""
         self.assertFalse(verdict_of({**READ, "side_source": "manual"}, "3...Nd4").side_contradicted)

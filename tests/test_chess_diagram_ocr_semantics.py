@@ -58,6 +58,19 @@ def test_an_exercise_prompt_symbol_is_recorded_as_such():
     assert "■ 1...?" in side.reason
 
 
+def test_a_question_that_names_the_side_is_recorded_as_its_own_source():
+    """Fase 45: a pergunta impressa decide a vez, e o registro diz que foi ela.
+
+    `question` saía gravada como `text`, e a fila e a tag `[DiagramOCRSide]` diziam
+    "declarado no texto do PDF" de um livro que nunca declarou nada -- ele perguntou.
+    """
+    side = infer_side_to_move(QUIET, _declared(chess.BLACK, "how should black best continue?", origin="question"))
+
+    assert (side.color, side.source, side.is_assumed) == (chess.BLACK, "question", False)
+    assert side.source_label == "da pergunta do livro"
+    assert "how should black best continue?" in side.reason
+
+
 def test_legality_decides_when_the_text_is_silent():
     side = infer_side_to_move(BLACK_IN_CHECK)
 

@@ -70,7 +70,9 @@ def test_each_rule_of_the_spec_table_gives_its_reason(defect, reason):
     assert _reasons(**defect) == [reason]
 
 
-@pytest.mark.parametrize("source", ["text", "symbol", "text-page-scope", "caption-move", "legality", "manual"])
+@pytest.mark.parametrize(
+    "source", ["text", "symbol", "question", "text-page-scope", "caption-move", "legality", "manual"]
+)
 def test_a_declared_or_proven_side_is_not_a_guess(source):
     assert _reasons(side_source=source) == []
 

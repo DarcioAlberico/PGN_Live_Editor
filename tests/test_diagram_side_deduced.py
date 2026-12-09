@@ -85,7 +85,7 @@ class HeaderTagTests(unittest.TestCase):
 
     def test_only_the_guess_authorizes_deducing(self):
         self.assertTrue(side_was_guessed({"DiagramOCRSide": "default"}))
-        for value in ("manual", "caption-move", "text", "legality", "impossible", "?", ""):
+        for value in ("manual", "caption-move", "text", "question", "legality", "impossible", "?", ""):
             with self.subTest(value=value):
                 self.assertFalse(side_was_guessed({"DiagramOCRSide": value}))
 

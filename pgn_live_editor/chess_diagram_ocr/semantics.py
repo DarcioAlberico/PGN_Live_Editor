@@ -43,6 +43,7 @@ logger = logging.getLogger(__name__)
 SideSource = Literal[
     "text",
     "symbol",
+    "question",
     "text-page-scope",
     "caption-move",
     "legality",
@@ -55,6 +56,7 @@ SideSource = Literal[
 _SOURCE_LABELS: dict[SideSource, str] = {
     "text": "declarado no texto do PDF",
     "symbol": "pergunta de exercício na legenda (□ 1.? / ■ 1...?)",
+    "question": "da pergunta do livro",
     "text-page-scope": "declarado no cabeçalho da página",
     "caption-move": "lance numerado da legenda, legal nesta posição",
     "legality": "deduzido da legalidade da posição",
@@ -64,9 +66,14 @@ _SOURCE_LABELS: dict[SideSource, str] = {
     "default": "assumido (nada no PDF diz de quem é a vez)",
 }
 
-_TEXT_SOURCES: frozenset[str] = frozenset({"text", "symbol", "text-page-scope"})
+_TEXT_SOURCES: frozenset[str] = frozenset({"text", "symbol", "question", "text-page-scope"})
 """As procedências que vêm do texto do PDF. A cascata as trata igual -- o que muda é só o
-que fica registrado."""
+que fica registrado.
+
+Tem de listar **toda** a `pdf_text.SideOrigin`: a origem que falta aqui não deixa de decidir
+a vez, ela sai registrada como `text` e o registro passa a mentir de onde a vez veio. Foi o
+que a Fase 45 custou ao acrescentar a pergunta (`question`) só de um lado -- e o que o teste
+`test_every_declared_origin_keeps_its_own_name` impede de voltar a acontecer."""
 
 
 @dataclass(frozen=True)
@@ -207,7 +214,8 @@ def _legal_caption_move(placement: str, context: DiagramContext | None) -> Capti
 
 
 def _declared_source(context: DiagramContext | None) -> SideSource:
-    """Qual das fontes textuais declarou: a legenda, o símbolo do exercício ou o cabeçalho."""
+    """Qual fonte textual declarou: a frase da legenda, o símbolo do exercício, a pergunta
+    impressa ao lado do diagrama ou o cabeçalho da página (`_TEXT_SOURCES`)."""
     origin = getattr(context, "side_to_move_origin", None)
     return origin if origin in _TEXT_SOURCES else "text"  # type: ignore[return-value]
 

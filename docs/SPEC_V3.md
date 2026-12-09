@@ -457,8 +457,8 @@ Construtores validam as combinações; dicionários crus só em `to_json/from_js
 @dataclass(frozen=True)
 class DiagramProvenance:
     fen: str                                   # o FEN canônico do serviço — único
-    side_source: str  # "text","symbol","text-page-scope","caption-move","legality",
-                      # "impossible","default"; "manual" depois da revisão,
+    side_source: str  # "text","symbol","question","text-page-scope","caption-move",
+                      # "legality","impossible","default"; "manual" depois da revisão,
                       # "moves" depois de os lances confirmarem a posição
     side_conflicting: bool
     castling: str
@@ -567,10 +567,11 @@ livros: 12 diagramas voltam à fila (1/1/0/10), 8 deles saindo de aceito pela m�
      não tem o que acrescentar.
 - **Cascata do serviço** (`semantics.infer_side_to_move`): texto, lance da legenda,
   legalidade, impossível, padrão. A ordem é de aplicação, e não hierarquia de confiança.
-  - `text`, `symbol`, `text-page-scope`: a declaração textual. `text-page-scope` é a frase
-    explícita lida no cabeçalho da página, e não no grupo da legenda. A declaração responde
-    primeiro porque é a única fonte capaz de dizer o lado numa posição em que as duas vezes
-    são legais, que é a maioria.
+  - `text`, `symbol`, `question`, `text-page-scope`: o que o texto da página respondeu, cada
+    um com o seu nome (`semantics._TEXT_SOURCES`, que tem de listar toda a
+    `pdf_text.SideOrigin`). `text-page-scope` é a frase explícita lida no cabeçalho da
+    página, e não no grupo da legenda. Esta resposta vem primeiro porque é a única fonte
+    capaz de dizer o lado numa posição em que as duas vezes são legais, que é a maioria.
   - `caption-move`: o lance numerado da legenda (`64...Kd7?`), quando ninguém declarou em
     texto e o lance é legal com a vez que a numeração dá.
   - `legality`: só uma das duas vezes deixa a posição legal. **Ela sobrepõe a declaração**
@@ -579,9 +580,25 @@ livros: 12 diagramas voltam à fila (1/1/0/10), 8 deles saindo de aceito pela m�
   - `impossible`: os dois reis em xeque. Não é falta de evidência sobre a vez, é prova de que
     a leitura errou (O-08). O FEN precisa de uma vez, e a fonte diz que nenhuma serve.
   - `default`: padrão-brancas, que **sempre** pede revisão.
-- O registro grava `text` quando `question` decidiu, porque `semantics._declared_source` só
-  preserva os nomes de `_TEXT_SOURCES` (`text`, `symbol`, `text-page-scope`).
-- `semantics.SideSource` também declara `"database"`, que nada emite hoje.
+- **A pergunta é uma procedência própria (Fase 50).** O registro grava `question`, a fila
+  mostra `question` e a tag sai `[DiagramOCRSide "question"]`; o rótulo é "da pergunta do
+  livro". Da Fase 45 até aqui gravava-se `text`, porque `semantics._TEXT_SOURCES` não
+  listava `question` e `_declared_source` devolve `text` para a origem que não conhece: o
+  registro dizia que o livro declarou a vez num livro que só a perguntou. Registro já
+  gravado não muda, e continua dizendo `text`.
+  Para toda pergunta de "a vez saiu da página?" `question` vale o que `text` vale, e nenhuma
+  delas enumera as fontes textuais: `side_was_read` é verdadeiro (então o lance seguinte a
+  contradiz, §6.4), `side_was_guessed` é falso (então o parser não deduz o lado por cima
+  dela, §6.6), ela não está em `CONFIRMED_SOURCES` (então o que se mediu da leitura continua
+  valendo) e não é `default` (então não é `SIDE_UNKNOWN`). Medido nos quatro livros: nada
+  muda além do nome. Reconhecido o Hansen inteiro antes e depois, 95 páginas e 126
+  diagramas, o único campo que difere é `side_source` em 45 registros — e são os 45 que
+  diziam `text`, porque naquele livro nenhuma declaração veio de frase, todas vinham da
+  pergunta. A etapa de conversão repete os mesmos 170 segmentos, 4 616 lances, 163 partidas
+  e 18 pendentes; no PGN mudam 10 linhas, as 10 tags `[DiagramOCRSide]` dos blocos
+  exportados.
+- `semantics.SideSource` também declara `"database"` ("da partida que a base casou"), que
+  nada emite hoje: não existe casamento com base de partidas no programa.
 - Teste cruzado: nenhum glifo de `nag_table` decide lado fora do formato ancorado.
 
 ### 6.6 Posição inicial da partida que parte de diagrama
