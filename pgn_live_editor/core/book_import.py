@@ -52,7 +52,7 @@ from .delimiters import comment_spans, in_comment, structural_chars
 from .descriptive import FALLBACK_ORDER, LANGUAGES, parse_descriptive
 from .diagram_merge import DiagramVerdict, merge_confirmed_diagrams
 from .fen_tools import DIAGRAM_MARK
-from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols
+from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols, suffix_nag_pattern
 from .normalizer import LiveTextNormalizer, comment_span_end
 from .notation_detect import SIGNALS
 from .patterns import alternation
@@ -69,7 +69,15 @@ from .side_to_move import exercise_prompt
 #: `!?`, `?!` e `[!?]` vinham tambem escritos a mao aqui, na frente dos glifos:
 #: a ordem passava a nao importar, mas ao custo de repetir num literal metade da
 #: tabela -- um glifo novo de duas letras entraria so num dos dois lugares.
-_NAG_ALT = rf"(?:\$\d+|{alternation(SEARCHABLE_GLYPHS)})"
+#:
+#: O sufixo de livro entra pela mesma funcao que o tokenizador usa
+#: (`suffix_nag_pattern`), e com ela a espiada-atras que e a regra inteira: o `N`
+#: de novidade teorica ($146) so vale **colado no fim de um lance**. Solto, ele
+#: continua sendo a letra do cavalo -- a espiada-atras nao casa depois de espaco.
+#: Sem isto, `19.Nxd7N` nao fechava atomo nenhum: o `N` sobrava depois do lance,
+#: a borda `(?![\w-])` reprovava, e o trecho inteiro caia no grupo `other` e saia
+#: num comentario de prosa, levando consigo os lances vizinhos.
+_NAG_ALT = rf"(?:\$\d+|{alternation(SEARCHABLE_GLYPHS)}|{suffix_nag_pattern()})"
 
 
 #: Como um colchete **protegido** abre: `[Event "`, `[%cal`, `[#]`. Nenhum dos
@@ -227,12 +235,15 @@ def _token_re(locale: str) -> re.Pattern[str]:
     """
     pieces = _piece_letters(locale)
     san_alt = (
-        rf"[{pieces}]?[a-h]?[1-8]?x?[a-h][1-8](?:=[{pieces}])?[+#]?"
-        # A mesma promocao sem o `=`, que o PGN exige e a pagina impressa nao:
-        # `74.Kf3 e1N` do *100 Finais*. A fila de chegada e o que a separa da
-        # marca de novidade (`Re8N`, `e4N`), e ela vive num lugar so, em
-        # `candidates.PAWN_TO_LAST_RANK`, com os outros dois leitores dela.
-        rf"|{PAWN_TO_LAST_RANK}[{pieces}][+#]?"
+        # A promocao sem o `=`, que o PGN exige e a pagina impressa nao:
+        # `74.Kf3 e1N` do *100 Finais*. Vem **antes** da forma geral, como no
+        # `SAN_MOVE` do tokenizador e pela mesma razao: a geral casa `e1`, e o
+        # `N` que sobra o `nags` agora aceita -- a promocao sairia lida como
+        # `e1` mais marca de novidade. A fila de chegada e o que separa as duas,
+        # e ela vive num lugar so, em `candidates.PAWN_TO_LAST_RANK`, com os
+        # outros dois leitores dela: `Re8N` tem letra de peca, e segue novidade.
+        rf"{PAWN_TO_LAST_RANK}[{pieces}][+#]?"
+        rf"|[{pieces}]?[a-h]?[1-8]?x?[a-h][1-8](?:=[{pieces}])?[+#]?"
         r"|[O0]-[O0]-[O0][+#]?"
         r"|[O0]-[O0][+#]?"
     )

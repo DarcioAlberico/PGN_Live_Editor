@@ -168,6 +168,33 @@ class NoveltySuffixTests(unittest.TestCase):
         self.assertFalse(novelty.safe_glyph)
         self.assertEqual("$146", novelty.insert_text)
 
+    def test_the_book_converter_keeps_the_glued_mark_in_the_notation(self):
+        """Era o defeito: so o editor conhecia o sufixo, e o conversor mandava a linha para a prosa.
+
+        O `N` sobrava depois do lance, o atomo nao fechava e o trecho inteiro
+        caia no grupo da palavra -- `13.Nxd7N Nxd7` saia num comentario so,
+        levando consigo o lance seguinte, que nao tem marca nenhuma.
+        """
+        converted = convert_book_text(
+            "1.d4 d5 2.c4 e6 3.Nc3 c6 4.e3 Nf6 5.Nf3 Bd6 6.Bd3 O-O 7.O-O Ne4 8.Qc2 Nd7 9.Rd1N c5",
+            BookImportOptions(locale="en"),
+        ).text
+
+        self.assertNotIn("{", converted)
+        self.assertIn("9. Rd1 $146 c5", movetext(converted))
+
+    def test_a_standalone_n_is_prose_for_the_converter_too(self):
+        """A espiada-atras do sufixo e a mesma do editor: depois de espaco, `N` nao e NAG.
+
+        Solto entre dois lances, ele vai para a prosa e os lances ficam: se o
+        sufixo valesse sem a espiada-atras, o `N` grudaria no `c5` anterior e a
+        pagina ganharia uma novidade que o livro nao escreveu.
+        """
+        converted = convert_book_text("1.e4 c5 N 2.Nf3 d6", BookImportOptions(locale="en")).text
+
+        self.assertEqual("1.e4 c5 {N} 2.Nf3 d6", converted)
+        self.assertNotIn("$146", movetext(converted))
+
 
 class PromotionWithoutTheEqualSignTests(unittest.TestCase):
     """`74.Kf3 e1N⩲` -- o *100 Finais* promove sem o `=` que o PGN exige.
@@ -191,15 +218,25 @@ class PromotionWithoutTheEqualSignTests(unittest.TestCase):
                 self.assertEqual(line, convert_book_text(line, BookImportOptions(locale="en")).text)
 
     def test_the_novelty_mark_does_not_come_along(self):
-        """Nenhuma destas tres e promocao, e a regra nao as leva com ela.
+        """Nenhuma destas tres e promocao: num caso a fila esta errada, nos outros ha peca na frente.
 
-        As tres continuam prosa porque a marca de novidade colada no lance
-        (`$146`) ainda nao e notacao para o conversor, so para o editor -- e
-        uma falta da base, de outro tamanho, que esta regra nao resolve.
+        As tres sao notacao (marca de novidade, `NoveltySuffixTests`), e o que
+        se fixa aqui e que a regra da promocao nao as reivindica -- e a ordem
+        das alternativas de `san_alt` que o garante.
         """
         for line in ("2.Nf3N", "3.e4N", "25.Re8N"):
             with self.subTest(line=line):
-                self.assertEqual("{" + line + "}", convert_book_text(line, BookImportOptions(locale="en")).text)
+                self.assertEqual(line, convert_book_text(line, BookImportOptions(locale="en")).text)
+
+    def test_the_promotion_wins_over_the_novelty_mark_in_the_last_rank(self):
+        """A mesma letra colada, duas leituras: em `e8N` ela e a peca, em `Re8N` e a marca.
+
+        O `nags` do atomo aceita o `N` desde que esta fase o ensinou ao
+        conversor, e com isso a forma geral passaria a casar `e8` e a deixar o
+        `N` virar `$146`. A promocao vem antes dela justamente por isto.
+        """
+        self.assertIn("5. bxa8=N", movetext("1.e4 d5 2.exd5 c6 3.dxc6 Nf6 4.cxb7 Nbd7 5.bxa8N Qc7 *"))
+        self.assertIn("5. Re1 $146", movetext("1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 4.O-O Nf6 5.Re1N d6 *"))
 
     def test_the_editor_promotes_to_the_piece_the_page_named(self):
         """O tabuleiro do painel sai de `parent_board`: e nele que se ve que
