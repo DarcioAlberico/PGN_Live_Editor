@@ -58,6 +58,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 41 | O editor por tecla: o painel seguia o cursor numa análise velha; p95 de cpu 7,96 → 1,38 ms | 2 commits | ✅ 2026-12-07 (branch `fase-41`) |
 | 42 | As decisões do dono: exportação com a regra do conversor, diagramas seguidos esperam, roque deduzido avisa | 4 commits | ✅ 2026-12-07 (branch `fase-42`) |
 | 43 | Livros reais: o diagrama no ponto dele na página, o livro dividido em partidas | 5 commits | ✅ 2026-12-08 (branch `fase-43`) |
+| 44 | Diagrama do meio da partida vira marca e sai aceito; lado a jogar deduzido do lance | 7 commits | ✅ 2026-12-09 (branch `fase-44`) |
 
 ---
 
@@ -1698,11 +1699,10 @@ de `UNRECOGNIZED_MOVE` e menos da metade dos lances no PGN.
 >   CRAP incluído.
 >
 > O que ficou aberto:
-> - **Diagrama no meio da partida** ainda abre partida nova (Hansen: 278 segmentos para 146
->   partidas). Decisão do dono: quando a posição do diagrama é a da partida naquele lance, ele
->   vira `[#]` dentro dela?
-> - **Lado a jogar** do diagrama vem do padrão em 61 de 126 no Hansen e barra os lances
->   seguintes; com o diagrama no lugar, o lance que o segue pode dizer o lado.
+> - ~~**Diagrama no meio da partida** ainda abre partida nova (Hansen: 278 segmentos para 146
+>   partidas).~~ Fase 44.
+> - ~~**Lado a jogar** do diagrama vem do padrão em 61 de 126 no Hansen e barra os lances
+>   seguintes.~~ Fase 44.
 > - **Casas marcadas viram peça** (*100 Finais*, p. 41) e 88–98 % dos diagramas ficam pendentes
 >   de revisão mesmo certos.
 > - 15 diagramas sem posição (página sem texto, ou coluna estreita que não sobrepõe o
@@ -1713,6 +1713,66 @@ de `UNRECOGNIZED_MOVE` e menos da metade dos lances no PGN.
 >   passam de graça) caíram de 427 para 117.
 > - Ambiente: a `.venv` do projeto não tem o extra `diagram-ocr`, e o teste usou a do
 >   ChessVisionOFF_Puro, sem OCR de texto; livros escaneados ficaram de fora.
+
+---
+
+## Fase 44 — O diagrama do meio da partida e o lado a jogar
+
+**Objetivo:** as duas pendências da Fase 43 nos livros reais, com quatro decisões do dono
+tomadas em 2026-12-09: o diagrama cuja posição a partida alcança "vira marca [#]"; o lado a
+jogar que o reconhecimento chutou é "deduzido e avisado"; o diagrama confirmado pelos lances
+sai "aceito sozinho" na revisão; a prévia mais lenta da conversão de livro é "aceita".
+
+> **Feita em 2026-12-09; 6 commits de código.**
+>
+> - **Diagrama vira marca (`050f990`):** novo `core/diagram_merge.py`, no fim de
+>   `convert_book_text`. O segmento aberto por bloco `DiagramOCR` cuja colocação de peças é a
+>   de um dos últimos 10 meio-lances da linha principal da partida anterior perde o bloco e
+>   ganha `{[#]}` depois do lance que leva à posição; as partes viram uma partida, em cadeia.
+>   Segmento aberto por separador nunca junta. Variante não conta (23 junções a mais, 13 delas
+>   a 8 lances ou mais do fim). 22 testes.
+> - **Lado deduzido (`a274fc2`):** o bloco do diagrama ganha `[DiagramOCRSide "<side_source>"]`;
+>   só `default` é adivinhado (bloco sem a tag não deduz). O parser escolhe entre a vez lida, a
+>   trocada e a trocada com o número impresso, pelos lances legais e depois pela pontuação de
+>   âncora de variante, e avisa `DIAGRAM_SIDE_DEDUCED`. Régua independente (a vez verdadeira
+>   pelas partidas do próprio livro): 108 certas, 6 erradas, número do lance certo em 105 de
+>   108. As erradas são do livro que oferece alternativa ao lance que o diagrama já mostra
+>   jogado. 17 testes.
+> - **Revisão acha a marca (`0b4cdec`):** a junção destruía a âncora (`Site` + `DiagramOCR`) e o
+>   duplo clique escrevia uma segunda cópia do bloco, cortando a partida em edição. O comentário
+>   do diagrama vai junto da marca; `diagram_text.place_in_text` (no lugar de `has_block`) acha o
+>   bloco ou a marca; `sync_reviewed_blocks` conta à parte os juntados.
+> - **Aceito sozinho (`e5252b2`):** `side_source = "moves"` entra em `CONFIRMED_SOURCES` com
+>   `"manual"`, e `apply_confirmed_fen` grava a FEN inteira da partida no lance da marca; a
+>   política da R-505 julga de novo. Só registro pendente muda; rejeição humana fica. Aplicar a
+>   conversão aceita os registros e aplica o texto num Ctrl+Z só. 17 testes.
+> - **CRAP (`a928717`, `dab46af`):** `_rewrite` (cc 11) e `sync_reviewed_blocks` (cc 15) passaram
+>   do limite com a tag do lado e a passada pelas marcas; partidas em funções pequenas, sem
+>   mudança de comportamento.
+> - **Os quatro livros** (os `.jsonl` da Fase 43): não reconhecidos 13 175 → 10 218 (19 377 no
+>   começo, −47 %); lances no PGN 22 020 → 23 658; Hansen 278 → 171 segmentos para 146 partidas
+>   (164 exportadas), pendentes de revisão 123 → 19; 156 diagramas viraram marca e saíram aceitos,
+>   nenhum ilegal e nenhum com a colocação trocada. Saídas em `testes-livros/fase-44/`.
+> - Suíte por commit 2 153 → 2 170 → 2 183 → 2 201 → 2 201 → 2 201, todas na 1.ª tentativa;
+>   portões verdes, CRAP incluído.
+>
+> O que ficou aberto:
+> - **Roque:** todo diagrama lido sai com roque `-` (`infer_castling_rights` do OCR), então `O-O`
+>   depois de um diagrama é ilegal. Defeito à parte.
+> - **Frase que diz o lado:** "How should White best continue?" e "What is Black's best
+>   continuation?" desempatam os 6 erros da dedução, mas `core/side_to_move.py` só conhece
+>   "Black to move". Pôr a forma interrogativa lá resolve na origem.
+> - **Lado lido e contrariado pelo lance:** 33 de 268 diagramas não `default`; ficam calados.
+> - **Desfazer** a conversão devolve o texto e deixa o registro aceito (decisão de revisão nunca
+>   esteve na pilha de desfazer). 8 registros já aceitos pela política da leitura não recebem a
+>   FEN da partida; `castling_source` fica como a leitura o deixou.
+> - **Âncora da marca** é (página, número) do comentário, sem o nome do PDF: dois PDFs no mesmo
+>   projeto com o mesmo par não se distinguem (o pior caso deixa de escrever um bloco).
+> - Diagrama rejeitado que virou marca não entra na quarentena da exportação.
+> - A prévia do diálogo de conversão: ~0,8 → ~5,9 s por clique no Stonewall (aceito pelo dono).
+> - `docs/SPEC_V3.md` 6.3/6.4 não lista `"moves"` nem `CONFIRMED_SOURCES` (o `"manual"` também
+>   nunca esteve lá).
+> - Casas marcadas viram peça (*100 Finais*, p. 41); 15 diagramas sem posição na página.
 
 ---
 
