@@ -527,6 +527,14 @@ def _continues_paragraph(paragraph: str, last_physical: str, line: str, width: i
     # perdia um nivel.
     if LABEL_RE.match(line) or _is_separator(line):
         return False
+    # ... e o separador tambem **fecha** o seu. Ele e uma linha inteira que
+    # `_strip_lines` escreve, nao prosa que a coluna impressa quebrou, entao a
+    # margem nao tem o que dizer sobre ele. Um titulo comprido
+    # (`=== Exercício 12 — Chapter 7: ... ===`) bate na margem, colava a linha
+    # de baixo em si, e com isso o `===` final deixava de terminar a linha: o
+    # separador virava prosa e o corte de partida se perdia.
+    if _is_separator(last_physical):
+        return False
     # Delimitador aberto nao atravessa paragrafo. `15.Bxf6 [15.Bb7 Rb8=` cai
     # exatamente na folga da margem e termina num `=`, que sao os dois
     # sinais de fim de paragrafo -- mas a variante embutida continua na

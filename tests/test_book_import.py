@@ -932,6 +932,17 @@ class SeparatorTests(unittest.TestCase):
         headers = [segment.headers for segment in split_games(report.text)]
         self.assertEqual([{}, {"Event": "Torneio"}], headers)
 
+    def test_a_separator_that_reaches_the_margin_does_not_swallow_the_line_below(self):
+        """O separador e uma linha inteira, nao prosa que a coluna quebrou.
+
+        Um titulo comprido bate na margem direita, e so a margem decidia: a
+        linha de baixo era colada nele, o `===` final deixava de terminar a
+        linha, o separador virava prosa e as duas partidas saiam como uma."""
+        separator = "=== Exercício 12: the Scheveningen with 6.Be3 e6 and 7.Qd2 ==="
+        report = convert_book_text(f"1.e4 e5\n{separator}\n1.d4 d5 2.c4")
+        self.assertEqual(f"1.e4 e5\n\n{separator}\n\n1.d4 d5 2.c4", report.text)
+        self.assertEqual(2, len(split_games(report.text)))
+
 
 class MoveNumberRegressionTests(unittest.TestCase):
     def test_a_repeated_move_number_opens_a_variation(self):
