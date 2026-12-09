@@ -60,6 +60,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 43 | Livros reais: o diagrama no ponto dele na página, o livro dividido em partidas | 5 commits | ✅ 2026-12-08 (branch `fase-43`) |
 | 44 | Diagrama do meio da partida vira marca e sai aceito; lado a jogar deduzido do lance | 7 commits | ✅ 2026-12-09 (branch `fase-44`) |
 | 45 | Roque do diagrama deduzido da posição; a pergunta do livro diz o lado; número de lance impresso | 5 commits | ✅ 2026-12-09 (branch `fase-45`) |
+| 46 | Citação não engole parêntese; lado lido contrariado volta à revisão; rejeitado confirmado avisado | 4 commits | ✅ 2026-12-09 (branch `fase-46`) |
 
 ---
 
@@ -1809,8 +1810,8 @@ do dono de levar as Fases 45 a 50 até o merge.
 >   incluído.
 >
 > O que ficou aberto:
-> - Citação coletada engole `(` e deixa o `)` sem variante: `UNBALANCED_PAREN` +11 nos quatro
->   livros (`_citation_end`).
+> - ~~Citação coletada engole `(` e deixa o `)` sem variante: `UNBALANCED_PAREN` +11 nos quatro
+>   livros (`_citation_end`).~~ Fase 46.
 > - Stonewall p. 489: o diagrama no lance 20 seguido de uma conclusão que recomeça em `1.d4`
 >   vai para o lance 1 (1 de 401). Adotar o impresso só quando a FEN está no lance 1 acertaria
 >   esse e erraria 5.
@@ -1820,6 +1821,48 @@ do dono de levar as Fases 45 a 50 até o merge.
 > - `semantics.infer_castling_rights` e `font_diagram.deduced_castling` são a mesma regra em
 >   dois lugares; `_first_move_number_after` (fonte) e `_printed_start_number` (PDF) leem o
 >   número impresso de formas diferentes.
+
+---
+
+## Fase 46 — A citação e o parêntese, o lado contrariado e o rejeitado confirmado
+
+**Objetivo:** a pendência da citação aberta na Fase 45 e duas decisões do dono de 2026-12-09
+sobre itens abertos da Fase 44: o diagrama cujo lado lido o lance contraria vai "à revisão", e o
+diagrama rejeitado que a partida confirma é "juntado e avisado".
+
+> **Feita em 2026-12-09; 3 commits de código.**
+>
+> - **Citação (`50d3275`):** `_citation_end` varria os tokens plana: `)` encerrava a citação em
+>   qualquer profundidade e `(` não encerrava nada. A citação engolia o `(`, e o `)` voltava sem
+>   variante aberta (`UNBALANCED_PAREN`) ou fechava calado uma variante de verdade.
+>   `_variation_pair_end` faz a citação saltar o par inteiro; `(` sem par a encerra antes dele.
+>   Quatro livros: `UNBALANCED_PAREN` 236 → 44; não reconhecidos 8 675 → 7 983; partidas que
+>   exportam limpas 793 → 819. A linha principal perde 293 lances, que são lances citados indo
+>   para o comentário. 3 testes.
+> - **Lado contrariado (`0157030`):** `merge_confirmed_diagrams` lê o primeiro lance da partida
+>   que parte de cada bloco não juntado, só quando a vez foi lida da página
+>   (`diagram_text.side_was_read`). Contraria quando o outro lado pode jogar o lance e, além
+>   disso, o número impresso o dá ao outro lado ou a vez lida não o joga. O registro ganha
+>   `side_contradicted`, e a R-505 ganha `ReviewReason.SIDE_CONTRADICTED` (rótulo na fila:
+>   "lance contraria o lado"). A posição não muda, e decisão humana não é sobreposta.
+>   `accept_merged_diagrams` virou `apply_diagram_verdicts`, e `BookImportReport.diagram_verdicts`
+>   leva todos os vereditos. Quatro livros: 12 voltam à fila (1/1/0/10), 8 deles saindo de aceito
+>   pela máquina; a régua da vez verdadeira não acha leitura certa entre eles. A regra da medição
+>   da Fase 44 daria 23, com 2 falsos positivos conferidos à mão (lance que nenhum lado joga: o
+>   livro repetindo a abertura, ou uma continuação oferecida). 22 testes.
+> - **Rejeitado confirmado (`6d7f39c`):** `split_by_the_mark` separa os rejeitados pela mesma
+>   pergunta da quarentena (`place_in_text(...).merged`); `confirm_diagram_export` avisa que a
+>   posição virou marca `{[#]}` e que a partida vai ao PGN. 5 testes.
+> - Suíte por commit 2 274 → 2 296 → 2 301, todas na 1.ª tentativa; portões verdes.
+>   Saídas em `testes-livros/fase-46/`.
+>
+> O que ficou aberto:
+> - 44 `)` soltos do texto do PDF, fora de citação (decisão do dono: a conversão descarta; Fase 47).
+> - `_is_backward_reference` toma por citação um lance de partida quando o livro reimprime um
+>   número já passado (Hansen Game 8): a citação deveria pedir mais evidência que "número menor".
+> - `SPEC_V3.md` 5.4 (a citação e os parênteses) e 6.4 (`SIDE_CONTRADICTED`, `moves`) por pôr em dia.
+> - O laudo `.report.txt` da exportação conta os rejeitados sem separar os que viraram marca.
+> - O lado contrariado custa +0,4 s (+7 %) na conversão do Stonewall.
 
 ---
 
