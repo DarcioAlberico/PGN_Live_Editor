@@ -228,6 +228,11 @@ def _token_re(locale: str) -> re.Pattern[str]:
     pieces = _piece_letters(locale)
     san_alt = (
         rf"[{pieces}]?[a-h]?[1-8]?x?[a-h][1-8](?:=[{pieces}])?[+#]?"
+        # A mesma promocao sem o `=`, que o PGN exige e a pagina impressa nao:
+        # `74.Kf3 e1N` do *100 Finais*. A fila de chegada e o que a separa da
+        # marca de novidade (`Re8N`, `e4N`): peao nenhum alcanca a primeira ou a
+        # oitava fila sem promover, e lance de peca nao comeca por letra de casa.
+        rf"|[a-h](?:x[a-h])?[18][{pieces}][+#]?"
         r"|[O0]-[O0]-[O0][+#]?"
         r"|[O0]-[O0][+#]?"
     )

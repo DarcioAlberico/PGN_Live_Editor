@@ -169,6 +169,57 @@ class NoveltySuffixTests(unittest.TestCase):
         self.assertEqual("$146", novelty.insert_text)
 
 
+class PromotionWithoutTheEqualSignTests(unittest.TestCase):
+    """`74.Kf3 e1N⩲` -- o *100 Finais* promove sem o `=` que o PGN exige.
+
+    A casa de chegada e a regra inteira: peao nenhum alcanca a primeira ou a
+    oitava fila sem promover, entao ali um `N` colado e a peca promovida. Com
+    letra de peca na frente (`Re8N`) ou em qualquer outra fila (`e4N`) ele
+    continua sendo a marca de novidade de `NoveltySuffixTests`.
+    """
+
+    def test_the_page_of_the_book_keeps_the_promotion_in_the_notation(self):
+        """Era o defeito: `e1N⩲` virava comentario, faltava o lance das pretas,
+        a vez ficava trocada e os 57 lances seguintes chegavam ilegais."""
+        converted = convert_book_text("74.Kf3 e1N⩲ 75.Kf2 Nd3+ 76.Kf3 Nc5", BookImportOptions(locale="en")).text
+
+        self.assertEqual("74.Kf3 e1N⩲ 75.Kf2 Nd3+ 76.Kf3 Nc5", converted)
+
+    def test_the_capture_and_the_suffixes_come_with_it(self):
+        for line in ("8.e8Q", "8.exd8N", "8.e1Q+", "8...e1N#", "8.e1N⩲"):
+            with self.subTest(line=line):
+                self.assertEqual(line, convert_book_text(line, BookImportOptions(locale="en")).text)
+
+    def test_the_novelty_mark_does_not_come_along(self):
+        """Nenhuma destas tres e promocao, e a regra nao as leva com ela.
+
+        As tres continuam prosa porque a marca de novidade colada no lance
+        (`$146`) ainda nao e notacao para o conversor, so para o editor -- e
+        uma falta da base, de outro tamanho, que esta regra nao resolve.
+        """
+        for line in ("2.Nf3N", "3.e4N", "25.Re8N"):
+            with self.subTest(line=line):
+                self.assertEqual("{" + line + "}", convert_book_text(line, BookImportOptions(locale="en")).text)
+
+    def test_the_editor_promotes_to_the_piece_the_page_named(self):
+        """O tabuleiro do painel sai de `parent_board`: e nele que se ve que
+        `e8N` promoveu a cavalo, e nao a dama por descuido."""
+        ast = parse("1.e4 e5 2.d4 exd4 3.e5 d5 4.e6 Nf6 5.e7 Kd7 6.e8N Nxe8 *")
+        board = ast.moves[-1].parent_board()
+
+        self.assertEqual([], [issue for issue in ast.issues if issue.code == "UNRECOGNIZED_MOVE"])
+        self.assertEqual(chess.Piece(chess.KNIGHT, chess.WHITE), board.piece_at(chess.E8))
+
+    def test_both_colours_promote_with_a_capture(self):
+        ast = parse("1.h4 a5 2.h5 a4 3.h6 a3 4.hxg7 axb2 5.gxh8Q bxa1Q *")
+
+        self.assertEqual(
+            ["h4", "a5", "h5", "a4", "h6", "a3", "hxg7", "axb2", "gxh8Q", "bxa1Q"],
+            [move.display_san for move in ast.moves],
+        )
+        self.assertEqual([], [issue for issue in ast.issues if issue.code == "UNRECOGNIZED_MOVE"])
+
+
 class BookSymbolsSurviveNormalizationTests(unittest.TestCase):
     def test_the_evaluation_glyphs_are_not_eaten_by_nfkc(self):
         """O NFKC transforma `²` em `2`. Se a conversao viesse depois dele,

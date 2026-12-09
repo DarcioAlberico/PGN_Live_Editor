@@ -78,6 +78,11 @@ class PGNTokenizer:
         (
             "SAN_MOVE",
             r"(?<!\S)(?:"
+            # Promocao sem o `=`: `e1N`, `exd8Q`, `e8N+`. Vem **antes** da forma
+            # geral porque ela casa `e1` e deixa o `N` virar marca de novidade
+            # ($146) -- e `e1` sozinho nao e lance de peao nenhum. A fila de
+            # chegada e a regra: `Re8N` tem letra de peca, e segue novidade.
+            r"[a-h](?:x[a-h])?[18][KQRBN][\+#]?|"
             r"[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[KQRBN])?[\+#]?|"
             r"[O0]-[O0]-[O0][\+#]?|"
             r"[O0]-[O0][\+#]?"

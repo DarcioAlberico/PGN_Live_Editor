@@ -73,3 +73,29 @@ def test_an_unclosed_comment_stops_at_the_end_of_the_line():
         ("MOVE_NUMBER", "2."),
         ("SAN_MOVE", "Nf3"),
     ]
+
+
+def test_a_promotion_without_the_equal_sign_is_one_move():
+    # `74.Kf3 e1N⧲` do *100 Finais*. Sem isto o `N` era a marca de novidade
+    # ($146) e sobrava `e1`, que lance legal nunca e: o lance das pretas sumia.
+    tokens = PGNTokenizer().tokenize("74. Kf3 e1N 75. Kf2")
+
+    assert [(token.type, token.value) for token in tokens] == [
+        ("MOVE_NUMBER", "74."),
+        ("SAN_MOVE", "Kf3"),
+        ("SAN_MOVE", "e1N"),
+        ("MOVE_NUMBER", "75."),
+        ("SAN_MOVE", "Kf2"),
+    ]
+
+
+def test_a_piece_move_to_the_last_rank_keeps_the_novelty_mark():
+    # A letra de peca na frente decide: `Re8` e lance de torre, e o `N` colado
+    # nele e novidade teorica. So peao chega a oitava fila promovendo.
+    tokens = PGNTokenizer().tokenize("25. Re8N")
+
+    assert [(token.type, token.value) for token in tokens] == [
+        ("MOVE_NUMBER", "25."),
+        ("SAN_MOVE", "Re8"),
+        ("NAG", "N"),
+    ]
