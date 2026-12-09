@@ -809,6 +809,62 @@ class ProseParenthesisTests(unittest.TestCase):
         self.assertEqual("1.e4 c5 ( 1...e5 ) 2.Nf3 {)} 2...d6 {(} 3.d4", converted)
 
 
+class VariationWithoutAnAnchorTests(unittest.TestCase):
+    """O par que o livro escreve antes do primeiro lance da partida nao e `)` sem par.
+
+    O `(` nao tem lance a que ancorar a variante, e a leitura o ignora
+    (`ORPHAN_VARIATION`). O `)` dele chegava com a pilha vazia e ganhava um
+    segundo aviso, `UNBALANCED_PAREN` -- dois avisos para um par casado. Nos
+    quatro livros da Fase 45 eram todos os 44: um `)` acusado por `(` ignorado
+    (de la Villa 15, Hansen 0, Nimzovitsch 24, Stonewall 5).
+
+    Fechar a conta na leitura, e nao tirar o parentese do texto: os dois
+    caracteres sao do livro, e `)` cru e o que termina uma citacao colhida
+    (`_citation_end`). Descartado na conversao, ele levava lances consigo --
+    medido nos quatro livros: a linha principal do Nimzovitsch perdia 49 lances
+    tirando o par, e 28 lances ilegais entravam na arvore do Stonewall tirando
+    so o `)`.
+    """
+
+    def test_the_pair_the_book_wrote_before_the_first_move_is_not_a_loose_paren(self):
+        """`{prosa} ( 1...Ra7 ) {prosa} 1...Rb2`: a prosa toda antes do `(` virou comentario."""
+        converted = convert_book_text("The rook is passive here. (1...Ra7) and they play 1...Rb2 2.Rxa5 Ra2").text
+
+        self.assertEqual(
+            "{The rook is passive here.} ( 1...Ra7 ) {and they play} 1...Rb2 2.Rxa5 Ra2",
+            converted,
+        )
+        issues = [issue.code for issue in parse(converted).issues]
+        self.assertNotIn("UNBALANCED_PAREN", issues)
+        self.assertIn("ORPHAN_VARIATION", issues)
+
+    def test_the_moves_inside_it_still_reach_the_line(self):
+        """Ignorado o `(`, o par ja nao delimitava nada: os lances de dentro ficam na linha."""
+        converted = convert_book_text("A dubious gambit. (1.f4 e5) with reversed colours, we think.").text
+
+        self.assertEqual(["f4", "e5"], [move.san for move in parse(converted).moves])
+
+    def test_the_inner_variation_is_still_a_variation(self):
+        """`1.e4` ancora o par de dentro: so o de fora e que nao tem lance antes."""
+        converted = convert_book_text("A thought. ( 1.e4 ( 1.d4 d5 ) e5 ) and so on.").text
+
+        self.assertEqual("{A thought.} ( 1.e4 ( 1.d4 d5 ) e5 ) {and so on.}", converted)
+        ast = parse(converted)
+        self.assertNotIn("UNBALANCED_PAREN", [issue.code for issue in ast.issues])
+        self.assertEqual(["e4", "e5"], [move.san for move in ast.moves])
+        self.assertEqual(["d4", "d5"], [move.san for move in ast.moves[0].variations[0]])
+
+    def test_a_close_paren_with_no_open_at_all_is_still_reported(self):
+        """A conta nao fica frouxa: `)` que nao fecha `(` nenhum continua acusado.
+
+        Pela conversao ele nem chega cru ao leitor (`_balance_parens` o poe num
+        comentario), e por isso o texto aqui e escrito a mao.
+        """
+        issues = [issue.code for issue in parse("1.e4 e5 ) 2.Nf3").issues]
+
+        self.assertIn("UNBALANCED_PAREN", issues)
+
+
 class ProseTests(unittest.TestCase):
     def test_prose_becomes_a_comment_instead_of_disappearing(self):
         converted = convert_book_text("8.Bh4? falls into an elementary trap: 8...Nxe4").text

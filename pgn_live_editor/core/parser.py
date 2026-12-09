@@ -333,6 +333,9 @@ class _ParseState:
     pending_floor: int = 0
     number: Token | None = None
     stack: list[Frame] = field(default_factory=list)
+    #: Quantos `(` a leitura ignorou por nao haver lance a que ancorar a
+    #: variante. O `)` de cada um ainda vem, e nao e `)` sem par.
+    ignored_opens: int = 0
 
     def add_comment(self, value: str, token_type: str) -> None:
         if self.moves:
@@ -1410,6 +1413,13 @@ class TolerantParser:
                 "Variante ignorada: não ha lance anterior para ancora-la.",
                 token,
             )
+            # O `(` ignorado nao abre quadro, e o `)` dele chegava a
+            # `_close_variation` com a pilha vazia: um segundo aviso
+            # (`UNBALANCED_PAREN`) para um par que o livro escreveu casado. Eram
+            # os 44 `)` acusados nos quatro livros da Fase 45, um por `(`
+            # ignorado. Contado aqui, o `)` e consumido calado e nada mais muda:
+            # os lances de dentro do par seguem na linha, como ja seguiam.
+            state.ignored_opens += 1
             return
 
         # A previa da variante ja e lida no idioma das variantes.
@@ -1481,6 +1491,10 @@ class TolerantParser:
 
     def _close_variation(self, state: _ParseState, token: Token) -> None:
         if not state.stack:
+            if state.ignored_opens:
+                # Fecha o `(` que `_open_variation` ignorou: ja avisado uma vez.
+                state.ignored_opens -= 1
+                return
             self._add_issue(
                 "warning",
                 UNBALANCED_PAREN,
