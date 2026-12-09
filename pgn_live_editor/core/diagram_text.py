@@ -93,6 +93,21 @@ def rejected_diagram(headers: Mapping[str, str]) -> BlockDiagram | None:
     return None if diagram is None else BlockDiagram(headers.get("Site", ""), diagram)
 
 
+def fen_came_from_diagram(headers: Mapping[str, str]) -> bool:
+    """Este cabecalho de partida diz que a `[FEN]` dele e a de um diagrama lido do PDF.
+
+    E o que autoriza o parser a comecar a partida no numero de lance que o livro imprime
+    (`parser._adopt_printed_start_number`): o numero da FEN de um diagrama nao e do livro --
+    sai de `1`, ou da legenda do proprio diagrama.
+
+    A tag sozinha responde, sem olhar o valor: ela e a ancora que o editor escreve em todo
+    diagrama lido (`Site` + `DiagramOCR`), e esta aqui exatamente quando a FEN veio de um.
+    Um `[FEN]` posto a mao nao a tem, e o numero dele e o que a pessoa escreveu: mexer nele
+    seria desfazer o que ela decidiu, como em `side_was_guessed` e `castling_was_deduced`.
+    """
+    return DIAGRAM_TAG in headers
+
+
 # Os dois numeros que este modulo escreve, pelos leitores comuns da R-903. O registro e um
 # dicionario plano que viaja em JSON, e nada no caminho garante o tipo de um campo: aqui eles
 # chegavam a `int()` e `float()` crus, e um campo torto levantava ao escrever o bloco -- a

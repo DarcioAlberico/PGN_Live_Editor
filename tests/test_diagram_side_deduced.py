@@ -15,7 +15,6 @@ from __future__ import annotations
 import unittest
 
 import _isolation  # noqa: F401
-import chess
 
 from pgn_live_editor.core.diagram_text import (
     diagram_comment,
@@ -61,8 +60,12 @@ DECIDED = {
 
 
 def parse(body: str, fen: str = READ_FEN, *, guessed: bool = True):
+    """A FEN de um diagrama de PDF, que e a unica que chega aqui: `start_fen_from_diagram`
+    acompanha toda `[FEN]` de bloco de diagrama, adivinhada a vez ou nao (Fase 45)."""
     tokens = PGNTokenizer().tokenize(body)
-    return TolerantParser(locale="en").parse(tokens, start_fen=fen, start_side_guessed=guessed)
+    return TolerantParser(locale="en").parse(
+        tokens, start_fen=fen, start_side_guessed=guessed, start_fen_from_diagram=True
+    )
 
 
 def codes(ast) -> list[str]:
@@ -146,11 +149,11 @@ class DeducedFromTheBookTests(unittest.TestCase):
         self.assertEqual(f"{PLACEMENT} b - - 0 1", ast.start_fen)
         self.assertEqual([DIAGRAM_SIDE_DEDUCED], codes(ast))
 
-    def test_the_printed_number_alone_never_renumbers(self):
-        """`13.Rd3` concorda com a vez lida: so o lado deduzido autoriza mexer na FEN."""
+    def test_the_printed_number_alone_renumbers_without_turning_the_side(self):
+        """`13.Rd3` concorda com a vez lida: a vez fica, e o numero do livro entra (Fase 45)."""
         ast = parse("13.Rd3 Kd8 14.Rf3 *")
 
-        self.assertIsNone(ast.start_fen)
+        self.assertEqual(f"{PLACEMENT} w - - 0 13", ast.start_fen)
         self.assertNotIn(DIAGRAM_SIDE_DEDUCED, codes(ast))
 
 
@@ -186,7 +189,8 @@ class LeftAsReadTests(unittest.TestCase):
 
         ast = parse("11.Rd4 Nf4 12.Rxd8+ *", fen=f"{shared} w - - 0 1")
 
-        self.assertIsNone(ast.start_fen)
+        # A vez continua sendo a lida; o numero do livro entra por conta propria (Fase 45).
+        self.assertEqual(f"{shared} w - - 0 11", ast.start_fen)
         self.assertEqual([], codes(ast))
 
     def test_a_turn_that_is_not_a_playable_position_is_not_offered(self):
@@ -224,7 +228,9 @@ class ThroughThePipelineTests(unittest.TestCase):
     def test_a_reviewed_block_keeps_the_side_the_person_decided(self):
         analysis = self.analyse(DECIDED)
 
-        self.assertEqual(chess.Board(DECIDED["fen"]).fen(), analysis.start_fen)
+        # A vez e a dela; o numero continua saindo do livro, porque a revisao decide a posicao
+        # e nao o lance em que o livro esta (Fase 45).
+        self.assertEqual(f"{PLACEMENT} b - - 0 12", analysis.start_fen)
         self.assertNotIn(DIAGRAM_SIDE_DEDUCED, codes(analysis.ast))
 
 

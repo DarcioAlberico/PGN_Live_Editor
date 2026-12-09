@@ -1314,6 +1314,7 @@ class TolerantParser:
         *,
         start_side_guessed: bool = False,
         start_castling_deduced: bool = False,
+        start_fen_from_diagram: bool = False,
     ) -> GameAST:
         """A arvore da partida que parte de `start_fen`.
 
@@ -1324,6 +1325,10 @@ class TolerantParser:
         `start_castling_deduced` diz que o roque de `start_fen` saiu de rei e torre nas casas
         de origem, e nao do livro nem de pessoa (`diagram_text.castling_was_deduced`). So com
         ela sai o aviso, que e o mesmo do diagrama de fonte.
+
+        `start_fen_from_diagram` diz que `start_fen` e a de um diagrama lido do PDF
+        (`diagram_text.fen_came_from_diagram`). So com ela a partida comeca no numero de lance
+        que o livro imprime (ver `_adopt_printed_start_number`).
         """
         self._fen_after_cache = {}
         self.validator.forget_parsed_moves()
@@ -1339,6 +1344,10 @@ class TolerantParser:
         self._use_line_locale(in_variation=False)
         if start_side_guessed:
             self._deduce_start_side(tokens)
+        if start_fen_from_diagram:
+            # Depois da vez: o numero so e adotado se concordar com ela, e quem a troca e a
+            # linha de cima.
+            self._adopt_printed_start_number(tokens)
         if start_castling_deduced and tokens:
             # Depois da troca do lado: o aviso fala do roque, que a troca nao muda, e sair
             # depois dela deixa os dois avisos do bloco na ordem em que a FEN foi decidida.
@@ -1741,15 +1750,60 @@ class TolerantParser:
         if not flipped.is_valid():
             return
         yield flipped
+        numbered = self._renumbered_start(flipped, preview)
+        if numbered is not None:
+            yield numbered
+
+    def _adopt_printed_start_number(self, tokens: list[Token]) -> None:
+        """A partida que parte de um diagrama comeca no numero de lance que o livro imprime.
+
+        O numero da FEN de um diagrama nao e o do livro: sai de `1`, ou da legenda quando ela
+        traz um lance desta mesma vez (`chess_diagram_ocr.semantics.infer_side_to_move`). O
+        livro imprime o numero de verdade no primeiro lance depois do diagrama, e e dele que a
+        partida passa a partir -- `13...Ba6` sob o diagrama faz a FEN dizer lance 13.
+
+        Numerar a partida como o livro nao e enfeite. A numeracao da partida e o que distingue
+        um trecho citado ("compare com 9.Nf3") de uma continuacao (`_is_backward_reference`):
+        parada no lance 1 enquanto o livro esta no 13, a partida lia as citacoes seguintes como
+        continuacao e os lances delas vinham ilegais. A troca da vez da Fase 44 ja carregava o
+        numero junto, mas so quando a vez tinha sido adivinhada; lida a vez na pagina, a
+        partida ficava no lance 1.
+
+        A vez manda: `13...` so e adotado se forem as pretas a jogar. Vez e numero impresso que
+        se contradizem sao dois sinais de coisas diferentes, e so o numero muda aqui.
+
+        A posicao inicial padrao fica de fora: ali o lance 1 nao e chute nenhum, e o numero
+        impresso ao lado dela e de outra coisa -- no *Stonewall* e um numero de linha de
+        sumario, ao lado de um diagrama lido como tabuleiro intocado. Deixa-la de fora tambem
+        e o que mantem `self._start_fen` dizendo "ninguem declarou posicao inicial", que e como
+        um diagrama de fonte no texto ainda a assume (`_start_from_diagram`).
+        """
+        if self._start_fen == chess.STARTING_FEN:
+            return
+        renumbered = self._renumbered_start(self.validator.board, self._collect_variant_preview_tokens(tokens, 0))
+        if renumbered is None:
+            return
+        fen = renumbered.fen()
+        self.validator.set_board_fen(fen)
+        self.ast.start_fen = fen
+        self._start_fen = fen
+
+    def _renumbered_start(self, board: chess.Board, preview: list[Token]) -> chess.Board | None:
+        """`board` com o numero de lance que o livro imprime; None se nao ha numero a adotar.
+
+        Nao ha quando o livro nao imprime numero nenhum antes do primeiro lance, quando o
+        numero impresso e de outra vez (`13...` sobre uma posicao de brancas) e quando ele ja e
+        o do tabuleiro.
+        """
         printed = self._printed_start_number(preview)
         if printed is None:
-            return
+            return None
         number, is_black = printed
-        if is_black != (flipped.turn == chess.BLACK) or number == flipped.fullmove_number:
-            return
-        numbered = flipped.copy(stack=False)
-        numbered.fullmove_number = number
-        yield numbered
+        if is_black != (board.turn == chess.BLACK) or number == board.fullmove_number:
+            return None
+        renumbered = board.copy(stack=False)
+        renumbered.fullmove_number = number
+        return renumbered
 
     def _printed_start_number(self, preview: list[Token]) -> tuple[int, bool] | None:
         """O numero impresso antes do primeiro lance da previa: `(numero, vez das pretas?)`."""
