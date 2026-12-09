@@ -1082,6 +1082,70 @@ class MoveNumberRegressionTests(unittest.TestCase):
             report.text,
         )
 
+    def test_the_sentence_cut_at_the_column_edge_keeps_the_alternative_open(self):
+        """O livro anuncia a continuacao sem dois-pontos: a frase simplesmente nao acabou.
+
+        `Ao se jogar 18...cxd5 poderia seguir` e, na linha de baixo, `19.exd5
+        Nf6 20.Bd3` -- uma frase so, cortada na borda da coluna, e os lances
+        dela sao da alternativa. Pelo numero, `19.` e o ponto em que a linha de
+        fora retomaria: fechada ali, a alternativa perdia os lances que o livro
+        deu a ela, e eles iam para a linha principal, que ficava sem o `19.Rfd1`
+        que o livro jogou (*Meu Sistema*, pagina 152).
+        """
+        page = "18...a6!!\nAo se jogar 18...cxd5 poderia seguir\n19.exd5 Nf6 20.Bd3\n19.Rfd1 Rc7"
+
+        report = convert_book_text(page, BookImportOptions(locale="pt"))
+
+        self.assertEqual(
+            "18...a6!! ( {Ao se jogar} 18...cxd5 {poderia seguir} 19.exd5 Nf6 20.Bd3 ) 19.Rfd1 Rc7",
+            report.text,
+        )
+
+    def test_the_external_reader_keeps_the_book_move_on_the_line(self):
+        """A conta que importa esta no leitor: `19.Rfd1` e da linha principal, `19.exd5` da variante."""
+        page = "18...a6!!\nAo se jogar 18...cxd5 poderia seguir\n19.exd5 Nf6 20.Bd3\n19.Rfd1 Rc7"
+
+        report = convert_book_text(page, BookImportOptions(locale="pt"))
+
+        position = '[SetUp "1"]\n[FEN "2r1n2k/p5pp/2p1p3/3P4/4P3/8/1P2B1PP/R4RK1 b - - 0 18"]'
+        game = chess.pgn.read_game(io.StringIO(f"{position}\n\n{report.text} *"))
+        self.assertEqual([], game.errors)
+        self.assertEqual(["a6", "Rfd1", "Rc7"], [node.san() for node in game.mainline()])
+        self.assertEqual(
+            ["cxd5", "exd5", "Nf6", "Bd3"],
+            [game.variations[1].san(), *(node.san() for node in game.variations[1].mainline())],
+        )
+
+    def test_the_finished_sentence_still_closes_the_alternative(self):
+        """O ponto final fecha a frase, e com ela a alternativa -- o contraexemplo do teste de cima.
+
+        `Teria sido correto 21.g4.` e uma frase inteira, e o `21...Ke7` da linha
+        de baixo e a resposta que o livro imprimiu na partida. Era o que a
+        partida 110 do *Meu Sistema* perdia, e e por isso que a frase cortada
+        nao pode valer por qualquer prosa no fim do trecho.
+        """
+        page = "21.Re1?\nTeria sido correto 21.g4.\n21...Ke7 22.Bc3 Nd5"
+
+        report = convert_book_text(page, BookImportOptions(locale="pt"))
+
+        self.assertEqual("21.Re1? ( {Teria sido correto} 21.g4 ) 21...Ke7 22.Bc3 Nd5", report.text)
+
+    def test_the_page_marker_between_pages_is_not_a_sentence_of_the_book(self):
+        """O marcador que o leitor de PDF escreve na virada nao anuncia continuacao nenhuma.
+
+        Ele cai entre o lance alternativo e a retomada (`{ PDF página 92 }`, 16
+        das 237 decisoes dos quatro livros) e acaba em algarismo: nao e frase do
+        livro, e a alternativa fecha onde fecharia sem ele.
+        """
+        page = "21.Re1?\nTeria sido correto 21.g4.\n{ PDF página 92 }\n21...Ke7 22.Bc3 Nd5"
+
+        report = convert_book_text(page, BookImportOptions(locale="pt"))
+
+        self.assertEqual(
+            "21.Re1? ( {Teria sido correto} 21.g4 { PDF página 92 } ) 21...Ke7 22.Bc3 Nd5",
+            report.text,
+        )
+
     def test_a_label_group_closes_the_alternative_it_left_behind(self):
         """O grupo de rotulos tambem volta a linha: `A) 5.Bf4!?` nao e continuacao de `5.Nh3`.
 

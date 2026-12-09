@@ -1286,20 +1286,45 @@ def _opens_with_prose(text: str) -> bool:
     return text.lstrip().startswith("{")
 
 
-def _announces_more(text: str) -> bool:
-    """O trecho acaba em dois-pontos, anunciando que a continuacao vem na linha de baixo?
+def _runs_on(text: str) -> bool:
+    """A frase do trecho ficou pela metade, e por isso os lances da linha de baixo sao dela?
 
-    E o livro dizendo de qual linha e o lance seguinte, e so ele sabe: `Black
-    should have played 14...Nd4 and now:` numa linha e `15.Qxd7+ Rxd7 16.Nxd4`
-    na outra -- o `15.` e o ponto em que a linha de fora retomaria, e sem ler o
-    anuncio a alternativa fechava ali e levava os lances dela para a linha
-    principal. Nimzovitsch escreve `Ao qual seguiu:` do mesmo jeito. Medido nos
-    quatro livros da fase 49: 35 lances a mais na linha principal e as 17
-    leituras que o *Catastrophes 9* perdia sem isso.
+    Quem diz de qual linha e o lance seguinte e o livro, e ele o diz pela frase
+    que nao terminou na borda da coluna. `Ao se jogar 18...cxd5 poderia seguir`
+    numa linha impressa e `19.exd5 e as pretas, embora obtivessem` na outra sao
+    uma frase so, e os lances dela sao da alternativa (*Meu Sistema*, pagina
+    152). Pelo numero, `19.` e o ponto em que a linha de fora retomaria: fechada
+    ali, a alternativa perdia os lances que o proprio livro deu a ela, e eles
+    iam para a linha principal.
 
-    O dois-pontos fica no fim da prosa, e a prosa, em `{}`.
+    O corte se le pelo fim da prosa, que e onde o livro quebrou a linha. Nas 237
+    decisoes de retomada dos quatro livros, dois fins dizem que a frase continua:
+
+    - o dois-pontos, o livro anunciando a continuacao (`Black should have played
+      14...Nd4 and now:` seguido de `15.Qxd7+ Rxd7 16.Nxd4`, Hansen, pagina 15;
+      o `Ao qual seguiu:` de Nimzovitsch). Medido na fase 49: 35 lances a mais
+      na linha principal e as 17 leituras que o *Catastrophes 9* perdia sem ele.
+    - a letra, que e a frase cortada no meio do pensamento (`poderia seguir`,
+      `devido a`, `então`, `A simple and good reply is`): 32 casos, todos
+      continuacao da alternativa.
+
+    O que fica de fora fica pelo mesmo teste. O ponto final fecha a frase, e com
+    ela a alternativa -- sao 185 dos 237 casos, e e por isso que `Teria sido
+    correto 21.g4.` nao segura a variante da partida 110. O algarismo tira o
+    marcador que o leitor de PDF escreve entre as paginas (`{ PDF página 92 }`,
+    16 casos), que nao e frase do livro nenhuma.
+
+    O trecho aqui ja e movetext, e toda prosa dele esta em `{}` (regra 3): a
+    chave do fim e o que diz que o trecho acabou **em prosa**, e nao em lance.
+    `Teria sido correto 21.g4` acaba no lance, a frase fechou nele, e a linha de
+    baixo e outra. Quem decide o que e prosa continua sendo `_wrap_prose`, um
+    lugar so (R-806).
     """
-    return text.rstrip().removesuffix("}").rstrip().endswith(":")
+    body = text.rstrip()
+    if not body.endswith("}"):
+        return False
+    prose = body.removesuffix("}").rstrip()
+    return prose.endswith(":") or prose[-1:].isalpha()
 
 
 # ----------------------------------------------------------------------
@@ -1735,9 +1760,9 @@ class _Level:
     #: O resto do paragrafo que a regressao interrompeu (`d6 3.d4 cxd4`): ele
     #: volta logo depois do `)` (R-211).
     tail: str = ""
-    #: O ultimo trecho do nivel acabou em dois-pontos: o livro anunciou que a
-    #: continuacao vem na linha de baixo, e ela e deste nivel.
-    announced: bool = False
+    #: O ultimo trecho do nivel cortou a frase na borda da coluna: o livro ainda
+    #: estava falando da alternativa, e a continuacao da linha de baixo e dela.
+    runs_on: bool = False
 
     def holds(self, candidate: tuple[int, bool], *, resumes: bool) -> bool:
         """O trecho que comeca em `candidate` ainda e deste nivel?
@@ -1769,16 +1794,18 @@ class _Level:
         `Com 9.Qe2 tambem se defenderia,` numa, `pois sobreviria a troca
         9...fxe5 10.Nxe5` na outra (*Meu Sistema*, pagina 139).
 
-        `announced` e o anuncio do proprio livro: o trecho acabou em
-        dois-pontos, e o que vem na linha de baixo e dele -- `Black should have
-        played 14...Nd4 and now:` seguido de `15.Qxd7+ Rxd7 16.Nxd4`.
+        `runs_on` e a frase do proprio livro, que acabou na borda da coluna sem
+        acabar: o que vem na linha de baixo a termina, e por isso e dela --
+        `Black should have played 14...Nd4 and now:` seguido de `15.Qxd7+ Rxd7
+        16.Nxd4`, e `Ao se jogar 18...cxd5 poderia seguir` seguido de `19.exd5`.
+        E o espelho de `_opens_with_prose`, pela outra ponta da quebra de linha.
 
         Pelo `_continues` os tres ainda fecham a variante que deixaram para
         tras: o que muda e so a retomada no meio-lance seguinte ao do ramo.
         """
         if not _continues(self.last, candidate):
             return False
-        if not resumes or self.announced or self.branch is None:
+        if not resumes or self.runs_on or self.branch is None:
             return True
         return _continues(_next_ply(self.branch), candidate)
 
@@ -1837,7 +1864,7 @@ class _Spine:
             self._close_open_levels()
             self.pieces.append(result)
         self.levels[-1].last = _last_move_number(text) or self.levels[-1].last
-        self.levels[-1].announced = _announces_more(text)
+        self.levels[-1].runs_on = _runs_on(text)
 
     def add_group(self, rendered: str, tail: tuple[int, bool] | None) -> None:
         """O grupo de rotulos entra no nivel a que a numeracao dele pertence.
