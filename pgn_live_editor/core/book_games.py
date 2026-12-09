@@ -25,7 +25,10 @@ Duas regras, e as duas foram medidas nos quatro livros do teste (Hansen,
    formas aparecem 325 vezes nos quatro livros e nenhuma vez fora de um comeco
    de partida. As linhas seguintes preenchem **so** os cabecalhos que elas
    disserem com seguranca; o que nao casar fica no texto, onde a regra da prosa
-   o guarda num comentario em vez de inventar uma tag.
+   o guarda num comentario em vez de inventar uma tag. A excecao e a unidade
+   intitulada (`FINAL N`, veja `TITLED_SECTION_WORDS`): ali a linha de baixo nao
+   e de jogadores, e o titulo de capitulo que ela traz entra no nome da partida
+   -- `FINAL 4 — O peão da torre. Defendendo o rei na frente do peão`.
 
 2. **O resultado que fecha uma linha encerra a partida**: `1-0`, `0-1`,
    `1/2-1/2`, com o travessao e o `½` que a pagina escreve. Fim de linha e a
@@ -46,7 +49,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .pgn_headers import VALID_RESULTS, escape_tag_value, normalize_pgn_date
+from .candidates import looks_like_move
+from .pgn_headers import HEADER_LINE_RE, VALID_RESULTS, escape_tag_value, normalize_pgn_date
 
 # ----------------------------------------------------------------------
 # Regra 1 -- o titulo que abre a partida
@@ -60,6 +64,18 @@ from .pgn_headers import VALID_RESULTS, escape_tag_value, normalize_pgn_date
 #: `Partida N` no Meu Sistema e 100 `FINAL N` no 100 Finais, sem um falso
 #: positivo em nenhum dos quatro.
 SECTION_WORDS = ("game", "partida", "final")
+
+#: Das palavras acima, as que nomeiam uma unidade **intitulada**: a que traz o
+#: nome do capitulo na linha de baixo, onde uma partida traria os jogadores.
+#: Medido nos quatro livros: dos 275 `Game # N`/`GAME N`/`Partida N`, 272 tem
+#: linha de jogadores legivel e os outros tres **tambem sao** linha de jogadores
+#: -- uma com caractere de controle no meio do nome (`Schurig\x12\x03Laue -
+#: Nimzovitsch`), uma com o travessao no fim da linha e a terceira com os nomes
+#: separados por barra. Nenhum dos tres e titulo de capitulo, entao a regra do
+#: subtitulo levaria nome de jogador para o `Event`. Os 100 `FINAL N` do `100
+#: Finais`, ao contrario, trazem titulo de capitulo nos 100 -- ali a unidade e
+#: um estudo de final, e o livro a intitula.
+TITLED_SECTION_WORDS = ("final",)
 
 #: `Game # 9`, `Game #66`, `GAME 3`, `Partida 17`, `FINAL 4`. O `#` e opcional
 #: porque so o Hansen o escreve, e a linha tem de ser **so** isso: `ver Final
@@ -163,6 +179,10 @@ class _Opening:
     #: As linhas `[Tag "valor"]` que as linhas seguintes disseram; vazio quando
     #: elas nao disseram nada com seguranca.
     headers: list[str] = field(default_factory=list)
+    #: A pagina trazia, embaixo do titulo, uma linha de jogadores legivel? E o que
+    #: o relatorio conta -- `Event` escrito com o titulo do capitulo nao e jogador
+    #: nenhum, e a partida continua sem saber quem jogou.
+    names_players: bool = False
     #: O enfeite que estava entre o titulo e o cabecalho (marcador de pagina,
     #: numero de pagina). Volta depois do bloco de cabecalhos em vez de ser
     #: descartado: quem confere o livro acha a pagina por ele.
@@ -178,8 +198,8 @@ class GameMarks:
     opened: int = 0
     #: Partidas encerradas por um resultado no fim de linha.
     closed: int = 0
-    #: Das abertas, quantas ficaram so com o titulo porque a pagina nao trazia
-    #: uma linha de jogadores legivel.
+    #: Das abertas, quantas ficaram sem jogadores porque a pagina nao trazia
+    #: uma linha de jogadores legivel embaixo do titulo.
     titles_without_headers: int = 0
 
 
@@ -197,7 +217,7 @@ def mark_games(text: str) -> GameMarks:
             out += opening.headers
             out += opening.filler
             marks.opened += 1
-            marks.titles_without_headers += int(not opening.headers)
+            marks.titles_without_headers += int(not opening.names_players)
             index = opening.next_index
             continue
 
@@ -237,10 +257,7 @@ def _read_opening(lines: list[str], index: int) -> _Opening | None:
     cursor, filler = _skip_filler(lines, index + 1)
     players = _PLAYERS_RE.match(lines[cursor].strip()) if cursor < len(lines) else None
     if players is None or not _names_two_players(players):
-        # Titulo sem jogadores embaixo: o `FINAL 4` do 100 Finais traz o titulo
-        # do capitulo ali, e inventar `White` com ele seria pior do que nao ter
-        # cabecalho. O separador sozinho ja abre a partida e a nomeia.
-        return _Opening(title=title, next_index=index + 1)
+        return _opening_without_players(lines, index, title=title, word=opener["word"])
 
     headers = _player_headers(players)
     cursor, event_filler = _skip_filler(lines, cursor + 1)
@@ -256,9 +273,91 @@ def _read_opening(lines: list[str], index: int) -> _Opening | None:
     return _Opening(
         title=title,
         headers=_header_lines(headers),
+        names_players=True,
         filler=filler,
         next_index=cursor,
     )
+
+
+#: O que separa o numero da unidade do titulo dela no `Event`:
+#: `FINAL 4 — O peão da torre`. Travessao, e nao hifen, para nao se confundir com
+#: o hifen que mora dentro de um titulo (`Casas-chave`).
+_SUBTITLE_DASH = " — "
+
+
+def _opening_without_players(lines: list[str], index: int, *, title: str, word: str) -> _Opening:
+    """O comeco de partida cuja linha de baixo nao e de jogadores.
+
+    O `FINAL 4` do `100 Finais` traz ali o titulo do capitulo, e inventar `White` com ele
+    seria pior do que nao ter cabecalho: o separador abre a partida e o `Event` a nomeia
+    com o titulo, que e o nome por onde o leitor a acha folheando o livro.
+
+    O titulo vai no `Event` **escrito**, e nao dentro do separador. Escrito, ele passa pelo
+    caminho verbatim de `_split_regions` e chega inteiro; dentro do separador, a linha
+    `=== ... ===` com um titulo de 90 caracteres bate na margem direita da coluna, e
+    `join_wrapped_lines` cola nela a linha de baixo -- o `===` se desfaz, o separador vira
+    prosa e a partida perde o nome e o corte (medido: 2 dos 100 titulos do `100 Finais`).
+    """
+    if word.lower() not in TITLED_SECTION_WORDS:
+        return _Opening(title=title, next_index=index + 1)
+    subtitle, next_index = _read_subtitle(lines, index)
+    headers = {"Event": f"{title}{_SUBTITLE_DASH}{subtitle}"} if subtitle else {}
+    return _Opening(title=title, headers=_header_lines(headers), next_index=next_index)
+
+
+def _read_subtitle(lines: list[str], index: int) -> tuple[str, int]:
+    """O titulo do capitulo escrito embaixo de `lines[index]`: o texto e a linha seguinte.
+
+    Duas linhas no maximo, porque e o maior titulo quebrado que os livros do teste
+    trazem: no `100 Finais`, 14 dos 100 titulos ocupam duas linhas e nenhum ocupa
+    tres. Ler mais do que isso nao ganharia titulo nenhum e arriscaria levar prosa
+    para o `Event`, que e o que a terceira linha quase sempre e.
+    """
+    first = _title_line(lines, index + 1)
+    if first is None:
+        return "", index + 1
+    second = _title_line(lines, index + 2)
+    if second is None or not _continues_title(first, second):
+        return first, index + 2
+    return _joined_title(first, second), index + 3
+
+
+def _title_line(lines: list[str], index: int) -> str | None:
+    """A linha de `index` quando ela pode ser titulo de capitulo; None quando nao pode.
+
+    O que ela nao pode ser: enfeite (`{ PDF página 44 }`, numero de pagina), linha
+    de cabecalho, resultado, e **linha com lance** -- a legenda `1.Kd5!` e a linha de
+    lances que abre o estudo nao sao titulo. Quem decide se um token tem cara de lance
+    e o `looks_like_move` do tokenizador, para que o programa tenha uma resposta so.
+    """
+    if index >= len(lines):
+        return None
+    line = lines[index].strip()
+    if not line or _FILLER_RE.match(line) or HEADER_LINE_RE.match(line):
+        return None
+    if _RESULT_ENDS_LINE_RE.search(line):
+        return None
+    return None if any(looks_like_move(word) for word in line.split()) else line
+
+
+def _continues_title(first: str, second: str) -> bool:
+    """A segunda linha e o resto da primeira, e nao uma linha nova?
+
+    Tres sinais, e os tres sao do fim da linha de cima ou do comeco da de baixo,
+    nunca do conteudo: hifen no fim da primeira (palavra partida pela largura da
+    coluna), minuscula no comeco da segunda e digito no comeco da segunda. Nem
+    paragrafo nem subtitulo comeca assim -- medido no `100 Finais`, as 14
+    continuacoes casam e as 86 linhas que vem depois de um titulo completo
+    (`Infelizmente para o lado forte...`, `DT: Xeques distantes`) comecam todas em
+    maiuscula. O digito existe por `Torre atacante presa na frente do peão na` /
+    `7ª fila`, o unico titulo do acervo cuja continuacao comeca por numero.
+    """
+    return first.endswith("-") or second[:1].islower() or second[:1].isdigit()
+
+
+def _joined_title(first: str, second: str) -> str:
+    """As duas linhas do titulo numa, com o hifen do fim da linha desfazendo a palavra."""
+    return f"{first[:-1]}{second}" if first.endswith("-") else f"{first} {second}"
 
 
 def _skip_filler(lines: list[str], index: int) -> tuple[int, list[str]]:

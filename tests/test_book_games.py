@@ -92,15 +92,15 @@ class TitleOpensAGameTests(unittest.TestCase):
         exata de uma linha de jogadores -- o que falta nele e maiuscula dos dois
         lados do travessao."""
         segment = segments("FINAL 3\nCasas-chave\n1.Kd5 Kf7\n", locale="pt")[0]
-        self.assertEqual({"Event": "FINAL 3"}, segment.headers)
-        self.assertIn("Casas-chave", segment.body)
+        self.assertEqual({"Event": "FINAL 3 — Casas-chave"}, segment.headers)
+        self.assertNotIn("White", segment.headers)
 
     def test_a_title_without_players_still_opens_and_names_the_game(self):
         page = "1.e4 e5 2.Nf3\nFINAL 4\nO peão da torre\n1.Kd5 Kf7 2.Kd6\n"
         found = segments(page, locale="pt")
         self.assertEqual(2, len(found))
-        self.assertEqual({"Event": "FINAL 4"}, found[1].headers)
-        self.assertIn("{O peão da torre}", found[1].body)
+        self.assertEqual({"Event": "FINAL 4 — O peão da torre"}, found[1].headers)
+        self.assertEqual("1.Kd5 Kf7 2.Kd6", found[1].body.strip())
 
     def test_turning_the_option_off_leaves_the_page_as_it_was(self):
         page = "Game # 9\nT.Vendrell (2480) – M.Quaresma (2550) C00\nPtuj zonal 1995\n1.e4 e6\n"
@@ -108,6 +108,110 @@ class TitleOpensAGameTests(unittest.TestCase):
         self.assertEqual(0, report.stats["games"])
         self.assertNotIn("[White", report.text)
         self.assertEqual(1, len(split_games(report.text)))
+
+
+class ChapterTitleNamesTheGameTests(unittest.TestCase):
+    """O titulo de capitulo embaixo do numero vira o nome da partida.
+
+    `FINAL 4` sozinho nao diz nada a quem abre a lista de partidas; o nome que o
+    livro imprime embaixo dele, sim -- e e por ele que o leitor acha a partida
+    folheando o livro ao lado do editor. O titulo sai do texto e entra no `Event`,
+    em vez de ficar como um comentario de prosa sem lance nenhum.
+    """
+
+    def test_the_title_under_the_number_becomes_the_name_and_leaves_the_text(self):
+        segment = segments("FINAL 1\nA regra do quadrado\n1.Kd5 Kf7\n", locale="pt")[0]
+        self.assertEqual("FINAL 1 — A regra do quadrado", segment.headers["Event"])
+        self.assertNotIn("quadrado", segment.body)
+
+    def test_a_title_broken_by_the_column_width_comes_back_as_one_line(self):
+        """A segunda linha comeca em minuscula, e nenhum paragrafo comeca assim."""
+        page = "FINAL 4\nO peão da torre. Defendendo o rei na\nfrente do peão\n1.Kd5 Kf7\n"
+        segment = segments(page, locale="pt")[0]
+        self.assertEqual(
+            "FINAL 4 — O peão da torre. Defendendo o rei na frente do peão",
+            segment.headers["Event"],
+        )
+
+    def test_a_title_broken_inside_a_word_joins_the_word(self):
+        """`defen-` no fim da linha e uma palavra partida pela largura da coluna."""
+        page = "FINAL 5\nO peão da torre de duas linhas defen-\nsivas\n1.Kd5 Kf7\n"
+        segment = segments(page, locale="pt")[0]
+        self.assertEqual(
+            "FINAL 5 — O peão da torre de duas linhas defensivas",
+            segment.headers["Event"],
+        )
+
+    def test_a_title_broken_before_a_number_comes_back_as_one_line(self):
+        page = "FINAL 6\nTorre presa na frente do peão na\n7ª fila\n1.Kd5 Kf7\n"
+        segment = segments(page, locale="pt")[0]
+        self.assertEqual("FINAL 6 — Torre presa na frente do peão na 7ª fila", segment.headers["Event"])
+
+    def test_the_prose_that_opens_the_chapter_stays_prose(self):
+        """Titulo completo numa linha: a frase de baixo e do capitulo, nao do nome."""
+        page = (
+            "FINAL 7\nAprisionando o rei do lado mais forte\n"
+            "Infelizmente para o lado forte, ficar no caminho não é a única maneira de empatar.\n"
+            "1.Kd5 Kf7\n"
+        )
+        segment = segments(page, locale="pt")[0]
+        self.assertEqual("FINAL 7 — Aprisionando o rei do lado mais forte", segment.headers["Event"])
+        self.assertIn("{Infelizmente para o lado forte", segment.body)
+
+    def test_a_line_with_a_move_never_becomes_the_name(self):
+        """A legenda `1.Kd5! Kf7` embaixo do numero e lance, e lance nao e titulo."""
+        segment = segments("FINAL 8\n1.Kd5! Kf7\nA regra do quadrado\n", locale="pt")[0]
+        self.assertEqual("FINAL 8", segment.headers["Event"])
+        self.assertIn("1.Kd5", segment.body)
+
+    def test_a_long_title_does_not_swallow_the_line_under_it(self):
+        """O nome vai na tag, e nao dentro do separador.
+
+        Dentro de `=== ... ===`, um titulo de oitenta caracteres bate na margem
+        direita da coluna: `join_wrapped_lines` cola a linha de baixo nele, o `===`
+        se desfaz e a partida perde o nome e o corte.
+        """
+        page = (
+            "FINAL 9\nPeões centrais ou dos bispos. A técnica defensiva inventada de dois mestres\n"
+            "Xeques laterais na retaguarda do peão\n1.Kd5 Kf7 2.Kd6\n"
+        )
+        segment = segments(page, locale="pt")[0]
+        self.assertEqual(
+            "FINAL 9 — Peões centrais ou dos bispos. A técnica defensiva inventada de dois mestres",
+            segment.headers["Event"],
+        )
+        self.assertIn("{Xeques laterais na retaguarda do peão}", segment.body)
+
+    def test_a_title_on_the_last_line_of_the_book_opens_a_game_with_no_name(self):
+        """Nao ha linha de baixo: o separador abre a partida e o `Event` fica so com ele."""
+        found = segments("1.Kd5 Kf7\nFINAL 2\n", locale="pt")
+
+        self.assertEqual(2, len(found))
+        self.assertEqual("FINAL 2", found[1].headers["Event"])
+
+    def test_a_page_marker_under_the_title_is_not_a_name(self):
+        """`{ PDF página 44 }` e o numero impresso sao enfeite do leitor de PDF, nao titulo."""
+        segment = segments("FINAL 3\n{ PDF página 44 }\n45\n1.Kd5 Kf7\n", locale="pt")[0]
+
+        self.assertEqual("FINAL 3", segment.headers["Event"])
+        self.assertIn("PDF página 44", segment.body)
+
+    def test_a_result_under_the_title_is_not_a_name(self):
+        """O `1-0` que fecha a partida anterior nao vira nome da seguinte."""
+        segment = segments("FINAL 4\n1-0\nA regra do quadrado\n", locale="pt")[0]
+
+        self.assertEqual("FINAL 4", segment.headers["Event"])
+
+    def test_a_game_number_without_a_players_line_keeps_the_line_in_the_text(self):
+        """`Partida N` nomeia uma partida, e embaixo dela vem jogadores, nao titulo.
+
+        Medido nos quatro livros: dos 275 `Game # N`/`Partida N`, os tres sem linha
+        de jogadores legivel trazem ali **mesmo assim** uma linha de jogadores, que
+        no `Event` seria nome de gente onde se espera o nome do torneio.
+        """
+        segment = segments("Partida 8\nA.Varandas / P.Negreiros\n1.e4 e5\n", locale="pt")[0]
+        self.assertEqual("Partida 8", segment.headers["Event"])
+        self.assertIn("A.Varandas / P.Negreiros", segment.body)
 
 
 class ResultClosesAGameTests(unittest.TestCase):
