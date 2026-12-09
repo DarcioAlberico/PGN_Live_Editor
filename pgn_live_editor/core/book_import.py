@@ -368,6 +368,7 @@ class BookImportReport:
             ("brackets", "{n} variante(s) entre colchetes"),
             ("comments", "{n} trecho(s) de prosa viraram comentário"),
             ("citations", "{n} lance(s) citado(s) na frase devolvido(s) à prosa"),
+            ("index_entries", "{n} linha(s) de índice do livro viraram comentário"),
             ("furniture", "{n} linha(s) de página descartada(s)"),
             ("diagrams", "{n} marcador(es) de diagrama"),
             ("merged_diagrams", "{n} diagrama(s) confirmado(s) pelos lances da própria partida"),
@@ -387,12 +388,15 @@ class BookImportReport:
 
 @dataclass
 class _Chunk:
-    """Um paragrafo logico: ou a linha principal, ou um rotulo do livro."""
+    """Um paragrafo logico: a linha principal, um rotulo do livro, ou uma linha do indice dele."""
 
     label: str
     text: str
     #: Separador de partida a emitir **antes** deste trecho (exercicios).
     separator: str = ""
+    #: A linha e uma entrada do **indice** do livro, e nao movetext: os lances
+    #: dela sao o sumario do capitulo, nao a linha a jogar (veja `_is_index_entry`).
+    listing: bool = False
 
 
 def _strip_lines(text: str, options: BookImportOptions, report: BookImportReport) -> list[str]:
@@ -573,6 +577,37 @@ def _is_separator(line: str) -> bool:
     return line.startswith("===") and line.endswith("===")
 
 
+#: O numero de pagina no fim de uma entrada de indice: o `24` de `B) 3.Nf3 Game
+#: 1 24`. A corrida de quatro digitos e a de `_BARE_NUMBER_RE`, e pela mesma
+#: razao -- numero de pagina nenhum passa de quatro algarismos. A borda da
+#: esquerda e o que separa o numero **solto** do algarismo que faz parte do
+#: lance ou do resultado: `8.b4` e `7.c5 Be7 8.b4` acabam no lance, `O-O` no
+#: roque e `1–0` no resultado, com o travessao do livro ou o menos de tipografo.
+_INDEX_PAGE_RE = re.compile(r"(?<![\w.\-–−])\d{1,4}\s*$")
+
+
+def _is_index_entry(label: str, body: str) -> bool:
+    """A linha e uma entrada do indice do livro, e nao a linha a jogar?
+
+    O livro de abertura abre cada capitulo pelo sumario das variantes dele, e
+    repete o sumario inteiro no fim do volume (*Playing the Stonewall Dutch*,
+    paginas 36, 106, 151, 199, 223, 310, 407, 453, 492, 569 e 618 a 623). Cada
+    entrada e um rotulo, os lances que levam aquela secao e o **numero da
+    pagina** onde ela esta: `B) 3.Nf3 Game 1 24`, `C41) 10...exd5!? 152`.
+
+    O numero de pagina no fim e o que a separa de um titulo de secao, e separa
+    sem sobreposicao: nos quatro livros da auditoria, 260 linhas com rotulo
+    acabam em numero solto e **todas** as 260 estao nessas vinte paginas; as
+    outras 151 linhas com rotulo do *Stonewall*, e todas as dos outros tres
+    livros, acabam em lance. Lida como movetext, a entrada levava os lances do
+    sumario para a linha -- `5.Bf4!? ( ... 5.Nf3 c6 6.0-0 Bd6 60 7.Bf4 ... ) ...`
+    na pagina 106 -- e empurrava a linha do capitulo (`1.d4 e6 2.c4 f5 3.g3`)
+    para dentro de uma variante. Os numeros de pagina ficavam de lance a lance
+    (decisao do dono, 2026-12-09: "indice vira comentario").
+    """
+    return bool(label) and _INDEX_PAGE_RE.search(body) is not None
+
+
 def _to_chunks(lines: list[str]) -> list[_Chunk]:
     """Junta as linhas em paragrafos logicos, cortando em cada rotulo."""
     chunks: list[_Chunk] = []
@@ -589,7 +624,12 @@ def _to_chunks(lines: list[str]) -> list[_Chunk]:
 
         match = LABEL_RE.match(stripped)
         label, body = (match.group(1), stripped[match.end() :]) if match else ("", stripped)
-        if body.strip():
+        if _is_index_entry(label, body):
+            # Rotulo nenhum: a entrada nao e um no da arvore do livro, e o
+            # texto dela segue como a pagina o escreveu, `A)` incluido.
+            chunks.append(_Chunk(label="", text=stripped, separator=pending_separator, listing=True))
+            pending_separator = ""
+        elif body.strip():
             chunks.append(_Chunk(label=label, text=body, separator=pending_separator))
             pending_separator = ""
 
@@ -1010,6 +1050,15 @@ def _opened_by_prose(tokens: list[_Tok], index: int) -> bool:
     return leading_words > _CONNECTOR_WORD_LIMIT
 
 
+def _comment(body: str) -> str:
+    """`body` dentro de `{}`, que e onde o PGN guarda texto.
+
+    `{` e `}` dentro dele fechariam o comentario no meio, entao viram
+    parenteses -- que e o que o PGN deixa passar ali.
+    """
+    return "{" + body.replace("{", "(").replace("}", ")") + "}"
+
+
 _HAS_LETTER_RE = re.compile(r"[^\W\d_]")
 
 
@@ -1069,9 +1118,7 @@ def _wrap_prose(text: str, report: BookImportReport, bracket_openers: frozenset[
             if body:
                 parts.append(body)
             return
-        # `{` e `}` dentro do comentario fechariam-no no meio: viram
-        # parenteses, que e o que o PGN deixa passar.
-        parts.append("{" + body.replace("{", "(").replace("}", ")") + "}")
+        parts.append(_comment(body))
         report.stats["comments"] += 1
 
     for token in tokens:
@@ -1586,6 +1633,13 @@ def _note_lost_notation(source: str, body: str, locale: str, report: BookImportR
 
 def _convert_paragraph(chunk: _Chunk, options: BookImportOptions, report: BookImportReport) -> None:
     """Colchetes viram variantes e prosa vira comentario, dentro de um paragrafo."""
+    if chunk.listing and options.prose_to_comments:
+        # A entrada de indice vai inteira para o comentario, como a pagina a
+        # escreveu: ela nao tem lance a jogar, e o que ela tem -- o rotulo, os
+        # lances do sumario, o numero da pagina -- e o que o leitor quer ler.
+        chunk.text = _comment(re.sub(r"\s{2,}", " ", chunk.text).strip())
+        report.stats["index_entries"] += 1
+        return
     brackets = (
         _brackets_to_parens(chunk.text, report)
         if options.brackets_to_variations

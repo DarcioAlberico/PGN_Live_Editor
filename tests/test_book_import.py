@@ -403,6 +403,72 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(3, report.stats["labels"])
 
 
+class BookIndexTests(unittest.TestCase):
+    """A entrada do indice do livro nao e movetext (decisao do dono, 2026-12-09).
+
+    O livro de abertura abre cada capitulo pelo sumario das variantes dele e
+    repete o sumario no fim do volume. Cada entrada e um rotulo, os lances que
+    levam aquela secao e o **numero da pagina** onde ela esta: `B) 3.Nf3 Game 1
+    24`. Lidas como lances a jogar, as 260 entradas do *Playing the Stonewall
+    Dutch* levavam 450 lances e 192 numeros de pagina para dentro das linhas, e
+    empurravam a linha do proprio capitulo para dentro de uma variante.
+
+    O numero de pagina no fim e o que separa a entrada do titulo de uma secao, e
+    separa sem sobreposicao: as 260 linhas com rotulo dos quatro livros que
+    acabam em numero solto estao todas nas vinte paginas de indice; as outras 151
+    do *Stonewall*, e todas as dos outros tres livros, acabam em lance.
+    """
+
+    def test_the_index_entry_becomes_a_comment_and_the_chapter_line_stays_the_line(self):
+        page = "\n".join(
+            [
+                "A) 5.Bf4!? Game 7 58",
+                "B) 5.Nf3 c6 6.0-0 Bd6 60",
+                "1.d4 e6 2.c4 f5 3.g3",
+                "3...Nf6 4.Bg2 d5",
+            ]
+        )
+
+        report = convert_book_text(page)
+
+        self.assertEqual(
+            "{A) 5.Bf4!? Game 7 58} {B) 5.Nf3 c6 6.0-0 Bd6 60} 1.d4 e6 2.c4 f5 3.g3 3...Nf6 4.Bg2 d5",
+            report.text,
+        )
+        self.assertEqual(2, report.stats["index_entries"])
+        # Entrada de indice nao e no da arvore: ela nao conta como rotulo, e
+        # nenhuma variante nasce dela.
+        self.assertEqual(0, report.stats["labels"])
+
+    def test_the_external_reader_plays_the_chapter_line_and_not_the_index(self):
+        """A conta que importa esta no leitor: a linha e a do capitulo, do primeiro lance ao ultimo."""
+        page = "A) 5.Bf4!? Game 7 58\n1.d4 e6 2.c4 f5 3.g3\n3...Nf6 4.Bg2 d5"
+
+        report = convert_book_text(page)
+
+        game = chess.pgn.read_game(io.StringIO(f"{report.text} *"))
+        self.assertEqual([], game.errors)
+        self.assertEqual(
+            ["d4", "e6", "c4", "f5", "g3", "Nf6", "Bg2", "d5"],
+            [node.san() for node in game.mainline()],
+        )
+
+    def test_the_section_heading_is_still_a_label(self):
+        """O contraexemplo do livro: o titulo da secao acaba em **lance**, nao em numero de pagina.
+
+        `A) 7.c5 Be7 8.b4` e o titulo que o *Stonewall* imprime no corpo do
+        capitulo, e o `4` do fim esta grudado no lance. Sao 151 linhas assim no
+        livro, e todas continuam rotulo da arvore.
+        """
+        page = "7...Qe7\nA) 7.c5 Be7 8.b4\nB) 8.Bb2 0-0"
+
+        report = convert_book_text(page)
+
+        self.assertEqual("7...Qe7 7.c5 ( {B)} 8.Bb2 0-0 ) Be7 8.b4", report.text)
+        self.assertEqual(0, report.stats["index_entries"])
+        self.assertEqual(2, report.stats["labels"])
+
+
 class BookLabelReachesTheSummaryTests(unittest.TestCase):
     """O rotulo impresso tem de chegar ao sumario, da pagina crua (L-09, R-803).
 
