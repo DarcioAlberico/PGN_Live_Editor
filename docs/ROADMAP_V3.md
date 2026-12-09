@@ -63,6 +63,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 46 | Citação não engole parêntese; lado lido contrariado volta à revisão; rejeitado confirmado avisado | 4 commits | ✅ 2026-12-09 (branch `fase-46`) |
 | 47 | `)` da variante sem âncora não acusado de novo; separador comprido; SPEC em dia | 4 commits | ✅ 2026-12-09 (branch `fase-47`) |
 | 48 | Ctrl+Z da conversão devolve os registros; marca com o PDF; reimpressão retoma a partida | 4 commits | ✅ 2026-12-09 (branch `fase-48`) |
+| 49 | Título do capítulo no `Event` de `FINAL N`; diagrama posicionado pela altura | 3 commits | ✅ 2026-12-09 (branch `fase-49`) |
 
 ---
 
@@ -1709,10 +1710,11 @@ de `UNRECOGNIZED_MOVE` e menos da metade dos lances no PGN.
 >   seguintes.~~ Fase 44.
 > - **Casas marcadas viram peça** (*100 Finais*, p. 41) e 88–98 % dos diagramas ficam pendentes
 >   de revisão mesmo certos.
-> - 15 diagramas sem posição (página sem texto, ou coluna estreita que não sobrepõe o
->   diagrama): ficam no fim da página. Reserva só por altura arriscaria página de duas colunas.
-> - `FINAL N` abre partida no *100 Finais*; o título do capítulo embaixo dele fica como
->   comentário, não em `Event`. A linha de evento vai para `Event` mesmo quando é só a cidade.
+> - ~~15 diagramas sem posição (página sem texto, ou coluna estreita que não sobrepõe o
+>   diagrama): ficam no fim da página. Reserva só por altura arriscaria página de duas colunas.~~
+>   Fase 49: 12 dos 15.
+> - ~~`FINAL N` abre partida no *100 Finais*; o título do capítulo embaixo dele fica como
+>   comentário, não em `Event`.~~ Fase 49. A linha de evento vai para `Event` mesmo quando é só a cidade.
 > - "Partidas que não conferem" não compara através desta fase: segmentos sem lance (que
 >   passam de graça) caíram de 427 para 117.
 > - Ambiente: a `.venv` do projeto não tem o extra `diagram-ocr`, e o teste usou a do
@@ -1776,7 +1778,7 @@ sai "aceito sozinho" na revisão; a prévia mais lenta da conversão de livro é
 > - A prévia do diálogo de conversão: ~0,8 → ~5,9 s por clique no Stonewall (aceito pelo dono).
 > - ~~`docs/SPEC_V3.md` 6.3/6.4 não lista `"moves"` nem `CONFIRMED_SOURCES` (o `"manual"` também
 >   nunca esteve lá).~~ Fase 47.
-> - Casas marcadas viram peça (*100 Finais*, p. 41); 15 diagramas sem posição na página.
+> - Casas marcadas viram peça (*100 Finais*, p. 41); ~~15 diagramas sem posição na página~~ (Fase 49).
 
 ---
 
@@ -1936,6 +1938,38 @@ era, e a reimpressão de lances já jogados virava citação.
 > - Retomada depois de análise que entrou na linha principal (Stonewall seg. 110, Hansen
 >   seg. 14): a repetição não chega ao fim da linha. A raiz é a variante irmã impressa sem `(`.
 > - `GAME_RESUMED` fora da tabela de alertas da SPEC (5.8).
+
+---
+
+## Fase 49 — O título do capítulo no `Event` e o diagrama posicionado pela altura
+
+**Objetivo:** dois itens abertos da Fase 43, com decisões do dono de 2026-12-09: o título do
+capítulo embaixo de `FINAL N` vai para o `Event` ("juntar no Event"), e o diagrama sem texto
+na coluna dele ganha posição pela altura ("reserva por altura").
+
+> **Feita em 2026-12-09; 2 commits de código.**
+>
+> - **Título no `Event` (`5f4a5b0`):** `book_games._opening_without_players`: sob título de
+>   `TITLED_SECTION_WORDS` (só `final`) sem linha de jogadores, até duas linhas sem lance
+>   (`candidates.looks_like_move`; enfeite, cabeçalho e resultado recusados) viram
+>   `[Event "FINAL 4 — <título>"]`. A segunda linha só entra se continua a primeira (hífen,
+>   minúscula ou dígito). Escrito como tag e não no `===`: título longo no separador batia na
+>   margem. `Partida N` sem jogadores ficou de fora (os 3 casos do *Meu Sistema* são nomes de
+>   jogador mal lidos). Os 100 títulos conferidos à mão; 119 comentários a menos, nenhum lance
+>   muda. 10 testes.
+> - **Reserva por altura (`95f3e67`):** `page_order.diagram_text_offset`: sem bloco na coluna do
+>   diagrama, vale o primeiro bloco de corpo que começa abaixo do topo dele (`_first_below`).
+>   12 dos 15 ganham posição (8 exercícios do *100 Finais*, a pergunta passa a vir depois da
+>   posição; 4 sumários do *Stonewall*), nenhum perde, os outros 1 510 iguais; os 3 restantes
+>   estão em páginas sem corpo. O worker de verdade nas páginas afetadas dá os mesmos offsets.
+>   No *Stonewall*, um diagrama a mais juntado, PGN +93 lances e +17 não reconhecidos (linhas
+>   do sumário lidas a partir da posição do capítulo). 5 testes.
+> - Suíte por commit 2 339 → 2 343; portões verdes. Saídas em `testes-livros/fase-49/` (os
+>   `.jsonl` com `text_offset` recalculado pela regra nova).
+>
+> O que ficou aberto:
+> - `GameMarks.titles_without_headers` passou a significar "sem jogadores", e a nota da
+>   conversão ainda diz que essas partidas "ficaram só com o título".
 
 ---
 
