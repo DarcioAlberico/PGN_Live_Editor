@@ -106,11 +106,11 @@ class CitationBoundaryTests(unittest.TestCase):
 
     def test_the_same_numbered_half_move_twice_opens_a_citation(self):
         # O livro repete `3.` para comentar o proprio lance: o trecho repetido e
-        # citacao, nao continuacao -- senao `Bb5` seria jogado duas vezes.
-        ast = parse("1. e4 e5 2. Nf3 Nc6 3. Bb5 Compare 3. Bb5 a6 here")
+        # citacao, nao continuacao -- senao `Bc4` seria jogado depois de `Bb5`.
+        ast = parse("1. e4 e5 2. Nf3 Nc6 3. Bb5 Compare 3. Bc4 Bc5 here")
 
         self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5"], sans(ast.moves))
-        self.assertEqual(["Compare 3. Bb5 a6 here"], ast.moves[4].comments_after)
+        self.assertEqual(["Compare 3. Bc4 Bc5 here"], ast.moves[4].comments_after)
         self.assertEqual(1, len(codes(ast, CITATION_COLLECTED)))
 
     def test_a_citation_right_after_a_numbered_move_is_recognized(self):

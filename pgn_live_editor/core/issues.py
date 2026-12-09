@@ -106,6 +106,10 @@ INVALID_CHARACTER = "INVALID_CHARACTER"
 
 # Trecho com lances de outra linha ("Compare 1. d4 d5 ..."), guardado como comentario.
 CITATION_COLLECTED = "CITATION_COLLECTED"
+# O livro reimprimiu o numero e os lances que ja estavam na linha para retomar a
+# propria partida depois de um comentario longo ("18.Bg2 and Black can resign").
+# A repeticao foi descartada e a leitura seguiu de onde a linha estava.
+GAME_RESUMED = "GAME_RESUMED"
 
 # NAG (`!`, `$1`, `±`) sem lance antes dele na linha: fica como comentario.
 DANGLING_NAG = "DANGLING_NAG"

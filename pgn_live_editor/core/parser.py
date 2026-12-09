@@ -40,6 +40,7 @@ from .issues import (
     DIAGRAM_SIDE_DEDUCED,
     DIAGRAM_START,
     EMPTY_VARIATION,
+    GAME_RESUMED,
     INVALID_CHARACTER,
     MOVE_NUMBER_MISMATCH,
     ORPHAN_VARIATION,
@@ -282,6 +283,35 @@ def _same_line(tokens: list[Token], start: int) -> Iterator[Token]:
             depth -= 1
         elif depth == 0:
             yield token
+
+
+def _span_token(value: str, first: Token, last: Token) -> Token:
+    """Um `TEXT` que cobre de `first` a `last`: o trecho que o alerta realca no texto."""
+    return Token(
+        type="TEXT",
+        value=value,
+        start_index=first.start_index,
+        end_index=last.end_index,
+        normalized_start_index=first.normalized_start_index,
+        normalized_end_index=last.normalized_end_index,
+    )
+
+
+def _next_reprinted_move(tokens: list[Token], index: int, *, through_prose: bool = False) -> int | None:
+    """O indice do proximo lance, passando por numeros e NAGs; `None` se vier outra coisa.
+
+    O que termina a busca e o que nao faz parte de uma sequencia de lances
+    reimpressa: `(`, `)`, resultado, diagrama -- e a prosa, salvo em
+    `through_prose`, que procura a continuacao depois da repeticao.
+    """
+    skipped = {"MOVE_NUMBER", "NAG"} | ({"TEXT", "COMMENT"} if through_prose else set())
+    while index < len(tokens):
+        if tokens[index].type in MOVE_TOKEN_TYPES:
+            return index
+        if tokens[index].type not in skipped:
+            return None
+        index += 1
+    return None
 
 
 def _variation_pair_end(tokens: list[Token], open_index: int) -> int | None:
@@ -774,27 +804,28 @@ class TolerantParser:
         lance que **retoma a partida** -- vem depois do ultimo lance jogado e o
         lance seguinte a ele e legal na posicao atual. Antes ela so parava no
         `)` ou no resultado e engolia os lances de verdade que viessem depois
-        (N-02). Chaves no trecho viram parenteses: dentro do comentario elas o
-        quebrariam. O trecho sai num alerta `info` para o usuario conferir.
+        (N-02). O numero reimpresso com os lances que a linha ja tem nao chega
+        aqui: ele e retomada, e quem o le e `_reprint_end`.
         """
         end = self._citation_end(tokens, start_index, active_list)
+        comment = self._collect_as_comment(
+            tokens,
+            start_index,
+            end,
+            CITATION_COLLECTED,
+            "Trecho com lances de outra linha guardado como comentário; confira se não é a partida.",
+        )
+        return (comment, end)
+
+    def _collect_as_comment(self, tokens: list[Token], start_index: int, end: int, code: str, message: str) -> str:
+        """O trecho `[start_index, end)` como comentario, num alerta `info` para o usuario conferir.
+
+        Chaves no trecho viram parenteses: dentro do comentario elas o quebrariam.
+        """
         comment = " ".join(part for part in map(_citation_part, tokens[start_index:end]) if part).strip()
         if comment:
-            first, last = tokens[start_index], tokens[end - 1]
-            self._add_issue(
-                "info",
-                CITATION_COLLECTED,
-                "Trecho com lances de outra linha guardado como comentário; confira se não é a partida.",
-                Token(
-                    type="TEXT",
-                    value=comment,
-                    start_index=first.start_index,
-                    end_index=last.end_index,
-                    normalized_start_index=first.normalized_start_index,
-                    normalized_end_index=last.normalized_end_index,
-                ),
-            )
-        return (comment, end)
+            self._add_issue("info", code, message, _span_token(comment, tokens[start_index], tokens[end - 1]))
+        return comment
 
     def _citation_end(self, tokens: list[Token], start_index: int, active_list: list[MoveNode]) -> int:
         """Onde a citacao que comeca em `start_index` termina (exclusivo).
@@ -846,6 +877,71 @@ class TolerantParser:
             return False
         # Lido no idioma do livro: `3. Cg5` em portugues tambem e a partida voltando.
         return bool(self._legal_readings(following.value, self.validator.board))
+
+    def _reprint_end(self, tokens: list[Token], start_index: int, active_list: list[MoveNode]) -> int | None:
+        """Onde a leitura continua quando o numero reimpresso e a partida se retomando.
+
+        Depois de um comentario longo o livro reimprime o numero **e os lances
+        que ja estao na linha** para o leitor achar o lugar ("18.Bg2 and Black
+        can resign", Hansen partida 8). O numero e menor que o atual, entao a
+        citacao o pegava e levava consigo a continuacao -- lances de partida
+        viravam comentario.
+
+        E retomada, e nao citacao, quando o trecho repete a linha do numero
+        reimpresso **ate o ultimo lance jogado** e o lance seguinte e legal na
+        posicao atual. Repetir so parte dela e alternativa a partir dali
+        (`3. Bb5 a6 ... 3. Bb5 Nf6`), e nao a partida voltando; a continuacao
+        ilegal diz que o trecho fala de outro tabuleiro. `None`: nao e retomada.
+
+        Devolve o indice do token logo depois do ultimo lance repetido, NAGs
+        dele inclusive: os lances ja estao na linha, e le-los de novo seria o
+        lance jogado duas vezes e o `!` dele contado duas vezes.
+        """
+        at = self._line_position(active_list, tokens[start_index].value)
+        if at is None:
+            return None
+        end = self._repetition_end(tokens, start_index + 1, active_list[at:])
+        if end is None:
+            return None
+        following = _next_reprinted_move(tokens, end, through_prose=True)
+        if following is None:
+            return None
+        return end if self._legal_readings(tokens[following].value, self.validator.board) else None
+
+    def _line_position(self, active_list: list[MoveNode], printed_number: str) -> int | None:
+        """Onde na linha esta o meio-lance que o numero impresso nomeia; `None`: em nenhum.
+
+        O numero ja passou por `_is_backward_reference`, que recusa o que nao
+        tem digitos: aqui ele sempre tem identidade.
+        """
+        identity = self._parse_move_number_value(printed_number)
+        positions = (position for position, node in enumerate(active_list) if self._move_identity(node) == identity)
+        return next(positions, None)
+
+    def _repetition_end(self, tokens: list[Token], index: int, nodes: list[MoveNode]) -> int | None:
+        """Onde acaba a repeticao de `nodes` que comeca em `index`; `None` se o trecho nao os repete.
+
+        Os NAGs do ultimo lance repetido entram no trecho: o `!` dele ja esta no no.
+        """
+        for node in nodes:
+            repeated = _next_reprinted_move(tokens, index)
+            if repeated is None or not self._reads_as_move(tokens[repeated], node):
+                return None
+            index = repeated + 1
+        while index < len(tokens) and tokens[index].type == "NAG":
+            index += 1
+        return index
+
+    def _reads_as_move(self, token: Token, node: MoveNode) -> bool:
+        """O token e o lance que `node` jogou, lido na posicao de onde ele partiu?
+
+        Pelas leituras legais, e nao pelo texto: o livro em portugues reimprime
+        `3. Cg5` para o `Ng5` que a linha tem.
+        """
+        board = node.parent_board()
+        if board is None or not node.is_valid:
+            return False
+        return node.display_san in self._legal_readings(token.value, board)
 
     # ------------------------------------------------------------------
     # Resolucao de um token de lance
@@ -1515,12 +1611,38 @@ class TolerantParser:
         self._desynchronized = False
 
     def _read_move_number(self, state: _ParseState, token: Token) -> int | None:
+        """Um numero menor que o atual: a partida se retomando, ou citacao.
+
+        Nesta ordem: a retomada e exigente (ver `_reprint_end`) e a citacao e o
+        que resta, que continua sendo o caso comum.
+        """
         if not self._is_backward_reference(state.moves, token):
             state.number = token
             return None
+        reprint = self._reprint_end(state.tokens, state.index, state.moves)
+        if reprint is not None:
+            state.add_comment(self._keep_reprint(state.tokens, state.index, reprint), "TEXT")
+            return reprint
         comment, end = self._collect_backward_reference_comment(state.tokens, state.index, state.moves)
         state.add_comment(comment, "TEXT")
         return end
+
+    def _keep_reprint(self, tokens: list[Token], start_index: int, end: int) -> str:
+        """A repeticao como comentario, com o alerta de que a partida segue dela.
+
+        O texto fica porque ele costuma ser uma frase ("Posição depois de
+        17.Ncd1", "O lance 3...Nc6 provém de Alapin"): jogar os lances de novo
+        e que estava errado, nao imprimi-los. E a decisao aparece, que e a regra
+        do parser -- nada que ele resolve sai calado (SPEC 0).
+        """
+        repeated = sum(1 for token in tokens[start_index:end] if token.type in MOVE_TOKEN_TYPES)
+        return self._collect_as_comment(
+            tokens,
+            start_index,
+            end,
+            GAME_RESUMED,
+            f"O livro reimprimiu {repeated} lance(s) que já estavam na linha; a partida segue daqui.",
+        )
 
     def _read_text(self, state: _ParseState, token: Token) -> None:
         # `3. P5R, C4D; 4. C3A`: a pontuacao do livro entre lances nao e
