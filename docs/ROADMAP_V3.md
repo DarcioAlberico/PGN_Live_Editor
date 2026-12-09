@@ -65,6 +65,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 48 | Ctrl+Z da conversão devolve os registros; marca com o PDF; reimpressão retoma a partida | 4 commits | ✅ 2026-12-09 (branch `fase-48`) |
 | 49 | Título do capítulo no `Event` de `FINAL N`; diagrama posicionado pela altura | 3 commits | ✅ 2026-12-09 (branch `fase-49`) |
 | 50 | Origem "da pergunta do livro"; número de prosa; promoção sem `=`; variante alternativa fecha | 6 commits | ✅ 2026-12-09 (branch `fase-50`) |
+| 51 | Palavras de referência; promoção `=Q`; novidade `$146`; alternativa na linha de baixo; índice vira comentário | 8 commits | ✅ 2026-12-09 (branch `fase-51`) |
 
 ---
 
@@ -2012,14 +2013,71 @@ e o dono mandou "consertar os dois" na mesma fase. Última fase do pedido de lev
 > - Suíte por commit 2 346 → 2 350 → 2 353 → 2 360 → 2 367, todas na 1.ª tentativa; portões verdes.
 >
 > O que ficou aberto:
-> - A marca de novidade grudada no lance (`2.Nf3N`) vira prosa na conversão: são 77 grafias
->   diferentes no *Stonewall*.
-> - A promoção sai no PGN sem `=`, como o livro a escreve (python-chess lê; outros programas
->   talvez não). `candidates.PROMOTION_RE` não traduz a promoção sem `=` de outro idioma (`e1C`).
-> - Uma alternativa continuada na linha de baixo sem dois-pontos fecha cedo (*Meu Sistema*,
->   p. 152). `A) 5.Bf4!?` repete o lance da linha principal e sai duplicado.
-> - `lance`, `move` e `jugada` ficaram fora da tabela de palavras de referência (18 números
->   soltos). O ponto opcional da tabela também nega o número depois de "desse final.".
+> - ~~A marca de novidade grudada no lance (`2.Nf3N`) vira prosa na conversão: são 77 grafias
+>   diferentes no *Stonewall*.~~ (Fase 51)
+> - ~~A promoção sai no PGN sem `=`, como o livro a escreve (python-chess lê; outros programas
+>   talvez não). `candidates.PROMOTION_RE` não traduz a promoção sem `=` de outro idioma (`e1C`).~~ (Fase 51)
+> - ~~Uma alternativa continuada na linha de baixo sem dois-pontos fecha cedo (*Meu Sistema*,
+>   p. 152). `A) 5.Bf4!?` repete o lance da linha principal e sai duplicado.~~ (Fase 51)
+> - ~~`lance`, `move` e `jugada` ficaram fora da tabela de palavras de referência (18 números
+>   soltos). O ponto opcional da tabela também nega o número depois de "desse final.".~~ (Fase 51)
+
+---
+
+## Fase 51 — Palavras de referência, promoção `=Q`, novidade `$146`, alternativa na linha de baixo e o índice do livro
+
+**Objetivo:** os quatro itens abertos da Fase 50, com três decisões do dono de 2026-12-09: a
+promoção sai no padrão `f8=Q` (o sinal de xeque fica o do livro), a novidade colada vira lance +
+`$146`, e as linhas de índice e abertura de capítulo viram comentário.
+
+> **Feita em 2026-12-09; 7 commits de código.**
+>
+> - **Palavras de referência (`23fd2f5`, `8bdfed3`):** `lance`, `move` e `jugada` entram em
+>   `NOT_A_MOVE_NUMBER_BEFORE`; os 18 números soltos dos quatro livros atrás delas são todos prosa
+>   ("após o lance 9.", "won on move 88."). A tabela se divide em `_REFERENCE_NOUN` (sem ponto
+>   entre palavra e número) e `_REFERENCE_ABBREVIATION` (`p.`, `fig.`, ponto opcional): o ponto que
+>   fecha a frase deixa de negar o número de lance seguinte ("desse final. 2 P-K4"; 92 → 0 na
+>   tabela, latente nos quatro livros porque o número estava grudado no lance).
+> - **Alternativa na linha de baixo (`6471154`):** `_announces_more` virou `_runs_on`: o trecho
+>   que acaba em prosa sem ponto final (letra ou dois-pontos) continua a alternativa. Regra lida das
+>   237 decisões dos quatro livros pela última letra (185 ponto, 32 letra, 16 marca de página, 4
+>   glifo), sem sobreposição. Partida 93 do *Meu Sistema* (p. 152): 27 → 49 lances na linha
+>   principal; partida 110 continua com 75.
+> - **Promoção `=` (`c2a088e`):** o caminho do token já legal em `parser._build_move_node`
+>   guardava a grafia do livro (python-chess aceita `f8Q`); agora passa por
+>   `candidates.standard_promotion`, que insere só o `=`. `PAWN_TO_LAST_RANK` é o lugar único da
+>   regra "peão na 1.ª ou 8.ª fila promove", lido por tokenizer, conversor e `PROMOTION_RE` (que
+>   passa a traduzir `bxa8C` sem `=`). 38 promoções sem `=` no movetext → 0.
+> - **Novidade `$146` (`13b3b30`):** `_NAG_ALT` do conversor só tinha os glifos seguros e não
+>   conhecia `nag_table.suffix_nag_pattern()`; o átomo `c5N` falhava e a palavra levava o trecho
+>   para o comentário. 62 `$146` no *Stonewall*; 19 grafias viram alerta de lance (o lance agora é
+>   visto e não pode ser jogado ali) e 14 seguem em prosa.
+> - **Índice vira comentário (`7916f0e`, `d0611a1`):** a linha com rótulo que acaba em número de
+>   página solto (`A) 5.Bf4!? Game 7 58`) é entrada de índice: 260 nos quatro livros, todas no
+>   *Stonewall* (aberturas de capítulo e o `Variation Index`), contra 151 títulos de seção que
+>   acabam em lance. `_Chunk.listing` manda a linha inteira para comentário. A frase que anuncia as
+>   seções ("with A) 8.a4, B) 8.Bb2 and C) 8.Ne5") não joga os lances: `_announced_by_a_label`
+>   pergunta pelo `)` que o parágrafo não abriu. Lance repetido no mesmo ponto da linha: 24 → 1.
+> - **Os quatro livros:** não reconhecidos 7 822 → 7 694; lances no PGN 24 197 → 24 085 (o
+>   *Stonewall* perde os 450 lances do índice); linha principal 15 301 → 15 428; partidas
+>   exportadas 1 745 → 1 740 (4 diagramas a mais juntados); exportadas menos reprovadas no
+>   round-trip 839 → 846, nenhuma partida que exportava limpa passou a reprovar. python-chess lê
+>   todas, 0 erro. Saídas em `testes-livros/fase-51/`. (O "830" da Fase 50 media outra coisa; pela
+>   conta exportadas − reprovadas a Fase 50 dá 839.)
+> - Suíte por commit 2 367 → 2 369 → 2 372 → 2 376 → 2 380 → 2 383 → 2 386 → 2 390, todas na
+>   1.ª tentativa; portões verdes.
+>
+> O que ficou aberto:
+> - `5.Nh3` impresso antes do título `A) 5.Bf4!?` (*Stonewall*, p. 107) entra na linha como
+>   segundo quinto lance; virar variante do título pede olhar o grupo de baixo, e `add_group` fecha
+>   variante mas nunca abre. Sobram 149 meios-lances que não avançam no *Stonewall* (eram 219).
+> - O teste `test_a_label_group_closes_the_alternative_it_left_behind` ainda afirma um duplicado,
+>   com uma página que o livro não imprime; é o único guarda de "o grupo fecha a alternativa".
+> - Novidade: 19 lances com `N` que não se jogam ali e 14 grafias ainda em prosa (regra de citação).
+>   `4.0-0N` (roque com zeros) não fecha átomo; 0 casos nos livros.
+> - `jugada` entrou sem caso medido (0 nos livros), por simetria com as outras palavras em espanhol.
+> - 51 casos de "o lance 2.exd5" (número grudado no lance depois da palavra) continuam lance pela
+>   regra da Fase 50; o dano não foi medido.
 
 ---
 
