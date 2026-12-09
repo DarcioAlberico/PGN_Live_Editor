@@ -17,8 +17,8 @@ Aqui moram as duas metades da correcao, as duas puras e sem PyMuPDF:
   diagrama entra. Quem tem a pagina aberta (`services/full_pdf_recognition_process.py`)
   chama isto e grava o numero no registro, em `text_offset`.
 - `page_segments` fatia o texto nesses pontos, para o editor intercalar os blocos.
-  Registro sem `text_offset` -- JSONL de outra versao, pagina lida por OCR, valor
-  torto -- cai no fim da pagina, que e o comportamento de sempre.
+  Registro sem `text_offset` -- JSONL de outra versao, pagina lida por OCR, pagina sem
+  texto, valor torto -- cai no fim da pagina, que e o comportamento de sempre.
 
 O campo nao tem tipo garantido, como nenhum outro do registro (R-903): ele viaja em
 JSON entre dois processos e volta do `.plez`.
@@ -124,19 +124,40 @@ def _in_margin(block: tuple[float, float, float, float], box: tuple[float, float
     return height > 0.0 and (block[3] <= box[1] + height * MARGIN_BAND or block[1] >= box[3] - height * MARGIN_BAND)
 
 
-def _column_edges(
-    block: TextBlock, diagram: tuple[float, float, float, float], box: tuple[float, float, float, float]
-) -> tuple[float, float, float, float] | None:
-    """A caixa do bloco quando ele opina sobre a ordem; None quando ele nao opina.
+def _body_edges(block: TextBlock, box: tuple[float, float, float, float]) -> tuple[float, float, float, float] | None:
+    """A caixa do bloco quando ele esta na ordem de leitura; None quando nao esta.
 
-    Opina o bloco que esta na coluna do diagrama e fora da faixa de margem. O da coluna
-    vizinha nao diz nada sobre a altura em que o diagrama entra, e o cabecalho corrente nem
-    esta na ordem de leitura.
+    Fora da ordem estao o cabecalho corrente e o numero de pagina (`MARGIN_BAND`) e o
+    bloco de caixa ilegivel. O que resta e corpo de texto, e e sobre ele que as duas
+    regras de `diagram_text_offset` opinam -- a da coluna e a reserva por altura.
     """
     edges = _edges(block.bbox)
-    if edges is None or _in_margin(edges, box) or not _same_column(edges, diagram):
-        return None
-    return edges
+    return None if edges is None or _in_margin(edges, box) else edges
+
+
+def _first_below(
+    page: PageText,
+    diagram: tuple[float, float, float, float],
+    box: tuple[float, float, float, float],
+    *,
+    column_only: bool,
+) -> tuple[int | None, bool]:
+    """(Onde o diagrama entra, houve bloco que opinou?), pelos blocos que `column_only` escolhe.
+
+    O ponto e o do **primeiro** bloco que comeca abaixo do topo do diagrama, na ordem em
+    que o PDF os entrega; None quando nenhum deles comeca abaixo dele. `column_only`
+    restringe a pergunta a coluna do diagrama (a regra de leitura); sem ele, responde a
+    folha inteira so pela altura (a reserva).
+    """
+    found, offset, opined = None, 0, False
+    for block in page.blocks:
+        edges = _body_edges(block, box)
+        if edges is not None and (not column_only or _same_column(edges, diagram)):
+            opined = True
+            if found is None and edges[1] >= diagram[1]:
+                found = offset
+        offset += block.length
+    return found, opined
 
 
 def diagram_text_offset(page: PageText, bbox: Sequence[float]) -> int | None:
@@ -153,24 +174,36 @@ def diagram_text_offset(page: PageText, bbox: Sequence[float]) -> int | None:
     Finais` e o **primeiro** bloco da lista, entao contado como texto ele estaria abaixo de
     todo diagrama e levaria cada um deles para antes do texto todo.
 
-    Nenhum bloco abaixo e o fim da pagina. None quando nenhum bloco opina (pagina sem texto,
-    caixa ilegivel, diagrama que cobre a folha, blocos que nao somam o texto): ai nao ha
-    informacao nenhuma, e o campo nao e gravado -- o diagrama fica onde sempre ficou, no fim
-    da pagina.
+    Nenhum bloco abaixo e o fim da pagina.
+
+    **Reserva por altura**: quando nenhum bloco esta na coluna do diagrama, vale so a
+    altura -- o diagrama entra antes do primeiro bloco de corpo que comeca abaixo do topo
+    dele, em qualquer coluna. Sem bloco na coluna nao ha coluna de que falar, e a altura e
+    a unica informacao que a folha ainda da; o fim da pagina, que era a resposta aqui, nao
+    e informacao nenhuma. Medido: dos 1.525 diagramas dos quatro livros, 15 ficavam sem
+    posicao e 12 ganham uma por esta regra (os outros tres nao tem bloco de corpo nenhum:
+    duas paginas so com o numero impresso e uma sem camada de texto). Oito dos doze sao
+    a pagina de exercicio do `100 Finais`, onde o diagrama e largo e centrado e a legenda
+    (`2.02 Brancas jogam.`) e estreita e encostada na margem esquerda: a reserva poe o
+    diagrama **antes** da legenda, que e onde a pagina impressa o tem.
+
+    None quando nenhum bloco de corpo existe (pagina sem camada de texto, pagina com so o
+    numero impresso, caixa ilegivel, blocos que nao somam o texto): ai nao ha informacao
+    nenhuma, e o campo nao e gravado -- o diagrama fica onde sempre ficou, no fim da pagina.
     """
     diagram = _edges(bbox)
     box = _edges(page.box)
     if diagram is None or box is None or sum(block.length for block in page.blocks) != page.length:
         return None
-    offset, column = 0, False
-    for block in page.blocks:
-        edges = _column_edges(block, diagram, box)
-        if edges is not None:
-            column = True
-            if edges[1] >= diagram[1]:
-                return offset
-        offset += block.length
-    return offset if column else None
+    # Com coluna conhecida e nenhum bloco dela abaixo, o diagrama esta embaixo do texto da
+    # coluna: fim da pagina. A reserva nao entra ai -- ela e para quando a coluna se calou.
+    in_column, has_column = _first_below(page, diagram, box, column_only=True)
+    if has_column:
+        return page.length if in_column is None else in_column
+    by_height, has_body = _first_below(page, diagram, box, column_only=False)
+    if not has_body:
+        return None
+    return page.length if by_height is None else by_height
 
 
 def page_segments[R: Record](text: str, records: Sequence[R]) -> list[tuple[str, list[R]]]:

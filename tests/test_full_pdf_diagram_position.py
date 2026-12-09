@@ -70,6 +70,27 @@ TWO_COLUMNS: list[Item] = [
     ((36.8, 605.3, 49.5, 617.4), "30\n"),
 ]
 
+# Pagina 57 do `100 Finais`, a pagina de exercicio: o diagrama e largo e centrado, a
+# legenda que o descreve e estreita e encostada na margem esquerda, e o cabecalho
+# `Exercicio` tambem. Nenhum dos tres cobre um quarto da largura do diagrama, entao a
+# coluna dele fica sem bloco nenhum -- e a altura e a unica informacao que sobra.
+EXERCISE_PAGE: list[Item] = [
+    ((287.0, 797.4, 299.0, 810.7), "58\n"),
+    ((68.0, 71.5, 138.1, 90.2), "Exercicio\n"),
+    ((69.8, 381.7, 168.5, 395.0), "2.02 Brancas jogam.\n"),
+    ((96.1, 395.2, 164.8, 408.5), "E um empate?\n"),
+]
+
+# Pagina 223 do `Stonewall`, a pagina de sumario do capitulo: o diagrama da posicao que
+# o capitulo estuda mora no canto superior direito, de 438 a 551 pt, e a lista de linhas
+# ocupa a metade de baixo da folha, de 30 a 370 pt. Nenhum bloco cobre a coluna dele.
+SUMMARY_PAGE: list[Item] = [
+    ((295.9, 769.5, 316.1, 784.4), "222\n"),
+    ((30.0, 349.9, 148.1, 381.3), "A) 8.a4 Game 16 120\n"),
+    ((30.0, 391.3, 125.8, 406.8), "B) 8.Bb2 0-0 123\n"),
+    ((67.5, 417.5, 177.1, 433.1), "B1) 9.Qc1 b5!? 124\n"),
+]
+
 # Diagrama no topo da coluna da direita, como na pagina 28 do `Meu Sistema`: nenhum bloco da
 # coluna dele esta acima dele, e a coluna da esquerda inteira vem antes dele na leitura.
 DIAGRAM_RIGHT_COLUMN = (228.5, 55.5, 368.3, 195.3)
@@ -195,9 +216,6 @@ class ReadingOrderTests(unittest.TestCase):
         """So o diagrama na folha: nao ha texto que diga onde ele entra."""
         self.assertIsNone(offset_of([], DIAGRAM_ONE_COLUMN))
 
-    def test_a_diagram_in_the_gutter_between_the_columns_has_no_column(self):
-        self.assertIsNone(offset_of(TWO_COLUMNS, (203.6, 300.0, 214.6, 340.0), SMALL_PAGE))
-
     def test_a_box_that_is_not_a_box_has_no_position(self):
         self.assertIsNone(offset_of(ONE_COLUMN, (72.0, 99.6, 201.6)))  # type: ignore[arg-type]
 
@@ -207,6 +225,70 @@ class ReadingOrderTests(unittest.TestCase):
         shortened = PageText(page_text.blocks, page_text.box, page_text.length + 1)
 
         self.assertIsNone(diagram_text_offset(shortened, DIAGRAM_ONE_COLUMN))
+
+
+class HeightFallbackTests(unittest.TestCase):
+    """Sem bloco na coluna do diagrama, vale so a altura dele na folha.
+
+    Nos quatro livros, 15 dos 1.525 diagramas nao tinham posicao: a coluna deles nao
+    pegava bloco nenhum, e ir para o fim da pagina punha a legenda **antes** do diagrama
+    que ela descreve. Doze deles ganham posicao por esta regra; os outros tres sao pagina
+    sem texto, e la nao ha informacao nenhuma.
+    """
+
+    def assert_lands_between(self, offset: int | None, text: str, above: str, below: str) -> None:
+        self.assertIsNotNone(offset, "o diagrama ficou sem posicao")
+        assert offset is not None
+        self.assertTrue(text[:offset].endswith(above), f"antes do diagrama: {text[:offset]!r}")
+        self.assertTrue(text[offset:].startswith(below), f"depois do diagrama: {text[offset:]!r}")
+
+    def test_the_caption_of_an_exercise_comes_after_the_diagram_it_describes(self):
+        """Pagina de exercicio do `100 Finais`: legenda estreita sob um diagrama largo."""
+        page_text, text = laid_out(EXERCISE_PAGE, A4)
+
+        offset = diagram_text_offset(page_text, (162.8, 102.8, 423.2, 366.9))
+
+        self.assert_lands_between(offset, text, "Exercicio\n", "2.02 Brancas jogam.")
+
+    def test_a_diagram_above_every_block_comes_before_all_of_them(self):
+        """Pagina de sumario do `Stonewall`: o diagrama do capitulo abre a lista de linhas.
+
+        Ele mora acima de todos os blocos de corpo, entao o primeiro que comeca abaixo do
+        topo dele e o primeiro da lista -- e a lista inteira vem depois do diagrama que a
+        gerou, em vez de antes dele.
+        """
+        page_text, text = laid_out(SUMMARY_PAGE, LETTER)
+
+        offset = diagram_text_offset(page_text, (438.5, 52.7, 550.8, 164.9))
+
+        self.assert_lands_between(offset, text, "222\n", "A) 8.a4 Game 16 120")
+
+    def test_a_diagram_in_the_gutter_between_the_columns_goes_by_its_height(self):
+        """Nenhuma das duas colunas cobre a calha, e a altura e o que resta."""
+        page_text, text = laid_out(TWO_COLUMNS, SMALL_PAGE)
+
+        offset = diagram_text_offset(page_text, (203.6, 300.0, 214.6, 340.0))
+
+        self.assert_lands_between(offset, text, "escolhe a carreira.\n", "Vejamos na sequencia")
+
+    def test_a_known_column_with_nothing_below_is_still_the_end_of_the_page(self):
+        """A reserva nao atropela a coluna.
+
+        O diagrama esta no pe da coluna da direita, que nao tem bloco abaixo dele; a
+        coluna da esquerda tem (a legenda do diagrama 23, no pe da folha). A coluna dele
+        ja respondeu, e a resposta e o fim da pagina.
+        """
+        page_text, text = laid_out(TWO_COLUMNS, SMALL_PAGE)
+
+        self.assertEqual(len(text), diagram_text_offset(page_text, (228.5, 520.0, 368.3, 560.0)))
+
+    def test_a_page_with_only_the_printed_number_gives_no_position(self):
+        """Paginas 17 e 447 do `100 Finais`: o diagrama cobre a folha e o texto e `18`.
+
+        O numero de pagina esta fora da ordem de leitura (`MARGIN_BAND`), entao nao sobra
+        bloco nenhum de corpo -- nem coluna, nem altura. O campo nao e gravado.
+        """
+        self.assertIsNone(offset_of([((287.0, 797.4, 299.0, 810.7), "18\n")], (68.3, 72.0, 517.7, 589.8), A4))
 
 
 class PageSegmentTests(unittest.TestCase):
