@@ -263,8 +263,10 @@ class FullPdfDocumentTests(unittest.TestCase):
         lines = self.document(diagram(0, text_offset=0), diagram(1, text_offset=8)).splitlines()
 
         self.assertTrue(lines[1].startswith("{ Diagrama OCR 0:"), lines[1])
-        self.assertEqual("1.e4 e5", lines[14])
-        self.assertTrue(lines[15].startswith("{ Diagrama OCR 1:"), lines[15])
+        # Pela posicao do texto da pagina, e nao por um numero de linha: uma tag nova no
+        # bloco de cabecalho empurra tudo o que vem depois dele e nao muda nada disto.
+        page_text = lines.index("1.e4 e5")
+        self.assertTrue(lines[page_text + 1].startswith("{ Diagrama OCR 1:"), lines[page_text + 1])
         self.assertEqual("Agora as brancas ganham.", lines[-1])
 
     def test_the_page_text_survives_whole(self):

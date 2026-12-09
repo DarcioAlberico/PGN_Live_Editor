@@ -37,6 +37,7 @@ from .issues import (
     DIAGRAM_CONFIRMED,
     DIAGRAM_INVALID,
     DIAGRAM_MISMATCH,
+    DIAGRAM_SIDE_DEDUCED,
     DIAGRAM_START,
     EMPTY_VARIATION,
     INVALID_CHARACTER,
@@ -1306,7 +1307,19 @@ class TolerantParser:
         self.resolver.set_locale(self._line_locale(in_variation))
         self.resolver.set_notation_confirmed(self._line_confirmed[int(in_variation)])
 
-    def parse(self, tokens: list[Token], start_fen: str = chess.STARTING_FEN) -> GameAST:
+    def parse(
+        self,
+        tokens: list[Token],
+        start_fen: str = chess.STARTING_FEN,
+        *,
+        start_side_guessed: bool = False,
+    ) -> GameAST:
+        """A arvore da partida que parte de `start_fen`.
+
+        `start_side_guessed` diz que a vez de jogar de `start_fen` foi adivinhada, e nao lida:
+        e o `[DiagramOCRSide "default"]` de um diagrama de PDF (`diagram_text.side_was_guessed`).
+        So com ela o primeiro lance pode trocar a vez (ver `_deduce_start_side`).
+        """
         self._fen_after_cache = {}
         self.validator.forget_parsed_moves()
         self.validator.set_board_fen(start_fen)
@@ -1319,6 +1332,8 @@ class TolerantParser:
         self._number_warned = False
         self._line_confirmed = self._confirm_line_locales(tokens)
         self._use_line_locale(in_variation=False)
+        if start_side_guessed:
+            self._deduce_start_side(tokens)
 
         state = _ParseState(tokens, self.ast.moves)
         while state.index < len(tokens):
@@ -1642,6 +1657,119 @@ class TolerantParser:
             "estar errado -- basta uma dessas peças ter saído e voltado antes da página. Confira "
             "no livro e corrija a FEN.",
             token,
+        )
+
+    def _deduce_start_side(self, tokens: list[Token]) -> None:
+        """A vez de jogar da FEN inicial foi adivinhada: o comeco do livro diz qual era.
+
+        O reconhecimento de um diagrama que nao acha quem joga supoe as brancas e marca o
+        bloco (`[DiagramOCRSide "default"]`). Quando a pagina seguia com `12...Nd5`, o lance
+        era ilegal para as brancas, nao era reconhecido e levava os seguintes com ele. A troca
+        acontece em 28 das 61 leituras supostas do Hansen e em 345 das 697 do Stonewall.
+
+        A escolha e entre a posicao como esta, ela com a vez trocada e, quando o livro imprime
+        um numero da outra cor, ela com a vez **e** o numero do livro -- numero e vez andam
+        juntos porque sao a mesma evidencia, e separa-los deixaria a FEN dizendo lance 1 onde
+        o livro diz 12. Ganha a que joga mais lances do comeco do livro (`_start_side_key`);
+        a vez deduzida tem de jogar ao menos um.
+
+        Erra quando o livro, em vez de continuar do diagrama, repete ali os lances que levaram
+        a ele (`3...Nf6 4.Bg2 d5` sob o diagrama que ja os mostra jogados) ou oferece uma
+        alternativa ao lance que o diagrama ja mostra jogado (`12.Qa4 e5?? ... 12...Nxb5`, que
+        continua tao legal quanto a partida). No primeiro caso nenhum lance repetido e legal
+        para a cor que a numeracao aponta e a posicao fica como esta; o segundo e legal dos
+        dois lados e sai no aviso, para a pessoa conferir na pagina.
+        """
+        preview = self._collect_variant_preview_tokens(tokens, 0)
+        decided = next((token for token in preview if token.type in MOVE_TOKEN_TYPES), None)
+        if decided is None:
+            return
+        board = self.validator.board
+        best, best_key = None, self._start_side_key(board, preview)
+        for candidate in self._other_side_starts(board, preview):
+            key = self._start_side_key(candidate, preview)
+            if key > best_key and key[0] > 0:
+                best, best_key = candidate, key
+        if best is None:
+            return
+
+        # O aviso conta o que a leitura dizia, e `set_board_fen` reescreve este mesmo
+        # tabuleiro: o aviso sai antes de a troca apagar a vez adivinhada.
+        self._warn_deduced_side(decided, board, best)
+        fen = best.fen()
+        self.validator.set_board_fen(fen)
+        self.ast.start_fen = fen
+        self._start_fen = fen
+
+    def _start_side_key(self, board: chess.Board, preview: list[Token]) -> tuple[int, int]:
+        """Quanto o comeco do livro combina com esta posicao inicial: lances legais na frente.
+
+        A pontuacao de `_score_variant_candidate` compara ancoras **da mesma partida**, que
+        leem todas os mesmos numeros de lance; entre duas posicoes iniciais ela sozinha premia
+        a que para mais cedo, porque cada numero que nao bate custa pontos e a contagem para no
+        primeiro lance ilegal. `11.e5 Nd7 12.Bxh7+ ...` sob um diagrama de brancas (pagina 30
+        do Hansen) joga sete lances pagando quatro numeros tortos; com a vez trocada joga um so
+        e paga um -- pontuava melhor e virava uma troca errada. Quantos lances do livro a
+        posicao joga decide, e a pontuacao desempata.
+        """
+        score, legal_san_count = self._score_variant_candidate(board.fen(), preview)
+        return (legal_san_count, score)
+
+    def _other_side_starts(self, board: chess.Board, preview: list[Token]) -> Iterator[chess.Board]:
+        """A posicao inicial com a vez trocada, e tambem com o numero de lance que o livro imprime.
+
+        Nada e oferecido se a vez trocada nao formar posicao jogavel. Um diagrama que chegou
+        aqui com `side_source == "default"` sempre forma (o reconhecimento so adivinha quando
+        as duas vezes sao legais), mas um `[DiagramOCRSide]` escrito a mao nao promete nada.
+        """
+        flipped = board.copy(stack=False)
+        flipped.turn = not board.turn
+        if not flipped.is_valid():
+            return
+        yield flipped
+        printed = self._printed_start_number(preview)
+        if printed is None:
+            return
+        number, is_black = printed
+        if is_black != (flipped.turn == chess.BLACK) or number == flipped.fullmove_number:
+            return
+        numbered = flipped.copy(stack=False)
+        numbered.fullmove_number = number
+        yield numbered
+
+    def _printed_start_number(self, preview: list[Token]) -> tuple[int, bool] | None:
+        """O numero impresso antes do primeiro lance da previa: `(numero, vez das pretas?)`."""
+        printed: tuple[int, bool] | None = None
+        for token in preview:
+            if token.type in MOVE_TOKEN_TYPES:
+                return printed
+            if token.type == "MOVE_NUMBER":
+                printed = self._parse_move_number_value(token.value)
+        return None
+
+    def _warn_deduced_side(self, decided: Token, before: chess.Board, after: chess.Board) -> None:
+        """O aviso da troca: o lance que decidiu, a vez nova e a que a leitura tinha posto.
+
+        O numero do lance sai do tabuleiro, nunca remontado como se fosse citacao do livro: a
+        troca pela legalidade acontece sem numero impresso nenhum, e um `1...` inventado no
+        aviso mandaria a pessoa procurar na pagina um texto que nao esta la.
+        """
+        guessed = "brancas" if before.turn == chess.WHITE else "pretas"
+        side = "brancas" if after.turn == chess.WHITE else "pretas"
+        renumbered = (
+            f", e o lance passou de {before.fullmove_number} a {after.fullmove_number}"
+            if after.fullmove_number != before.fullmove_number
+            else f", no lance {after.fullmove_number}"
+        )
+        self._add_issue(
+            "warning",
+            DIAGRAM_SIDE_DEDUCED,
+            f"Vez de jogar deduzida do primeiro lance ('{decided.value}'): jogam as {side}{renumbered}. "
+            f"O diagrama não diz de quem é a vez e a leitura supôs as {guessed}; o começo do livro diz "
+            "outra. Erra se o livro, em vez de continuar do diagrama, repetir os lances que levaram a "
+            "ele ou oferecer uma alternativa ao lance que o diagrama já mostra jogado. Confira na "
+            "página e corrija a FEN.",
+            decided,
         )
 
     def _first_move_number_after(self, tokens: list[Token], index: int) -> tuple[int, bool] | None:

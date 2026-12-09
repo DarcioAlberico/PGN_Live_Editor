@@ -1,7 +1,8 @@
 """O texto que o editor escreve para cada diagrama OCR, e a revisao levada a ele depois.
 
 Cada diagrama lido vira um comentario `{ Diagrama OCR ... }` e, na linha seguinte, um
-cabecalho PGN com `[FEN]` e `[DiagramOCRReview]`. A revisao muda o registro depois;
+cabecalho PGN com `[FEN]`, `[DiagramOCRSide]` (de onde saiu a vez de jogar, que e o que
+permite ao parser deduzi-la quando ninguem a leu) e `[DiagramOCRReview]`. A revisao muda o registro depois;
 `sync_reviewed_blocks` leva a mudanca ao texto, mas so onde o texto ainda diz o que foi gerado.
 """
 
@@ -93,6 +94,34 @@ def _confidence(record: Record) -> float:
     return as_float(record.get("min_confidence"))
 
 
+#: Tag que leva ao texto de onde saiu o lado a jogar da `[FEN]` deste diagrama -- o
+#: `side_source` do registro, cru. Sem ela o parser so via a FEN, e uma vez adivinhada
+#: era indistinguivel de uma lida na legenda.
+DIAGRAM_SIDE_TAG = "DiagramOCRSide"
+
+#: O valor de `side_source` que diz "nada no PDF diz de quem e a vez; supondo brancas"
+#: (`chess_diagram_ocr/semantics.infer_side_to_move`). E o unico que autoriza o parser a
+#: deduzir o lado do primeiro lance.
+SIDE_SOURCE_DEFAULT = "default"
+
+
+def side_was_guessed(headers: Mapping[str, str]) -> bool:
+    """Este cabecalho de partida diz que o lado a jogar da `[FEN]` dele foi adivinhado.
+
+    Cabecalho sem a tag -- bloco escrito por uma versao anterior, ou `[FEN]` posto a mao --
+    responde `False`: sem saber de onde veio o lado, trocar a vez seria adivinhar duas vezes.
+    O valor nao precisa de `unescape_tag_value`: `default` nao tem o que escapar, e qualquer
+    outra coisa ja nao autoriza deducao nenhuma.
+    """
+    return headers.get(DIAGRAM_SIDE_TAG) == SIDE_SOURCE_DEFAULT
+
+
+def _side_source(record: Record) -> str:
+    # Registro gravado antes da R-504 nao tem o campo. `?` em vez de vazio pela mesma razao
+    # que o numero do diagrama: a tag diz "nao sei", e nao "lado sem origem".
+    return str(record.get("side_source", "")).strip() or "?"
+
+
 def _site(record: Record) -> str:
     # `PureWindowsPath` separa nos dois: o registro gravado no Windows traz `C:\livros\x.pdf`,
     # e `Path` no Linux devolveria o caminho inteiro como nome -- o `Site` mudaria de maquina
@@ -132,6 +161,7 @@ def diagram_header_block(record: Record) -> str:
     site = escape_tag_value(_site(record))
     fen = escape_tag_value(str(record.get("fen", "")))
     diagram = escape_tag_value(str(record.get("diagram", "?")))
+    side_source = escape_tag_value(_side_source(record))
     return "\n".join(
         [
             '[Event "PDF Diagram OCR"]',
@@ -144,6 +174,7 @@ def diagram_header_block(record: Record) -> str:
             '[SetUp "1"]',
             f'[FEN "{fen}"]',
             f'[DiagramOCR "{diagram}"]',
+            f'[{DIAGRAM_SIDE_TAG} "{side_source}"]',
             f'[DiagramOCRConfidence "{_confidence(record):.4f}"]',
             f'[DiagramOCRReview "{_review_flag(record)}"]',
         ]
@@ -187,6 +218,9 @@ class _Generated:
 
     fen: str
     flag: str
+    side_source: str
+    """De onde veio o lado a jogar. A revisao a mao o torna `manual`, e e por esta tag que o
+    parser para de deduzir a vez de um bloco que a pessoa ja conferiu."""
     comments: tuple[str, str]
     """O comentario sem e com a lista de problemas (PDF inteiro, leitura de uma pagina)."""
 
@@ -195,6 +229,7 @@ class _Generated:
         return cls(
             str(record.get("fen", "")),
             _review_flag(record),
+            _side_source(record),
             (diagram_comment(record, problems=False), diagram_comment(record, problems=True)),
         )
 
@@ -298,6 +333,16 @@ def _rewrite(
     if unescape_tag_value(fen["value"]) not in (old.fen, new.fen) or flag["value"] not in (old.flag, new.flag):
         return None
     swaps = [(*fen.span("value"), escape_tag_value(new.fen)), (*flag.span("value"), new.flag)]
+    # A origem do lado anda junto do FEN: a revisao a mao troca os dois de uma vez
+    # (`diagram_review.apply_manual_fen`), e deixada em `default` ela faria o parser deduzir a
+    # vez de um bloco ja conferido. Bloco sem a tag -- escrito por uma versao anterior -- segue
+    # valendo como esta: exigi-la aqui tiraria a revisao de todo projeto antigo.
+    sides = tags.get(DIAGRAM_SIDE_TAG, [])
+    if len(sides) == 1:
+        side = sides[0]
+        if unescape_tag_value(side["value"]) not in (old.side_source, new.side_source):
+            return None
+        swaps.append((*side.span("value"), escape_tag_value(new.side_source)))
     comment = _comment_above(text, block_start, after)
     if comment is not None:
         start, end = comment

@@ -131,6 +131,11 @@ DIAGRAM_INVALID = "DIAGRAM_INVALID"
 # Erra sempre que uma das duas andou e voltou antes da pagina, e um roque a mais
 # no PGN e lance que a partida nao tinha -- por isso aviso, nao deducao calada.
 DIAGRAM_CASTLING_DEDUCED = "DIAGRAM_CASTLING_DEDUCED"
+# A partida parte de um diagrama cuja vez de jogar ninguem leu (`[DiagramOCRSide "default"]`,
+# que e o "supondo brancas" do reconhecimento) e o primeiro lance do livro diz outra: a vez foi
+# trocada para a que o lance mostra. Erra se o livro repetir ali os lances que levaram ao
+# diagrama em vez de continuar dele -- por isso aviso, nao deducao calada, como no roque.
+DIAGRAM_SIDE_DEDUCED = "DIAGRAM_SIDE_DEDUCED"
 # As letras do bloco contradizem a cor das casas (minuscula em casa escura...):
 # bloco colado torto ou outra fonte de diagrama. As pecas sao as mesmas, entao a
 # posicao e lida como esta -- o que o aviso diz e que ela veio de um bloco suspeito.
