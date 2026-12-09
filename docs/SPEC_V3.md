@@ -331,13 +331,32 @@ Ao encontrar um número de lance menor que o esperado:
 2. A coleta **termina** no primeiro destes: número de lance que retoma a sequência
    esperada (`n == esperado` ou `n == esperado+1` com cor coerente); token que é
    lance legal no tabuleiro **corrente** e vem logo após um número que retoma a
-   sequência; `)`; resultado; fim do texto.
-3. O trecho coletado vira comentário e gera `Issue(CITATION_COLLECTED, info)` com o
+   sequência; `)` que não fecha um `(` da própria coleta; diagrama; resultado; fim
+   do texto.
+3. Um `(` dentro da citação entra **inteiro**, com o `)` que o fecha: a coleta salta
+   o par e segue (`parser._variation_pair_end`). Um `(` que nunca fecha encerra a
+   citação antes dele, porque a alternativa é engolir o resto do texto.
+   *(A varredura era plana: ela engolia o `(` e parava no `)`, que chegava ao leitor
+   sem variante aberta e virava `UNBALANCED_PAREN`. Com variante aberta, fechava calada
+   uma variante de verdade, e os lances seguintes saíam do tabuleiro errado.)*
+4. O trecho coletado vira comentário e gera `Issue(CITATION_COLLECTED, info)` com o
    span, para o usuário conferir.
-4. O corpo coletado passa pela **mesma** função de saneamento usada por todo
+5. O corpo coletado passa pela **mesma** função de saneamento usada por todo
    comentário gerado (`text_ops._sanitize_comment_body`, promovida a
    `core/delimiters.sanitize_comment_body`): `{` e `}` internos nunca ficam crus.
    Teste: `cf 1. d4 x }y` gera um comentário balanceado.
+
+**O `)` de um `(` descartado não é acusado de novo.** `_open_variation` avisa
+`ORPHAN_VARIATION` e volta sem empilhar quadro quando não há lance a que ancorar a
+variante. O `)` do mesmo par chega depois, e um par que o livro escreveu casado não é `)`
+sem par. `_ParseState.ignored_opens` conta os `(` descartados, e o `)` de cada um é
+consumido calado. `)` realmente solto segue acusado.
+
+**Medido nos quatro livros de teste.** O par inteiro na citação (Fase 46, `50d3275`):
+`UNBALANCED_PAREN` 236 → 44, não reconhecidos 8 675 → 7 983, partidas que exportam limpas
+793 → 819. A linha principal perde 293 lances, que são lances citados indo para o
+comentário. O `)` do `(` descartado (Fase 47, `77d8acf`): `UNBALANCED_PAREN` 44 → 0, e o
+resto do relatório byte a byte igual. `ORPHAN_VARIATION` continua nos mesmos 44.
 
 ### 5.5 Histórico nas variantes e notação descritiva — R-207
 
@@ -390,6 +409,7 @@ assumem padrões diferentes (`move_tree.py:65,152`, `text_ops.py:465`,
 | `UNCLOSED_VARIATION` | error | `(` sem `)` até o fim do texto |
 | `ORPHAN_DECISION` | warning | decisão humana sem token correspondente após reconciliação (§6.2) |
 | `PLAYER_ERROR_SHOWN` | info | o motor vê perda grande mas o livro responde com a refutação (R-508) |
+| `DIAGRAM_CASTLING_DEDUCED` | warning | o roque da `[FEN]` do diagrama saiu da posição, e ninguém o confirmou (§6.3) |
 
 ---
 
@@ -437,9 +457,9 @@ Construtores validam as combinações; dicionários crus só em `to_json/from_js
 @dataclass(frozen=True)
 class DiagramProvenance:
     fen: str                                   # o FEN canônico do serviço — único
-    side_to_move: Literal["w","b"]
     side_source: str  # "text","symbol","text-page-scope","caption-move","legality",
-                      # "impossible","default"; "manual" depois da revisao
+                      # "impossible","default"; "manual" depois da revisão,
+                      # "moves" depois de os lances confirmarem a posição
     side_conflicting: bool
     castling: str
     castling_source: Literal["text","inferred","none"]
@@ -447,38 +467,148 @@ class DiagramProvenance:
     square_confidence: Mapping[str, float]
     model_sha256: str
     model_arch: str
-    orientation_margin: float                  # com sinal
+    orientation_margin: float | None           # com sinal; None = nada a medir
+    detection_warnings: tuple[str, ...]        # o que degradou a detecção da página
+
+    @property
+    def placement(self) -> str: ...            # campo 1 do `fen`
+    @property
+    def side_to_move(self) -> str: ...         # campo 2 do `fen`
 ```
 
-O adaptador **NÃO DEVE** reconstruir FEN. Roque inferido só entra no FEN depois
-de confirmado pelo usuário; até lá o FEN exportado usa `-` e a revisão mostra a
-inferência.
+O adaptador **NÃO DEVE** reconstruir FEN. Colocação de peças e vez se leem do `fen` por
+propriedade, e não por campo paralelo. O vocabulário das procedências está em §6.5.
+
+**Roque deduzido — revoga a O-04 (Fase 45, `1dbfdd8` e `92db2fe`).** O roque que só a
+posição sustenta **entra** no FEN, e a dedução sai avisada em vez de calada.
+`provenance.castling_deduced(castling_source=..., side_source=...)` é a pergunta única, e
+é verdadeira quando `castling_source == "inferred"` e a procedência da vez não está em
+`CONFIRMED_SOURCES`. Ela tem dois leitores: a fila de revisão, que mostra
+`ReviewReason.CASTLING_INFERRED`, e o bloco do diagrama no texto, que leva a resposta ao
+parser em `[DiagramOCRCastling "1"]` para o aviso `DIAGRAM_CASTLING_DEDUCED` sair na
+partida que parte dali. Ela recebe os dois campos crus, e não um `DiagramProvenance`,
+porque quem escreve o bloco lê um registro em JSON que nada no caminho valida (R-903).
+`record_fen` remonta o FEN com o roque, e assim o registro gravado antes desta fase ganha
+o direito sem uma segunda passada de OCR.
+
+*(A O-04 deixava o direito fora do FEN até alguém confirmar. O preço era certo: nos quatro
+livros, 270 dos roques que os livros jogam logo depois de um diagrama saíam ilegais, porque
+o `-` nega um direito que a posição sustenta. A dedução erra na direção oposta, já que rei e
+torre em casa não provam que nenhum dos dois andou e voltou. Mas ela erra menos onde se
+mede: dos 93 diagramas que a própria partida do livro confirma, acerta 91. Medido: 275
+avisos; roques não reconhecidos depois de diagrama 270 → 145. É a mesma troca que a Fase 42
+fez no diagrama de fonte, `core/font_diagram.deduced_castling`.)*
+
+**Procedência confirmada — `CONFIRMED_SOURCES = {"manual", "moves"}`.** Nessas duas o
+`fen` do registro não é mais a leitura da máquina.
+
+- `"manual"`: a pessoa declarou a posição na revisão (`core/diagram_review.apply_manual_fen`).
+- `"moves"`: os lances da própria partida chegam à colocação de peças do diagrama, e a vez
+  é a deles (`core/diagram_merge.apply_diagram_verdicts`). A prova é só da colocação de
+  peças. Vez, roque e en passant vêm da partida, que é a melhor fonte que existe para eles.
+  `"moves"`
+  fica fora de `semantics.SideSource` de propósito: aquele vocabulário é o da leitura do
+  PDF, e este lado não foi lido de página nenhuma.
+
+Os campos `castling`, `castling_source`, `repaired_squares`, `square_confidence` e
+`orientation_margin` continuam descrevendo a **leitura**, e não a posição que a
+substituiu. Quem lê isso é a política de revisão (§6.4).
 
 ### 6.4 Política de revisão — R-505
 
-`review_reasons(p: DiagramProvenance, *, confidence: float, orientation_ambiguous: bool) -> list[ReviewReason]`
+`review_reasons(p: DiagramProvenance, *, confidence: float, orientation_ambiguous: bool,
+side_contradicted: bool = False) -> list[ReviewReason]`
 (em `chess_diagram_ocr/provenance.py`; a legalidade é a do próprio `p.fen`),
 pura, uma linha por regra:
 
-| Regra | Razão |
-|---|---|
-| `confidence < ACCEPT_MIN_CONFIDENCE` (hoje 0,80 em `chess_diagram_ocr/config.py:47`) | `LOW_CONFIDENCE` |
-| posição ilegal / rei ausente / dois reis em xeque | `ILLEGAL` / `MISSING_KING` / `IMPOSSIBLE` |
-| `orientation_margin < ORIENTATION_MIN_MARGIN` (inclui margem negativa; 0,10, medido em 2 588 diagramas: a menor margem entre leituras confiantes é 0,111; sem margem gravada vale o `orientation_ambiguous` antigo) | `AMBIGUOUS_ORIENTATION` |
-| `side_source == "default"` ou `side_conflicting` | `SIDE_UNKNOWN` |
-| `castling_source == "inferred"` | `CASTLING_INFERRED` |
-| `repaired_squares` não vazio | `REPAIRED` |
+| Regra | Razão | Só na leitura |
+|---|---|---|
+| `confidence < ACCEPT_MIN_CONFIDENCE` (hoje 0,80 em `chess_diagram_ocr/config.py:47`) | `LOW_CONFIDENCE` | sim |
+| posição ilegal / rei ausente / dois reis em xeque | `ILLEGAL` / `MISSING_KING` / `IMPOSSIBLE` | não |
+| `orientation_margin < ORIENTATION_MIN_MARGIN` (inclui margem negativa; 0,10, medido em 2 588 diagramas: a menor margem entre leituras confiantes é 0,111; sem margem gravada vale o `orientation_ambiguous` antigo) | `AMBIGUOUS_ORIENTATION` | sim |
+| `side_source == "default"` ou `side_conflicting` | `SIDE_UNKNOWN` | não |
+| `side_contradicted` | `SIDE_CONTRADICTED` | sim |
+| `castling_deduced(castling_source, side_source)` (§6.3) | `CASTLING_INFERRED` | sim, dentro da própria função |
+| `repaired_squares` não vazio | `REPAIRED` | sim |
 
 `needs_review` é verdadeiro sse a lista não é vazia; as razões aparecem na fila.
+
+**"Só na leitura" quer dizer `side_source not in CONFIRMED_SOURCES`** (§6.3). Confiança,
+margem de orientação, roque inferido, casas reparadas e lance contrariado descrevem a
+leitura, e não a posição que a pessoa ou os lances puseram no lugar dela. A legalidade
+continua valendo sempre, porque ela é a do `fen` que o registro carrega agora.
+
+**`side_contradicted` (Fase 46, `0157030`).** O primeiro lance que o livro imprime depois
+do diagrama é um lance que só o outro lado poderia estar fazendo: jogável com a vez
+trocada, e numerado do outro lado ou ilegal como a vez foi lida. Quem o escreve no registro
+é a conversão de livro, que é onde os lances existem (`core/diagram_merge`, via
+`diagram_review.mark_side_contradicted`), e só para o diagrama cuja vez foi **lida** da
+página (`diagram_text.side_was_read`). Vez chutada (`default`) o parser já troca sozinho, e
+vez confirmada já não é leitura.
+
+**A posição não muda.** O lance seguinte contradizer a vez lida diz que uma das duas
+leituras errou, a do tabuleiro ou a do lance, e não diz qual. Trocar a vez ali seria
+escolher no escuro. O que entra no registro é o fato. Decisão de pessoa não é sobreposta, e
+aceite humano anterior fica (`diagram_review._undecided_by_person`). Medido nos quatro
+livros: 12 diagramas voltam à fila (1/1/0/10), 8 deles saindo de aceito pela máquina.
 
 ### 6.5 Vocabulário de "quem joga" — R-506
 
 - `core/side_to_move.py` exporta os padrões por idioma (PT/EN/ES/DE/FR) e os
   símbolos; usado por `book_import` e `chess_diagram_ocr/pdf_text`.
-- Precedência: texto explícito ("Black to move", "Juegan negras") > símbolo em
-  formato de exercício ancorado (`^[□■]\s*1\s*\.{1,3}\s*\?$`) > padrão > legalidade
-  > padrão-brancas (`default`, que **sempre** pede revisão).
+- **Precedência dentro do texto** (`side_to_move.SOURCE_PRECEDENCE`), por grupo de legenda,
+  da fonte mais forte para a mais fraca:
+  1. `text`: frase explícita ("Black to move", "Juegan negras", "pretas jogam").
+  2. `symbol`: quadrado só no formato de exercício ancorado (`^[□■]\s*1\s*\.{1,3}\s*\?$`).
+  3. `question`: oração terminada em `?` com o lado como sujeito de quem vai jogar
+     ("How should Black best continue?", "Como as brancas devem...?"). Fase 45,
+     `side_to_move.asked_side`. É a mais fraca das três porque não declara a vez. Ela nomeia
+     quem a página está mandando jogar, e onde uma frase ou um formato de exercício decidiu,
+     não tem o que acrescentar.
+- **Cascata do serviço** (`semantics.infer_side_to_move`): texto, lance da legenda,
+  legalidade, impossível, padrão. A ordem é de aplicação, e não hierarquia de confiança.
+  - `text`, `symbol`, `text-page-scope`: a declaração textual. `text-page-scope` é a frase
+    explícita lida no cabeçalho da página, e não no grupo da legenda. A declaração responde
+    primeiro porque é a única fonte capaz de dizer o lado numa posição em que as duas vezes
+    são legais, que é a maioria.
+  - `caption-move`: o lance numerado da legenda (`64...Kd7?`), quando ninguém declarou em
+    texto e o lance é legal com a vez que a numeração dá.
+  - `legality`: só uma das duas vezes deixa a posição legal. **Ela sobrepõe a declaração**
+    quando as duas discordam, e aí o registro sai com `side_conflicting = True`. Emitir um
+    FEN que se sabe ilegal seria pior de todos os jeitos.
+  - `impossible`: os dois reis em xeque. Não é falta de evidência sobre a vez, é prova de que
+    a leitura errou (O-08). O FEN precisa de uma vez, e a fonte diz que nenhuma serve.
+  - `default`: padrão-brancas, que **sempre** pede revisão.
+- O registro grava `text` quando `question` decidiu, porque `semantics._declared_source` só
+  preserva os nomes de `_TEXT_SOURCES` (`text`, `symbol`, `text-page-scope`).
+- `semantics.SideSource` também declara `"database"`, que nada emite hoje.
 - Teste cruzado: nenhum glifo de `nag_table` decide lado fora do formato ancorado.
+
+### 6.6 Posição inicial da partida que parte de diagrama
+
+A `[FEN]` de um bloco de diagrama é a posição inicial de uma partida nova. O contador de
+lance dela não vem do livro: sai de `1`, ou da legenda do próprio diagrama. O livro imprime
+o número de verdade no primeiro lance depois do diagrama.
+
+- **A partida adota o número impresso** (Fase 45, `999cbb1`). `parser._renumbered_start` é o
+  único lugar que decide "pegar o número impresso se a vez confere".
+  `_adopt_printed_start_number` o aplica a todo `[FEN]` com a tag `DiagramOCR`
+  (`diagram_text.fen_came_from_diagram`). O candidato da vez deduzida da Fase 44 lê a mesma
+  função. `13...Ba6` sob o diagrama faz a FEN dizer lance 13. Sem aviso, porque só o
+  contador muda.
+- **A vez decide se o número entra.** `13...` só é adotado se forem as pretas a jogar. Vez e
+  número impresso que se contradizem são dois sinais de coisas diferentes, e só o número
+  muda aqui. A ordem no parser é fixa: a troca da vez, depois o número, depois o aviso do
+  roque (§6.3).
+- **Fora da regra:** `[FEN]` posto à mão, que não tem a tag e cujo número é o que a pessoa
+  escreveu, e a posição inicial padrão, onde o lance 1 não é chute e o número impresso ao
+  lado é de outra coisa (no *Stonewall*, um número de linha de sumário ao lado de um
+  diagrama lido como tabuleiro intocado).
+- **Por que numerar como o livro.** A numeração da partida é o que distingue um trecho
+  citado de uma continuação (§5.4). Parada no lance 1 enquanto o livro está no 13, a
+  partida lia as citações seguintes como continuação e os lances delas saíam ilegais.
+- **Medido:** 401 de 1 360 partidas de diagrama renumeradas, todas só no número. Não
+  reconhecidos nos quatro livros 10 024 → 8 675 (Hansen 454 → 396).
 
 ---
 
