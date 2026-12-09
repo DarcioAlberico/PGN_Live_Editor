@@ -22,6 +22,7 @@ import unittest
 import _isolation  # noqa: F401
 import chess
 
+from pgn_live_editor.chess_diagram_ocr.provenance import record_fen
 from pgn_live_editor.core.diagram_review import apply_manual_fen
 from pgn_live_editor.core.diagram_text import (
     castling_was_deduced,
@@ -81,6 +82,47 @@ def codes(ast) -> list[str]:
 
 def block_text(record) -> str:
     return diagram_comment(record, problems=False) + "\n" + diagram_header_block(record) + "\n"
+
+
+class RecordFenTests(unittest.TestCase):
+    """O registro gravado antes desta fase guarda o direito em `castling` e um `-` no `fen`."""
+
+    def test_an_old_record_gets_the_deduced_castling_back_into_its_fen(self):
+        older = {**DEDUCED, "fen": OLD_FEN}
+
+        self.assertEqual(DEDUCED_FEN, record_fen(older))
+
+    def test_a_reading_that_already_carries_the_right_is_left_alone(self):
+        self.assertEqual(DEDUCED_FEN, record_fen(DEDUCED))
+
+    def test_a_position_with_no_right_to_deduce_is_left_alone(self):
+        self.assertEqual(NO_CASTLING["fen"], record_fen(NO_CASTLING))
+
+    def test_a_fen_the_person_confirmed_is_never_touched(self):
+        """`apply_manual_fen` troca o FEN e deixa `castling_source` descrevendo a leitura."""
+        reviewed = {**DEDUCED, "fen": OLD_FEN}
+        apply_manual_fen(reviewed, OLD_FEN)
+
+        self.assertEqual(OLD_FEN, record_fen(reviewed))
+
+    def test_a_torn_fen_comes_back_as_it_is_without_raising(self):
+        """R-903: o registro viaja em JSON e um campo torto nao pode levar a entrega embora.
+
+        Volta o campo como esta, pelo mesmo `str()` que o bloco de cabecalho sempre usou: nao
+        ha roque a devolver a um FEN que nao tem campo de roque.
+        """
+        for fen in (None, "", "sem campos", 17, "8/8/8/8/8/8/8/8 w - -"):
+            with self.subTest(fen=fen):
+                self.assertEqual(str(fen), record_fen({**DEDUCED, "fen": fen}))
+
+    def test_a_record_with_no_fen_at_all_comes_back_empty(self):
+        self.assertEqual("", record_fen({"castling": "KQkq", "castling_source": "inferred"}))
+
+    def test_the_repaired_fen_is_a_legal_position(self):
+        """O direito saiu da propria colocacao de pecas, entao devolve-lo nao a torna ilegal."""
+        board = chess.Board(record_fen({**DEDUCED, "fen": OLD_FEN}))
+
+        self.assertTrue(board.is_valid())
 
 
 class HeaderTagTests(unittest.TestCase):

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import PureWindowsPath
 from typing import Any
 
-from ..chess_diagram_ocr.provenance import castling_deduced
+from ..chess_diagram_ocr.provenance import castling_deduced, record_fen
 from ..chess_diagram_ocr.record_fields import as_float, as_int
 from .pgn_headers import escape_tag_value, unescape_tag_value
 from .text_ops import TextEdit
@@ -212,7 +212,7 @@ def diagram_header_block(record: Record) -> str:
     # Os tres valores que vem do registro. A confianca e um float formatado e a
     # marca de revisao sai de `_REVIEW_FLAGS`: nenhum dos dois tem o que escapar.
     site = escape_tag_value(_site(record))
-    fen = escape_tag_value(str(record.get("fen", "")))
+    fen = escape_tag_value(record_fen(record))
     diagram = escape_tag_value(str(record.get("diagram", "?")))
     side_source = escape_tag_value(_side_source(record))
     castling = _castling_flag(record)
@@ -337,7 +337,7 @@ class _Generated:
     @classmethod
     def of(cls, record: Record) -> _Generated:
         return cls(
-            str(record.get("fen", "")),
+            record_fen(record),
             _review_flag(record),
             _side_source(record),
             _castling_flag(record),

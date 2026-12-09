@@ -109,8 +109,11 @@ def test_the_project_record_carries_the_whole_provenance():
 
     record = _recognition(provenance).to_record(pdf_path="livro.pdf", page=8)
 
+    # O registro entrou com o roque deduzido fora do FEN, como o O-04 o gravava, e sai com
+    # ele dentro: `provenance.record_fen` remonta o campo do proprio registro, que e como o
+    # projeto e o `.jsonl` que o dono ja tem ganham o direito sem uma segunda passada de OCR.
     assert (record["fen"], record["side_to_move"], record["placement"]) == (
-        "r3k2r/8/8/8/8/8/8/R3K2R b - - 0 23",
+        "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 23",
         "b",
         "r3k2r/8/8/8/8/8/8/R3K2R",
     )

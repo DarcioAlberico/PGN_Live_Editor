@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ..chess_diagram_ocr.provenance import ReviewReason
+from ..chess_diagram_ocr.provenance import ReviewReason, record_fen
 from ..core.diagram_review import (
     apply_manual_fen,
     pending_only_for_side,
@@ -277,12 +277,12 @@ class DiagramQueueDialog(QDialog):
     def copy_fen(self):
         record = self._selected_record()
         if record is not None:
-            QGuiApplication.clipboard().setText(str(record.get("fen", "")))
+            QGuiApplication.clipboard().setText(record_fen(record))
 
     def apply_fen(self):
         record = self._selected_record()
         if record is not None and record.get("fen"):
-            self.fen_requested_signal.emit(str(record["fen"]))
+            self.fen_requested_signal.emit(record_fen(record))
 
     def ignore_selected(self):
         record = self._selected_record()

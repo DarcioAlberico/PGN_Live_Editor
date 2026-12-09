@@ -123,11 +123,15 @@ class DiagramProvenance:
         castling_source = str(record.get("castling_source", "none"))
         if castling_source not in _CASTLING_SOURCES:
             raise ValueError(f"Origem de roque desconhecida: {castling_source!r}")
+        if "fen" not in record:
+            # Sem FEN nao ha diagrama. `record_fen` devolveria um branco, que so adiaria a
+            # falha: descartar o registro e politica da carga do `.plez`, nao deste leitor.
+            raise KeyError("fen")
         confidences = record.get("square_confidence")
         if not isinstance(confidences, Mapping):
             confidences = {}
         return cls(
-            fen=str(record["fen"]),
+            fen=record_fen(record),
             side_source=str(record.get("side_source", "")),
             side_conflicting=bool(record.get("side_conflicting", False)),
             castling=str(record.get("castling", "-")),
@@ -140,6 +144,39 @@ class DiagramProvenance:
             orientation_margin=as_optional_float(record.get("orientation_margin")),
             detection_warnings=tuple(str(warning) for warning in as_sequence(record.get("detection_warnings"))),
         )
+
+
+def record_fen(record: Mapping[str, object]) -> str:
+    """O FEN que este registro de diagrama representa, com o roque que a leitura deduziu.
+
+    Um registro gravado antes desta fase tem o roque deduzido no campo `castling` e um `-` no
+    campo de roque do `fen`: era o O-04, que deixava o direito fora do FEN. Os dois campos
+    sempre estiveram ali, entao o FEN inteiro se remonta do proprio registro -- e e por isso
+    que o projeto e o `.jsonl` que o dono ja tem ganham o direito sem uma segunda passada de
+    OCR, que custa uma hora por livro.
+
+    Uma resposta so para "que posicao e esta", porque sao nove os leitores do campo (o bloco
+    do texto, a politica de revisao, a fila, o dialogo, a area de transferencia) e um FEN com
+    roque no bloco e sem roque na galeria seria a mesma leitura dizendo duas coisas (R-504).
+
+    Idempotente: leitura de hoje, que ja grava o roque no `fen`, e posicao que a pessoa ou os
+    lances confirmaram passam por aqui sem mudar. Nunca levanta: o registro viaja em JSON e
+    nada no caminho garante o tipo de um campo (R-903).
+    """
+    fen = str(record.get("fen", ""))
+    castling = str(record.get("castling", "-"))
+    if castling == "-" or not castling:
+        return fen
+    if not castling_deduced(
+        castling_source=str(record.get("castling_source", "")),
+        side_source=str(record.get("side_source", "")),
+    ):
+        return fen
+    fields = fen.split(" ")
+    if len(fields) != 6 or fields[2] != "-":
+        return fen
+    fields[2] = castling
+    return " ".join(fields)
 
 
 def castling_deduced(*, castling_source: str, side_source: str) -> bool:

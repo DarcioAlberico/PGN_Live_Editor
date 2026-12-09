@@ -8,7 +8,7 @@ import chess
 import chess.svg
 from PyQt6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QLabel, QVBoxLayout
 
-from ..chess_diagram_ocr.provenance import ReviewReason, castling_deduced
+from ..chess_diagram_ocr.provenance import ReviewReason, castling_deduced, record_fen
 from ..core.diagram_review import record_review_reasons
 from .board_view import InteractiveBoardView
 
@@ -151,7 +151,7 @@ class DiagramReviewDialog(QDialog):
             castling_source=str(record.get("castling_source", "")), side_source=str(record.get("side_source", ""))
         )
         return cls(
-            str(record["fen"]),
+            record_fen(record),
             uncertain_squares=tuple(int(square) for square in record.get("uncertain_squares") or ()),
             reasons=record_review_reasons(record),
             inferred_castling=str(record.get("castling", "-")) if inferred else "-",

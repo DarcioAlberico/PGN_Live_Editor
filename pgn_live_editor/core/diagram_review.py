@@ -13,6 +13,7 @@ from ..chess_diagram_ocr.provenance import (
     SIDE_SOURCE_MOVES,
     DiagramProvenance,
     ReviewReason,
+    record_fen,
     review_reasons,
 )
 from ..chess_diagram_ocr.record_fields import as_float, as_int
@@ -127,7 +128,7 @@ def side_decision_fen(record: dict[str, Any], side: Literal["w", "b"] | None = N
     """
     if not pending_only_for_side(record):
         return None
-    board = chess.Board(str(record["fen"]))
+    board = chess.Board(record_fen(record))
     if side is not None:
         board.turn = side == "w"
     fen = board.fen()

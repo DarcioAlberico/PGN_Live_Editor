@@ -10,6 +10,7 @@ from pathlib import Path
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QMessageBox
 
+from ...chess_diagram_ocr.provenance import record_fen
 from ...chess_diagram_ocr.record_fields import as_bbox, as_int
 from ...core.diagram_review import apply_manual_fen, record_key, upsert_record
 from ...core.diagram_text import DiagramPlace, diagram_block, place_in_text, sync_reviewed_blocks
@@ -217,7 +218,7 @@ class PdfDiagramController(Controller):
         self._start_reading(batch=False, click=(x, y))
 
     def open_record(self, record: dict[str, object], destination: DiagramDestination | None = None):
-        fen = str(record.get("fen", ""))
+        fen = record_fen(record)
         if not fen:
             return
         if str(record.get("review", "pending")) == "pending" or not bool(record.get("is_legal", True)):
