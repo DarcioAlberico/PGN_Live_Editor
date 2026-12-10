@@ -914,18 +914,61 @@ def _holds_a_line(tokens: list[_Tok], start: int, end: int) -> bool:
     return any(token.kind == "notation" and token.text not in "()" for token in tokens[start + 1 : end])
 
 
+def _heads_a_printed_label(tokens: list[_Tok], index: int) -> bool:
+    """O token e o **corpo** de um rotulo que o livro escreveu no meio da frase: o `A2` de `A2) 8.Bb2`?
+
+    O lugar unico da forma `<corpo>)` dentro da frase, lido por duas etapas que
+    nao poderiam discordar: `_promote_adjacent_moves`, para nao ler o corpo como
+    lance, e `_announced_by_a_label`, para nao jogar o lance que ele anuncia.
+
+    Nao olha a classe do token do corpo, de proposito. Quem pergunta primeiro e
+    a promocao, e la o corpo ainda e um candidato a lance solto (`san`): exigir
+    `prose` ali seria perguntar depois da resposta.
+
+    As tres condicoes sao da tipografia, e as duas ultimas sao as de
+    `_announced_by_a_label`, de onde vieram:
+
+    - o corpo tem a forma do rotulo (`_LABEL_HEAD_RE`, a mesma de `LABEL_RE`);
+    - o `)` e um que o paragrafo **nao abriu** (`unpaired`), que e como o livro
+      escreve o rotulo no meio da frase;
+    - o `)` tem **espaco** depois dele, que e o que `LABEL_RE` tambem exige na
+      cabeca da linha.
+    """
+    if index + 2 >= len(tokens):
+        return False
+    closer, following = tokens[index + 1], tokens[index + 2]
+    return (
+        _LABEL_HEAD_RE.fullmatch(tokens[index].text) is not None
+        and closer.kind == "prose"
+        and closer.text == ")"
+        and closer.unpaired
+        and following.start > closer.start + len(closer.text)
+    )
+
+
 def _promote_adjacent_moves(tokens: list[_Tok]) -> None:
     """Um lance solto e notacao se **encostar** em notacao.
 
     E o que separa `Nfd7` de `9...dxe5 10.fxe5 Nfd7` -- que e lance -- de
     `Nxe6` em "White threatens both Nxe6 and Nd5" -- que e prosa. Sozinha,
     nenhuma regra local acerta os dois; a vizinhanca acerta.
+
+    O corpo do rotulo nao entra na conta da vizinhanca, por mais que encoste no
+    lance: `A2` tem a forma de um lance solto, e na frase que anuncia as secoes
+    (`A1) 8.a4, A2) 8.Bb2`) ele encosta no lance do rotulo anterior -- a virgula
+    nao e vizinha (`_MOVE_SEPARATORS`). Promovido, levava consigo o `)` do
+    proprio rotulo, que sozinho nao casa com parentese nenhum e o fim da
+    montagem devolvia como `{)}`; e deixava `_announced_by_a_label` sem a
+    cabeca de prosa que ela pede, de modo que o lance anunciado entrava na
+    linha. Sao 11 corpos assim nos quatro livros da auditoria, todos no
+    *Stonewall* e todos rotulo de secao; os outros 376 ja ficavam prosa por
+    terem palavra, e nao lance, de um dos lados.
     """
     changed = True
     while changed:
         changed = False
         for index, token in enumerate(tokens):
-            if token.kind == "san" and _touches_notation(tokens, index):
+            if token.kind == "san" and not _heads_a_printed_label(tokens, index) and _touches_notation(tokens, index):
                 token.kind = "notation"
                 changed = True
 
@@ -1139,7 +1182,8 @@ def _announced_by_a_label(tokens: list[_Tok], index: int) -> bool:
     duas trazem dois e uma traz quatro (`A) 1.d4 e6 2.Nf3 f5`).
 
     Duas condicoes contem a regra, e as duas vieram de contraexemplos do *Meu
-    Sistema*:
+    Sistema*. Vivem em `_heads_a_printed_label`, que e o lugar unico da forma
+    `<corpo>)` dentro da frase:
 
     - o `)` e um que o paragrafo **nao abriu**, que e como o livro escreve o
       rotulo no meio da frase. `(I) 1.f4 d5 2.Nf3 c5` tem o `(` ao lado, e o
@@ -1151,17 +1195,7 @@ def _announced_by_a_label(tokens: list[_Tok], index: int) -> bool:
       e o que diz que aquilo nao e rotulo, e sem esta condicao `xg7 8.Rh1` iam
       os dois para o comentario.
     """
-    if index < 2:
-        return False
-    closer, head = tokens[index - 1], tokens[index - 2]
-    return (
-        closer.kind == "prose"
-        and closer.text == ")"
-        and closer.unpaired
-        and tokens[index].start > closer.start + len(closer.text)
-        and head.kind == "prose"
-        and _LABEL_HEAD_RE.fullmatch(head.text) is not None
-    )
+    return index >= 2 and _heads_a_printed_label(tokens, index - 2)
 
 
 #: Pontuacao que o livro poe **entre** lances, e nunca no fim de uma frase: o
@@ -1971,10 +2005,18 @@ def _belongs_to_a_side_note(piece: str, candidate: tuple[int, bool]) -> bool:
     meio-lance do rotulo, que e o que o faz alternativa dele e nao da linha. E
     tem de abrir e fechar todos os parenteses que escreve, porque e isso que
     permite poe-lo dentro de `( )`: um `)` que ele nao abriu fecharia a variante
-    nova em vez da dele. E o rotulo que o leitor de PDF partiu com um espaco
-    (`A3 )`, que `_to_chunks` nao le como rotulo) -- sem a conferencia, a pagina
-    493 do *Stonewall* saia com a variante vazia `3.Bg5 ( A3 )` e o lance de
-    volta na linha. Sao 2 dos 8 paragrafos que comecam no meio-lance do rotulo.
+    nova em vez da dele -- `3.Bg5 ( ) 3.Bf4 Bd6`, variante vazia e os lances de
+    volta na linha. E a metade de baixo da variante que a coluna impressa
+    partiu, a que `_wrap_prose` deixa passar crua de proposito porque o `(` dela
+    esta no paragrafo de cima ou na pagina anterior.
+
+    Nos quatro livros da auditoria a conferencia nao reprova nenhum dos 9
+    paragrafos que comecam no meio-lance do rotulo. Os 2 que ela reprovava eram
+    o corpo de rotulo que `_promote_adjacent_moves` lia como lance e que
+    deixava o `)` do rotulo solto no meio do paragrafo
+    (`_heads_a_printed_label`); nao era o leitor de PDF que partia o rotulo --
+    nos quatro livros o texto cru nao traz nenhum `A3 )`, e a pagina 493 do
+    *Stonewall* imprime `A3) 3.d5!?`.
     """
     if _first_move_number(piece) != candidate:
         return False

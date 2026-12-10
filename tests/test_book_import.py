@@ -1155,6 +1155,25 @@ class LabelInASentenceTests(unittest.TestCase):
         self.assertEqual([], game.errors)
         self.assertEqual(["Qe7", "a4", "O-O"], [node.san() for node in game.mainline()])
 
+    def test_a_numbered_label_body_in_the_sentence_is_not_a_move_of_its_own(self):
+        """O corpo numerado (`A2`) tem a forma de um lance solto, e encosta no lance do rotulo anterior.
+
+        A virgula que separa os dois anuncios nao conta como vizinha
+        (`_MOVE_SEPARATORS`), entao `A2` encostava em `8.a4` e ia a notacao.
+        Com isso o `)` do proprio rotulo ficava sozinho entre notacao e saia
+        `A2 {)}`, e `8.Bb2` entrava na linha -- a frase anuncia a secao, nao
+        joga o lance dela. Sao 11 corpos assim nos quatro livros da auditoria,
+        todos no *Stonewall* (paginas 56, 153, 172, 273, 493 e 511).
+        """
+        page = "7...Qe7\nA branching point, with A1) 8.a4, A2) 8.Bb2 and A3) 8.Ne5.\nA1) 8.a4"
+
+        report = convert_book_text(page)
+
+        self.assertEqual(
+            "7...Qe7 {A branching point, with A1) 8.a4, A2) 8.Bb2 and A3) 8.Ne5.} 8.a4",
+            report.text,
+        )
+
     def test_a_label_inside_a_parenthesis_the_book_opened_is_not_an_announcement(self):
         """O contraexemplo do *Meu Sistema*: com o `(` ao lado, o `1.f4` depois do `)` e lance de verdade."""
         converted = convert_book_text("(I) 1.f4 d5 2.Nf3 c5 3.d3 Nc6 4.Nc3").text
@@ -1488,20 +1507,20 @@ class MoveNumberRegressionTests(unittest.TestCase):
         self.assertEqual("8...Be7 9.Nd2 {is the big main line.} 9.Nc3 ( {B)} 9.Qc2 )", report.text)
         self.assertEqual(0, report.stats["side_notes"])
 
-    def test_a_label_the_pdf_reader_broke_does_not_become_a_side_note(self):
-        """A nota lateral tem de caber dentro de `( )`, e o rotulo partido nao cabe.
+    def test_a_paragraph_with_a_parenthesis_it_did_not_open_does_not_become_a_side_note(self):
+        """A nota lateral tem de caber dentro de `( )`, e a metade de baixo da variante partida nao cabe.
 
-        O leitor de PDF separa o `)` do rotulo (`A3 )`), e aquele `)` nao abriu
-        parentese nenhum: posto dentro da variante nova, ele a fecharia na
-        cabeca -- `3.Bg5 ( A3 )`, variante vazia, e o lance de volta na linha.
-        Sao 2 dos 8 paragrafos do *Stonewall* que comecam no meio-lance do
-        rotulo (paginas 493 e 512).
+        A coluna impressa parte a variante: o `(` fica na pagina de cima e o
+        paragrafo de baixo comeca no `)`, que `_wrap_prose` deixa passar cru de
+        proposito. Posto dentro da variante nova, aquele `)` a fecharia na
+        cabeca -- `3.Bg5 ( ) 3.Bf4 Bd6`, variante vazia e os lances de volta na
+        linha.
         """
-        page = "2...Nf6\nA2 ) 3.Bf4 [3.c4 is variation B.] A3 ) 3.d5!?\nA1) 3.Bg5 3...Be7"
+        page = "2...Nf6\n) 3.Bf4 Bd6\nA1) 3.Bg5 3...Be7"
 
         report = convert_book_text(page)
 
-        self.assertEqual("2...Nf6 {A2) 3.Bf4} ( 3.c4 {is variation B.} ) A3 {)} 3.d5!? 3.Bg5 3...Be7", report.text)
+        self.assertEqual("2...Nf6 {)} 3.Bf4 Bd6 3.Bg5 3...Be7", report.text)
         self.assertEqual(0, report.stats["side_notes"])
 
     def test_the_result_ends_the_game_outside_the_variation_the_numbering_opened(self):
