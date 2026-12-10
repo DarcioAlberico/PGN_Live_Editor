@@ -12,15 +12,28 @@ entre as que respeitam as regras? Como o argmax é o ótimo irrestrito, a respos
 
 As restrições são todas verificáveis sem saber o lado a jogar -- que o diagrama de livro
 não carrega. Xeque não entra aqui por isso (ver `fen_utils`, S-05).
+
+**O rei que falta só é reparado onde a rede vê rei (R-601).** Figura de esquema, grade de
+algarismos e tabuleiro com estrelas por cima podem não ter rei nenhum, e a busca punha um na
+casa menos contrariada, com probabilidade quase zero: uma casa vazia e limpa virava rei. Nas
+páginas 438, 439, 440, 22 e 312 do *100 Finais* era isso que separava a leitura do PGN Live
+Editor da do ChessVisionOFF, que deixa as casas vazias (pista M). Ver `MIN_KING_PROBABILITY`.
+Sem indício, a falta fica declarada em `remaining_kinds` e os outros reparos continuam.
+
+**Duas regras a mais.** Reis adjacentes é violação absoluta -- nenhuma posição legal os tem.
+E dois bispos do mesmo lado em casas da mesma cor não são violação por si (uma promoção
+explica), mas consomem um peão ausente do mesmo modo que o excesso de promoção já modela: o
+lado começa com um bispo em cada cor, logo cada bispo a mais numa cor veio de um peão. As duas
+ficam em `DecodeRules`, com `CLASSIC_RULES` para medir sem elas.
 """
 
 from __future__ import annotations
 
 import heapq
-import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from enum import Enum
 
 import numpy as np
 
@@ -28,6 +41,19 @@ from .config import PIECE_CLASSES, PIECE_TO_IDX
 from .fen_utils import fen_from_class_indices
 
 _EPS = 1e-12
+
+
+class TipoDeViolacao(Enum):
+    """Que regra uma leitura viola. Quem decide confere o tipo, e não uma frase."""
+
+    REI_FALTANDO = "rei_faltando"
+    REIS_DEMAIS = "reis_demais"
+    PEAO_NA_BORDA = "peao_na_borda"
+    PEOES_DEMAIS = "peoes_demais"
+    PECAS_DEMAIS = "pecas_demais"
+    PROMOVIDAS_DEMAIS = "promovidas_demais"
+    REIS_SE_TOCAM = "reis_se_tocam"
+
 
 EMPTY = PIECE_TO_IDX["empty"]
 WHITE_KING = PIECE_TO_IDX["K"]
@@ -50,6 +76,35 @@ MAX_PIECES = 16
 _INITIAL_COUNT = {"N": 2, "B": 2, "R": 2, "Q": 1}
 
 
+MIN_KING_PROBABILITY = 0.01
+"""Abaixo disto a busca não cria rei na casa, seja qual for a regra que ela está reparando.
+
+Um por cento é duas ordens de grandeza acima do que a rede dá numa casa branca e limpa, e duas
+ordens abaixo do que ela dá numa casa que tem mesmo um rei difícil de ler. Medido nas 1 525
+leituras dos quatro livros de teste: o reparo de rei que este piso corta é sempre sobre casa em
+que a classe `K`/`k` tem probabilidade na quinta casa decimal ou menos."""
+
+
+@dataclass(frozen=True)
+class DecodeRules:
+    """Quais regras além das da S-11 o decodificador aplica.
+
+    `bishop_colors`: bispos de um lado em casas da mesma cor contam como promovidos na conta
+    de peões ausentes. `adjacent_kings`: reis que se tocam são uma violação.
+    `min_king_probability`: a menor probabilidade com que uma casa pode virar rei; zero é o
+    decodificador que sempre punha o rei que faltava.
+    """
+
+    bishop_colors: bool = True
+    adjacent_kings: bool = True
+    min_king_probability: float = MIN_KING_PROBABILITY
+
+
+DEFAULT_RULES = DecodeRules()
+CLASSIC_RULES = DecodeRules(bishop_colors=False, adjacent_kings=False, min_king_probability=0.0)
+"""O decodificador de antes da R-601, para medir quanto cada regra nova vale."""
+
+
 @dataclass(frozen=True)
 class DecodeResult:
     class_indices: list[int]
@@ -64,12 +119,21 @@ class DecodeResult:
     constraints_satisfied: bool
     """False quando a busca esgotou o limite sem achar atribuição legal."""
 
-    remaining_problems: tuple[str, ...] = ()
-    """O que continuou violado, quando `constraints_satisfied` é False."""
+    remaining_kinds: tuple[TipoDeViolacao, ...] = ()
+    """O que continuou violado, quando `constraints_satisfied` é False.
+
+    Era uma tupla de frases em pt-BR, `remaining_problems`, e nenhuma tela a lia: a frase que a
+    pessoa lê sobre a posição é a de `fen_utils.check_position`. O tipo entrou porque agora há
+    quem decida por ele -- `only_king_missing`, lido pela cascata de orientação."""
 
     @property
     def changed_square_count(self) -> int:
         return len(self.changed_squares)
+
+    @property
+    def only_king_missing(self) -> bool:
+        """O único defeito é o rei que nenhuma casa sustenta: a leitura pode estar certa."""
+        return bool(self.remaining_kinds) and all(kind is TipoDeViolacao.REI_FALTANDO for kind in self.remaining_kinds)
 
 
 @dataclass(frozen=True)
@@ -78,10 +142,11 @@ class _Violation:
 
     `squares` são as casas que uma solução obrigatoriamente precisa alterar (ou, no caso
     de rei faltando, as casas candidatas a virar rei). Ramificar sobre elas é completo:
-    nenhuma atribuição legal fica fora do espaço de busca.
+    nenhuma atribuição legal fica fora do espaço de busca, salvo as que criam um rei sem
+    indício. Vazio quer dizer que nenhuma troca resolve: o rei falta e nenhuma casa o sustenta.
     """
 
-    description: str
+    tipo: TipoDeViolacao
     squares: tuple[int, ...]
     targets: tuple[int, ...] | None
     """Classes-alvo fixas. `None` significa "qualquer outra classe plausível da casa"."""
@@ -100,24 +165,68 @@ def _promotion_excess(counts: Counter[int], upper: bool) -> int:
     return excess
 
 
-def _find_violations(state: tuple[int, ...]) -> list[_Violation]:
+def _square_is_light(square: int) -> bool:
+    """Em ordem de leitura (0 = a8): a8 é clara, e a paridade alterna."""
+    row, col = divmod(square, 8)
+    return (row + col) % 2 == 0
+
+
+def _bishop_promotion_excess(state: tuple[int, ...], upper: bool) -> int:
+    """Bispos promovidos que a cor das casas denuncia, além dos que a contagem já denuncia.
+
+    O lado começa com um bispo claro e um escuro: `max(0, claros − 1) + max(0, escuros − 1)`
+    é o mínimo de bispos promovidos, sempre ≥ `max(0, bispos − 2)` (que `_promotion_excess`
+    já conta). Devolve só a diferença, para não contar duas vezes.
+    """
+    bishop = PIECE_TO_IDX["B" if upper else "b"]
+    light = sum(1 for square in range(64) if state[square] == bishop and _square_is_light(square))
+    dark = sum(1 for square in range(64) if state[square] == bishop and not _square_is_light(square))
+    return max(0, light - 1) + max(0, dark - 1) - max(0, light + dark - 2)
+
+
+def _adjacent_kings(state: tuple[int, ...]) -> tuple[int, ...]:
+    """As casas dos dois reis quando se tocam (distância de Chebyshev ≤ 1), senão vazio."""
+    whites = [square for square in range(64) if state[square] == WHITE_KING]
+    blacks = [square for square in range(64) if state[square] == BLACK_KING]
+    touching: list[int] = []
+    for white in whites:
+        for black in blacks:
+            if abs(white // 8 - black // 8) <= 1 and abs(white % 8 - black % 8) <= 1:
+                touching.extend((white, black))
+    return tuple(sorted(set(touching)))
+
+
+def _king_without_evidence(square: int, target: int, probs: np.ndarray, rules: DecodeRules) -> bool:
+    """Pôr um rei nesta casa seria inventá-lo: a rede quase não lhe dá massa ali."""
+    return target in (WHITE_KING, BLACK_KING) and probs[square, target] < rules.min_king_probability
+
+
+def _find_violations(
+    state: tuple[int, ...],
+    probs: np.ndarray,
+    rules: DecodeRules = DEFAULT_RULES,
+) -> list[_Violation]:
     counts = _color_counts(state)
     violations: list[_Violation] = []
 
-    for color, king in (("branco", WHITE_KING), ("preto", BLACK_KING)):
+    for king in (WHITE_KING, BLACK_KING):
         total = counts[king]
         if total == 0:
             violations.append(
                 _Violation(
-                    f"falta o rei {color}",
-                    tuple(square for square in range(64) if state[square] != king),
+                    TipoDeViolacao.REI_FALTANDO,
+                    tuple(
+                        square
+                        for square in range(64)
+                        if state[square] != king and not _king_without_evidence(square, king, probs, rules)
+                    ),
                     (king,),
                 )
             )
         elif total > 1:
             violations.append(
                 _Violation(
-                    f"mais de um rei {color}",
+                    TipoDeViolacao.REIS_DEMAIS,
                     tuple(square for square in range(64) if state[square] == king),
                     None,
                 )
@@ -125,33 +234,35 @@ def _find_violations(state: tuple[int, ...]) -> list[_Violation]:
 
     on_backrank = tuple(square for square in BACKRANK_SQUARES if state[square] in (WHITE_PAWN, BLACK_PAWN))
     if on_backrank:
-        violations.append(_Violation("peão na primeira ou na oitava fila", on_backrank, None))
+        violations.append(_Violation(TipoDeViolacao.PEAO_NA_BORDA, on_backrank, None))
 
-    for color, pawn in (("brancos", WHITE_PAWN), ("pretos", BLACK_PAWN)):
+    for pawn in (WHITE_PAWN, BLACK_PAWN):
         if counts[pawn] > MAX_PAWNS:
             violations.append(
                 _Violation(
-                    f"peões {color} demais",
+                    TipoDeViolacao.PEOES_DEMAIS,
                     tuple(square for square in range(64) if state[square] == pawn),
                     None,
                 )
             )
 
-    for color, classes, upper in (("brancas", WHITE_CLASSES, True), ("pretas", BLACK_CLASSES, False)):
+    for classes, upper in ((WHITE_CLASSES, True), (BLACK_CLASSES, False)):
         squares = tuple(square for square in range(64) if state[square] in classes)
         if len(squares) > MAX_PIECES:
-            violations.append(_Violation(f"peças {color} demais", squares, None))
+            violations.append(_Violation(TipoDeViolacao.PECAS_DEMAIS, squares, None))
             continue
 
         pawn = WHITE_PAWN if upper else BLACK_PAWN
-        if counts[pawn] + _promotion_excess(counts, upper) > MAX_PAWNS:
-            violations.append(
-                _Violation(
-                    f"peças {color} promovidas demais para o número de peões",
-                    squares,
-                    None,
-                )
-            )
+        promoted = _promotion_excess(counts, upper)
+        if rules.bishop_colors:
+            promoted += _bishop_promotion_excess(state, upper)
+        if counts[pawn] + promoted > MAX_PAWNS:
+            violations.append(_Violation(TipoDeViolacao.PROMOVIDAS_DEMAIS, squares, None))
+
+    if rules.adjacent_kings:
+        touching = _adjacent_kings(state)
+        if touching:
+            violations.append(_Violation(TipoDeViolacao.REIS_SE_TOCAM, touching, None))
 
     return violations
 
@@ -180,6 +291,8 @@ def _candidates(
     violation: _Violation,
     logp: np.ndarray,
     alternatives_per_square: int,
+    probs: np.ndarray,
+    rules: DecodeRules,
 ) -> Iterator[tuple[int, int]]:
     for square in violation.squares:
         current = state[square]
@@ -189,7 +302,10 @@ def _candidates(
             else _alternatives(square, current, logp, alternatives_per_square)
         )
         for target in targets:
-            yield square, target
+            # O piso vale em toda troca, e não só no reparo de rei faltando: resolver "peças
+            # demais" criando um rei numa casa limpa é a mesma invenção por outra porta.
+            if not _king_without_evidence(square, target, probs, rules):
+                yield square, target
 
 
 def _build_result(
@@ -198,7 +314,7 @@ def _build_result(
     logp: np.ndarray,
     *,
     satisfied: bool,
-    problems: tuple[str, ...] = (),
+    violations: Sequence[_Violation] = (),
 ) -> DecodeResult:
     changed = [(square, base[square], state[square]) for square in range(64) if state[square] != base[square]]
     log_prob = float(sum(logp[square, state[square]] for square in range(64)))
@@ -208,30 +324,33 @@ def _build_result(
         log_prob=log_prob,
         changed_squares=changed,
         constraints_satisfied=satisfied,
-        remaining_problems=problems,
+        remaining_kinds=tuple(violation.tipo for violation in violations),
     )
 
 
-SEGUNDOS_MAXIMOS = 0.5
-"""Quanto tempo a busca pode gastar num tabuleiro só (S-358).
+MAX_EXPANSOES = 600
+"""Quantos estados a busca retira da fila num tabuleiro só, e o único teto que ela tem.
 
-**O teto de expansões não é teto de tempo.** Um tabuleiro legal é resolvido em ~0,1 ms -- nem
-entra na busca --, e um tabuleiro ilegal gasta as 5.000 expansões inteiras para no fim admitir que
-não achou: medido em 3,4 s no relatório da revisão, e **duas vezes por diagrama**, porque o modo
-`auto` lê a 0° e a 180°. Sete segundos de janela parada num diagrama que vai ser recusado de
-qualquer jeito.
+**O relógio decidia, e não pode.** A S-358 pôs um prazo de 0,5 s de `time.monotonic` por cima
+das 5.000 expansões, porque um tabuleiro ilegal gastava todas elas (3,4 s medidos, duas vezes
+por diagrama no modo `auto`). Com o prazo, a mesma matriz de probabilidades sai em FEN diferente
+numa máquina carregada ou na primeira chamada lenta do processo -- e uma remedição deixa de ser
+comparável com a anterior sem que nada no código tenha mudado. O teto agora é de expansões, e só
+de expansões, e por isso a leitura é função da matriz e de nada mais.
 
-Meio segundo é quatro mil vezes o caso normal e sete vezes menos que o pior medido: nenhum reparo
-que hoje termina é cortado por ele, e o que não termina para de custar o que custava."""
+600 é o número que o projeto de origem mediu: o pior caso conhecido (rei branco como argmax nas
+64 casas) ramifica em ~200 sucessores por expansão, e 600 expansões levam ~0,5 s -- o mesmo teto
+de tempo que o prazo dava, agora sem depender do relógio. Um tabuleiro real custa cerca de um
+sétimo disso por expansão."""
 
 
 def decode_constrained(
     probs: np.ndarray,
     *,
     max_changes: int = 6,
-    max_expansions: int = 5000,
+    max_expansions: int = MAX_EXPANSOES,
     alternatives_per_square: int = 4,
-    max_seconds: float = SEGUNDOS_MAXIMOS,
+    rules: DecodeRules = DEFAULT_RULES,
 ) -> DecodeResult:
     """Atribuição de maior probabilidade que respeita as regras verificáveis do xadrez.
 
@@ -278,7 +397,7 @@ def decode_constrained(
     logp = np.log(np.clip(probs, _EPS, None))
     base: tuple[int, ...] = tuple(int(index) for index in probs.argmax(axis=1))
 
-    if not _find_violations(base):
+    if not _find_violations(base, probs, rules):
         return _build_result(base, base, logp, satisfied=True)
 
     heap: list[tuple[float, int, tuple[int, ...]]] = [(0.0, 0, base)]
@@ -287,21 +406,21 @@ def decode_constrained(
     expansions = 0
 
     best_state = base
-    best_key = (len(_find_violations(base)), 0.0)
+    best_key = (len(_find_violations(base, probs, rules)), 0.0)
 
-    prazo = time.monotonic() + max_seconds if max_seconds > 0 else None
     while heap and expansions < max_expansions:
-        # **O relógio é conferido a cada 64 expansões**, e não a cada uma: `time.monotonic` custa
-        # ~50 ns e o corpo do laço custa pouco mais que isso -- perguntar as horas cinco mil vezes
-        # seria pagar pelo cronômetro o que se quer economizar na busca.
-        if prazo is not None and expansions % 64 == 0 and time.monotonic() > prazo:
-            break
         cost, _, state = heapq.heappop(heap)
         expansions += 1
 
-        violations = _find_violations(state)
+        violations = _find_violations(state, probs, rules)
         if not violations:
             return _build_result(state, base, logp, satisfied=True)
+        # Só sobrou o que nenhuma troca resolve -- o rei que falta e que nenhuma casa sustenta.
+        # A fila sai em ordem de custo, então este é o melhor estado possível, e seguir buscando
+        # só gastaria as 600 expansões para voltar a ele.
+        repairable = [violation for violation in violations if violation.squares]
+        if not repairable:
+            return _build_result(state, base, logp, satisfied=False, violations=violations)
 
         key = (len(violations), cost)
         if key < best_key:
@@ -314,9 +433,9 @@ def decode_constrained(
 
         # Ramificar sobre a violação mais restrita primeiro reduz o fator de ramificação
         # sem perder completude: qualquer solução precisa reparar todas elas.
-        violation = min(violations, key=lambda item: len(item.squares))
+        violation = min(repairable, key=lambda item: len(item.squares))
 
-        for square, target in _candidates(state, violation, logp, alternatives_per_square):
+        for square, target in _candidates(state, violation, logp, alternatives_per_square, probs, rules):
             successor = state[:square] + (target,) + state[square + 1 :]
             if successor in visited:
                 continue
@@ -325,5 +444,4 @@ def decode_constrained(
             delta = float(logp[square, state[square]] - logp[square, target])
             heapq.heappush(heap, (cost + delta, counter, successor))
 
-    problems = tuple(violation.description for violation in _find_violations(best_state))
-    return _build_result(best_state, base, logp, satisfied=False, problems=problems)
+    return _build_result(best_state, base, logp, satisfied=False, violations=_find_violations(best_state, probs, rules))

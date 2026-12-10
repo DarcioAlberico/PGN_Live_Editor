@@ -384,14 +384,28 @@ def test_refining_a_crop_without_a_quad_reads_the_crop_and_not_the_page(service)
 
 
 def test_an_area_without_a_board_is_refused_or_sent_to_review(service):
+    """A area em branco nao produz posicao aceita -- e o motivo mudou de mecanismo (R-601).
+
+    Antes a leitura saia com os dois reis que o decodificador inventava, e a confianca da casa
+    reparada (<= 0,5 por construcao, S-132) e que a barrava no gate. Agora o decodificador nao
+    inventa rei sem indicio: a leitura e `8/8/8/8/8/8/8/8` com confianca 0,99999, e o que a
+    manda para a fila e a **ilegalidade** -- `MISSING_KING`, com os problemas em texto dizendo
+    "falta o rei branco", "falta o rei preto" e "tabuleiro vazio". A promessa do teste e a
+    mesma e a resposta e mais honesta: nao e uma posicao de que o programa duvida, e nao ha
+    posicao ali.
+    """
     blank = np.full((300, 300, 3), 255, np.uint8)
 
     with pytest.raises(NoBoardDetectedError):
         service.recognize_image(blank, options=RecognitionOptions())
 
-    # Quem recortou a area ja disse onde esta o tabuleiro: le, mas nada ali passa no gate.
+    # Quem recortou a area ja disse onde esta o tabuleiro: le, mas nada ali vira posicao.
     (diagram,) = service.recognize_image(blank, options=RecognitionOptions(fallback_to_full_image=True))
-    assert diagram.min_confidence < ACCEPT_MIN_CONFIDENCE
+    assert diagram.placement == "8/8/8/8/8/8/8/8"
+    assert diagram.is_legal is False
+    assert ReviewReason.MISSING_KING in review_reasons(
+        diagram.provenance, confidence=diagram.min_confidence, orientation_ambiguous=diagram.orientation_ambiguous
+    )
 
 
 def test_a_missing_model_is_refused_instead_of_inventing_a_position(tmp_path):

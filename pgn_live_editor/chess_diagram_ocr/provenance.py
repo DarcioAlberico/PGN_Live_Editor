@@ -17,7 +17,6 @@ from .config import (
     ACCEPT_MIN_CONFIDENCE,
     MAX_ARMY_EXCESS,
     MAX_UNREADABLE_SQUARES,
-    ORIENTATION_MIN_MARGIN,
     UNREADABLE_SQUARE_CONFIDENCE,
 )
 from .fen_utils import army_excess, check_position
@@ -298,10 +297,23 @@ def review_reasons(
     uma tabela de estatisticas convida a corrigi-la casa a casa, e nao ha o que corrigir. Ver
     `reading_is_not_a_position`.
 
-    A orientacao se julga pela margem com sinal. `orientation_ambiguous`, o veredito da cascata,
-    so vale quando nao ha margem gravada (registro antigo). Com margem, o que ele marcaria a mais
-    e o desempate entre `ORIENTATION_MIN_MARGIN` e a margem decisiva, e no acervo real essas
-    leituras eram todas confiantes e certas (ver `config.ORIENTATION_MIN_MARGIN`).
+    A orientacao se julga pelo **veredito da cascata** (`orientation_ambiguous`), e nao pela
+    margem de confianca. Era o contrario, e o R-601 tirou o chao de baixo disso: a margem era um
+    procurador de "a cascata ficou em duvida", e com o classificador novo ela deixou de ser
+    sinal. Medido nos 1 522 diagramas dos quatro livros: das 1 505 leituras com confianca >= 0,80,
+    a margem vai de -0,0003 em diante **sem vao nenhum** (o maior salto entre valores observados
+    e de 0,016, contra o vao de 0,111 em que o 0,10 foi calibrado), porque o modelo novo le o
+    tabuleiro girado com quase a mesma confianca do de pe. Com o limiar de margem, 106 leituras
+    ficavam marcadas e 10 delas **saiam de "aceita" sendo certas** -- colocacao e rotacao
+    identicas a de antes, confianca 1,0000, posicao de pe com peoes dos dois lados. Pelo veredito
+    da cascata ficam 14, e nenhuma leitura errada escapa: as 9 que saem de cabeca para baixo e as
+    19 que trocaram de rotacao estao todas na fila por `MISSING_KING`, `LOW_CONFIDENCE` ou
+    `SIDE_UNKNOWN`. O veredito tambem marca o que a margem perdia -- a cascata diz `ambiguous`
+    quando uma regra escolhe **contra** a confianca, com margem de qualquer tamanho (p. 20 d1 do
+    *100 Finais*, margem +0,1657; p. 369, +0,1898).
+
+    `ORIENTATION_MIN_MARGIN` continua no `config.py` porque a margem continua gravada e e
+    diagnostico util; o que ela nao e mais e criterio de fila.
 
     Revisado a mao (`side_source == "manual"`), o FEN e decisao da pessoa: o que se mediu da
     leitura (confianca, orientacao, roque inferido, reparo) nao descreve mais aquela posicao, e
@@ -321,17 +333,13 @@ def review_reasons(
     """
     position = check_position(provenance.fen)
     machine = provenance.side_source not in CONFIRMED_SOURCES
-    margin = provenance.orientation_margin
     rules = (
         (ReviewReason.INVALID_READING, machine and reading_is_not_a_position(provenance)),
         (ReviewReason.LOW_CONFIDENCE, machine and confidence < ACCEPT_MIN_CONFIDENCE),
         (ReviewReason.ILLEGAL, not position.is_legal and not position.missing_king and not position.impossible),
         (ReviewReason.MISSING_KING, position.missing_king),
         (ReviewReason.IMPOSSIBLE, position.impossible),
-        (
-            ReviewReason.AMBIGUOUS_ORIENTATION,
-            machine and (orientation_ambiguous if margin is None else margin < ORIENTATION_MIN_MARGIN),
-        ),
+        (ReviewReason.AMBIGUOUS_ORIENTATION, machine and orientation_ambiguous),
         (ReviewReason.SIDE_UNKNOWN, provenance.side_source == "default" or provenance.side_conflicting),
         (ReviewReason.SIDE_CONTRADICTED, machine and side_contradicted),
         (

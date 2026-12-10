@@ -1,4 +1,5 @@
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -133,6 +134,47 @@ APPLY_CALIBRATED_TEMPERATURE = False
 # Ou seja, subir o teto nao admite lixo -- quem filtra e o piso de score de `detect_boards`,
 # nao este numero. 12 cobre grade 3x3 e 3x4 com folga.
 DEFAULT_MAX_BOARDS = 12
+
+
+@dataclass(frozen=True)
+class RecallOptions:
+    """As tres recuperacoes de recall do detector de contorno (R-602, portadas do ChessVisionOFF).
+
+    Medidas no conjunto de campo daquele projeto (68 paginas, 115 diagramas), cada uma sozinha
+    e as tres juntas:
+
+    | variante | recall | precisao |
+    |---|---|---|
+    | tronco cru | 0,9478 | 0,9732 |
+    | so multiescala (somando) | 0,9826 | 0,9741 |
+    | so resgate de quadrado | 0,9652 | 0,9737 |
+    | so piso de contraste no embutido | 0,9478 | 1,0000 |
+    | as tres | **0,9913** | **1,0000** |
+
+    Os numeros sao de outro acervo e nao destes quatro livros; o que esta medido aqui, nos 1 525
+    diagramas, esta no bloco da Fase 60 do `docs/ROADMAP_V3.md`. Parametro explicito e nao
+    atributo de modulo: `None` e o detector cru, e e so o que serve para medir o que elas valem.
+    """
+
+    scales: tuple[float, ...] = (0.5,)
+    """Escalas **extras** em que a busca de contorno roda, somando a escala 1,0.
+
+    0,5 e nao 0,66 nem 0,35: somando uma escala so, 0,66 da recall 0,9739, 0,35 da 0,9739 e 0,5
+    da 0,9826. Acrescentar 0,35 junto com 0,5 nao muda numero nenhum. Vazio desliga."""
+
+    rescue_squares: bool = True
+    """Oferecer o maior quadrado que cabe numa recusa por `sem-contraste-de-casa` a mesma guarda:
+    o contorno que emenda o tabuleiro com a legenda sai com as 64 casas fora de registro."""
+
+    embedded_floor: float | None = 0.0
+    """Piso de contraste de casa para uma **imagem embutida** ser candidata; `None` desliga.
+
+    E o zero da S-143 aplicado a fonte que nunca o teve. Nao contradiz a S-12: o PDF declarou uma
+    *imagem* ali, e nunca declarou que ela e um diagrama."""
+
+
+DEFAULT_RECALL = RecallOptions()
+"""O pacote ligado, com os valores medidos. E o padrao de `detect_boards` e `detect_diagrams`."""
 
 ReadingOrder = Literal["row", "column"]
 

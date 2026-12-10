@@ -19,7 +19,11 @@ pytest.importorskip("cv2")  # `inference`, de onde vem a leitura que o gate conf
 from chess_diagram_fixture import probabilities, square  # noqa: E402
 
 from pgn_live_editor.chess_diagram_ocr.config import ACCEPT_MIN_CONFIDENCE, PIECE_CLASSES, PIECE_TO_IDX  # noqa: E402
-from pgn_live_editor.chess_diagram_ocr.decode import decode_constrained  # noqa: E402
+from pgn_live_editor.chess_diagram_ocr.decode import (  # noqa: E402
+    CLASSIC_RULES,
+    TipoDeViolacao,
+    decode_constrained,
+)
 from pgn_live_editor.chess_diagram_ocr.fen_utils import check_position  # noqa: E402
 from pgn_live_editor.chess_diagram_ocr.inference import prediction_from_probs  # noqa: E402
 
@@ -120,7 +124,7 @@ def test_an_unrecoverable_reading_is_admitted_not_invented():
     result = decode_constrained(probabilities("4k3/8/8/8/8/8/PPPPPPPP/PPPPPPPP"), max_changes=2)
 
     assert not result.constraints_satisfied
-    assert result.remaining_problems
+    assert result.remaining_kinds
     assert result.changed_square_count <= 2
 
 
@@ -203,8 +207,8 @@ def _king_everywhere():
 
 
 def test_the_worst_case_gives_up_within_the_time_budget():
-    # Sem o prazo de 0,5 s a busca gastava as 5.000 expansoes: 3,4 s medidos, duas vezes por
-    # diagrama. O limite aqui e folgado para nao falhar numa maquina carregada.
+    # O pior caso gastava as 5.000 expansoes: 3,4 s medidos, duas vezes por diagrama. O teto de
+    # MAX_EXPANSOES o corta. O limite aqui e folgado para nao falhar numa maquina carregada.
     started = time.perf_counter()
     result = decode_constrained(_king_everywhere())
 
@@ -212,7 +216,88 @@ def test_the_worst_case_gives_up_within_the_time_budget():
     assert not result.constraints_satisfied
 
 
-def test_the_expansion_ceiling_holds_without_a_clock():
-    result = decode_constrained(_king_everywhere(), max_expansions=50, max_seconds=0)
+def test_the_expansion_ceiling_is_the_only_one_so_the_reading_does_not_depend_on_the_clock():
+    """A mesma matriz le a mesma coisa, numa maquina ociosa ou carregada (R-601).
 
+    O prazo de `time.monotonic` que decidia antes fazia a FEN depender da carga: duas corridas
+    da mesma matriz saiam com numeros de casas reparadas diferentes. Aqui o teto e so de
+    expansoes, e por isso duas chamadas iguais devolvem a mesma coisa.
+    """
+    probs = _king_everywhere()
+    primeira = decode_constrained(probs, max_expansions=50)
+    segunda = decode_constrained(probs, max_expansions=50)
+
+    assert not primeira.constraints_satisfied
+    assert (primeira.fen_board, primeira.changed_squares) == (segunda.fen_board, segunda.changed_squares)
+
+
+# -------------------------------------------------- regras novas do decodificador (R-601)
+
+
+def test_a_board_with_no_king_at_all_is_left_without_one():
+    """Figura de marcas: nenhuma casa sustenta um rei, e inventar um era o defeito (R-601).
+
+    As paginas 438, 439 e 440 do *100 Finais* imprimem oito estrelas e nenhuma peca. O
+    decodificador punha rei nas duas casas menos contrariadas e a leitura saia com dois reis
+    onde o livro nao tem peca nenhuma.
+    """
+    probs = probabilities("8/8/8/8/8/8/8/8", confidence=0.999)
+
+    result = decode_constrained(probs)
+
+    assert result.fen_board == "8/8/8/8/8/8/8/8"
+    assert result.changed_squares == []
     assert not result.constraints_satisfied
+    assert result.only_king_missing
+
+
+def test_a_king_the_net_does_see_is_still_repaired_into_the_board():
+    """O piso corta a invencao, nao o reparo: com indicio na casa, o rei volta."""
+    probs = probabilities("4k3/8/8/8/8/8/8/8", confidence=0.999)
+    _doubt(probs, "e1", Q=0.60, K=0.39)
+
+    result = decode_constrained(probs)
+
+    assert result.fen_board == "4k3/8/8/8/8/8/8/4K3"
+    assert result.constraints_satisfied
+
+
+def test_two_same_coloured_bishops_beyond_the_pawn_budget_are_a_violation():
+    """A estrela impressa sai como bispo preto, e oito peoes nao pagam dois bispos claros.
+
+    b5 e d5 sao as duas casas claras. Dois bispos cabem na **contagem** (o lado comeca com
+    dois), entao a regra antiga calava; pela cor um deles promoveu, e com oito peoes no
+    tabuleiro nao ha peao que o pague.
+    """
+    DOIS_BISPOS_CLAROS = "4k2K/pppppppp/8/1b1b4/8/8/8/8"
+
+    com_a_regra = decode_constrained(probabilities(DOIS_BISPOS_CLAROS, confidence=0.95))
+    sem_a_regra = decode_constrained(probabilities(DOIS_BISPOS_CLAROS, confidence=0.95), rules=CLASSIC_RULES)
+
+    assert com_a_regra.changed_squares != []
+    assert (sem_a_regra.changed_squares, sem_a_regra.constraints_satisfied) == ([], True)
+
+
+def test_kings_that_touch_are_repaired_when_another_square_holds_a_king():
+    """Nenhuma posicao legal tem os dois reis encostados, e a regra nunca estava aqui."""
+    probs = probabilities("8/8/8/3kK3/8/8/8/8", confidence=0.95)
+    _doubt(probs, "h1", empty=0.60, K=0.39)
+
+    com_a_regra = decode_constrained(probs)
+    sem_a_regra = decode_constrained(probs, rules=CLASSIC_RULES)
+
+    # Que classe entra em e5 e empate entre as doze que a matriz deixou em 0,004: o que a
+    # regra promete e que os reis deixam de se tocar, e nao qual peca sobra no lugar.
+    assert com_a_regra.constraints_satisfied
+    assert com_a_regra.fen_board.split("/")[7] == "7K"
+    assert "K" not in com_a_regra.fen_board.split("/")[3]
+    assert (sem_a_regra.changed_squares, sem_a_regra.constraints_satisfied) == ([], True)
+
+
+def test_kings_that_touch_with_nowhere_to_go_are_declared_not_invented():
+    """Sem casa que sustente um rei, a leitura sai marcada em vez de remendada ao acaso."""
+    result = decode_constrained(probabilities("8/8/8/3kK3/8/8/8/8", confidence=0.95))
+
+    assert result.changed_squares == []
+    assert not result.constraints_satisfied
+    assert result.remaining_kinds == (TipoDeViolacao.REIS_SE_TOCAM,)

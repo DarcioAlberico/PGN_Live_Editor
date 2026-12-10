@@ -47,7 +47,14 @@ from ..board_detection import (
     board_checker_score,
     detect_boards,
 )
-from ..config import BOARD_SIZE, DEFAULT_MAX_BOARDS, DEFAULT_READING_ORDER, ReadingOrder
+from ..config import (
+    BOARD_SIZE,
+    DEFAULT_MAX_BOARDS,
+    DEFAULT_READING_ORDER,
+    DEFAULT_RECALL,
+    ReadingOrder,
+    RecallOptions,
+)
 from ..pdf_io import PdfSource
 from .embedded import DiagramCandidate, _pixels_for_bbox, candidates_from_embedded_images
 
@@ -577,6 +584,18 @@ def _pixel_bbox(bbox_pdf: tuple[float, float, float, float], scale: float) -> tu
     )
 
 
+def _acima_do_piso(embedded: list[DiagramCandidate], recall: RecallOptions | None) -> list[DiagramCandidate]:
+    """Os embutidos cujo recorte tem contraste de casa acima de `RecallOptions.embedded_floor`.
+
+    Das 42 imagens embutidas candidatas do conjunto de campo do projeto de origem, 6 dão
+    contraste exatamente 0,0000 e nenhuma é diagrama.
+    """
+    if recall is None or recall.embedded_floor is None:
+        return embedded
+    piso = recall.embedded_floor
+    return [candidate for candidate in embedded if board_checker_contrast(candidate.board_rgb) > piso]
+
+
 def detect_diagrams(
     page: fitz.Page,
     page_rgb: np.ndarray,
@@ -588,6 +607,7 @@ def detect_diagrams(
     checker_contrast_floor: float | None = MIN_CHECKER_CONTRAST,
     band_board_fill: float | None = BAND_BOARD_FILL,
     rejected: list[RejectedQuad] | None = None,
+    recall: RecallOptions | None = DEFAULT_RECALL,
 ) -> list[DiagramCandidate]:
     """Todos os diagramas da página, das duas fontes, sem duplicar e em ordem de leitura.
 
@@ -625,6 +645,15 @@ def detect_diagrams(
     daqui: prior de tamanho (S-79), disputa perdida com uma união de ladrilhos (S-81), faixa
     de página (S-176) e o corte final por `max_boards`. É o instrumento da S-131, e as guardas
     deste laço só deixavam rastro em `logger.info`, que ninguém agrega.
+
+    `recall` são as recuperações de recall do R-602: as duas de contorno viajam para
+    `detect_boards`, e o piso de contraste da imagem embutida (`RecallOptions.embedded_floor`)
+    roda aqui, sobre `candidates_from_embedded_images`, pelo mesmo motivo que a S-160 moveu o
+    piso da S-143 para dentro do `detect_boards`: a guarda que julga **o que a coisa é** vem
+    antes da guarda que julga **com quem ela compete** -- uma fotografia que sobrevive até a
+    disputa vence por tamanho e suprime por IoU o diagrama de verdade da mesma página. Não
+    contradiz a S-12: o PDF declarou uma *imagem* ali, e nunca declarou que ela é um diagrama (o
+    argumento da S-176). `None` é o detector cru.
     """
     scale_x = page_rgb.shape[1] / page.rect.width if page.rect.width else 1.0
     scale_y = page_rgb.shape[0] / page.rect.height if page.rect.height else 1.0
@@ -632,7 +661,7 @@ def detect_diagrams(
 
     # O que degradou a deteccao desta pagina vai em cada candidato dela (O-12).
     avisos: list[str] = []
-    embedded = candidates_from_embedded_images(page, warnings=avisos)
+    embedded = _acima_do_piso(candidates_from_embedded_images(page, warnings=avisos), recall)
     if refine_embedded or band_board_fill is not None:
         # Uma passada de contorno por candidato, dois consumidores dela (S-176): a guarda de
         # faixa pergunta *o que a imagem e* e o refino pergunta *onde a grade esta*. Medir duas
@@ -715,6 +744,7 @@ def detect_diagrams(
         reading_order=reading_order,
         rejected=rejected,
         checker_floor=checker_contrast_floor,
+        recall=recall,
     ):
         box = _caixa_do_quad(quad)
 

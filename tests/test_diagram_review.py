@@ -86,6 +86,10 @@ def test_a_person_who_reviewed_a_doubtful_reading_settles_it():
     record = _read(
         min_confidence=0.41,
         side_source="default",
+        # A orientacao duvidosa e o veredito da cascata, e nao mais a margem (R-601): o
+        # `orientation_margin` negativo deixou de marcar sozinho, e trocar o campo aqui mantem a
+        # leitura de fixture igualmente duvidosa -- cinco motivos, que e a forca do teste.
+        orientation_ambiguous=True,
         orientation_margin=-0.2,
         castling="K",
         castling_source="inferred",

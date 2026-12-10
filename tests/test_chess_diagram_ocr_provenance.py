@@ -60,11 +60,10 @@ def test_a_clean_reading_has_nothing_to_review():
         pytest.param({"fen": "8/8/8/8/8/8/4P3/4K3 w - - 0 1"}, ReviewReason.MISSING_KING, id="sem-rei"),
         pytest.param({"fen": "4k3/4R3/8/8/8/8/4r3/4K3 w - - 0 1"}, ReviewReason.IMPOSSIBLE, id="dois-reis-em-xeque"),
         pytest.param(
-            {"orientation_margin": ORIENTATION_MIN_MARGIN - 0.01},
+            {"orientation_ambiguous": True},
             ReviewReason.AMBIGUOUS_ORIENTATION,
-            id="margem-apertada",
+            id="cascata-em-duvida",
         ),
-        pytest.param({"orientation_margin": -0.4}, ReviewReason.AMBIGUOUS_ORIENTATION, id="margem-negativa"),
         pytest.param(
             {"orientation_ambiguous": True, "orientation_margin": None},
             ReviewReason.AMBIGUOUS_ORIENTATION,
@@ -113,7 +112,7 @@ def test_every_reason_that_applies_is_listed_in_the_table_order():
         confidence=0.3,
         # Tres damas brancas (dois homens alem do exercito inicial) e nenhum rei preto.
         fen="QQQ5/8/8/8/8/8/4P3/4K3 w - - 0 1",
-        orientation_margin=-0.1,
+        orientation_ambiguous=True,
         side_source="default",
         castling="K",
         castling_source="inferred",
@@ -136,9 +135,26 @@ def test_an_orientation_nobody_chose_is_not_ambiguous():
     assert _reasons(orientation_margin=None) == []
 
 
-def test_with_a_recorded_margin_the_margin_decides_and_not_the_cascade_flag():
-    """Desempate confiante acima do limiar: a cascata o marcava, a margem o deixa passar."""
-    assert _reasons(orientation_ambiguous=True, orientation_margin=ORIENTATION_MIN_MARGIN + 0.05) == []
+def test_the_cascade_verdict_decides_the_orientation_and_not_the_confidence_margin():
+    """A margem deixou de ser sinal, e quem sabe se houve duvida e quem desempatou (R-601).
+
+    Era o contrario: `margem < ORIENTATION_MIN_MARGIN` marcava, e o veredito da cascata so valia
+    sem margem gravada. O classificador novo tirou o chao disso -- ele le o tabuleiro girado com
+    quase a mesma confianca do de pe, e a margem vai de -0,0003 em diante sem vao nenhum nos
+    1 522 diagramas medidos. Com o limiar de margem, 10 leituras certas (colocacao e rotacao
+    identicas, confianca 1,0000, peoes dos dois lados) saiam de "aceita"; pelo veredito nenhuma
+    sai, e nenhuma errada escapa.
+
+    As duas metades da promessa, cada uma num sentido:
+    """
+    # Margem minuscula, cascata segura: nao e duvida -- foi a legalidade, ou os peoes, que
+    # decidiram, e a margem nao foi a prova de nada.
+    assert _reasons(orientation_ambiguous=False, orientation_margin=0.0001) == []
+    # Margem folgada, cascata em duvida: e duvida, com margem de qualquer tamanho. A cascata diz
+    # `ambiguous` quando uma regra escolhe **contra** a confianca, e ali a margem nao acusa.
+    assert _reasons(orientation_ambiguous=True, orientation_margin=ORIENTATION_MIN_MARGIN + 0.05) == [
+        ReviewReason.AMBIGUOUS_ORIENTATION
+    ]
 
 
 def test_after_a_manual_review_only_the_position_itself_can_hold_the_diagram():

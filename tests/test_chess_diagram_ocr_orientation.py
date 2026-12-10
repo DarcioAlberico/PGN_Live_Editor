@@ -85,10 +85,19 @@ def test_pawns_decide_when_the_confidence_margin_is_noise():
     assert "peões apontam a orientação" in chosen.reason
 
 
-def test_with_nothing_to_go_on_the_more_confident_reading_is_kept_and_flagged():
+def test_with_nothing_to_go_on_the_reading_stays_upright_and_flagged():
+    """A margem aqui e ruido, e seguir ruido girava o diagrama (R-601).
+
+    0,60 contra 0,61 e a mesma margem de 0,01 do `Kemeri` do teste acima: as tres regras
+    anteriores a recusaram justamente por nao ser sinal. Antes o desempate a seguia e o
+    diagrama saia de cabeca para baixo; livro imprime de pe, e a duvida fica dita em
+    `ambiguous`. A margem registrada sai **negativa**, que e o sinal da O-09 para quem le a
+    fila: a escolhida era a menos confiante.
+    """
     chosen = _resolve((KINGS_ONLY, 0.60), (turned(KINGS_ONLY), 0.61))
 
-    assert (chosen.rotation, chosen.ambiguous) == (180, True)
+    assert (chosen.rotation, chosen.ambiguous) == (0, True)
+    assert chosen.margin < 0
     assert "sem peões dos dois lados" in chosen.reason
 
 
