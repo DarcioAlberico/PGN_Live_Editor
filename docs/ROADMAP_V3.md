@@ -73,6 +73,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 56 | Comentário do diagrama na partida do próprio FEN | 2 commits | ✅ 2026-12-10 (branch `fase-56`) |
 | 57 | Posição sem lances leva a legenda ao PGN | 2 commits | ✅ 2026-12-10 (branch `fase-57`) |
 | 58 | Diálogos em português: tradução do Qt na abertura | 2 commits | ✅ 2026-12-10 (branch `fase-58`) |
+| 59 | Motivo "leitura inválida"; linha que volta atrás abre parágrafo; ramos `a) b) c)`; ponto final no fim do parágrafo | 5 commits | ✅ 2026-12-10 (branch `fase-59`) |
 
 ---
 
@@ -2184,11 +2185,12 @@ completo para eu corrigir" (Fase 54).
 > O que ficou aberto:
 > - ~~686 dos 813 diagramas do *Stonewall* mostram posição que nenhuma linha convertida alcança.~~
 >   (Fase 55: o 686 vinha da sonda; 538 são o livro abrindo posição.)
-> - Ramos `a) b) c)`: a âncora gruda no parágrafo de cima.
+> - ~~Ramos `a) b) c)`: a âncora gruda no parágrafo de cima.~~ (Fase 59)
 > - ~~Aviso de revisão do diagrama no fim da partida anterior (192 perdidos).~~ (Fase 56)
 > - O desempate de orientação (`TightMarginFallback`) usa a confiança de casa reparada, que é ruído;
 >   medido: 18 de 52 trocariam de orientação sem mudar nenhuma exportação. Não mexido.
-> - A tabela da p. 17 do *100 Finais* passa pelo detector de imagem como diagrama.
+> - A tabela da p. 17 do *100 Finais* passa pelo detector de imagem como diagrama. (Fase 59: a
+>   leitura sai marcada "leitura inválida".)
 
 ---
 
@@ -2357,6 +2359,44 @@ contexto dos campos de texto) saíam em inglês, porque nenhuma tradução do Qt
 > O que ficou aberto:
 > - Os diálogos de arquivo são os nativos do Windows e seguem a língua do Windows.
 > - `ui/main_window.py` executado direto (atalho de desenvolvimento) não instala o tradutor.
+
+---
+
+## Fase 59 — Leitura inválida e os ramos `a) b) c)`
+
+**Objetivo:** dois itens abertos da Fase 53: o diagrama que não é posição (tabela, casas com
+algarismo) chega ao dono como tabuleiro; e os ramos `a) b) c)` do Hansen, retidos. Decisões do dono
+de 2026-12-10: testar o leitor do ChessVisionOFF nos diagramas marcados (resultado: "portar pesos e
+leitura", Fase 60) e "as três" correções dos ramos, com o custo medido.
+
+> **Feita em 2026-12-10; 4 commits de código.**
+>
+> - **"Leitura inválida" (`d98f3e1`):** `ReviewReason.INVALID_READING` e
+>   `provenance.reading_is_not_a_position`: exército além do inicial (`fen_utils.army_excess` > 1) ou
+>   mais de 5 casas com confiança < 0,50; limiares em vãos do histograma. Age no registro gravado
+>   (projetos antigos ganham o motivo sem novo OCR); fila e editor o mostram sem código novo. 33 de
+>   1 525 marcadas, e o recorte de cada uma conferido: 33/33 não são a posição impressa (tabelas,
+>   algarismos nas casas, estrelas e setas, dois diagramas num recorte, tabuleiro miúdo do Hansen).
+>   PGN dos quatro livros byte a byte igual. O leitor do ChessVisionOFF, testado nas 33: 25 certas
+>   (o daqui: 0), 30 de controle idênticas.
+> - **Linha que volta atrás abre parágrafo (`6e1ecfe`):** `_restarts_the_analysis`: a linha cujo
+>   primeiro lance numerado está atrás do último do parágrafo não o continua, salvo frase aberta.
+>   8 326 junções medidas; 58 viram quebra, lidas uma a uma — todas o livro recomeçando.
+> - **Ramos de letra minúscula (`d7bd6c7`):** a regra da Fase 53 (dois ou mais ramos no mesmo
+>   meio-lance numerado), 2 listas nos quatro livros, ambas no Hansen.
+> - **O ponto final não é o outro lado da frase (`cac34cd`):** `_the_sentence_goes_on`: o ponto
+>   colado ao último lance do parágrafo fazia o trecho virar citação, e a citação do parser levava
+>   junto as variantes `b)` e `c)`. Hansen p. 15: 46 → 62 nós, `b)`/`c)` irmãs sob o `15.Rad1`.
+> - **Os quatro livros:** não reconhecidos 7 605 → 7 790; lances no PGN 24 684 → 24 972;
+>   linha principal 15 410 → 15 409; exportadas 1 694 → 1 696; limpas 834 → 823 (decisão do dono:
+>   as 11 que deixam de ser limpas ganharam nós, nenhuma perdeu lance). python-chess lê as 1 696, 0
+>   erro. Saídas em `testes-livros/fase-59/`.
+> - Suíte por commit 2 495 → 2 513 → 2 516 → 2 520 → 2 521, todas na 1.ª tentativa; portões verdes.
+>
+> O que ficou aberto:
+> - A espinha não pendura o recomeço que vem antes do início do próprio trecho: 7 casos no
+>   *Stonewall* em que `( 10...h4 11.Nc3 )` cai no fim da linha em vez de no lance 10.
+> - Algarismo impresso na casa e recorte com dois diagramas: nem o leitor do ChessVisionOFF os lê.
 
 ---
 
