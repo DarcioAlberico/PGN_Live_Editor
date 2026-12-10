@@ -67,6 +67,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 50 | Origem "da pergunta do livro"; número de prosa; promoção sem `=`; variante alternativa fecha | 6 commits | ✅ 2026-12-09 (branch `fase-50`) |
 | 51 | Palavras de referência; promoção `=Q`; novidade `$146`; alternativa na linha de baixo; índice vira comentário | 8 commits | ✅ 2026-12-09 (branch `fase-51`) |
 | 52 | Nota lateral vira variante do título; lance só nomeado na frase; meio-lance seguinte na frase | 5 commits | ✅ 2026-12-10 (branch `fase-52`) |
+| 53 | Corpo do rótulo na frase não é lance; rótulo da linha que continua chega ao PGN; títulos e FEN duvidoso medidos | 3 commits | ✅ 2026-12-10 (branch `fase-53`) |
 
 ---
 
@@ -2120,14 +2121,69 @@ impressa acima do título vira "variante do título".
 >
 > O que ficou aberto:
 > - 79 títulos de seção que recomeçam num lance que a linha já passou (o grosso dos 142 meios-lances
->   que não avançam no *Stonewall*): pede decidir onde a partida termina.
+>   que não avançam no *Stonewall*): pede decidir onde a partida termina. (Fase 53: são 74; a
+>   decisão "capítulo = uma partida" foi medida e não se alcança, ver Fase 53.)
 > - Novidade: 8 alertas são o primeiro lance de uma variante aberta onde ele não pode ser jogado; 5
 >   são citação com número para trás (`CITATION_COLLECTED`), que hoje vai para comentário.
-> - Rótulo quebrado pelo leitor de PDF (`A3 )`, `B6 )`) vira `{)}`.
+>   (Fase 53: os 8 não vêm dos títulos; 7 estão em parêntese do próprio livro e em 6 o lance da
+>   linha antes do `(` já vinha quebrado.)
+> - ~~Rótulo quebrado pelo leitor de PDF (`A3 )`, `B6 )`) vira `{)}`.~~ (Fase 53: não era o leitor.)
 > - Partida do *100 Finais* (p. 291) exporta com FEN de diagrama lido a 6,8 % e marcado para
->   revisão.
+>   revisão. (Fase 53: causa medida; o dono pediu um editor de posição completo, Fase 54.)
 > - No Hansen, a página `15.Rad1 and now: a) … b) … c)` não dá âncora própria a cada ramo (+1 não
->   reconhecido).
+>   reconhecido). (Fase 53: regra pronta e retida, ver Fase 53.)
+
+---
+
+## Fase 53 — O rótulo dentro da frase, o rótulo da linha que continua, os títulos e o FEN duvidoso
+
+**Objetivo:** os itens abertos da Fase 52. Duas decisões do dono de 2026-12-10: os títulos de seção
+do *Stonewall* seguiriam "capítulo = uma partida", e o FEN duvidoso pede "um editor de posição
+completo para eu corrigir" (Fase 54).
+
+> **Feita em 2026-12-10; 2 commits de código.**
+>
+> - **Corpo do rótulo na frase (`b26eb3b`):** a premissa da Fase 52 era falsa: o texto cru dos
+>   quatro livros não traz nenhum `A3 )`. O corpo numerado do rótulo (`A2`, `B5`) tem forma de
+>   lance solto, a vírgula entre dois anúncios não é separador, e `_promote_adjacent_moves` o
+>   promovia ao lado de `3.Bg5`; ele levava o próprio `)`, que `_balance_parens` devolvia como
+>   `{)}`, e tirava de `_announced_by_a_label` a prosa que ela pede. `_heads_a_printed_label` é o
+>   lugar único da forma `<corpo>)` na frase, lido pelas duas etapas. 11 corpos, todos do
+>   *Stonewall*. `{)}` 8 → 3 (os 3 do *Meu Sistema* são parêntese de prosa partido pela página).
+> - **Rótulo da linha que continua (`f754860`):** só a irmã do grupo (R-803) levava o rótulo ao
+>   texto; `_render_group` põe o da primeira também. Comentários de rótulo no texto convertido
+>   8 → 147, no PGN 7 → 74 (33 ficam num lance não reconhecido que a exportação deixa de fora).
+>   Nenhum outro número mudou, partida por partida.
+> - **Títulos de seção que recomeçam (medido, decisão não alcançável):** são 74, todos no
+>   *Stonewall*; 71 viram citação. Causa: cada bloco de diagrama abre região e `_Spine` nova, e o
+>   capítulo cai em 835 pedaços. A regra que junta o diagrama à linha já existe
+>   (`diagram_merge.merge_confirmed_diagrams`, 180 de 1 525), e com o capítulo emendado o teto
+>   medido é: Hansen 109 de 126 diagramas na linha, *Stonewall* 61 de 813, *Meu Sistema* 11 de
+>   240, *100 Finais* 0 de 346. Forçar o capítulo numa partida no *Stonewall* custaria 5 574 lances
+>   exportados e +2 651 não reconhecidos; 0 dos 74 títulos passariam a variante. Janela na ordem de
+>   leitura da página: medida, piora os quatro livros (limpas 872 → 851). O dono pediu investigar
+>   por que 686 posições de diagrama do *Stonewall* não estão em linha nenhuma (Fase 55).
+> - **FEN duvidoso (medido):** a confiança vem da etapa de OCR (mínimo das 64 casas); os 6,8 % da
+>   p. 291 são a casa que o decodificador reparou. Causa: algarismos impressos nas casas (casas
+>   correspondentes, "valor das casas") lidos como peças — o classificador não tem classe de
+>   glifo. 101 das 1 740 partidas começam num FEN abaixo de 0,80 (52 com lances). O aviso de
+>   revisão fica acima do bloco, isto é, no fim da partida anterior; 192 se perdem.
+> - **Ramos `a) b) c)` do Hansen:** a regra (dois ou mais ramos no mesmo meio-lance numerado)
+>   separa 2 listas de 14 enumerações de prosa, e a árvore sai certa, mas perde 7 meios-lances
+>   porque `_continues_paragraph` gruda `15.Rad1!` à linha de cima. Retida até isso mudar.
+> - **Os quatro livros:** não reconhecidos 7 634 → 7 622; lances no PGN 24 597 → 24 602; linha
+>   principal 15 522 → 15 523; exportadas 1 740; limpas 868 → 872, nenhuma que exportava limpa
+>   passou a reprovar. python-chess lê as 1 740, 0 erro. Saídas em `testes-livros/fase-53/`.
+> - Suíte por commit 2 403 → 2 404 → 2 406, ambas na 1.ª tentativa; portões verdes.
+>
+> O que ficou aberto:
+> - 686 dos 813 diagramas do *Stonewall* mostram posição que nenhuma linha convertida alcança
+>   (Fase 55).
+> - Ramos `a) b) c)`: a âncora gruda no parágrafo de cima.
+> - Aviso de revisão do diagrama no fim da partida anterior (192 perdidos).
+> - O desempate de orientação (`TightMarginFallback`) usa a confiança de casa reparada, que é ruído;
+>   medido: 18 de 52 trocariam de orientação sem mudar nenhuma exportação. Não mexido.
+> - A tabela da p. 17 do *100 Finais* passa pelo detector de imagem como diagrama.
 
 ---
 
