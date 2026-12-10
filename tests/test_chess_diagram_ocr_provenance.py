@@ -130,6 +130,26 @@ def test_every_reason_that_applies_is_listed_in_the_table_order():
     ]
 
 
+def test_an_empty_board_is_not_a_position_to_correct():
+    """64 casas vazias nao e diagrama nenhum, e o convite tem de dizer isso (R-601).
+
+    Livro nenhum imprime um diagrama sem peca: a figura que sai assim e a grade que o autor
+    desenha para falar de casas -- no *Meu Sistema* a p. 11 e um tabuleiro vazio cortado ao meio
+    por um traco, e o programa agora a le certo. Nos 1 522 diagramas relidos, 7 saem vazias, 1
+    sai com uma peca e 2 com duas; as 7 sao figura, nenhuma e posicao.
+
+    A medida so passou a existir com o classificador novo: o antigo lia a estrela impressa como
+    bispo preto e o decodificador punha dois reis onde nao havia nenhum, entao nada chegava aqui
+    vazio. `MISSING_KING` vem junto e esta certo, mas sozinho convida a acrescentar os reis, e
+    nao ha rei a acrescentar -- por isso `INVALID_READING` vem antes dele na lista.
+    """
+    reasons = _reasons(fen="8/8/8/8/8/8/8/8 w - - 0 1")
+
+    assert reasons[:2] == [ReviewReason.INVALID_READING, ReviewReason.MISSING_KING]
+    # Com uma peca so ja ha o que corrigir casa a casa, e a regra nao se mete.
+    assert ReviewReason.INVALID_READING not in _reasons(fen="8/8/8/8/8/8/8/7K w - - 0 1")
+
+
 def test_an_orientation_nobody_chose_is_not_ambiguous():
     """Margem `None`: orientacao imposta ou registro antigo -- nao ha escolha a julgar."""
     assert _reasons(orientation_margin=None) == []

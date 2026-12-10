@@ -254,31 +254,46 @@ def reading_is_not_a_position(provenance: DiagramProvenance) -> bool:
       ou o traço de uma seta não é nenhuma delas. Quando a classe escolhida fica abaixo de
       `UNREADABLE_SQUARE_CONFIDENCE` em mais de `MAX_UNREADABLE_SQUARES` casas, o que foi
       recortado não se leu como um tabuleiro de 64 símbolos conhecidos.
+    - **O tabuleiro vazio** (R-601). Livro nenhum imprime um diagrama de 64 casas vazias: a
+      figura que sai assim é a grade que o autor desenha para falar de casas, não de peças --
+      no *Meu Sistema* a p. 11 é literalmente um tabuleiro vazio cortado ao meio por um traço.
+      Esta medida nasceu com o classificador novo, e é a que o antigo tornava impossível: ele
+      lia a estrela impressa como bispo preto, e o decodificador punha dois reis onde não havia
+      nenhum, então o tabuleiro vazio nunca chegava aqui vazio. Sem ela a figura cai em
+      `MISSING_KING`, que é o convite errado: não há rei a acrescentar, não há posição.
 
     **A legalidade fica de fora de propósito.** Falta um rei, há um peão na primeira fila:
     é uma casa lida errado, e é exatamente o que o editor de posição conserta num clique
     (`ILLEGAL`, `MISSING_KING`, `IMPOSSIBLE` já dizem isso). A pergunta aqui é outra, e os
     dois limiares são de grau: não "esta posição é ilegal", e sim "não há posição aqui".
 
-    Medido nos 1 525 diagramas dos quatro livros de teste: 33 leituras marcadas, 25 no
-    *100 Finais*, 5 no Hansen, 3 no *Meu Sistema*, 0 no *Stonewall*. Olhando o recorte de
-    página das 33, nenhuma é a posição que o livro imprime -- 10 não são tabuleiro nenhum
-    (duas tabelas de estatísticas, a tabela da fonte de diagramas, figuras de algarismos),
-    15 são tabuleiro com marcas por cima, 3 são dois diagramas vizinhos num recorte só, e 5
-    são tabuleiro miúdo que a rede leu errado de ponta a ponta. As 33 já estavam pendentes
-    por outro motivo, então a regra não tira nenhuma leitura de "aceita": o que ela
-    acrescenta é **dizer que ali não há posição a corrigir**.
+    **Os dois limiares continuam onde estavam, e foi medido** (R-601). Nos 1 522 diagramas
+    relidos com o classificador novo, o exército excedente vale 0 em 1 513 leituras, 1 em 6,
+    2 em 2 e 15 em uma: `> 1` marca as 3 de cima, e as 3 são figura e não posição (olhadas no
+    recorte: a grade de algarismos da p. 21, a figura de quatro quartos de tabuleiro da p. 24
+    e o recorte duplo da p. 111 do *Meu Sistema*). Descer para `> 0` levaria junto a p. 50 do
+    Hansen e a p. 112 do *Meu Sistema*, que são diagramas de verdade lidos errado -- ali **há**
+    posição, e o editor conserta. As casas ilegíveis valem 0 em 1 514, 1 em 4, 2 em 2, 4 em uma
+    e 13 em uma: o vão de 4 para 13 cai em cima do 5.
 
-    O que ela não pega: o tabuleiro com uma ou duas marcas só. A p. 291 do *100 Finais*, com
-    `1` e `2` impressos em quatro casas, fica em exército 1 e cinco casas ilegíveis -- abaixo
-    dos dois limiares, e continua na fila como "confiança baixa". Baixar os limiares custaria
-    as posições de promoção de verdade, que num livro de finais são o assunto.
+    **O que mudou foi o alcance, e por que.** Com o modelo antigo a regra marcava 34 leituras;
+    com o novo marca 3. A estrela deixou de virar bispo, então o exército parou de estourar --
+    a figura que antes saía com 8 bispos pretos agora sai vazia, e é a medida nova que a pega.
+    Olhando os recortes das 3 marcadas, nenhuma é posição: precisão 3 de 3.
+
+    O que ela não pega: o tabuleiro com uma ou duas marcas só, e o meio-diagrama. A p. 291 do
+    *100 Finais*, com `1` e `2` impressos em quatro casas, fica em exército 0 e duas casas
+    ilegíveis, e continua na fila como "confiança baixa"; a p. 27 e a p. 111 d0 do *Meu
+    Sistema*, dois meio-diagramas num recorte só, saem como posição plausível e caem em
+    `MISSING_KING`. Baixar os limiares custaria as posições de promoção de verdade, que num
+    livro de finais são o assunto.
 
     Lê só o que o registro já grava (`fen` e `square_confidence`), e por isso vale para o
     projeto que o dono já tem, sem uma segunda passada de OCR.
     """
     unreadable = sum(1 for value in provenance.square_confidence.values() if value < UNREADABLE_SQUARE_CONFIDENCE)
-    return army_excess(provenance.placement) > MAX_ARMY_EXCESS or unreadable > MAX_UNREADABLE_SQUARES
+    vazio = not any(character.isalpha() for character in provenance.placement)
+    return vazio or army_excess(provenance.placement) > MAX_ARMY_EXCESS or unreadable > MAX_UNREADABLE_SQUARES
 
 
 def review_reasons(
