@@ -75,6 +75,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 58 | Diálogos em português: tradução do Qt na abertura | 2 commits | ✅ 2026-12-10 (branch `fase-58`) |
 | 59 | Motivo "leitura inválida"; linha que volta atrás abre parágrafo; ramos `a) b) c)`; ponto final no fim do parágrafo | 5 commits | ✅ 2026-12-10 (branch `fase-59`) |
 | 60 | Pesos e código de leitura do ChessVisionOFF; "leitura inválida" recalibrada | 4 commits | ✅ 2026-12-10 (branch `fase-60`) |
+| 61 | A fila e os textos separam o lado a jogar de "não sei ler isto" | 2 commits | ✅ 2026-12-10 (branch `fase-61`) |
 
 ---
 
@@ -2435,10 +2436,36 @@ leitura".
 > O que ficou aberto:
 > - Hansen p. 50: o leitor novo acerta o bispo de b5 e lê a dama branca de d1 como preta; a
 >   partida cai de 10 lances para 1 (fica na fila, confiança 51,8 %).
-> - 90,6 % das leituras seguem pendentes, 1 274 de 1 379 só por "lado a jogar incerto": a fila
->   mistura "não sei de quem é a vez" com "não sei ler isto".
+> - ~~90,6 % das leituras seguem pendentes, 1 274 de 1 379 só por "lado a jogar incerto": a fila
+>   mistura "não sei de quem é a vez" com "não sei ler isto".~~ (Fase 61; a conta certa é 956
+>   só pelo lado.)
 > - O meio-diagrama (dois tabuleiros num recorte) sai como posição plausível; pegá-lo é medida
 >   de detecção, não de leitura.
+
+---
+
+## Fase 61 — O lado a jogar à parte
+
+**Objetivo:** a fila de revisão misturava "não sei de quem é a vez" com "não sei ler isto", e
+todo diagrama pendente dizia "revisão necessária" no texto. Decisões do dono de 2026-12-10:
+"Fila e textos"; e, medido que 369 das pendentes esperam pelo roque deduzido, "deixar como
+está" (o roque segue sendo pendência de leitura).
+
+> **Feita em 2026-12-10; 1 commit de código (`b6f9160`).**
+>
+> - **A conta:** das 1 379 pendentes dos quatro livros, **956** esperam só pelo lado (a Fase 60
+>   dizia 1 274, que é quantas *têm* o lado entre os motivos). Das 423 outras, 369 têm o roque
+>   deduzido (100 só ele) e 54 pedem de fato que se confira a leitura.
+> - **Fila:** o filtro "Estado" ganha "Pendentes de leitura" (onde a fila abre) e "Só lado a
+>   jogar"; "Pendentes" e "Todos" continuam. A contagem diz as duas pendências da fila inteira.
+> - **Resumo do PDF inteiro:** "N pendente(s) de revisão, M só pelo lado a jogar".
+> - **Comentário do diagrama:** "lado a jogar incerto" no lugar de "revisão necessária" quando o
+>   lado é o único motivo; `[DiagramOCRReview]` continua "1". O comentário que um projeto
+>   gravado antes escreveu continua valendo como gerado (`_Generated.legacy`): sem isso, decidir
+>   a vez na fila deixava o bloco inteiro como estava, o FEN junto.
+> - **Os quatro livros:** números iguais aos da Fase 60; no PGN, dos 1 190 "revisão necessária",
+>   868 viram "lado a jogar incerto" e 322 continuam. Saídas em `testes-livros/fase-61/`.
+> - Suíte 2 521 → 2 530 na 1.ª tentativa; portões verdes.
 
 ---
 
