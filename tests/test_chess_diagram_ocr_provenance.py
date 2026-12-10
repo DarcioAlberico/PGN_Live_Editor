@@ -10,11 +10,23 @@ from __future__ import annotations
 import _isolation  # noqa: F401
 import pytest
 
-from pgn_live_editor.chess_diagram_ocr.config import ACCEPT_MIN_CONFIDENCE, ORIENTATION_MIN_MARGIN
+from pgn_live_editor.chess_diagram_ocr.config import (
+    ACCEPT_MIN_CONFIDENCE,
+    MAX_ARMY_EXCESS,
+    MAX_UNREADABLE_SQUARES,
+    ORIENTATION_MIN_MARGIN,
+    UNREADABLE_SQUARE_CONFIDENCE,
+)
 from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance, ReviewReason, review_reasons
 
 # As duas vezes sao legais e nada ataca nenhum rei.
 QUIET = "8/8/5N2/8/7p/8/8/5K1k w - - 0 1"
+
+
+def _unreadable(count: int) -> dict[str, float]:
+    """`count` casas lidas abaixo do limiar de ilegivel, e o resto da leitura confiante."""
+    names = [f"{file_}{rank}" for rank in range(1, 9) for file_ in "abcdefgh"]
+    return {name: (UNREADABLE_SQUARE_CONFIDENCE - 0.01 if index < count else 0.999) for index, name in enumerate(names)}
 
 
 def _provenance(**fields) -> DiagramProvenance:
@@ -64,6 +76,16 @@ def test_a_clean_reading_has_nothing_to_review():
         ),
         pytest.param({"castling": "K", "castling_source": "inferred"}, ReviewReason.CASTLING_INFERRED, id="roque"),
         pytest.param({"repaired_squares": ["f6"]}, ReviewReason.REPAIRED, id="reparo"),
+        pytest.param(
+            {"fen": "8/8/8/8/8/8/8/1QQQK1k1 w - - 0 1"},
+            ReviewReason.INVALID_READING,
+            id="exercito-longe-do-inicial",
+        ),
+        pytest.param(
+            {"square_confidence": _unreadable(MAX_UNREADABLE_SQUARES + 1)},
+            ReviewReason.INVALID_READING,
+            id="casas-ilegiveis-demais",
+        ),
     ],
 )
 def test_each_rule_of_the_spec_table_gives_its_reason(defect, reason):
@@ -89,7 +111,8 @@ def test_the_thresholds_themselves_still_pass():
 def test_every_reason_that_applies_is_listed_in_the_table_order():
     reasons = _reasons(
         confidence=0.3,
-        fen="8/8/8/8/8/8/4P3/4K3 w - - 0 1",
+        # Tres damas brancas (dois homens alem do exercito inicial) e nenhum rei preto.
+        fen="QQQ5/8/8/8/8/8/4P3/4K3 w - - 0 1",
         orientation_margin=-0.1,
         side_source="default",
         castling="K",
@@ -98,6 +121,7 @@ def test_every_reason_that_applies_is_listed_in_the_table_order():
     )
 
     assert reasons == [
+        ReviewReason.INVALID_READING,
         ReviewReason.LOW_CONFIDENCE,
         ReviewReason.MISSING_KING,
         ReviewReason.AMBIGUOUS_ORIENTATION,
@@ -136,3 +160,27 @@ def test_every_reason_has_a_short_label_for_the_queue():
 
     assert all(0 < len(label) <= 25 for label in labels)
     assert len(set(labels)) == len(labels)
+
+
+def test_a_reading_that_is_not_a_position_says_so_before_anything_else():
+    """A figura de "valor das casas" do *100 Finais*: 63 peoes brancos e um rei."""
+    reasons = _reasons(
+        confidence=0.27,
+        fen="PPPPPPPP/PPPPPPPP/PPPPPPPP/PPPPPPPP/PPPKPPPP/PPPPPPPP/PPPPPPPP/PPPPPPPP w - - 0 1",
+    )
+
+    assert reasons[0] is ReviewReason.INVALID_READING
+
+
+def test_the_thresholds_of_the_new_rule_themselves_still_pass():
+    assert _reasons(square_confidence=_unreadable(MAX_UNREADABLE_SQUARES)) == []
+    # Uma dama promovida e comum num livro de finais, e nao condena a leitura.
+    assert MAX_ARMY_EXCESS == 1
+    assert _reasons(fen="8/8/8/8/8/8/8/2QQK1k1 w - - 0 1") == []
+
+
+def test_a_position_the_person_typed_is_never_called_an_invalid_reading():
+    """Revisada a mao, a leitura nao existe mais: so a legalidade do FEN dela julga."""
+    marked = {"fen": "8/8/8/8/8/8/8/1QQQK1k1 w - - 0 1", "square_confidence": _unreadable(64)}
+
+    assert _reasons(side_source="manual", **marked) == []

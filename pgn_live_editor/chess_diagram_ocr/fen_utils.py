@@ -170,6 +170,53 @@ def _normalize_fen(fen: str) -> str:
     return fen
 
 
+_INITIAL_COUNTS: tuple[tuple[chess.PieceType, int], ...] = (
+    (chess.KNIGHT, 2),
+    (chess.ROOK, 2),
+    (chess.QUEEN, 1),
+)
+
+
+def army_excess(placement: str) -> int:
+    """Quantos homens esta colocação tem além do exército com que uma partida começa.
+
+    Pelo lado que tem mais. Um lado começa com oito peões, dois cavalos, duas torres, uma
+    dama e dois bispos -- um de casa clara e um de casa escura --, e conta cada homem fora
+    disso:
+
+    - peça além do conjunto inicial, pela cor da casa no caso do bispo: três bispos de casa
+      escura são dois a mais, por mais que "três bispos" soe como um;
+    - peão além do oitavo, e peão parado na primeira ou na oitava fila, que promoção
+      nenhuma explica.
+
+    **Não é a legalidade**, que `check_position` já diz. Uma posição com três damas é legal
+    -- dois peões promoveram -- e o número aqui é 2. O que ele mede é a distância entre o
+    exército que a leitura descreve e o de um diagrama de livro, e é por isso que ele serve
+    à política de revisão (R-505): a estrela impressa sobre a casa, no *100 Finais*, sai do
+    classificador como bispo preto, e um diagrama de oito estrelas vira oito bispos que
+    nenhuma partida produziria.
+
+    Zero quando a colocação não se lê -- aí não há exército a medir, e quem reporta isso é
+    `check_position`, que devolve `is_fatal` para o FEN que não se interpreta (R-903).
+    """
+    board = chess.Board(None)
+    try:
+        board.set_board_fen(str(placement).split(" ")[0])
+    except (ValueError, AttributeError, TypeError):
+        return 0
+    excess = []
+    for color in (chess.WHITE, chess.BLACK):
+        extra = sum(max(0, len(board.pieces(piece, color)) - initial) for piece, initial in _INITIAL_COUNTS)
+        bishops = board.pieces(chess.BISHOP, color)
+        extra += max(0, len(bishops & chess.BB_LIGHT_SQUARES) - 1)
+        extra += max(0, len(bishops & chess.BB_DARK_SQUARES) - 1)
+        pawns = board.pieces(chess.PAWN, color)
+        extra += max(0, len(pawns) - 8)
+        extra += len(pawns & (chess.BB_RANK_1 | chess.BB_RANK_8))
+        excess.append(extra)
+    return max(excess)
+
+
 def square_name(index: int) -> str:
     """Nome algébrico da casa a partir do índice em ordem de leitura (0 = a8, 63 = h1).
 

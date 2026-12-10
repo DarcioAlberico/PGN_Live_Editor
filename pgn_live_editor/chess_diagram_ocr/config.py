@@ -53,6 +53,28 @@ MAX_DECODE_CHANGES = 6
 # mais para a fila.
 ACCEPT_MIN_CONFIDENCE = 0.80
 
+# Politica de revisao (R-505): abaixo desta confianca a casa nao foi lida -- a classe
+# escolhida ficou com menos da metade da massa de probabilidade.
+UNREADABLE_SQUARE_CONFIDENCE = 0.50
+
+# Acima deste numero de casas ilegiveis a leitura nao descreve posicao nenhuma
+# (`ReviewReason.INVALID_READING`). Medido nos 1 525 diagramas dos quatro livros de teste:
+# 1 441 leituras nao tem nenhuma casa abaixo de 0,50, 69 tem de 1 a 5, nenhuma tem 6, e as
+# 15 de 7 para cima sao todas leitura que nao e a posicao da pagina (tabela de estatisticas,
+# figura de algarismos nas casas, tabuleiro miudo que saiu ilegivel), conferida uma a uma no
+# recorte. O limiar cai num vao do histograma: nada mora entre 5 e 7.
+MAX_UNREADABLE_SQUARES = 5
+
+# Acima de quantos homens alem do exercito inicial a leitura deixa de descrever posicao
+# (`fen_utils.army_excess`). Um homem a mais e comum num livro de finais -- uma dama
+# promovida --, e tambem e o que uma casa lida errado produz; dois no mesmo lado
+# praticamente nao acontecem num diagrama impresso, e sao exatamente o que uma figura com
+# marcas sobre as casas produz, porque a estrela do livro vira bispo preto.
+# Medido nos mesmos 1 525: 1 481 leituras estao no exercito inicial, 15 tem um homem a mais
+# (entre elas posicoes de promocao de verdade), e as 29 com dois ou mais sao todas leitura
+# que nao e a posicao da pagina, conferida uma a uma no recorte.
+MAX_ARMY_EXCESS = 1
+
 OrientationMode = Literal["auto", "0", "180"]
 
 # Orientacao decidida por diagrama em vez de um checkbox global (S-13).

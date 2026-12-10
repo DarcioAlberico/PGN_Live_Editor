@@ -14,6 +14,7 @@ from chess_diagram_fixture import class_indices, turned
 
 from pgn_live_editor.chess_diagram_ocr.config import PIECE_TO_IDX
 from pgn_live_editor.chess_diagram_ocr.fen_utils import (
+    army_excess,
     check_position,
     fen_from_class_indices,
     pawn_direction_score,
@@ -116,3 +117,31 @@ def test_pawns_say_nothing_when_one_colour_has_none(placement):
 def test_the_pawn_score_needs_64_squares():
     with pytest.raises(ValueError):
         pawn_direction_score([0] * 63)
+
+
+@pytest.mark.parametrize(
+    ("placement", "excess"),
+    [
+        pytest.param(INITIAL, 0, id="exercito-inicial"),
+        pytest.param(KINGS_ONLY, 0, id="so-os-reis"),
+        pytest.param("4k3/8/8/8/8/8/8/3QK3", 0, id="uma-dama"),
+        pytest.param("4k3/8/8/8/8/8/8/2QQK3", 1, id="duas-damas-um-homem-a-mais"),
+        pytest.param("4k3/8/8/8/8/8/8/1QQQK3", 2, id="tres-damas-dois-homens-a-mais"),
+        pytest.param("4k3/8/8/8/8/8/8/2BBK3", 0, id="os-dois-bispos-de-casas-diferentes"),
+        # c1 e e1 sao as duas de casa escura: o segundo bispo escuro e um homem a mais.
+        pytest.param("4k3/8/8/8/8/8/8/2B1B1K1", 1, id="dois-bispos-da-mesma-cor-de-casa"),
+        pytest.param("4k3/8/8/8/8/8/8/1RR1KR2", 1, id="tres-torres"),
+        pytest.param("4k3/8/8/8/8/PPPPPPPP/PPPPPPPP/4K3", 8, id="dezesseis-peoes"),
+        # Peao na primeira fila: promocao nenhuma o explica.
+        pytest.param("4k3/8/8/8/8/8/8/PP2K3", 2, id="peoes-na-primeira-fila"),
+        # A figura de casas marcadas do *100 Finais*: cada estrela saiu como bispo preto.
+        pytest.param("R7/6k1/P3b3/5bbb/5bbb/4bKb1/5b2/r7", 8, id="tabuleiro-de-estrelas"),
+        pytest.param("lixo", 0, id="colocacao-que-nao-se-le"),
+    ],
+)
+def test_men_beyond_the_opening_army_are_counted(placement, excess):
+    assert army_excess(placement) == excess
+
+
+def test_the_count_is_of_the_side_that_has_more():
+    assert army_excess("1qqqk3/8/8/8/8/8/8/2QQK3") == 2

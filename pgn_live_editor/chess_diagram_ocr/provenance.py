@@ -13,8 +13,14 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal, cast
 
-from .config import ACCEPT_MIN_CONFIDENCE, ORIENTATION_MIN_MARGIN
-from .fen_utils import check_position
+from .config import (
+    ACCEPT_MIN_CONFIDENCE,
+    MAX_ARMY_EXCESS,
+    MAX_UNREADABLE_SQUARES,
+    ORIENTATION_MIN_MARGIN,
+    UNREADABLE_SQUARE_CONFIDENCE,
+)
+from .fen_utils import army_excess, check_position
 from .record_fields import as_float, as_optional_float, as_sequence
 
 SIDE_SOURCE_MANUAL = "manual"
@@ -199,6 +205,7 @@ def castling_deduced(*, castling_source: str, side_source: str) -> bool:
 class ReviewReason(StrEnum):
     """Por que um diagrama lido vai para a fila de revisao (SPEC v3 6.4)."""
 
+    INVALID_READING = "INVALID_READING"
     LOW_CONFIDENCE = "LOW_CONFIDENCE"
     ILLEGAL = "ILLEGAL"
     MISSING_KING = "MISSING_KING"
@@ -216,6 +223,7 @@ class ReviewReason(StrEnum):
 
 
 _REASON_LABELS: dict[ReviewReason, str] = {
+    ReviewReason.INVALID_READING: "leitura inválida",
     ReviewReason.LOW_CONFIDENCE: "confiança baixa",
     ReviewReason.ILLEGAL: "posição ilegal",
     ReviewReason.MISSING_KING: "falta um rei",
@@ -229,6 +237,51 @@ _REASON_LABELS: dict[ReviewReason, str] = {
 }
 
 
+def reading_is_not_a_position(provenance: DiagramProvenance) -> bool:
+    """Esta leitura não é a posição de um tabuleiro, e corrigi-la casa a casa não cabe.
+
+    A fila e o editor de posição existem para o diagrama que a rede leu mal. Nem tudo que
+    chega até eles é diagrama: o detector de imagem embutida aceita uma tabela de
+    estatísticas pelo tamanho e pelo aspecto, o livro imprime figuras que são a grade 8×8 com
+    um algarismo em cada casa, e marca o tabuleiro de verdade com estrelas, pontos e setas
+    por cima das casas. Nos três casos sai um FEN, e hoje ele abre uma partida como qualquer
+    outro. Duas medidas, nenhuma delas um campo novo no registro, separam esses casos:
+
+    - **Exército longe demais do inicial** (`fen_utils.army_excess`). A estrela do livro sai
+      como bispo preto, e oito estrelas viram oito bispos: legal pelas regras, porque sobra
+      peão para promover, e impossível num diagrama impresso. A figura de "valor das casas"
+      do *100 Finais*, com um número em cada uma das 64 casas, sai com 63 peões brancos.
+    - **Casas ilegíveis demais**. A rede classifica 64 células em 13 classes, e um algarismo
+      ou o traço de uma seta não é nenhuma delas. Quando a classe escolhida fica abaixo de
+      `UNREADABLE_SQUARE_CONFIDENCE` em mais de `MAX_UNREADABLE_SQUARES` casas, o que foi
+      recortado não se leu como um tabuleiro de 64 símbolos conhecidos.
+
+    **A legalidade fica de fora de propósito.** Falta um rei, há um peão na primeira fila:
+    é uma casa lida errado, e é exatamente o que o editor de posição conserta num clique
+    (`ILLEGAL`, `MISSING_KING`, `IMPOSSIBLE` já dizem isso). A pergunta aqui é outra, e os
+    dois limiares são de grau: não "esta posição é ilegal", e sim "não há posição aqui".
+
+    Medido nos 1 525 diagramas dos quatro livros de teste: 33 leituras marcadas, 25 no
+    *100 Finais*, 5 no Hansen, 3 no *Meu Sistema*, 0 no *Stonewall*. Olhando o recorte de
+    página das 33, nenhuma é a posição que o livro imprime -- 10 não são tabuleiro nenhum
+    (duas tabelas de estatísticas, a tabela da fonte de diagramas, figuras de algarismos),
+    15 são tabuleiro com marcas por cima, 3 são dois diagramas vizinhos num recorte só, e 5
+    são tabuleiro miúdo que a rede leu errado de ponta a ponta. As 33 já estavam pendentes
+    por outro motivo, então a regra não tira nenhuma leitura de "aceita": o que ela
+    acrescenta é **dizer que ali não há posição a corrigir**.
+
+    O que ela não pega: o tabuleiro com uma ou duas marcas só. A p. 291 do *100 Finais*, com
+    `1` e `2` impressos em quatro casas, fica em exército 1 e cinco casas ilegíveis -- abaixo
+    dos dois limiares, e continua na fila como "confiança baixa". Baixar os limiares custaria
+    as posições de promoção de verdade, que num livro de finais são o assunto.
+
+    Lê só o que o registro já grava (`fen` e `square_confidence`), e por isso vale para o
+    projeto que o dono já tem, sem uma segunda passada de OCR.
+    """
+    unreadable = sum(1 for value in provenance.square_confidence.values() if value < UNREADABLE_SQUARE_CONFIDENCE)
+    return army_excess(provenance.placement) > MAX_ARMY_EXCESS or unreadable > MAX_UNREADABLE_SQUARES
+
+
 def review_reasons(
     provenance: DiagramProvenance,
     *,
@@ -240,6 +293,10 @@ def review_reasons(
 
     `confidence` e a confianca minima por casa. A legalidade e a do proprio `provenance.fen`, e
     nao uma passada ao lado.
+
+    `INVALID_READING` vem primeiro porque responde antes das outras: dizer "confianca baixa" de
+    uma tabela de estatisticas convida a corrigi-la casa a casa, e nao ha o que corrigir. Ver
+    `reading_is_not_a_position`.
 
     A orientacao se julga pela margem com sinal. `orientation_ambiguous`, o veredito da cascata,
     so vale quando nao ha margem gravada (registro antigo). Com margem, o que ele marcaria a mais
@@ -266,6 +323,7 @@ def review_reasons(
     machine = provenance.side_source not in CONFIRMED_SOURCES
     margin = provenance.orientation_margin
     rules = (
+        (ReviewReason.INVALID_READING, machine and reading_is_not_a_position(provenance)),
         (ReviewReason.LOW_CONFIDENCE, machine and confidence < ACCEPT_MIN_CONFIDENCE),
         (ReviewReason.ILLEGAL, not position.is_legal and not position.missing_king and not position.impossible),
         (ReviewReason.MISSING_KING, position.missing_king),

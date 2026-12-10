@@ -523,6 +523,7 @@ pura, uma linha por regra:
 
 | Regra | Razão | Só na leitura |
 |---|---|---|
+| `reading_is_not_a_position(p)`: `fen_utils.army_excess(p.placement) > MAX_ARMY_EXCESS` (1) ou mais de `MAX_UNREADABLE_SQUARES` (5) casas com confiança abaixo de `UNREADABLE_SQUARE_CONFIDENCE` (0,50) | `INVALID_READING` | sim |
 | `confidence < ACCEPT_MIN_CONFIDENCE` (hoje 0,80 em `chess_diagram_ocr/config.py:47`) | `LOW_CONFIDENCE` | sim |
 | posição ilegal / rei ausente / dois reis em xeque | `ILLEGAL` / `MISSING_KING` / `IMPOSSIBLE` | não |
 | `orientation_margin < ORIENTATION_MIN_MARGIN` (inclui margem negativa; 0,10, medido em 2 588 diagramas: a menor margem entre leituras confiantes é 0,111; sem margem gravada vale o `orientation_ambiguous` antigo) | `AMBIGUOUS_ORIENTATION` | sim |
@@ -537,6 +538,26 @@ pura, uma linha por regra:
 margem de orientação, roque inferido, casas reparadas e lance contrariado descrevem a
 leitura, e não a posição que a pessoa ou os lances puseram no lugar dela. A legalidade
 continua valendo sempre, porque ela é a do `fen` que o registro carrega agora.
+
+**`INVALID_READING`.** Nem tudo que chega à fila é diagrama. O detector de imagem
+embutida aceita uma tabela de estatísticas pelo tamanho e pelo aspecto, o livro imprime
+figuras que são a grade 8×8 com um algarismo em cada casa, e marca o tabuleiro de verdade
+com estrelas, pontos e setas por cima das casas. Nos três casos sai um FEN que abre
+uma partida como qualquer outro, e o editor de posição da Fase 54 não tem o que corrigir
+ali. Duas medidas do que o registro já grava separam esses casos, e são de grau, não de
+legalidade: o exército que a leitura descreve está longe demais do inicial
+(`fen_utils.army_excess`: a estrela do *100 Finais* sai como bispo preto, e oito estrelas
+viram oito bispos), ou casas demais ficaram abaixo da metade da massa de probabilidade (a
+rede classifica 64 células em 13 classes, e um algarismo não é nenhuma delas).
+
+A legalidade fica de fora de propósito: falta um rei, há um peão na primeira fila, isso é
+uma casa lida errado, é o que o editor conserta, e `ILLEGAL`/`MISSING_KING`/`IMPOSSIBLE` já
+dizem. Medido nos 1 525 diagramas dos quatro livros: 33 leituras marcadas (25/5/3/0), as 33
+já pendentes por outro motivo, nenhuma sai de aceita. Olhando o recorte de página das 33,
+nenhuma é a posição que o livro imprime. Os dois limiares caem em vãos do histograma:
+nenhuma leitura tem exatamente 6 casas ilegíveis, e as 15 com um homem a mais no exército
+incluem posições de promoção de verdade. Fica de fora o tabuleiro com uma ou duas marcas só
+(a p. 291 do *100 Finais*), que continua na fila por confiança baixa.
 
 **`side_contradicted` (Fase 46, `0157030`).** O primeiro lance que o livro imprime depois
 do diagrama é um lance que só o outro lado poderia estar fazendo: jogável com a vez
