@@ -318,7 +318,7 @@ class _Game:
             side_was_guessed(segment.headers),
         )
 
-    def absorb(self, raw_text: str, segment: GameSegment, at: int) -> None:
+    def absorb(self, raw_text: str, segment: GameSegment, at: int, *, as_variation: bool = False) -> None:
         """O bloco de cabecalho do diagrama sai, `{[#]}` entra em `at` com o comentario, o corpo no fim.
 
         O comentario vai junto da marca, e nao fica onde o bloco estava. Ele e a unica coisa
@@ -326,6 +326,11 @@ class _Game:
         este diagrama ja tem lugar no texto (`diagram_text.place_in_text`) -- e ali ele
         tambem passa a estar ao lado do lance que leva a posicao, e nao ate dez meio-lances
         adiante, onde a pagina extraida por acaso trouxe o bloco.
+
+        `as_variation` poe o corpo entre parenteses **na marca**, em vez de no fim: ele
+        continua da posicao do diagrama, e nao de onde a linha parou
+        (`_Reader.body_continues_from_the_mark`). O corpo fica onde a `[FEN]` do bloco o
+        ancorava, que e o que a juncao tira do texto.
         """
         body = raw_text[segment.raw_offset : segment.end_offset]
         head, comment = _without_trailing_comment(self.text)
@@ -333,7 +338,10 @@ class _Game:
         # ancora deste diagrama no texto, e dois livros com a mesma pagina e o mesmo numero de
         # diagrama escreviam ali comentarios iguais (`diagram_text.with_pdf_in_origin`).
         comment = with_pdf_in_origin(comment, segment.headers.get("Site", ""))
-        self.text = f"{head[:at]} {DIAGRAM_MARK}{comment}{head[at:]}{body}"
+        if as_variation:
+            self.text = f"{head[:at]} {DIAGRAM_MARK}{comment} ( {body.strip()} ){head[at:]}"
+        else:
+            self.text = f"{head[:at]} {DIAGRAM_MARK}{comment}{head[at:]}{body}"
 
 
 def _without_trailing_comment(text: str) -> tuple[str, str]:
@@ -378,9 +386,16 @@ def _absorb(game: _Game, raw_text: str, segment: GameSegment, reader: _Reader) -
         return verdict(NO_MOVES)
     for plies_back, move in enumerate(reversed(main_line[-MERGE_LOOKBACK_PLIES:])):
         board = _board_after(move)
-        if board is not None and board.board_fen() == placement:
-            game.absorb(raw_text, segment, nag_end_of(game.text, move))
-            return verdict(MERGED, plies_back, board.fen())
+        if board is None or board.board_fen() != placement:
+            continue
+        # Atras do fim da linha, o corpo abaixo do bloco pode ser alternativa ao lance que o
+        # livro imprimiu depois da marca, e nao a continuacao da partida.
+        body = raw_text[segment.raw_offset : segment.end_offset]
+        alternative = plies_back > 0 and reader.body_continues_from_the_mark(
+            body, board, main_line[-plies_back], main_line[-1]
+        )
+        game.absorb(raw_text, segment, nag_end_of(game.text, move), as_variation=alternative)
+        return verdict(MERGED, plies_back, board.fen())
     return verdict(MISMATCH)
 
 
@@ -477,6 +492,36 @@ class _Reader:
             start_fen=game.start_fen,
             start_side_guessed=game.side_guessed,
         ).moves
+
+    def body_continues_from_the_mark(
+        self, body: str, at_the_mark: chess.Board, after_the_mark: MoveNode, end_of_line: MoveNode
+    ) -> bool:
+        """O corpo abaixo do bloco parte da posicao do diagrama, e nao de onde a linha parou.
+
+        So se pergunta atras do fim da linha (`plies_back > 0`), que e quando as duas posicoes
+        sao diferentes. A pagina extraida trouxe o bloco depois dos lances que o livro imprimiu
+        ao lado do diagrama, e dai o corpo pode ser uma de duas coisas: a alternativa ao lance
+        que ficou acima do bloco ("37...b4! teria ganhado mais rapido"), que parte da posicao da
+        marca, ou a continuacao da partida, que parte do fim da linha.
+
+        Mesma forma de `other_side_plays_first`: a condicao de fundo e que a **posicao da marca
+        tenha de poder jogar** o primeiro lance do corpo; depois um dos dois desempates -- o
+        numero impresso do corpo e o do lance que vem logo depois da marca (`37...` sobre
+        `37...Rxe4`), ou o fim da linha nao joga aquele lance. Legal nos dois lugares com o
+        numero de acordo com o fim da linha e continuacao, e corpo sem lance tampouco muda de
+        lugar.
+
+        Medido nos quatro livros de teste, nas 48 juncoes com `plies_back > 0`: 19 corpos so a
+        posicao da marca joga, 14 so o fim da linha, 7 as duas e 8 nenhuma. Dos 7 de "as duas",
+        4 trazem o numero impresso do lance de depois da marca.
+        """
+        number, move = _first_move(self._tokenizer.tokenize(self._normalizer.normalize_with_mapping(body, 0)))
+        if move is None or not self._plays(at_the_mark, at_the_mark.turn, move.value):
+            return False
+        if number is not None and number.value == after_the_mark.number:
+            return True
+        end = _board_after(end_of_line)
+        return end is None or not self._plays(end, end.turn, move.value)
 
     def other_side_plays_first(self, game: _Game) -> bool:
         """O primeiro lance deste texto e um lance que so o outro lado poderia estar fazendo.

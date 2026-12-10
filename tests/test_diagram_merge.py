@@ -34,8 +34,11 @@ from pgn_live_editor.core.diagram_text import (
     mark_comment,
     place_in_text,
 )
-from pgn_live_editor.core.fen_tools import DIAGRAM_MARK
+from pgn_live_editor.core.fen_tools import DIAGRAM_MARK, start_fen_of
 from pgn_live_editor.core.game_splitter import split_games
+from pgn_live_editor.core.normalizer import LiveTextNormalizer
+from pgn_live_editor.core.parser import TolerantParser
+from pgn_live_editor.core.tokenizer import PGNTokenizer
 
 # 1.e4 e5 2.Nf3 Nc6 3.Bb5, a posicao mais citada que existe: e dela que partem os blocos.
 OPENING = "1.e4 e5 2.Nf3 Nc6 3.Bb5"
@@ -341,6 +344,98 @@ class GuessedSideOfTheGameAboveTests(unittest.TestCase):
         # ao diagrama de baixo numa posicao que nao e a dele, e os dois blocos ficam no texto.
         self.assertEqual([NO_MOVES, MISMATCH], [verdict.reason for verdict in result.verdicts])
         self.assertNotIn(DIAGRAM_MARK, result.text)
+
+
+def read_moves(text: str) -> tuple[list[str], list[str]]:
+    """Os SAN de todos os lances que o editor le na primeira partida deste texto, e os alertas.
+
+    A pergunta das `AbsorbedBodyTests` e se os lances que a pagina imprimiu continuam sendo
+    lances depois da juncao, e isso so o parser responde: ele e quem recusa um lance que a
+    posicao nao joga (`UNRECOGNIZED_MOVE`), e e a exportacao que depois deixa esse lance de
+    fora.
+    """
+    segment = split_games(text)[0]
+    normalized = LiveTextNormalizer().normalize_with_mapping(segment.body, segment.raw_offset)
+    ast = TolerantParser(locale="en").parse(
+        PGNTokenizer().tokenize(normalized), start_fen=start_fen_of(segment.headers)
+    )
+
+    def every(moves):
+        for move in moves:
+            yield move.display_san
+            for variation in move.variations:
+                yield from every(variation)
+
+    return list(every(ast.moves)), [issue.code for issue in ast.issues]
+
+
+class AbsorbedBodyTests(unittest.TestCase):
+    """O que o livro imprimiu **abaixo** do bloco parte da posicao do diagrama, e nao do fim da linha.
+
+    A pagina extraida as vezes traz o bloco alguns meio-lances depois do lance que leva a
+    posicao (`MERGE_LOOKBACK_PLIES`), e dai as duas posicoes sao diferentes. Enfiado no fim da
+    linha, o corpo que era alternativa ao lance impresso acima do bloco ficava com todo lance
+    ilegal, e a `[FEN]` do bloco, que era o que o ancorava, saiu do texto com a juncao: eram 25
+    dos 30 lances de uma partida do *Stonewall* (pagina 296) que a juncao apagava.
+
+    Alternativa vira variante na marca; continuacao segue no fim da linha, como sempre.
+    """
+
+    #: A linha de cima corre um meio-lance alem do diagrama: a marca cai em `3.Bb5` e `3...a6`
+    #: fica depois dela. Depois de `3...a6` jogam as brancas, e `Nf6` so as pretas jogam.
+    ONE_PLY_PAST = "1.e4 e5 2.Nf3 Nc6 3.Bb5 3...a6"
+
+    def test_an_alternative_printed_below_the_block_becomes_a_variation_at_the_mark(self):
+        text = document(self.ONE_PLY_PAST, block(), "3...Nf6 4.Nc3")
+
+        result = merge_confirmed_diagrams(text)
+        sans, codes = read_moves(result.text)
+
+        self.assertEqual([1], [verdict.plies_back for verdict in result.merged])
+        self.assertIn("( 3...Nf6 4.Nc3 ) 3...a6", result.text)
+        self.assertEqual(1, len(split_games(result.text)))
+        self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5", "Nf6", "Nc3", "a6"], sans)
+        self.assertNotIn("UNRECOGNIZED_MOVE", codes)
+
+    def test_a_continuation_printed_below_the_block_stays_in_the_main_line(self):
+        """`4.Ba4` nao e lance das pretas: ele continua de onde a linha parou, e fica no fim."""
+        text = document(self.ONE_PLY_PAST, block(), "4.Ba4 Nf6")
+
+        result = merge_confirmed_diagrams(text)
+        sans, codes = read_moves(result.text)
+
+        self.assertEqual([1], [verdict.plies_back for verdict in result.merged])
+        self.assertNotIn("(", result.text)
+        self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6"], sans)
+        self.assertNotIn("UNRECOGNIZED_MOVE", codes)
+
+    def test_a_body_legal_in_both_places_goes_by_the_printed_number(self):
+        """`3...Nf6` e legal na marca e no fim da linha; `3...` e o numero do lance de depois da marca."""
+        text = document("1.e4 e5 2.Nf3 Nc6 3.Bb5 3...a6 4.Ba4", block(), "3...Nf6 4.Nc3")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([2], [verdict.plies_back for verdict in result.merged])
+        self.assertIn("( 3...Nf6 4.Nc3 ) 3...a6 4.Ba4", result.text)
+
+    def test_a_body_whose_printed_number_is_the_next_one_continues_the_line(self):
+        """Mesma posicao, numero do lance seguinte: `4...Nf6` continua a linha, e fica no fim."""
+        text = document("1.e4 e5 2.Nf3 Nc6 3.Bb5 3...a6 4.Ba4", block(), "4...Nf6 5.Nc3")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([2], [verdict.plies_back for verdict in result.merged])
+        self.assertNotIn("(", result.text)
+        self.assertTrue(result.text.rstrip().endswith("4...Nf6 5.Nc3"), result.text)
+
+    def test_a_block_followed_only_by_prose_is_not_moved(self):
+        """Sem lance abaixo dele nao ha o que ressincronizar, e a marca entra como sempre."""
+        text = document(self.ONE_PLY_PAST, block(), "{ A posição fala por si. }")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([1], [verdict.plies_back for verdict in result.merged])
+        self.assertNotIn("(", result.text)
 
 
 if __name__ == "__main__":
