@@ -70,6 +70,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 53 | Corpo do rótulo na frase não é lance; rótulo da linha que continua chega ao PGN; títulos e FEN duvidoso medidos | 3 commits | ✅ 2026-12-10 (branch `fase-53`) |
 | 54 | Editor de posição completo; fila pela menor confiança; posição inicial da partida | 6 commits | ✅ 2026-12-10 (branch `fase-54`) |
 | 56 | Comentário do diagrama na partida do próprio FEN | 2 commits | ✅ 2026-12-10 (branch `fase-56`) |
+| 57 | Posição sem lances leva a legenda ao PGN | 2 commits | ✅ 2026-12-10 (branch `fase-57`) |
 
 ---
 
@@ -2253,12 +2254,41 @@ onde o texto da página parecia entrar acima do bloco do diagrama.
 > - Suíte 2 462 → 2 465 na 1.ª tentativa; portões verdes.
 >
 > O que ficou aberto:
-> - 116 comentários em partida de diagrama sem lance (legendas de exercício); o dono decidiu
->   exportar a posição (Fase 57).
+> - ~~116 comentários em partida de diagrama sem lance (legendas de exercício); o dono decidiu
+>   exportar a posição.~~ (Fase 57)
 > - Nos 180 diagramas juntados o comentário deixa de ficar encostado na marca `{[#]}` (Fase 55).
 > - A linha do comentário entra na conta da largura da coluna em `join_wrapped_lines` (mediana 76
 >   caracteres contra 34 da prosa do *Meu Sistema*).
 > - O marcador `{ PDF pagina N }` dos 51 diagramas em offset 0 cai na partida anterior.
+
+---
+
+## Fase 57 — A posição sem lances leva a legenda ao PGN
+
+**Objetivo:** a decisão do dono de 2026-12-10 ("exportar posição") para os 116 comentários que
+ficavam fora do PGN, em partidas de diagrama sem lance nenhum.
+
+> **Feita em 2026-12-10; 1 commit de código.**
+>
+> - **A premissa era falsa:** a posição sem lances já era exportada (`[SetUp "1"]`, `[FEN]`, `*`);
+>   a regra única é `parse_worker.build_games_for_export` (lances, resultado ou cabeçalho). Perdia-se
+>   a legenda: `GameAST` não tinha lugar para comentário fora de lance, e o `pending` do parser
+>   morria com o estado. (Os 49 da Fase 53 e os 116 são populações diferentes.)
+> - **Legenda da posição (`2d7112d`):** `GameAST.comments` guarda a prosa só quando não há lance,
+>   há posição (`[FEN]`) e há prosa; `render_game_movetext`, `render_game_html` e
+>   `build_structural_json` a escrevem. "Exportar esta partida…" (`ui/controllers/export.py`) tinha
+>   regra própria e recusava a posição que o livro exportava; agora pergunta também por `[FEN]`.
+>   Comentários no PGN 1 409 → 1 525, perdidos 116 → 0; as 106 partidas sem lance e sem `[FEN]`
+>   (título de capítulo, marca de página) ficam como estavam — com elas, +149 KB de prosa iria
+>   para partidas que não são posição.
+> - **Os quatro livros:** nenhum outro número muda (não reconhecidos 7 642, linha principal 15 534,
+>   exportadas 1 740, limpas 874, python-chess 0 erro); a lista de partidas limpas é a mesma.
+>   Saídas em `testes-livros/fase-57/`.
+> - Suíte 2 465 → 2 477 na 1.ª tentativa; portões verdes.
+>
+> O que ficou aberto:
+> - As 106 partidas sem lance e sem `[FEN]` saem como `*` sem a prosa; `PROSE_WITHOUT_MOVES` ainda
+>   dispara nelas e não separa "não é partida" de "partida sem lance".
 
 ---
 
