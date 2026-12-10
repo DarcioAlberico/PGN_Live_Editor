@@ -72,6 +72,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 55 | Junção do diagrama com a vez suposta; corpo parte da marca; comentário com a marca; bandeiras de `parse` num lugar | 5 commits | ✅ 2026-12-10 (branch `fase-55`) |
 | 56 | Comentário do diagrama na partida do próprio FEN | 2 commits | ✅ 2026-12-10 (branch `fase-56`) |
 | 57 | Posição sem lances leva a legenda ao PGN | 2 commits | ✅ 2026-12-10 (branch `fase-57`) |
+| 58 | Diálogos em português: tradução do Qt na abertura | 2 commits | ✅ 2026-12-10 (branch `fase-58`) |
 
 ---
 
@@ -2225,8 +2226,8 @@ dono no mesmo dia: a fila abre pela menor confiança, e a posição ilegal passa
 > - ~~No fluxo "PDF inteiro" o texto da página entra acima do bloco do diagrama: os lances ficam na
 >   partida anterior e a correção não os revalida.~~ (Fase 56: o texto já entrava no lugar; era o
 >   comentário de revisão.)
-> - Os botões padrão dos diálogos saem em inglês ("Cancel"): a tradução do Qt não é carregada
->   em nenhum diálogo do programa.
+> - ~~Os botões padrão dos diálogos saem em inglês ("Cancel"): a tradução do Qt não é carregada
+>   em nenhum diálogo do programa.~~ (Fase 58)
 
 ---
 
@@ -2331,6 +2332,31 @@ ficavam fora do PGN, em partidas de diagrama sem lance nenhum.
 > O que ficou aberto:
 > - As 106 partidas sem lance e sem `[FEN]` saem como `*` sem a prosa; `PROSE_WITHOUT_MOVES` ainda
 >   dispara nelas e não separa "não é partida" de "partida sem lance".
+
+---
+
+## Fase 58 — Diálogos em português
+
+**Objetivo:** o item aberto da Fase 54: os botões padrão de todo diálogo ("Cancel", "Yes", menu de
+contexto dos campos de texto) saíam em inglês, porque nenhuma tradução do Qt era carregada.
+
+> **Feita em 2026-12-10; 1 commit de código.**
+>
+> - **Tradução do Qt na abertura (`da82cec`):** `services/qt_translation.install(app)` carrega o
+>   `qtbase_pt_BR.qm` de `QLibraryInfo` e instala o `QTranslator` como filho da aplicação (sem isso
+>   o Python o coletaria); `__main__` o chama logo depois de criar a `QApplication`. Locale fixo em
+>   pt-BR: o sistema desta máquina já é pt-BR e o diálogo saía em inglês — faltava o tradutor, não o
+>   locale; `interface_locale` das preferências lista idiomas de notação e nada o lê.
+> - **Pacote:** o gancho do PyInstaller já coleta `qtbase_*.qm`; o exe leve construído do código
+>   mostra o `.qm` no `--diagnostico`, e `tools/ci/smoke_exe.py` reprova o exe sem ele (medido
+>   tirando o arquivo). A roda manylinux do `uv.lock` também traz o `.qm`.
+> - Botões que saem: Cancelar, OK, Sim, Não, Salvar, Fechar, Abrir, Descartar; menu do campo de
+>   texto: Desfazer, Refazer, Recortar, Copiar, Colar, Excluir, Selecionar tudo.
+> - Suíte 2 488 → 2 495 na 1.ª tentativa; portões verdes.
+>
+> O que ficou aberto:
+> - Os diálogos de arquivo são os nativos do Windows e seguem a língua do Windows.
+> - `ui/main_window.py` executado direto (atalho de desenvolvimento) não instala o tradutor.
 
 ---
 
