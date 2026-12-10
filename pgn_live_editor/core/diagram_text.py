@@ -364,6 +364,19 @@ def trailing_comment(text: str) -> tuple[int, int] | None:
     return (start, match.end()) if match is not None and match.end() == len(stripped) else None
 
 
+def leading_comment(text: str) -> tuple[int, int] | None:
+    """O comentario de diagrama com que este texto comeca, se ele comeca num.
+
+    O outro lado de `trailing_comment`, e pela mesma razao. Os dois sao os dois lugares em que
+    o programa escreve o comentario de um bloco (`_block_comment`): o reconhecimento do PDF
+    inteiro o poe **abaixo** do cabecalho, que e onde ele cai dentro da partida que a `[FEN]`
+    dele abre, e e dali que `diagram_merge` tem de o tirar para leva-lo junto da marca.
+    """
+    start = len(text) - len(text.lstrip())
+    match = _COMMENT_RE.match(text, start)
+    return None if match is None else (start, match.end())
+
+
 @dataclass(frozen=True)
 class DiagramPlace:
     """Onde a posicao de um diagrama mora no texto, e o que ela e ali.

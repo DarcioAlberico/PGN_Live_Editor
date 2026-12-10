@@ -30,6 +30,7 @@ from pgn_live_editor.core.diagram_merge import (
 )
 from pgn_live_editor.core.diagram_text import (
     diagram_block,
+    diagram_comment,
     diagram_header_block,
     mark_comment,
     place_in_text,
@@ -59,8 +60,19 @@ READ = {
 
 
 def block(**changes) -> str:
-    """O bloco de um diagrama como o leitor de PDF o escreve: comentario e cabecalho."""
+    """O bloco de um diagrama como a leitura de uma pagina o insere: comentario e cabecalho."""
     return diagram_block({**READ, **changes})
+
+
+def block_with_the_comment_below(**changes) -> str:
+    """O bloco como o reconhecimento do PDF inteiro o escreve: cabecalho e, abaixo, o comentario.
+
+    O bloco abre partida nova, entao o comentario acima dele ficava no fim da partida anterior,
+    descrevendo uma `[FEN]` que nao era a dela (`ui/controllers/full_pdf.full_pdf_document`).
+    Sem os problemas, como ali.
+    """
+    record = {**READ, **changes}
+    return diagram_header_block(record) + "\n" + diagram_comment(record, problems=False)
 
 
 def mark(**changes) -> str:
@@ -70,6 +82,11 @@ def mark(**changes) -> str:
     deste diagrama no texto (`diagram_text.with_pdf_in_origin`).
     """
     return f"{DIAGRAM_MARK} {mark_comment({**READ, **changes}, problems=True)}"
+
+
+def mark_without_problems(**changes) -> str:
+    """A marca do bloco do PDF inteiro: o comentario de la nao lista problemas."""
+    return f"{DIAGRAM_MARK} {mark_comment({**READ, **changes}, problems=False)}"
 
 
 def document(*parts: str) -> str:
@@ -436,6 +453,46 @@ class AbsorbedBodyTests(unittest.TestCase):
 
         self.assertEqual([1], [verdict.plies_back for verdict in result.merged])
         self.assertNotIn("(", result.text)
+
+
+class CommentBelowTheBlockTests(unittest.TestCase):
+    """O comentario escrito **abaixo** do bloco tambem viaja com a marca.
+
+    O reconhecimento do PDF inteiro o escreve ali desde a Fase 56, porque o bloco abre partida
+    nova e acima dele e movetext da partida anterior. A juncao o procurava so no fim da partida
+    de cima, que e onde a leitura de uma pagina o insere: nos 226 blocos que juntam nos quatro
+    livros de teste ele nao viajava, ficava onde o bloco estava, uma linha adiante da marca.
+    """
+
+    def test_the_comment_below_the_block_goes_with_the_mark(self):
+        text = document(OPENING, block_with_the_comment_below(), "3...a6 1-0")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertEqual([MERGED], [verdict.reason for verdict in result.verdicts])
+        self.assertIn(f"3.Bb5 {mark_without_problems()}", result.text)
+        self.assertEqual(1, result.text.count("Diagrama OCR 0:"), f"o comentario e um so:\n{result.text}")
+        self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5", "a6"], read_moves(result.text)[0])
+
+    def test_the_mark_with_the_comment_is_where_the_review_finds_this_diagram(self):
+        """Sem o comentario ao lado dela, a marca nao diz de que diagrama e, e o duplo clique
+        escrevia uma segunda copia do bloco no meio da partida (`diagram_text.place_in_text`)."""
+        text = document(OPENING, block_with_the_comment_below(), "3...a6 1-0")
+
+        place = place_in_text(merge_confirmed_diagrams(text).text, READ)
+
+        self.assertIsNotNone(place)
+        assert place is not None
+        self.assertTrue(place.merged)
+
+    def test_a_comment_above_the_block_still_goes_with_the_mark(self):
+        """Todo projeto gravado antes da Fase 56 o tem acima, e e de la que ele tem de sair."""
+        text = document(OPENING, block(), "3...a6 1-0")
+
+        result = merge_confirmed_diagrams(text)
+
+        self.assertIn(f"3.Bb5 {mark()}", result.text)
+        self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5", "a6"], read_moves(result.text)[0])
 
 
 if __name__ == "__main__":

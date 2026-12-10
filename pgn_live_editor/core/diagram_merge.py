@@ -63,6 +63,7 @@ from .candidates import CONFIDENCE_AUTO_APPLY
 from .diagram_review import apply_confirmed_fen, mark_side_contradicted
 from .diagram_text import (
     DIAGRAM_TAG,
+    leading_comment,
     record_anchor,
     side_was_guessed,
     side_was_read,
@@ -332,8 +333,7 @@ class _Game:
         (`_Reader.body_continues_from_the_mark`). O corpo fica onde a `[FEN]` do bloco o
         ancorava, que e o que a juncao tira do texto.
         """
-        body = raw_text[segment.raw_offset : segment.end_offset]
-        head, comment = _without_trailing_comment(self.text)
+        head, body, comment = _without_the_diagram_comment(self.text, raw_text[segment.raw_offset : segment.end_offset])
         # Longe do bloco, o comentario precisa dizer de que PDF ele e: ele passa a ser a unica
         # ancora deste diagrama no texto, e dois livros com a mesma pagina e o mesmo numero de
         # diagrama escreviam ali comentarios iguais (`diagram_text.with_pdf_in_origin`).
@@ -344,19 +344,35 @@ class _Game:
             self.text = f"{head[:at]} {DIAGRAM_MARK}{comment}{head[at:]}{body}"
 
 
-def _without_trailing_comment(text: str) -> tuple[str, str]:
-    """O texto sem o comentario de diagrama que o termina, e esse comentario para ir com a marca.
+def _without_the_diagram_comment(head: str, body: str) -> tuple[str, str, str]:
+    """O texto de cima e o corpo sem o comentario do bloco, e esse comentario para ir com a marca.
 
-    O comentario esta no fim porque e a linha de cima do bloco, que e onde o editor o
-    escreve. Nao escrito -- a leitura de uma pagina pode inserir so o cabecalho -- nao ha o
-    que mover, e a marca entra sozinha. O indice do lance e de antes do corte e continua
-    valendo: o `rstrip` so tira o espaco que separava o comentario do ultimo lance.
+    Dois lugares, e os mesmos dois em que o programa escreve o comentario de um bloco
+    (`diagram_text._block_comment`): a **primeira** linha do corpo, que e onde o
+    reconhecimento do PDF inteiro o poe, abaixo do cabecalho; e o **fim** do texto de cima,
+    que e a linha acima do cabecalho, onde a leitura de uma pagina o insere e onde ele esta em
+    todo projeto gravado antes da Fase 56. Abaixo primeiro: e onde ele esta nos 226 blocos que
+    juntam nos quatro livros de teste.
+
+    Procurado num lugar so, ele deixava de viajar com a marca: ficava onde o bloco estava, uma
+    linha adiante dela, e `_merged_place` tem de o excluir ali para nao tomar o comentario de
+    um bloco pela marca de outro. Nao escrito -- a leitura de uma pagina pode inserir so o
+    cabecalho -- nao ha o que mover, e a marca entra sozinha.
+
+    O indice do lance e do texto de cima antes do corte e continua valendo: ele aponta para um
+    lance, e o `rstrip` so tira o espaco que separava o comentario do ultimo deles.
     """
-    span = trailing_comment(text)
-    if span is None:
-        return text, ""
-    start, end = span
-    return text[:start].rstrip() + text[end:], f" {text[start:end]}"
+    below = leading_comment(body)
+    if below is not None:
+        start, end = below
+        # `removeprefix` pelo mesmo motivo que o `rstrip` do outro lado: sozinho na linha, o
+        # comentario leva a quebra de linha dele, e nao deixa linha em branco no movetext.
+        return head, body[:start] + body[end:].removeprefix("\n"), f" {body[start:end]}"
+    above = trailing_comment(head)
+    if above is None:
+        return head, body, ""
+    start, end = above
+    return head[:start].rstrip() + head[end:], body, f" {head[start:end]}"
 
 
 # ---------------------------------------------------------------------------
