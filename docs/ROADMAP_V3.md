@@ -74,6 +74,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 57 | Posição sem lances leva a legenda ao PGN | 2 commits | ✅ 2026-12-10 (branch `fase-57`) |
 | 58 | Diálogos em português: tradução do Qt na abertura | 2 commits | ✅ 2026-12-10 (branch `fase-58`) |
 | 59 | Motivo "leitura inválida"; linha que volta atrás abre parágrafo; ramos `a) b) c)`; ponto final no fim do parágrafo | 5 commits | ✅ 2026-12-10 (branch `fase-59`) |
+| 60 | Pesos e código de leitura do ChessVisionOFF; "leitura inválida" recalibrada | 4 commits | ✅ 2026-12-10 (branch `fase-60`) |
 
 ---
 
@@ -2397,6 +2398,47 @@ leitura", Fase 60) e "as três" correções dos ramos, com o custo medido.
 > - A espinha não pendura o recomeço que vem antes do início do próprio trecho: 7 casos no
 >   *Stonewall* em que `( 10...h4 11.Nc3 )` cai no fim da linha em vez de no lance 10.
 > - Algarismo impresso na casa e recorte com dois diagramas: nem o leitor do ChessVisionOFF os lê.
+
+---
+
+## Fase 60 — O leitor do ChessVisionOFF
+
+**Objetivo:** a Fase 59 testou o leitor do ChessVisionOFF nas 33 leituras marcadas "leitura
+inválida": 25 certas, contra 0 do leitor daqui. Decisão do dono de 2026-12-10: "portar pesos e
+leitura".
+
+> **Feita em 2026-12-10; 3 commits de código.**
+>
+> - **Pesos (`0be2996`):** `models/piece_classifier.pt` passa a ser o checkpoint de 15 431 amostras
+>   (`augx`), com casa marcada no treino; mesma arquitetura e mesmas 13 classes na mesma ordem.
+>   Só os pesos: 33 leituras ruins de 0/7/26 (certa/parcial/errada) para 12/11/10.
+> - **Código de leitura (`feb1b99`):** piso de probabilidade de rei no decodificador (não inventa
+>   mais rei), teto de 600 expansões no lugar do relógio, desempate de orientação "de pé",
+>   `tighten_board` (grade 8×8 dentro da moldura dupla do Hansen) e o pacote de recall da
+>   detecção. `AMBIGUOUS_ORIENTATION` passa a vir do veredito da cascata: com o piso de rei a
+>   margem perdeu o vão em que o 0,10 fora calibrado, e pelo limiar antigo 10 leituras certas
+>   sairiam de "aceita".
+> - **"Leitura inválida" recalibrada (`ed92eaf`):** a estrela não vira mais bispo, então a regra
+>   ganha a terceira medida, o tabuleiro vazio; os dois limiares ficam onde estavam, agora
+>   medidos no classificador novo. Marca 10, precisão 10/10.
+> - **As 33 leituras ruins:** 25 certas / 4 parciais / 4 erradas, o placar do ChessVisionOFF. 30
+>   de controle idênticas. Nenhuma das 8 que sobram sai da fila.
+> - **Os 1 525 diagramas relidos:** 1 522 (as 3 tabelas deixam de ser lidas, nenhum diagrama
+>   novo); FEN mudou em 80, rotação em 19; confiança mínima < 0,80: 162 → 17; aceitas 123 → 143.
+> - **Os quatro livros** (com as leituras novas, que trocam as da Fase 43): não reconhecidos
+>   7 790 → 7 553; lances no PGN 24 972 → 25 210; linha principal 15 409 → 15 531; exportadas
+>   1 696 → 1 689 (4 diagramas órfãos do Hansen entram na partida a que pertencem); limpas
+>   823 → 829. *100 Finais*: não reconhecidos 1 172 → 906. python-chess lê as 1 689, 0 erro.
+>   Saídas em `testes-livros/fase-60/`.
+> - Suíte por commit 2 521 → 2 521 → 2 520 → 2 521, todas na 1.ª tentativa; portões verdes.
+>
+> O que ficou aberto:
+> - Hansen p. 50: o leitor novo acerta o bispo de b5 e lê a dama branca de d1 como preta; a
+>   partida cai de 10 lances para 1 (fica na fila, confiança 51,8 %).
+> - 90,6 % das leituras seguem pendentes, 1 274 de 1 379 só por "lado a jogar incerto": a fila
+>   mistura "não sei de quem é a vez" com "não sei ler isto".
+> - O meio-diagrama (dois tabuleiros num recorte) sai como posição plausível; pegá-lo é medida
+>   de detecção, não de leitura.
 
 ---
 
