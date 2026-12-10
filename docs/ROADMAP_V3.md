@@ -69,6 +69,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 52 | Nota lateral vira variante do título; lance só nomeado na frase; meio-lance seguinte na frase | 5 commits | ✅ 2026-12-10 (branch `fase-52`) |
 | 53 | Corpo do rótulo na frase não é lance; rótulo da linha que continua chega ao PGN; títulos e FEN duvidoso medidos | 3 commits | ✅ 2026-12-10 (branch `fase-53`) |
 | 54 | Editor de posição completo; fila pela menor confiança; posição inicial da partida | 6 commits | ✅ 2026-12-10 (branch `fase-54`) |
+| 56 | Comentário do diagrama na partida do próprio FEN | 2 commits | ✅ 2026-12-10 (branch `fase-56`) |
 
 ---
 
@@ -2181,7 +2182,7 @@ completo para eu corrigir" (Fase 54).
 > - 686 dos 813 diagramas do *Stonewall* mostram posição que nenhuma linha convertida alcança
 >   (Fase 55).
 > - Ramos `a) b) c)`: a âncora gruda no parágrafo de cima.
-> - Aviso de revisão do diagrama no fim da partida anterior (192 perdidos).
+> - ~~Aviso de revisão do diagrama no fim da partida anterior (192 perdidos).~~ (Fase 56)
 > - O desempate de orientação (`TightMarginFallback`) usa a confiança de casa reparada, que é ruído;
 >   medido: 18 de 52 trocariam de orientação sem mudar nenhuma exportação. Não mexido.
 > - A tabela da p. 17 do *100 Finais* passa pelo detector de imagem como diagrama.
@@ -2219,10 +2220,45 @@ dono no mesmo dia: a fila abre pela menor confiança, e a posição ilegal passa
 >   portões verdes, nada novo em allowlist.
 >
 > O que ficou aberto:
-> - No fluxo "PDF inteiro" o texto da página entra acima do bloco do diagrama: os lances ficam na
->   partida anterior e a correção não os revalida (Fase 56).
+> - ~~No fluxo "PDF inteiro" o texto da página entra acima do bloco do diagrama: os lances ficam na
+>   partida anterior e a correção não os revalida.~~ (Fase 56: o texto já entrava no lugar; era o
+>   comentário de revisão.)
 > - Os botões padrão dos diálogos saem em inglês ("Cancel"): a tradução do Qt não é carregada
 >   em nenhum diálogo do programa.
+
+---
+
+## Fase 56 — O comentário do diagrama entra na partida do próprio FEN
+
+**Objetivo:** a decisão do dono de 2026-12-10 ("corrigir numa fase") sobre o fluxo "PDF inteiro",
+onde o texto da página parecia entrar acima do bloco do diagrama.
+
+> **Feita em 2026-12-10; 1 commit de código.**
+>
+> - **A premissa era falsa:** o texto da página já entra no lugar certo (`core/page_order.py`
+>   grava `text_offset`, e `page_segments` fatia a página ali; 1 522 dos 1 525 diagramas têm o
+>   campo, os 3 sem ele são páginas sem camada de texto). A sonda da Fase 54 montava o registro à
+>   mão, sem o campo, e caía no caminho de reserva.
+> - **O que estava acima do bloco era o comentário de revisão (`52dcab4`):** como o bloco abre
+>   partida, o comentário era movetext da partida anterior — 0 de 1 525 na partida do próprio
+>   `[FEN]`. `ui/controllers/full_pdf.py` o escreve depois do bloco; `diagram_text._block_comment`
+>   procura embaixo e depois em cima (projetos já gravados); `_merged_place` exclui também o
+>   comentário encostado embaixo. Fluxo PDF inteiro: 0 → 1 525 na partida certa. Conversor de
+>   livro: comentários que chegam ao PGN 1 264 → 1 409 (perdidos 261 → 116).
+> - **Os quatro livros:** não reconhecidos 7 622 → 7 642 (+20: `COMMENT` é vizinho de notação, e
+>   as legendas `F1`…`F20` do *100 Finais* e linhas do *Meu Sistema* vizinhas do comentário viram
+>   lance — antes a mesma promoção acontecia no fim da partida anterior); linha principal 15 523 →
+>   15 534; exportadas 1 740; limpas 872 → 874. python-chess lê as 1 740, 0 erro. Saídas em
+>   `testes-livros/fase-56/`.
+> - Suíte 2 462 → 2 465 na 1.ª tentativa; portões verdes.
+>
+> O que ficou aberto:
+> - 116 comentários em partida de diagrama sem lance (legendas de exercício); o dono decidiu
+>   exportar a posição (Fase 57).
+> - Nos 180 diagramas juntados o comentário deixa de ficar encostado na marca `{[#]}` (Fase 55).
+> - A linha do comentário entra na conta da largura da coluna em `join_wrapped_lines` (mediana 76
+>   caracteres contra 34 da prosa do *Meu Sistema*).
+> - O marcador `{ PDF pagina N }` dos 51 diagramas em offset 0 cai na partida anterior.
 
 ---
 
