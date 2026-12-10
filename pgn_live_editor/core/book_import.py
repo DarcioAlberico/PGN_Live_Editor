@@ -194,6 +194,11 @@ def _opens_a_descriptive_move(text: str, position: int) -> bool:
 #: uma lista so no programa, e os dois leitores do mesmo numero concordando.
 _NOT_A_MOVE_NUMBER_BEFORE = LiveTextNormalizer.NOT_A_MOVE_NUMBER_BEFORE
 _NOT_A_MOVE_NUMBER_WINDOW = LiveTextNormalizer.NOT_A_MOVE_NUMBER_WINDOW
+#: A metade da tabela que nomeia **um lance** (`o lance 2.exd5`). Em forma de
+#: palavra inteira, e nao de janela de texto como as duas de cima: quem a
+#: consulta e a regra de citacao, que ja tem o token de prosa na mao. Da mesma
+#: origem e pela mesma razao: uma lista so no programa.
+_MOVE_NOUN_RE = re.compile(LiveTextNormalizer.MOVE_NOUN, re.IGNORECASE)
 
 
 def _guarded_number(text: str, start: int) -> bool:
@@ -822,9 +827,11 @@ def _guarded_number_tokens(match: re.Match) -> list[_Tok]:
     decide por vizinhanca -- a guarda nega o numero, nao o lance.
 
     O numero **com** ponto grudado num lance nao passa por aqui, de proposito:
-    `Por exemplo 10.Nd4 11.c3` e `a variante 1.d4 d5` sao linhas de verdade, e nos
-    quatro livros da auditoria toda palavra de referencia antes de um numero assim
-    vinha de uma frase que o ponto anterior tinha fechado.
+    `Por exemplo 10.Nd4 11.c3` e `a variante 1.d4 d5` sao linhas de verdade, e o
+    numero de `o lance 2.exd5` e numero de lance mesmo -- o do lance que a frase
+    nomeia. Quem julga essa forma e a regra de citacao, que olha a corrida
+    inteira: `o lance 40.f4 e fraco devido a 40...g5 41.g3` cita uma **linha**, e
+    tirar dela so a cabeca e pior do que deixa-la (veja `_is_citation`).
     """
     if _matched_group(match) == "number":
         return [_Tok("prose", match.group(0), match.start())] if _guarded_number(match.string, match.start()) else []
@@ -1029,7 +1036,67 @@ def _is_citation(tokens: list[_Tok], index: int, end: int, line_started: bool) -
     if _announced_by_a_label(tokens, index):
         return True
     surrounded = index > 0 and end < len(tokens) and _in_a_sentence(tokens[index - 1]) and _in_a_sentence(tokens[end])
-    return surrounded and end - index <= _CITATION_RUN_LIMIT and (line_started or _opened_by_prose(tokens, index))
+    if not surrounded or end - index > _CITATION_RUN_LIMIT:
+        return False
+    return line_started or _opened_by_prose(tokens, index) or _named_and_not_played_on(tokens, index, end)
+
+
+#: O numero no comeco do token, do jeito que `_token_re` o grudou no lance --
+#: a mesma forma, e nao uma segunda escrita dela.
+_TOKEN_NUMBER_RE = re.compile(_MOVE_NUMBER)
+
+
+def _token_ply(token: _Tok) -> tuple[int, bool] | None:
+    """`(numero, e_das_brancas)` do lance que o token traz, ou None quando ele nao traz numero.
+
+    A conta dos pontos e a de `LiveTextNormalizer._format_move_number`, e a
+    ordem entre dois meio-lances e a de `_ply_order`: um ponto e o lance das
+    brancas, dois ou tres e o das pretas.
+    """
+    match = _TOKEN_NUMBER_RE.match(token.text)
+    if match is None:
+        return None
+    number = match.group(0)
+    return int(number[: number.index(".")]), number.count(".") == 1
+
+
+def _named_and_not_played_on(tokens: list[_Tok], index: int, end: int) -> bool:
+    """A frase **nomeia** este lance (`O lance 3...d6`) e nao segue jogando a partir dele?
+
+    E a terceira forma de a frase dizer que o lance e assunto dela, e existe
+    porque as outras duas nao alcancam a pagina que **comeca** por essa palavra:
+    o livro quebra o paragrafo antes de `O lance 3...d6 e incomodo`, de modo que
+    a linha nao comecou naquele nivel e ha duas palavras de prosa na frente do
+    lance -- menos que o conector de `_opened_by_prose`. Sao 37 lances assim nos
+    quatro livros chegando ao movetext, 22 deles legais na posicao e portanto
+    jogados sem alerta nenhum: dali em diante a linha segue um meio-lance
+    adiante do livro.
+
+    So o substantivo que nomeia **um lance** conta. O resto da tabela de
+    referencia nomeia o que nao e lance, e ali o numero nem e de lance (quem o
+    nega e `_guarded_number`, antes daqui); e `Por exemplo 3.Nf3 Nc6 4.Bc4`
+    anuncia uma linha a jogar -- 6 casos nos quatro livros, todos linha.
+
+    A segunda condicao separa o lance citado da **linha** citada, e e a pagina
+    que a escreve: `o lance 40.f4 e fraco devido a 40...g5 41.g3` segue no
+    meio-lance seguinte ao nomeado, entao ali o livro joga a partir dele e o
+    numero repetido abre variante para a linha inteira
+    (`regressions_to_variations`). Tirar dessa forma so a cabeca deixava
+    `40...g5 41.g3` na linha de fora, onde nenhum dos dois e legal -- 5 lances
+    perdidos na partida 90 do *Meu Sistema*, 13 na 119. Ja `O lance 34...Rc8 e
+    imparavel.` volta a `34.Rxd4`, que e a linha retomando, e esse o livro cita.
+    """
+    before = tokens[index - 1]
+    if before.kind != "prose" or _MOVE_NOUN_RE.fullmatch(before.text) is None:
+        return False
+    named = _token_ply(tokens[index])
+    if named is None:
+        return True
+    following = next(
+        (_token_ply(token) for token in tokens[end:] if token.kind == "notation" and token.text not in "()"),
+        None,
+    )
+    return following != _next_ply(named)
 
 
 def _announced_by_a_label(tokens: list[_Tok], index: int) -> bool:

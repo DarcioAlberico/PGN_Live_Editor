@@ -1554,6 +1554,60 @@ class ReferenceNumberTests(unittest.TestCase):
 
         self.assertEqual("{Isto e importante para a teoria desse final.} 1...Kd7 2.Bc6", report.text)
 
+    def test_the_move_the_sentence_names_at_the_head_of_a_paragraph_is_a_citation(self):
+        """`O lance 3.Bc4 seria passivo.` abrindo paragrafo: o lance e assunto, e a linha nao o joga.
+
+        As outras duas portas da regra de citacao nao alcancam esta pagina: a
+        linha nao comecou neste nivel -- o livro quebrou o paragrafo antes dela
+        -- e `O lance` sao duas palavras, menos que o conector de
+        `_opened_by_prose`. Sao 37 lances assim chegando ao movetext nos quatro
+        livros, 22 deles legais e portanto jogados sem alerta nenhum.
+        """
+        page = "1.e4 e5 2.Nf3 Nc6 3.d4\nO lance 3...Bc4 seria passivo.\n3...exd4 4.Nxd4"
+
+        report = convert_book_text(page)
+
+        self.assertIn("{O lance 3...Bc4 seria passivo.}", report.text)
+
+    def test_the_named_move_is_not_played_in_the_parser(self):
+        """O dano se mede no parser: citado como lance, o lance nomeado era legal e entrava calado.
+
+        Legal na posicao, ele nao dava alerta nenhum: a partida seguia com o
+        lance citado **e** com o lance seguinte do livro, um meio-lance adiante.
+        """
+        page = "1.e4 e5 2.Nf3 Nc6 3.d4\nO lance 3...Bc4 seria passivo.\n3...exd4 4.Nxd4"
+
+        ast = parse(convert_book_text(page).text)
+
+        self.assertEqual(["e4", "e5", "Nf3", "Nc6", "d4", "exd4", "Nxd4"], [move.san for move in ast.moves])
+
+    def test_the_example_word_keeps_the_line_it_announces(self):
+        """`Por exemplo 3.Bc4 Bc5` anuncia uma linha a jogar, e e o contra-exemplo que mantem a regra estreita.
+
+        So o substantivo que nomeia **um lance** conta. O resto da tabela nomeia
+        o que nao e lance (`diagrama 12`, `on page 140.`) e nem chega aqui, e sao
+        6 casos de `exemplo` nos quatro livros, todos linha a jogar.
+        """
+        page = "1.e4 e5 2.Nf3 Nc6 3.d4\nPor exemplo 3...Bc4 seria passivo.\n3...exd4 4.Nxd4"
+
+        report = convert_book_text(page)
+
+        self.assertIn("{Por exemplo} 3...Bc4", report.text)
+
+    def test_the_line_the_sentence_names_keeps_its_moves(self):
+        """`o lance 4.Bc4 e fraco devido a 4...Nf6 5.d3` cita uma **linha**, e o limite de corrida a protege.
+
+        Tirar dela so a cabeca deixava `4...Nf6 5.d3` na linha de fora, onde
+        nenhum dos dois e legal: a partida 90 do *Meu Sistema* perdia 5 lances
+        assim. O numero repetido e o que abre variante para a corrida inteira.
+        """
+        page = "1.e4 e5 2.Nf3 Nc6 3.d4 exd4\nO lance 4.Bc4 e fraco devido a 4...Nf6 5.d3 d5\n4.Nxd4 Bc5"
+
+        report = convert_book_text(page)
+
+        self.assertIn("{O lance} 4.Bc4", report.text)
+        self.assertIn("4...Nf6 5.d3 d5", report.text)
+
 
 class OutlineTests(unittest.TestCase):
     def setUp(self):

@@ -198,10 +198,21 @@ class LiveTextNormalizer:
     # o escreve fechando frase ("em tres lances. 2...Ke7"). `variante`/`variation`
     # continuam fora: a pagina as escreve antes de um lance a jogar ("a variante
     # 1.d4 d5").
+    #
+    # A palavra que nomeia **um lance**, e so ela: `o lance 2.exd5`, `on move
+    # 88`, `la jugada 5`. Vive a parte do resto da tabela porque um leitor
+    # precisa separar as duas metades. Para o numero **solto** as duas dizem a
+    # mesma coisa -- "este numero nao e de lance" -- e e so o que esta tabela
+    # decide. Para o numero grudado num lance elas divergem: depois de
+    # `diagrama` o numero nao e de lance nenhum (`diagrama 12 P4R` tem lance,
+    # mas o 12 e do diagrama), enquanto depois de `lance` o numero e de lance
+    # mesmo, e justamente por isso o lance que ele numera e o **assunto** da
+    # frase. Quem le esta metade e `book_import._is_citation`.
+    MOVE_NOUN = r"lance|move|jugada"
     _REFERENCE_NOUN = (
         r"diagram|diagrama|figura|figure|page|página|pagina|número|numero"
         r"|chapter|capítulo|capitulo|game|partida|exercício|exercise|ejemplo|exemplo|example"
-        r"|lance|move|jugada"
+        rf"|{MOVE_NOUN}"
         r"|final|finais|finales|section|seção|secao|sección|seccion|paragraph|parágrafo|paragrafo|párrafo|parrafo"
     )
     _REFERENCE_ABBREVIATION = r"dia|fig|p|pag|pág|no|n|nº|núm|num|ex"
