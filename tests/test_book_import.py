@@ -36,6 +36,7 @@ from pgn_live_editor.core.normalizer import LiveTextNormalizer
 from pgn_live_editor.core.outline import build_outline, flatten_outline, render_outline_text
 from pgn_live_editor.core.parser import TolerantParser
 from pgn_live_editor.core.tokenizer import PGNTokenizer
+from pgn_live_editor.core.tree_walk import Line
 
 
 def parse(text: str, locale: str = "en"):
@@ -365,7 +366,7 @@ class LabelTests(unittest.TestCase):
             ]
         )
         converted = convert_book_text(page).text
-        self.assertEqual("7...h6 8.Be3 ( {B)} 8.Bh4 Nxe4 ) ( {C)} 8.Bxf6 Qxf6 ) Ng4 9.0-0-0", converted)
+        self.assertEqual("7...h6 {A)} 8.Be3 ( {B)} 8.Bh4 Nxe4 ) ( {C)} 8.Bxf6 Qxf6 ) Ng4 9.0-0-0", converted)
 
     def test_a_sub_label_nests_inside_its_parent(self):
         page = "\n".join(
@@ -377,7 +378,7 @@ class LabelTests(unittest.TestCase):
             ]
         )
         converted = convert_book_text(page).text
-        self.assertEqual("9...Nc6 8.Bxf6 Qxf6 10.Nb3 ( {C2)} 10.Nxc6 bxc6 ) b5", converted)
+        self.assertEqual("9...Nc6 {C)} 8.Bxf6 Qxf6 {C1)} 10.Nb3 ( {C2)} 10.Nxc6 bxc6 ) b5", converted)
 
     def test_the_label_survives_as_a_comment_when_it_does_not_become_a_variation(self):
         """Desligar a regra 1 deixa os paragrafos como o livro os escreveu -- com rotulo.
@@ -401,6 +402,41 @@ class LabelTests(unittest.TestCase):
             report.text,
         )
         self.assertEqual(3, report.stats["labels"])
+
+    def test_the_label_of_the_line_that_continues_reaches_the_pgn(self):
+        """O grupo de **um no** so tambem leva o rotulo que o livro lhe deu.
+
+        O livro de abertura imprime `F1)` numa pagina e `F2)` tres paginas
+        depois, e o bloco de diagrama entre as duas abre trecho novo: cada
+        titulo chega aqui como um grupo de um no, sem irma nenhuma. So a irma
+        levava rotulo, e por isso 132 dos 133 grupos do *Playing the Stonewall
+        Dutch* chegavam ao texto convertido sem rotulo -- quem lia `F2)` na
+        pagina nao achava `F2` em lugar nenhum.
+        """
+        page = "\n".join(["1.d4 e6 2.c4 f5", "F2) 3.Nc3 Nf6"])
+        converted = convert_book_text(page).text
+        self.assertEqual("1.d4 e6 2.c4 f5 {F2)} 3.Nc3 Nf6", converted)
+
+    def test_the_label_of_the_line_that_continues_is_not_read_as_a_tree_label(self):
+        """O rotulo da linha que continua e texto no PGN, e nao rotulo de linha nenhuma.
+
+        `tree_walk.book_label` le o comentario da cabeca de uma **variante**, e a
+        linha que continua nunca e uma: em PGN ela **e** a linha-mae, e o rotulo
+        cai no meio dela. A arvore nao tem objeto para "a linha-mae a partir do
+        lance 9", que e o que o livro rotulou, e por isso a contagem por nivel
+        segue dando `B` a primeira variante daqui.
+
+        Este teste fixa o limite do que o rotulo na linha que continua entrega:
+        o leitor o acha no texto do PGN, e nao na arvore que ele navega.
+        """
+        page = "\n".join(["1.d4 e6 2.c4", "2...f5 3.g3", "A1) 2...Nf6 3.Nf3"])
+        converted = convert_book_text(page).text
+        self.assertEqual("1.d4 e6 2.c4 {A1)} 2...Nf6 ( 2...f5 3.g3 ) 3.Nf3", converted)
+
+        analysis = TolerantParser().parse(PGNTokenizer().tokenize(converted))
+        branches = Line(moves=list(analysis.moves)).branches()
+
+        self.assertEqual(["B"], [branch.label for branch in branches])
 
 
 class BookIndexTests(unittest.TestCase):
@@ -464,7 +500,7 @@ class BookIndexTests(unittest.TestCase):
 
         report = convert_book_text(page)
 
-        self.assertEqual("7...Qe7 7.c5 ( {B)} 8.Bb2 0-0 ) Be7 8.b4", report.text)
+        self.assertEqual("7...Qe7 {A)} 7.c5 ( {B)} 8.Bb2 0-0 ) Be7 8.b4", report.text)
         self.assertEqual(0, report.stats["index_entries"])
         self.assertEqual(2, report.stats["labels"])
 
@@ -899,7 +935,7 @@ class ProseParenthesisTests(unittest.TestCase):
         converted = convert_book_text(page).text
 
         self.assertEqual(
-            "7...h6 8.Be3 ( {B)} 8.Bh4 Nxe4 {wins a pawn, as the line in C) above also shows.} ) Ng4 9.0-0-0",
+            "7...h6 {A)} 8.Be3 ( {B)} 8.Bh4 Nxe4 {wins a pawn, as the line in C) above also shows.} ) Ng4 9.0-0-0",
             converted,
         )
         self.assertEqual([], [issue.code for issue in parse(converted).issues if issue.code == "UNBALANCED_PAREN"])
@@ -1140,7 +1176,7 @@ class LabelInASentenceTests(unittest.TestCase):
         report = convert_book_text(page)
 
         self.assertEqual(
-            "7...Qe7 {A major branching point, with A) 8.a4, B) 8.Bb2 and C) 8.Ne5.} 8.a4 ( {B)} 8.Bb2 0-0 )",
+            "7...Qe7 {A major branching point, with A) 8.a4, B) 8.Bb2 and C) 8.Ne5.} {A)} 8.a4 ( {B)} 8.Bb2 0-0 )",
             report.text,
         )
 
@@ -1170,7 +1206,7 @@ class LabelInASentenceTests(unittest.TestCase):
         report = convert_book_text(page)
 
         self.assertEqual(
-            "7...Qe7 {A branching point, with A1) 8.a4, A2) 8.Bb2 and A3) 8.Ne5.} 8.a4",
+            "7...Qe7 {A branching point, with A1) 8.a4, A2) 8.Bb2 and A3) 8.Ne5.} {A1)} 8.a4",
             report.text,
         )
 
@@ -1215,11 +1251,13 @@ class SeparatorTests(unittest.TestCase):
     def test_a_labeled_line_right_after_a_separator_starts_the_next_game(self):
         """O separador que o trecho rotulado traz ja abriu a partida: nao encerra o grupo dele."""
         report = convert_book_text("1.e4 e5\n\n=== Outra ===\nA) 1.d4 d5 2.c4\nB) 1.c4")
-        self.assertEqual("1.e4 e5\n\n=== Outra ===\n\n1.d4 ( {B)} 1.c4 ) d5 2.c4", report.text)
+        self.assertEqual("1.e4 e5\n\n=== Outra ===\n\n{A)} 1.d4 ( {B)} 1.c4 ) d5 2.c4", report.text)
 
     def test_a_separator_inside_a_label_group_still_closes_the_game(self):
         report = convert_book_text("=== Primeira ===\nA) 1.d4 d5\n=== Segunda ===\nA) 1.e4 e5\nB) 1.c4")
-        self.assertEqual("=== Primeira ===\n\n1.d4 d5\n\n=== Segunda ===\n\n1.e4 ( {B)} 1.c4 ) e5", report.text)
+        self.assertEqual(
+            "=== Primeira ===\n\n{A)} 1.d4 d5\n\n=== Segunda ===\n\n{A)} 1.e4 ( {B)} 1.c4 ) e5", report.text
+        )
 
     def test_a_separator_right_before_a_header_block_survives(self):
         """A linha de cabecalho abre **outro** trecho (`_split_regions`), entao o
@@ -1413,7 +1451,7 @@ class MoveNumberRegressionTests(unittest.TestCase):
         report = convert_book_text(page)
 
         self.assertEqual(
-            "7.Bf4 ( 7.Nc3 {gives Black nothing better than} 7...c6 8.e3 ) 7...Bxf4 ( {B)} 7...Be7 8.Nc3 ) 8.gxf4",
+            "7.Bf4 ( 7.Nc3 {gives Black nothing better than} 7...c6 8.e3 ) {A)} 7...Bxf4 ( {B)} 7...Be7 8.Nc3 ) 8.gxf4",
             report.text,
         )
         self.assertEqual(0, report.stats["side_notes"])
@@ -1430,7 +1468,7 @@ class MoveNumberRegressionTests(unittest.TestCase):
 
         report = convert_book_text(page)
 
-        self.assertEqual("7...Be7 ( 7...h6 8.Be3 ( {B)} 8.Bh4? Nxe4 ) Ng4 9.0-0-0 ) 8.0-0-0", report.text)
+        self.assertEqual("7...Be7 ( 7...h6 {A)} 8.Be3 ( {B)} 8.Bh4? Nxe4 ) Ng4 9.0-0-0 ) 8.0-0-0", report.text)
 
     def test_the_side_note_above_the_label_becomes_the_variation_of_the_label(self):
         """O livro imprime a alternativa **antes** do titulo de que ela e alternativa.
@@ -1445,7 +1483,9 @@ class MoveNumberRegressionTests(unittest.TestCase):
 
         report = convert_book_text(page)
 
-        self.assertEqual("5.Bf4!? ( 5.Nh3 {is an important option, covered in Chapter 6.} ) 5...Be7 6.Nc3", report.text)
+        self.assertEqual(
+            "{A)} 5.Bf4!? ( 5.Nh3 {is an important option, covered in Chapter 6.} ) 5...Be7 6.Nc3", report.text
+        )
         self.assertEqual(1, report.stats["side_notes"])
         self.assertTrue(report.notes)
 
@@ -1475,7 +1515,7 @@ class MoveNumberRegressionTests(unittest.TestCase):
         report = convert_book_text(page)
 
         self.assertEqual(
-            "9.b3 ( 9.Bf4 Bb7 10.Rac1 Nd7 {left the pawn weak in Gurevich - Ulybin.} ) ( {B)} 9.cxd5 ) Bb7 10.Bb2",
+            "{A)} 9.b3 ( 9.Bf4 Bb7 10.Rac1 Nd7 {left the pawn weak in Gurevich - Ulybin.} ) ( {B)} 9.cxd5 ) Bb7 10.Bb2",
             report.text,
         )
 
@@ -1488,7 +1528,7 @@ class MoveNumberRegressionTests(unittest.TestCase):
         """
         report = convert_book_text("4.Bg2 d5\nA) 5.Bf4!? 5...Be7\nB) 5.Nf3 5...c6")
 
-        self.assertEqual("4.Bg2 d5 5.Bf4!? ( {B)} 5.Nf3 5...c6 ) 5...Be7", report.text)
+        self.assertEqual("4.Bg2 d5 {A)} 5.Bf4!? ( {B)} 5.Nf3 5...c6 ) 5...Be7", report.text)
         self.assertEqual(0, report.stats["side_notes"])
 
     def test_the_move_inside_a_paragraph_that_started_earlier_is_not_a_side_note(self):
@@ -1504,7 +1544,7 @@ class MoveNumberRegressionTests(unittest.TestCase):
         """
         report = convert_book_text("8...Be7 9.Nd2 is the big main line.\nA) 9.Nc3\nB) 9.Qc2")
 
-        self.assertEqual("8...Be7 9.Nd2 {is the big main line.} 9.Nc3 ( {B)} 9.Qc2 )", report.text)
+        self.assertEqual("8...Be7 9.Nd2 {is the big main line.} {A)} 9.Nc3 ( {B)} 9.Qc2 )", report.text)
         self.assertEqual(0, report.stats["side_notes"])
 
     def test_a_paragraph_with_a_parenthesis_it_did_not_open_does_not_become_a_side_note(self):
@@ -1520,7 +1560,7 @@ class MoveNumberRegressionTests(unittest.TestCase):
 
         report = convert_book_text(page)
 
-        self.assertEqual("2...Nf6 {)} 3.Bf4 Bd6 3.Bg5 3...Be7", report.text)
+        self.assertEqual("2...Nf6 {)} 3.Bf4 Bd6 {A1)} 3.Bg5 3...Be7", report.text)
         self.assertEqual(0, report.stats["side_notes"])
 
     def test_the_result_ends_the_game_outside_the_variation_the_numbering_opened(self):

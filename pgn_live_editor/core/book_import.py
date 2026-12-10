@@ -1359,13 +1359,28 @@ def _first_move_split(text: str, locale: str) -> tuple[str, str]:
 
 
 def _render_group(children: list[_Node], locale: str) -> str:
+    """O grupo de rotulos: a linha que continua, as irmas entre parenteses, e o grupo de baixo.
+
+    **Todo** no do grupo leva o rotulo que o livro lhe deu, a linha que continua
+    inclusive: o rotulo vai na cabeca dela, antes do primeiro lance, que e onde a
+    pagina o imprime e onde `tree_walk.book_label` o le (R-803).
+
+    So a irma o levava, porque so ela e uma variante do PGN. O rotulo, porem, nao
+    serve para dizer "esta linha e variante": serve para o leitor achar na arvore
+    a linha que acabou de ler na pagina. Neste livro quase todo grupo tem um no
+    so -- as irmas de `F1)` vem paginas depois, em outro trecho, e viram grupo
+    proprio --, e por isso 132 dos 133 grupos do *Playing the Stonewall Dutch*
+    chegavam ao texto convertido sem rotulo nenhum: o livro inteiro tinha **um**
+    comentario de rotulo, e quem lia `F2)` na pagina nao achava `F2` em lugar
+    nenhum.
+    """
     if not children:
         return ""
 
     first, *siblings = children
     head, tail = _first_move_split(first.text, locale)
 
-    parts = [head]
+    parts = [_label_comment(first.label), head]
     parts.extend(f"( {_render_sibling(sibling, locale)} )" for sibling in siblings)
     parts.append(tail)
     parts.append(_render_group(first.children, locale))
