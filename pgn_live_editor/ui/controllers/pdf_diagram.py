@@ -19,7 +19,7 @@ from ...core.text_ops import OperationResult
 from ...services import ocr_warm_up
 from ..book_import_dialog import BookImportDialog
 from ..diagram_queue_dialog import DiagramQueueDialog
-from ..diagram_review_dialog import DiagramReviewDialog
+from ..position_editor import PositionEditorDialog
 from .base import Controller
 
 # Com PDF aberto, a leitura de diagramas e provavel: o OCR esquenta depois de a
@@ -222,8 +222,8 @@ class PdfDiagramController(Controller):
         if not fen:
             return
         if str(record.get("review", "pending")) == "pending" or not bool(record.get("is_legal", True)):
-            dialog = DiagramReviewDialog.for_record(record, self.window)
-            if dialog.exec() != DiagramReviewDialog.DialogCode.Accepted:
+            dialog = PositionEditorDialog.for_record(record, self.window)
+            if dialog.exec() != PositionEditorDialog.DialogCode.Accepted:
                 return
             fen = dialog.reviewed_fen()
             before = dict(record)
@@ -316,8 +316,8 @@ class PdfDiagramController(Controller):
             # A revisao manual e a mesma do duplo clique e da fila: sobre o registro (R-505).
             record = result.to_record(pdf_path=pdf_path, page=page_number)
             if record["review"] == "pending":
-                dialog = DiagramReviewDialog.for_record(record, self.window)
-                if dialog.exec() == DiagramReviewDialog.DialogCode.Accepted:
+                dialog = PositionEditorDialog.for_record(record, self.window)
+                if dialog.exec() == PositionEditorDialog.DialogCode.Accepted:
                     apply_manual_fen(record, dialog.reviewed_fen())
             upsert_record(self.records, record)
             records.append(record)

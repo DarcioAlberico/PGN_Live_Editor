@@ -31,7 +31,7 @@ from ..core.diagram_review import (
     set_review_state,
     side_decision_fen,
 )
-from .diagram_review_dialog import DiagramReviewDialog
+from .position_editor import PositionEditorDialog
 
 _SEARCHED_FIELDS = ("pdf_path", "page", "diagram", "side_to_move", "side_source", "problems", "review")
 
@@ -265,7 +265,7 @@ class DiagramQueueDialog(QDialog):
         if record is None:
             return
         self.page_requested_signal.emit(max(0, int(record.get("page", 1)) - 1))
-        dialog = DiagramReviewDialog.for_record(record, self)
+        dialog = PositionEditorDialog.for_record(record, self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         apply_manual_fen(record, dialog.reviewed_fen())

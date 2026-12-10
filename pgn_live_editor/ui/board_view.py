@@ -22,11 +22,29 @@ from PyQt6.QtWidgets import QWidget
 DRAG_THRESHOLD = 6
 
 
+def button_value(button: Qt.MouseButton | Qt.MouseButtons) -> int:
+    """O inteiro do botao (ou do conjunto de botoes) do mouse, que e o que viaja no sinal.
+
+    Os stubs do PyQt6 tipam `MouseButton.value` como `MouseButton` outra vez, entao `int(...)`
+    sobre ele acusa um erro que nao existe em execucao. A mentira fica contida aqui, num lugar
+    so, em vez de um `type: ignore` por emissao -- e quem recebe o sinal compara contra esta
+    mesma funcao, e nao contra outra escrita do mesmo numero.
+    """
+    return int(button.value)  # type: ignore[call-overload]
+
+
 class InteractiveBoardView(QWidget):
     square_pressed_signal = Signal(int, int)
     square_released_signal = Signal(int, int)
     #: `(origem, destino, botao, modificadores)` -- o arrasto completo.
     drag_finished_signal = Signal(int, int, int, int)
+    #: `(casa, botoes)` -- o arrasto entrou noutra casa. E o que permite pintar casas
+    #: arrastando no editor de posicao, em vez de um clique por casa.
+    square_entered_signal = Signal(int, int)
+    #: `(origem, botao)` -- o arrasto acabou fora do tabuleiro, que e como se tira uma peca
+    #: dele. Sem este sinal o gesto nao chegava a ninguem: a soltura fora da area nao emitia
+    #: nada.
+    drag_left_board_signal = Signal(int, int)
 
     def __init__(self):
         super().__init__()
@@ -38,6 +56,7 @@ class InteractiveBoardView(QWidget):
         self._press_pos: QPointF | None = None
         self._press_button = Qt.MouseButton.NoButton
         self._dragging = False
+        self._entered_square: int | None = None
         self._cursor_pos: QPointF | None = None
         self._ghost = QSvgRenderer(self)
         self._has_ghost = False
@@ -102,8 +121,9 @@ class InteractiveBoardView(QWidget):
                 self._press_pos = event.position()
                 self._press_button = event.button()
                 self._dragging = False
+                self._entered_square = square
                 self._cursor_pos = event.position()
-                self.square_pressed_signal.emit(square, int(event.button().value))
+                self.square_pressed_signal.emit(square, button_value(event.button()))
                 event.accept()
                 return
 
@@ -117,11 +137,20 @@ class InteractiveBoardView(QWidget):
                 if travelled >= DRAG_THRESHOLD:
                     self._dragging = True
             if self._dragging:
+                self._announce_entered(event)
                 self.update()
                 event.accept()
                 return
 
         super().mouseMoveEvent(event)
+
+    def _announce_entered(self, event: QMouseEvent):
+        """Avisa so quando o arrasto troca de casa: pintar e por casa, nao por pixel."""
+        square = self._square_at(event.position().x(), event.position().y())
+        if square is None or square == self._entered_square:
+            return
+        self._entered_square = square
+        self.square_entered_signal.emit(square, button_value(event.buttons()))
 
     def mouseReleaseEvent(self, event: QMouseEvent):
         if event.button() in {Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton}:
@@ -133,18 +162,25 @@ class InteractiveBoardView(QWidget):
             self._press_pos = None
             self._dragging = False
             self._has_ghost = False
+            self._entered_square = None
             self.update()
 
+            dragged_from = origin if was_dragging and origin is not None else None
+            if square is None and dragged_from is not None:
+                self.drag_left_board_signal.emit(dragged_from, button_value(event.button()))
+                event.accept()
+                return
+
             if square is not None:
-                if was_dragging and origin is not None and origin != square:
+                if dragged_from is not None and dragged_from != square:
                     self.drag_finished_signal.emit(
-                        origin,
+                        dragged_from,
                         square,
-                        int(event.button().value),
+                        button_value(event.button()),
                         int(event.modifiers().value),
                     )
                 else:
-                    self.square_released_signal.emit(square, int(event.button().value))
+                    self.square_released_signal.emit(square, button_value(event.button()))
                 event.accept()
                 return
 

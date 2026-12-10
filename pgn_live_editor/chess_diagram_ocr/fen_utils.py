@@ -99,9 +99,16 @@ class PositionCheck:
         return not self.is_legal and not self.is_fatal and self.legal_turn is None
 
 
-def describe_status(status: chess.Status) -> tuple[str, ...]:
-    """Traduz um `chess.Status` em descrições legíveis, ignorando ruído do preenchimento."""
-    problems = [text for flag, text in _STATUS_DESCRIPTIONS.items() if status & flag and flag not in IGNORED_STATUSES]
+def describe_status(status: chess.Status, *, ignore: Sequence[chess.Status] = IGNORED_STATUSES) -> tuple[str, ...]:
+    """Traduz um `chess.Status` em descrições legíveis, sem os flags de `ignore`.
+
+    Os dois lados querem coisas diferentes do mesmo mapa, e por isso `ignore` é argumento em
+    vez de regra fixa. Na leitura de um diagrama, roque e en passant são artefato do sufixo
+    `w - - 0 1` que o pipeline acrescenta e não dizem nada sobre a posição reconhecida. No
+    editor de posição a pessoa escolheu os dois à mão, e calar sobre eles esconderia o motivo
+    de o OK estar desligado (`core/position_draft.py`).
+    """
+    problems = [text for flag, text in _STATUS_DESCRIPTIONS.items() if status & flag and flag not in ignore]
     return tuple(problems)
 
 

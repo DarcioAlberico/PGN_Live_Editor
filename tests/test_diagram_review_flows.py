@@ -28,8 +28,8 @@ from pgn_live_editor.services.export_service import build_book_pgn
 from pgn_live_editor.services.parse_worker import build_games_for_export
 from pgn_live_editor.services.project_service import Project, ProjectState, load_project, save_project
 from pgn_live_editor.ui.diagram_queue_dialog import DiagramQueueDialog
-from pgn_live_editor.ui.diagram_review_dialog import DiagramReviewDialog
 from pgn_live_editor.ui.main_window import MainWindow
+from pgn_live_editor.ui.position_editor import PositionEditorDialog
 
 _app = QApplication.instance() or QApplication([])
 
@@ -61,7 +61,7 @@ def _reading(**fields) -> DiagramRecognition:
 
 def _person_confirms():
     """A pessoa abre o dialogo de revisao e confirma a posicao como esta."""
-    return mock.patch.object(DiagramReviewDialog, "exec", return_value=QDialog.DialogCode.Accepted)
+    return mock.patch.object(PositionEditorDialog, "exec", return_value=QDialog.DialogCode.Accepted)
 
 
 class ReviewFlowTests(unittest.TestCase):
@@ -84,7 +84,7 @@ class ReviewFlowTests(unittest.TestCase):
 
     def test_a_reading_with_a_guessed_side_reaches_the_project_pending(self):
         trigger(self.window, "Ler todos os diagramas da página")
-        with mock.patch.object(DiagramReviewDialog, "exec", return_value=QDialog.DialogCode.Rejected):
+        with mock.patch.object(PositionEditorDialog, "exec", return_value=QDialog.DialogCode.Rejected):
             self.window.diagram_ocr.finished_signal.emit((0, [_reading()]))
 
         self.assertEqual(("pending", "default"), (self.stored()["review"], self.stored()["side_source"]))
@@ -140,19 +140,20 @@ class ReviewDialogTests(unittest.TestCase):
 
     def test_the_deduced_castling_stays_in_the_fen_the_person_confirms(self):
         """R-505: o roque deduzido e motivo de revisao, e confirma-lo e nao mexer nele."""
-        dialog = DiagramReviewDialog.for_record(self._deduced_castling_record())
+        dialog = PositionEditorDialog.for_record(self._deduced_castling_record())
         self.addCleanup(dialog.deleteLater)
 
         self.assertEqual("Conferir: roque inferido", dialog.lbl_reasons.text())
-        self.assertTrue(dialog.chk_castling.isChecked())
+        self.assertTrue(dialog.chk_rights["k"].isChecked())
         self.assertEqual("4k2r/8/8/8/8/8/8/2RR2K1 b k - 0 20", dialog.reviewed_fen())
 
     def test_the_person_can_take_the_deduced_castling_out_of_the_fen(self):
         """A deducao erra quando o rei ou a torre andou e voltou; tirar o direito e a resposta."""
-        dialog = DiagramReviewDialog.for_record(self._deduced_castling_record())
+        dialog = PositionEditorDialog.for_record(self._deduced_castling_record())
         self.addCleanup(dialog.deleteLater)
 
-        dialog.chk_castling.setChecked(False)
+        dialog.chk_rights["k"].setChecked(False)
+        dialog.chk_rights["k"].clicked.emit(False)
         self.assertEqual("4k2r/8/8/8/8/8/8/2RR2K1 b - - 0 20", dialog.reviewed_fen())
 
     def test_reopening_a_reviewed_diagram_does_not_bring_the_right_back(self):
@@ -160,22 +161,26 @@ class ReviewDialogTests(unittest.TestCase):
 
         Sem isto a caixa reaparecia marcada sobre o FEN da pessoa e devolvia ao PGN o direito
         que ela acabara de tirar, a cada vez que o diagrama fosse reaberto.
+
+        Com as quatro caixas do editor de posicao isso sai do FEN da pessoa, e nao de um campo
+        a parte: o direito que ela tirou nao esta no FEN, entao a caixa reabre desmarcada.
         """
         record = self._deduced_castling_record()
         apply_manual_fen(record, "4k2r/8/8/8/8/8/8/2RR2K1 b - - 0 20")
-        dialog = DiagramReviewDialog.for_record(record)
+        dialog = PositionEditorDialog.for_record(record)
         self.addCleanup(dialog.deleteLater)
 
-        self.assertEqual("-", dialog.inferred_castling)
+        self.assertFalse(dialog.chk_rights["k"].isChecked())
         self.assertEqual("4k2r/8/8/8/8/8/8/2RR2K1 b - - 0 20", dialog.reviewed_fen())
 
     def test_a_castling_nobody_deduced_is_left_alone(self):
-        """Roque escrito a mao no FEN: a caixa nao pergunta por ele e nada o zera."""
+        """Roque escrito a mao no FEN: ninguem o zera por tras, e as tres caixas chegam marcadas."""
         record = {**self._deduced_castling_record(), "fen": "4k2r/8/8/8/8/8/8/R3K2R w KQk - 0 20"}
         apply_manual_fen(record, str(record["fen"]))
-        dialog = DiagramReviewDialog.for_record(record)
+        dialog = PositionEditorDialog.for_record(record)
         self.addCleanup(dialog.deleteLater)
 
+        self.assertEqual([True, True, True, False], [dialog.chk_rights[letter].isChecked() for letter in "KQkq"])
         self.assertEqual("4k2r/8/8/8/8/8/8/R3K2R w KQk - 0 20", dialog.reviewed_fen())
 
 
@@ -483,7 +488,7 @@ class ReviewedBlockTests(unittest.TestCase):
     def test_a_diagram_reviewed_by_double_click_rewrites_its_block(self):
         self.editor.load_document_text("1. e4 e5 *", cursor_position=len("1. e4 e5 *"))
         trigger(self.window, "Ler todos os diagramas da página")
-        with mock.patch.object(DiagramReviewDialog, "exec", return_value=QDialog.DialogCode.Rejected):
+        with mock.patch.object(PositionEditorDialog, "exec", return_value=QDialog.DialogCode.Rejected):
             self.window.diagram_ocr.finished_signal.emit((0, [_reading()]))
         # O cursor volta a partida da pessoa: o FEN do duplo clique vai para ela, e o bloco
         # do diagrama so muda pela revisao.
@@ -491,7 +496,7 @@ class ReviewedBlockTests(unittest.TestCase):
 
         with (
             _person_confirms(),
-            mock.patch.object(DiagramReviewDialog, "reviewed_fen", return_value=BLACK_TO_MOVE),
+            mock.patch.object(PositionEditorDialog, "reviewed_fen", return_value=BLACK_TO_MOVE),
             mock.patch.object(self.window.chess_panel, "show_fen_position"),
         ):
             self.window.pdf_panel.diagram_clicked_signal.emit(0, 50.0, 50.0)
@@ -531,7 +536,7 @@ class ReviewedBlockTests(unittest.TestCase):
             dialog.table.selectRow(0)
             with (
                 _person_confirms(),
-                mock.patch.object(DiagramReviewDialog, "reviewed_fen", return_value=BLACK_TO_MOVE),
+                mock.patch.object(PositionEditorDialog, "reviewed_fen", return_value=BLACK_TO_MOVE),
             ):
                 dialog.btn_review.click()
             dialog.table.selectRow(0)
