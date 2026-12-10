@@ -579,12 +579,47 @@ def _continues_paragraph(paragraph: str, last_physical: str, line: str, width: i
     # palavra ao lado elas entram no comentario, calando a variante inteira.
     if _unclosed(paragraph, "[", "]") or _unclosed(paragraph, "(", ")"):
         return True
-    return _reaches_margin(last_physical, width)
+    if not _reaches_margin(last_physical, width):
+        return False
+    # A margem e um sinal de **tipografia**, e ela sozinha nao sabe que a linha
+    # de baixo recomecou a analise.
+    return not _restarts_the_analysis(paragraph, line)
 
 
 def _unclosed(paragraph: str, opener: str, closer: str) -> bool:
     """O paragrafo abriu o delimitador e nao o fechou -- ou seja, ele continua na linha de baixo."""
     return paragraph.count(opener) > paragraph.count(closer)
+
+
+#: O paragrafo parou no meio da frase: ele acaba numa palavra (letra), numa
+#: virgula ou nos dois-pontos que anunciam a linha de baixo. Frase aberta e o
+#: unico desmentido confiavel do recomeco: a linha que vem abaixo dela e a
+#: continuacao da propria frase, e a notacao dentro dela e citacao. O digito, o
+#: `+`, o `#`, o `=` e os sinais de avaliacao (`±`, `⩱`, `©`) ficam de fora de
+#: proposito -- um paragrafo que acaba neles acaba num **lance**.
+_ENDS_MID_SENTENCE_RE = re.compile(r"[,:]$|[^\W\d_]$")
+
+
+def _restarts_the_analysis(paragraph: str, line: str) -> bool:
+    """A linha abre com um lance numerado que o paragrafo **ja passou**?
+
+    O livro imprime o lance da partida em linha propria (`15.Rad1!` na pagina 15
+    do Hansen), e a linha de cima bate na margem: colados, a ancora cai no fim
+    de um paragrafo que ja correu ate o lance 21, o analisador nao pode joga-la
+    ali e descarta o trecho inteiro. Voltar atras e o mesmo sinal que a regra 6
+    da espinha ja usa entre paragrafos (`_continues`), so que aqui ele chega
+    antes -- enquanto ainda ha dois paragrafos para separar.
+
+    A frase aberta manda mais que o numero: "We will explore the" seguido de
+    `1.d4 e6 2.Nf3 f5 move order in more detail` e uma frase so, partida pela
+    coluna, e o lance dentro dela e citado, nao jogado.
+    """
+    head = _LEADING_NUMBER_RE.match(line)
+    ply = _numbered_ply(head) if head else None
+    last = _last_move_number(paragraph) if ply is not None else None
+    if ply is None or last is None or _ply_order(ply) >= _ply_order(last):
+        return False
+    return _ENDS_MID_SENTENCE_RE.search(paragraph.rstrip()) is None
 
 
 def _is_separator(line: str) -> bool:

@@ -347,6 +347,40 @@ class WrappedLineTests(unittest.TestCase):
         """Sem coluna impressa não há margem a consultar: adivinhar seria pior."""
         self.assertEqual(["1.e4 c5", "2.Nf3 d6"], join_wrapped_lines(["1.e4 c5", "2.Nf3 d6"]))
 
+    def test_a_line_that_goes_back_to_an_earlier_move_opens_a_paragraph(self):
+        """A margem nao sabe que a linha de baixo **recomeca** a analise.
+
+        O livro imprime o lance da partida em linha propria, e a linha de cima
+        bate na margem: colados, a ancora cai no fim de um paragrafo que ja
+        correu ate o lance 21, e o analisador nao pode joga-la ali.
+        """
+        full = "18.Bxd8 cxd4 19.Bg5 Bc5 20.Qe2 f6 21.Bf4 Nf7 with chances to both sides.".ljust(78)
+        joined = join_wrapped_lines([full, "15.Rad1! Black resigned because he will lose a piece."])
+        self.assertEqual(2, len(joined))
+        self.assertEqual("15.Rad1! Black resigned because he will lose a piece.", joined[-1])
+
+    def test_an_open_sentence_above_outranks_the_move_number(self):
+        """ "We will explore the" seguido de `1.d4 e6 2.Nf3 f5 move order` e uma frase so.
+
+        A coluna a partiu em duas, e o lance dentro dela esta citado, nao jogado:
+        o numero que volta atras nao manda nada aqui.
+        """
+        full = "After 12.Rd1 Qe7 13.e4 White was better. We will explore the".ljust(78)
+        joined = join_wrapped_lines([full, "1.d4 e6 2.Nf3 f5 move order in the next chapter."])
+        self.assertEqual(1, len(joined))
+
+    def test_a_line_that_repeats_the_last_move_still_continues_the_paragraph(self):
+        """Repetir nao e recomecar: e a enumeracao de prosa que cita o proprio lance.
+
+        "...the main line, and B) 8.Bf4, the last of which is the most popular"
+        quebra na coluna com o `8.Bf4` na cabeca da linha de baixo, no mesmo
+        meio-lance em que o paragrafo acabou. Medido: das 20 juncoes assim nos
+        quatro livros, nenhuma e recomeco.
+        """
+        full = "The options are A) 8.Qc2, which is the main line, and B)".ljust(78)
+        joined = join_wrapped_lines([full, "8.Bf4, the last of which is the most popular by a wide margin."])
+        self.assertEqual(1, len(joined))
+
 
 class LabelTests(unittest.TestCase):
     def test_the_lineage_of_a_label(self):
