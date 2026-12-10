@@ -1333,19 +1333,27 @@ class MoveNumberRegressionTests(unittest.TestCase):
         )
 
     def test_a_label_group_closes_the_alternative_it_left_behind(self):
-        """O grupo de rotulos tambem volta a linha: `A) 5.Bf4!?` nao e continuacao de `5.Nh3`.
+        """O grupo de rotulos tambem volta a linha: `A) 7...Bxf4` nao e continuacao de `7.Nc3 ... 8.e3`.
 
         O grupo nao fazia a pergunta: a variante ficava aberta debaixo dele e
-        engolia o resto da pagina -- partida 131 do *Playing the Stonewall
-        Dutch* (pagina 107), um lance na linha principal.
+        engolia o resto da pagina -- a partida 131 do *Playing the Stonewall
+        Dutch* saia com um lance na linha principal.
+
+        A pagina e a que o livro imprime: o lance da linha, a alternativa num
+        paragrafo proprio, e o titulo da secao num meio-lance que a alternativa
+        ja passou. Nos quatro livros 30 grupos fecham variante assim, todos no
+        *Stonewall*. Sem a volta a linha, o grupo inteiro (e o `8.gxf4` depois
+        dele) cai dentro de `( 7.Nc3 ... )`.
         """
-        page = "5.Bf4!?\n5.Nh3 is an important option, covered in Chapter 6.\nA) 5.Bf4!?\n5...Be7 6.0-0"
+        page = "7.Bf4\n7.Nc3 gives Black nothing better than 7...c6 8.e3\nA) 7...Bxf4 8.gxf4\nB) 7...Be7 8.Nc3"
 
         report = convert_book_text(page)
 
         self.assertEqual(
-            "5.Bf4!? ( 5.Nh3 {is an important option, covered in Chapter 6.} ) 5.Bf4!? 5...Be7 6.0-0", report.text
+            "7.Bf4 ( 7.Nc3 {gives Black nothing better than} 7...c6 8.e3 ) 7...Bxf4 ( {B)} 7...Be7 8.Nc3 ) 8.gxf4",
+            report.text,
         )
+        self.assertEqual(0, report.stats["side_notes"])
 
     def test_a_label_group_continues_the_alternative_it_belongs_to(self):
         """E o grupo **nao** retoma a linha de fora, porque ele e a arvore do lance acima dele.
