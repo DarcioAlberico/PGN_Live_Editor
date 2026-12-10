@@ -61,6 +61,10 @@ from pdf_fixture import write_pdf  # noqa: E402
 
 from pgn_live_editor.chess_diagram_ocr.checkpoint import BUNDLED_MODEL_SHA256  # noqa: E402
 
+# O rotulo da linha do `.qm` vem do proprio relatorio (`services/diagnostics.py`): dois
+# literais iguais em dois arquivos calariam este portao no dia em que um dos dois mudasse.
+from pgn_live_editor.services.diagnostics import QT_TRANSLATION_PREFIX  # noqa: E402
+
 #: Uma conferencia: o exe, a pasta de trabalho e o perfil; devolve o detalhe do "ok".
 Check = Callable[[Path, Path, Path], str]
 
@@ -162,7 +166,26 @@ def check_diagnostic(executable: Path, scratch: Path, home: Path, *, com_ocr: bo
             f"({BUNDLED_MODEL_SHA256[:16]}...): o exe nao levou o modelo, ou o programa "
             f"procurou no lugar errado. Relatorio:\n{report}"
         )
-    return f"{len(report.splitlines())} linhas, aponta para o proprio exe, modelo embutido conferido, {reader.lower()}"
+    # A traducao do Qt entra no pacote pelo gancho do PyInstaller, e o programa a procura
+    # pela pasta de traducoes de dentro do bundle; as duas coisas so existem no exe, e a
+    # suite roda do codigo-fonte. Sem o arquivo, o exe abre e cada caixa de dialogo sai
+    # com "Cancel" -- e o relatorio diz "ausente" nesta linha.
+    translations = [
+        line.removeprefix(QT_TRANSLATION_PREFIX)
+        for line in report.splitlines()
+        if line.startswith(QT_TRANSLATION_PREFIX)
+    ]
+    translation = translations[0] if translations else ""
+    if not translation.endswith(".qm"):
+        raise SmokeFailure(
+            f"o diagnostico nao traz um {QT_TRANSLATION_PREFIX!r} apontando um .qm: o exe nao levou "
+            "a traducao do Qt, ou o programa a procurou fora do bundle, e os botoes padrao dos "
+            f"dialogos sairiam em ingles. Relatorio:\n{report}"
+        )
+    return (
+        f"{len(report.splitlines())} linhas, aponta para o proprio exe, modelo embutido conferido, "
+        f"{reader.lower()}, {Path(translation).name} no pacote"
+    )
 
 
 def check_diagnostic_at_an_accented_path(executable: Path, scratch: Path, home: Path) -> str:

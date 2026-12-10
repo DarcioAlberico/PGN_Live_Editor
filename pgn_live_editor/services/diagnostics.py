@@ -16,6 +16,11 @@ from .observability import metrics_path, read_metrics_with_losses, summarize_met
 #: um pacote aprovado no portao cujo diagnostico mente na mao do suporte.
 DIAGRAM_OCR_PACKAGES = ("torch", "torchvision", "cv2", "numpy", "pymupdf")
 
+#: Inicio da linha do `.qm` do Qt. O `tools/ci/smoke_exe.py` **le esta constante** em vez
+#: de ter a sua: e por esta linha que ele confere, de fora, que o executavel levou a
+#: traducao, e um rotulo mudado aqui calaria o portao dele.
+QT_TRANSLATION_PREFIX = "Tradução do Qt: "
+
 
 def _is_installed(name: str) -> bool:
     """Se o pacote esta ai, sem importar nada dele.
@@ -98,6 +103,33 @@ def _model_part() -> list[str]:
     ]
 
 
+def _translation_part() -> list[str]:
+    """Qual `.qm` do Qt este pacote acha -- a prova de fora do empacotamento.
+
+    A traducao do Qt entra no pacote pelo gancho do PyInstaller, e no executavel
+    o programa a procura pela pasta de traducoes **dentro** do bundle. Nenhuma
+    das duas coisas a suite consegue conferir: ela roda do codigo-fonte. Aqui o
+    caminho sai do proprio exe, como o sha256 do modelo, e um pacote sem o
+    arquivo (ou que o procura no lugar errado) reprova no `smoke_exe.py` -- e
+    nao na primeira caixa de dialogo na mao do usuario, em ingles.
+    """
+    # Import tardio, como as outras pecas: o diagnostico tem de sair mesmo com o
+    # ambiente quebrado, e este e o unico trecho que carrega o Qt.
+    try:
+        from .qt_translation import CATALOG, INTERFACE_LOCALE, translation_file, translations_directory
+
+        path = translation_file()
+    except Exception as exc:  # noqa: BLE001 - diagnostico nunca levanta
+        return [f"{QT_TRANSLATION_PREFIX}erro ao procurar ({exc})"]
+    if not path:
+        return [
+            f"{QT_TRANSLATION_PREFIX}ausente — nenhum {CATALOG}_*.qm para "
+            f"{INTERFACE_LOCALE.name()} em {translations_directory()}",
+            "  O programa abre, mas os botões padrão dos diálogos saem em inglês.",
+        ]
+    return [f"{QT_TRANSLATION_PREFIX}{path}"]
+
+
 def _optional_parts() -> list[str]:
     """As pecas opcionais: sem elas o programa abre, mas perde uma funcao."""
     # Import tardio: o diagnostico precisa sair mesmo com o ambiente quebrado.
@@ -122,6 +154,7 @@ def _optional_parts() -> list[str]:
         f"OCR de texto: {ocr}",
         *_diagram_reader_part(),
         *_model_part(),
+        *_translation_part(),
     ]
 
 

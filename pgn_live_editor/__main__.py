@@ -33,6 +33,7 @@ def main() -> None:
 
     from PyQt6.QtWidgets import QApplication
 
+    from .services import qt_translation
     from .ui.main_window import MainWindow
 
     # A analise roda em Python numa thread de fundo e disputa o GIL com a
@@ -41,6 +42,9 @@ def main() -> None:
     # livro de 1 MB, contra 1,4 ms com 0,5 ms (R-401).
     sys.setswitchinterval(UI_SWITCH_INTERVAL_S)
     app = QApplication(sys.argv)
+    # Antes da primeira janela: e aqui que os botoes padrao do Qt deixam de sair
+    # em ingles, em todos os dialogos de uma vez.
+    qt_translation.install(app)
     window = MainWindow()
     crash_safety.add_emergency_action(window.emergency_snapshot)
     crash_safety.add_error_listener(window.show_unexpected_error)
