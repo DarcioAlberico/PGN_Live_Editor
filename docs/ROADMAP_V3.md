@@ -69,6 +69,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 52 | Nota lateral vira variante do título; lance só nomeado na frase; meio-lance seguinte na frase | 5 commits | ✅ 2026-12-10 (branch `fase-52`) |
 | 53 | Corpo do rótulo na frase não é lance; rótulo da linha que continua chega ao PGN; títulos e FEN duvidoso medidos | 3 commits | ✅ 2026-12-10 (branch `fase-53`) |
 | 54 | Editor de posição completo; fila pela menor confiança; posição inicial da partida | 6 commits | ✅ 2026-12-10 (branch `fase-54`) |
+| 55 | Junção do diagrama com a vez suposta; corpo parte da marca; comentário com a marca; bandeiras de `parse` num lugar | 5 commits | ✅ 2026-12-10 (branch `fase-55`) |
 | 56 | Comentário do diagrama na partida do próprio FEN | 2 commits | ✅ 2026-12-10 (branch `fase-56`) |
 | 57 | Posição sem lances leva a legenda ao PGN | 2 commits | ✅ 2026-12-10 (branch `fase-57`) |
 
@@ -2180,8 +2181,8 @@ completo para eu corrigir" (Fase 54).
 > - Suíte por commit 2 403 → 2 404 → 2 406, ambas na 1.ª tentativa; portões verdes.
 >
 > O que ficou aberto:
-> - 686 dos 813 diagramas do *Stonewall* mostram posição que nenhuma linha convertida alcança
->   (Fase 55).
+> - ~~686 dos 813 diagramas do *Stonewall* mostram posição que nenhuma linha convertida alcança.~~
+>   (Fase 55: o 686 vinha da sonda; 538 são o livro abrindo posição.)
 > - Ramos `a) b) c)`: a âncora gruda no parágrafo de cima.
 > - ~~Aviso de revisão do diagrama no fim da partida anterior (192 perdidos).~~ (Fase 56)
 > - O desempate de orientação (`TightMarginFallback`) usa a confiança de casa reparada, que é ruído;
@@ -2229,6 +2230,47 @@ dono no mesmo dia: a fila abre pela menor confiança, e a posição ilegal passa
 
 ---
 
+## Fase 55 — Os 686 diagramas fora da linha e a junção completa
+
+**Objetivo:** a decisão do dono de 2026-12-10 ("investigar os 686"): por que 686 dos 813 diagramas
+do *Stonewall* mostram posição que nenhuma linha convertida alcança. Depois, a decisão "juntar e
+ressincronizar" e, medido o custo, "junção completa".
+
+> **Feita em 2026-12-10; 4 commits de código.**
+>
+> - **O 686 vinha da sonda:** as sondas da Fase 53 chamavam `TolerantParser.parse` sem as bandeiras
+>   de `parse_worker`; a que decide é `start_side_guessed` (697 dos 813 blocos trazem
+>   `[DiagramOCRSide "default"]`). Pelo caminho do programa são 581. Classificados os 686: 538 são o
+>   livro abrindo posição (a FEN é o pai do 1.º lance impresso abaixo, retomada no lance ≥ 5 em 520),
+>   105 eram a comparação medindo outra coisa, 41 lance perdido a montante, 2 FEN mal lida, 0 tronco
+>   impresso uma vez. Mediana de confiança dos 686: 0,995.
+> - **A junção lia a vez chutada (`5334275`):** `diagram_merge._Reader.main_line` tinha a mesma
+>   omissão dentro do programa. Diagramas juntados 180 → 227.
+> - **O corpo parte da marca (`859ea4f`):** com o diagrama achado antes do fim da linha
+>   (`plies_back > 0`), `absorb` punha o corpo abaixo do bloco no fim da linha, e não na posição
+>   da marca; no *Stonewall* p. 295/296, 25 nós sumiam calados. `_Reader.body_continues_from_the_mark`
+>   (jogável na marca e número impresso, ou injogável no fim) põe o corpo entre `( )` na marca. 22 das
+>   48 junções com `plies_back > 0`. A "ressincronização" pedida não existe: as 13 partidas que
+>   deixaram de exportar limpas absorveram, todas, um trecho que já reprovava.
+> - **Comentário com a marca (`2566806`):** depois da Fase 56 o comentário fica abaixo do bloco; a
+>   junção o leva junto da marca `{[#]}`: 110 → 226 de 226.
+> - **Bandeiras de `parse` num lugar (`728fbbe`):** `ParseFlags`/`parse_flags` montam as bandeiras a
+>   partir do cabeçalho para `parse_worker` e `diagram_merge`; PGN byte a byte igual.
+> - **Os quatro livros:** não reconhecidos 7 642 → 7 605; lances no PGN 24 618 → 24 684; linha
+>   principal 15 534 → 15 410 (67 meios-lances passam a variante, onde o livro os imprime);
+>   exportadas 1 740 → 1 694; limpas 874 → 834 (decisão do dono, com o custo medido: partidas que
+>   eram separadas absorvem trechos que já reprovavam; nada é apagado calado). python-chess lê as
+>   1 694, 0 erro. Saídas em `testes-livros/fase-55/`.
+> - A linha do comentário na largura da coluna (`join_wrapped_lines`, Fase 56) foi medida e não
+>   corrigida: tirá-la da conta custa 185 lances, porque 374 trechos caem abaixo do mínimo de 60.
+> - Suíte por commit 2 477 → 2 480 → 2 485 → 2 488 → 2 488, todas na 1.ª tentativa; portões verdes.
+>
+> O que ficou aberto:
+> - 82 blocos em que "o primeiro token não era o lance" (citação na prosa tomada por lance) e 43 do
+>   *Stonewall* a um lance da linha de cima.
+
+---
+
 ## Fase 56 — O comentário do diagrama entra na partida do próprio FEN
 
 **Objetivo:** a decisão do dono de 2026-12-10 ("corrigir numa fase") sobre o fluxo "PDF inteiro",
@@ -2256,7 +2298,7 @@ onde o texto da página parecia entrar acima do bloco do diagrama.
 > O que ficou aberto:
 > - ~~116 comentários em partida de diagrama sem lance (legendas de exercício); o dono decidiu
 >   exportar a posição.~~ (Fase 57)
-> - Nos 180 diagramas juntados o comentário deixa de ficar encostado na marca `{[#]}` (Fase 55).
+> - ~~Nos 180 diagramas juntados o comentário deixa de ficar encostado na marca `{[#]}`.~~ (Fase 55)
 > - A linha do comentário entra na conta da largura da coluna em `join_wrapped_lines` (mediana 76
 >   caracteres contra 34 da prosa do *Meu Sistema*).
 > - O marcador `{ PDF pagina N }` dos 51 diagramas em offset 0 cai na partida anterior.
