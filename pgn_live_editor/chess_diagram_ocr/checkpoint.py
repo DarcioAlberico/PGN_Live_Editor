@@ -18,11 +18,19 @@ from typing import Any
 CHECKPOINT_FORMAT = 2
 """1 = `{"model_state": ...}` cru (pré-Fase 5). 2 = com metadados."""
 
-BUNDLED_MODEL_SHA256 = "a907f61086da609f8f64f761a19bb73f9b935390a902869bd73b434e86321995"
+BUNDLED_MODEL_SHA256 = "fccd0097537319a228ca48112967cd2698af76af61116b7b7ec32d42a1de10fd"
 """sha256 de `models/piece_classifier.pt`, o modelo que acompanha o programa (R-507).
 
 Trocar o modelo embutido exige trocar este valor junto: sem isso o arquivo novo e
-recusado como qualquer outro de fora."""
+recusado como qualquer outro de fora.
+
+**O valor anterior era `a907f610...`**, o checkpoint de 4.117 amostras e `augment_version`
+`aug0`. O de agora tem 15.431 amostras e `augx`, e e o do ChessVisionOFF treinado depois de
+as casas marcadas entrarem no conjunto: a estrela impressa sobre a casa, que o modelo antigo
+lia como bispo preto, agora le como casa vazia. Mesma arquitetura (`cnn-gray-64-linear`),
+mesmo formato (2), mesmas 13 classes **na mesma ordem** -- conferido contra
+`config.PIECE_CLASSES`, porque nada no codigo compara as duas e uma ordem diferente carregaria
+sem erro e erraria toda FEN com confianca alta."""
 
 
 class CheckpointRefused(ValueError):
