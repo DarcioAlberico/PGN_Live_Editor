@@ -293,6 +293,13 @@ LABEL_RE = re.compile(rf"^({_LABEL_BODY})\)\s+")
 #: O rotulo sem o `)`, como um token sozinho: o `A` de `with A) 8.a4`.
 _LABEL_HEAD_RE = re.compile(_LABEL_BODY)
 
+#: O ramo que o livro rotula com **letra minuscula** na cabeca da linha: `a)`,
+#: `b)`, `c)`. Letra sozinha, e separada de `_LABEL_BODY` de proposito: o rotulo
+#: de secao e maiusculo e leva numero (`B1.2`), e abre uma secao do capitulo com
+#: linha propria; o ramo minusculo e uma alternativa no mesmo meio-lance, dentro
+#: da analise de uma partida (veja `_branch_group`).
+_BRANCH_RE = re.compile(r"^([a-z])\)\s+")
+
 _CHAPTER_HEADER_RE = re.compile(r"^Chapter\s+\d+$", re.IGNORECASE)
 _PART_HEADER_RE = re.compile(r"^Part\s+[IVXLC]+$", re.IGNORECASE)
 _BARE_NUMBER_RE = re.compile(r"^\d{1,4}$")
@@ -559,8 +566,12 @@ def _continues_paragraph(paragraph: str, last_physical: str, line: str, width: i
     # Um rotulo ou um separador **sempre** abre paragrafo, por mais que a
     # linha anterior tenha batido na margem. Sem esta guarda, o `B)` que
     # vem depois de uma linha cheia era engolido por ela e o grupo inteiro
-    # perdia um nivel.
-    if LABEL_RE.match(line) or _is_separator(line):
+    # perdia um nivel. O ramo minusculo (`a)`, `b)`) abre pela mesma razao: o
+    # livro o imprime em linha propria, e a linha de cima bate na margem o
+    # tempo todo -- na pagina 15 do Hansen ela engolia o `a)` **e** o lance que
+    # o anuncia. Quem decide se o ramo vira variante e `_branch_group`, no
+    # paragrafo; aqui so se respeita a quebra que o livro escreveu.
+    if LABEL_RE.match(line) or _BRANCH_RE.match(line) or _is_separator(line):
         return False
     # ... e o separador tambem **fecha** o seu. Ele e uma linha inteira que
     # `_strip_lines` escreve, nao prosa que a coluna impressa quebrou, entao a
@@ -658,22 +669,74 @@ def _is_index_entry(label: str, body: str) -> bool:
     return bool(label) and _INDEX_PAGE_RE.search(body) is not None
 
 
+def _branch_head_ply(paragraph: str) -> tuple[int, bool] | None:
+    """O meio-lance numerado em que o ramo **comeca**, ou None quando ele comeca em prosa."""
+    body = paragraph[match.end() :] if (match := _BRANCH_RE.match(paragraph)) else paragraph
+    return _numbered_ply(found) if (found := _LEADING_NUMBER_RE.match(body)) else None
+
+
+def _branch_group(paragraphs: list[str]) -> frozenset[int]:
+    """Quais paragrafos sao a lista de ramos que o livro rotulou com letra minuscula.
+
+    `15.Rad1, and now: a) 15...Qxa4 b) 15...Nxf3+ c) 15...Bd5` -- o livro corta
+    a analise de uma partida em ramos e os rotula com letra minuscula. Cada ramo
+    e uma alternativa no meio-lance seguinte ao lance que os anuncia, e nenhum
+    ganhava ancora propria: lidos em sequencia, os tres davam tres meios-lances
+    do mesmo numero na mesma linha.
+
+    A mesma tipografia serve a **enumeracao de prosa**, e o livro de texto a usa
+    muito mais: "a) ganho material; b) ruptura do contato". Lida como ramo, ela
+    viraria variante sem lance nenhum dentro. Quem separa as duas e o que o ramo
+    escreve na cabeca, e separa sem sobreposicao nos quatro livros da auditoria:
+    das 16 corridas de rotulo minusculo, **2** tem dois ou mais ramos que
+    comecam no mesmo meio-lance numerado (paginas 15 e 25 do Hansen) e 14 nao
+    tem nenhum ramo comecando em lance -- 12 no *Meu Sistema*, todas prosa, e 2
+    no *Stonewall*, que nomeiam o lance dentro da frase ("The most solid is
+    16...a5"). A corrida da pagina 111 do *Stonewall* tem um ramo so comecando
+    em lance, e por isso tambem fica de fora: um ramo sozinho nao e lista.
+
+    A corrida inteira entra ou fica inteira de fora, porque e um objeto
+    tipografico so. Na pagina 15 o ramo `a)` comeca numa prosa que o leitor de
+    PDF estragou ("the cannot be captured 15...Qxa4"), e ainda assim o lance
+    dele e o mesmo 15.o das pretas dos outros dois.
+    """
+    marked: set[int] = set()
+    run: list[int] = []
+    for index, paragraph in enumerate([*paragraphs, ""]):
+        if _BRANCH_RE.match(paragraph):
+            run.append(index)
+            continue
+        plies = Counter(ply for i in run if (ply := _branch_head_ply(paragraphs[i])) is not None)
+        if len(run) > 1 and plies and max(plies.values()) > 1:
+            marked |= set(run)
+        run = []
+    return frozenset(marked)
+
+
+def _split_label(paragraph: str, *, branch: bool) -> tuple[str, str]:
+    """`(rotulo, corpo)` do paragrafo; `("", paragrafo)` quando ele nao tem rotulo.
+
+    `branch` diz qual rotulo perguntar: o ramo de letra minuscula (`a)`), que
+    `_branch_group` ja decidiu ser lista de ramos, ou o rotulo de secao
+    (`LABEL_RE`). Um paragrafo nunca e os dois.
+    """
+    match = (_BRANCH_RE if branch else LABEL_RE).match(paragraph)
+    return (match.group(1), paragraph[match.end() :]) if match else ("", paragraph)
+
+
 def _to_chunks(lines: list[str]) -> list[_Chunk]:
     """Junta as linhas em paragrafos logicos, cortando em cada rotulo."""
     chunks: list[_Chunk] = []
     pending_separator = ""
 
-    for line in join_wrapped_lines(lines):
-        stripped = line.strip()
-        if not stripped:
-            continue
-
+    paragraphs = [line.strip() for line in join_wrapped_lines(lines)]
+    branches = _branch_group(paragraphs)
+    for index, stripped in enumerate(paragraphs):
         if _is_separator(stripped):
             pending_separator = stripped
             continue
 
-        match = LABEL_RE.match(stripped)
-        label, body = (match.group(1), stripped[match.end() :]) if match else ("", stripped)
+        label, body = _split_label(stripped, branch=index in branches)
         if _is_index_entry(label, body):
             # Rotulo nenhum: a entrada nao e um no da arvore do livro, e o
             # texto dela segue como a pagina o escreveu, `A)` incluido.
@@ -1991,8 +2054,13 @@ def _assemble(chunks: list[_Chunk], options: BookImportOptions, report: BookImpo
         # O grupo de rotulos que segue o paragrafo. Rotulo sem paragrafo dono
         # antes: a pagina colada comecou no meio de um grupo, ou num separador.
         # Vale como linha solta, no nivel corrente.
-        index, rendered, tail = _consume_label_group(chunks, index, report, options.locale)
-        spine.add_group(rendered, tail, options.locale)
+        index, group = _consume_label_group(chunks, index, report, options.locale)
+        spine.add_group(group.rendered, group.tail, options.locale)
+        if group.result:
+            # O termino da partida escrito no fim do grupo sai **do** grupo,
+            # pelo mesmo caminho do paragrafo sem rotulo: `add_paragraph` fecha
+            # as variantes abertas antes de escrever o resultado.
+            spine.add_paragraph(group.result)
     return spine.finish()
 
 
@@ -2304,47 +2372,80 @@ def _group_tail_number(children: list[_Node]) -> tuple[int, bool] | None:
     return last
 
 
-def _consume_label_group(
-    chunks: list[_Chunk], start: int, report: BookImportReport, locale: str
-) -> tuple[int, str, tuple[int, bool] | None]:
+@dataclass(frozen=True)
+class _Group:
+    """O grupo de rotulos ja rendido, pronto para entrar na espinha."""
+
+    #: O movetext do grupo: o primeiro rotulo na linha, os irmaos entre `( )`.
+    rendered: str
+    #: O ultimo lance da linha principal do grupo, para a espinha continuar dela.
+    tail: tuple[int, bool] | None
+    #: O termino da partida que o ultimo trecho do grupo trazia, se trazia um.
+    result: str = ""
+
+
+def _extend_the_label(last_node: _Node | None, text: str) -> _Node | None:
+    """Junta ao ultimo rotulo o paragrafo sem rotulo que o continua; None quando ele nao continua.
+
+    Paragrafo sem rotulo depois de um rotulo: ou ele **continua** aquela
+    variante -- o livro quebra a linha na virada da pagina o tempo todo -- ou e
+    a volta a linha principal. A numeracao decide: `15.g4 a5` seguido de
+    `16.Nbd4` continua; seguido de `8.0-0-0` nao continua coisa nenhuma, esta
+    voltando. Sem rotulo nenhum antes dele, nao ha o que continuar.
+    """
+    if last_node is None or not _continues(_last_move_number(last_node.text), _first_move_number(text)):
+        return None
+    last_node.text = f"{last_node.text} {text}".strip()
+    return last_node
+
+
+def _consume_label_group(chunks: list[_Chunk], start: int, report: BookImportReport, locale: str) -> tuple[int, _Group]:
     """Le a sequencia de rotulos que comeca em `chunks[start]` e a rende de uma vez.
 
     O separador do primeiro trecho ja foi aplicado por quem chama; um separador
     adiante encerra o grupo.
+
+    O termino da partida sai do texto do trecho e volta em `_Group.result`, e
+    nao fica dentro do grupo. A regra e a de `add_paragraph`, da Fase 31: em PGN
+    o resultado vem depois de toda variante fechada, e o rotulo rende irmaos
+    entre parenteses -- o `1-0` impresso na linha de baixo do ultimo ramo
+    (pagina 15 do Hansen) saia dentro do `( )` do irmao, e a partida inteira
+    exportava `[Result "*"]` com o `1-0` escrito no movetext.
     """
     index = start
     root = _Node(label="")
     by_label: dict[str, _Node] = {}
+    results: list[str] = []
 
     last_node: _Node | None = None
 
     while index < len(chunks) and (index == start or not chunks[index].separator):
         chunk = chunks[index]
+        text, found = _split_at_final_result(chunk.text)
 
         if not chunk.label:
-            # Paragrafo sem rotulo depois de um rotulo: ou ele **continua**
-            # aquela variante -- o livro quebra a linha na virada da pagina o
-            # tempo todo -- ou e a volta a linha principal. A numeracao
-            # decide: `15.g4 a5` seguido de `16.Nbd4` continua; seguido de
-            # `8.0-0-0` nao continua coisa nenhuma, esta voltando.
-            if last_node is None:
+            extended = _extend_the_label(last_node, text)
+            if extended is None:
                 break
-            if not _continues(_last_move_number(last_node.text), _first_move_number(chunk.text)):
-                break
-            last_node.text = f"{last_node.text} {chunk.text}".strip()
-            index += 1
-            continue
+            last_node = extended
+        else:
+            last_node = _Node(label=chunk.label, text=text)
+            _parent_of(chunk.label, by_label, root, report).children.append(last_node)
+            by_label[chunk.label] = last_node
 
-        node = _Node(label=chunk.label, text=chunk.text)
-        _parent_of(chunk.label, by_label, root, report).children.append(node)
-        by_label[chunk.label] = node
-        last_node = node
+        results.append(found)
         index += 1
 
     if not root.children:
-        return index, "", None
+        return index, _Group(rendered="", tail=None)
 
-    return index, _render_group(root.children, locale), _group_tail_number(root.children)
+    return index, _Group(
+        rendered=_render_group(root.children, locale),
+        tail=_group_tail_number(root.children),
+        # O resultado do trecho mais de baixo do grupo: a partida termina na
+        # ultima linha que o livro imprimiu, nao na primeira.
+        result=next((found for found in reversed(results) if found), ""),
+    )
 
 
 def _parent_of(label: str, by_label: dict[str, _Node], root: _Node, report: BookImportReport) -> _Node:

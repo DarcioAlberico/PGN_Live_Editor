@@ -1181,6 +1181,91 @@ class ProseTests(unittest.TestCase):
         self.assertEqual("16.Nbd4 {The same plan works after 18...Qb6 in the other game.} 16...Qb6 17.Qc2", converted)
 
 
+class LowercaseBranchTests(unittest.TestCase):
+    """O ramo que o livro rotula com letra minuscula (`a)`, `b)`, `c)`) ganha ancora propria.
+
+    `15.Rad1, and now: a) ... b) ... c) ...` -- o livro corta a analise de uma
+    partida em ramos, e cada um e uma alternativa no meio-lance **seguinte** ao
+    lance que os anuncia. Sem ancora, os tres entravam em sequencia na mesma
+    linha, tres meios-lances do mesmo numero.
+
+    A mesma tipografia serve a enumeracao de prosa, e o livro de texto a usa
+    muito mais. Das 16 corridas de rotulo minusculo dos quatro livros da
+    auditoria, 2 sao lista de ramos (paginas 15 e 25 do Hansen) e 14 nao -- 12
+    no *Meu Sistema*, todas prosa. Quem separa as duas e o meio-lance que o ramo
+    escreve na cabeca (veja `_branch_group`).
+    """
+
+    def test_the_lowercase_branches_become_variations_of_the_anchor_move(self):
+        page = "\n".join(
+            [
+                "14...Nd4",
+                "15.Rad1 and now:",
+                "a) 15...Qxa4 16.Rxd8#",
+                "b) 15...Nxf3+ 16.Bxf3 and Black can resign.",
+                "c) 15...Bd5 16.Qxd7+ and White is a piece up",
+            ]
+        )
+
+        report = convert_book_text(page)
+
+        # A forma e a do rotulo maiusculo (R-803, `_render_group`): o primeiro
+        # ramo continua a linha pelo seu primeiro lance, os irmaos entram entre
+        # `( )` logo depois dele, e o resto do primeiro ramo segue. O `{a)}` do
+        # primeiro ramo tambem vai ao texto, desde a Fase 53 (`f754860`).
+        self.assertEqual(
+            "14...Nd4 15.Rad1 {and now:} {a)} 15...Qxa4 "
+            "( {b)} 15...Nxf3+ 16.Bxf3 {and Black can resign.} ) "
+            "( {c)} 15...Bd5 16.Qxd7+ {and White is a piece up} ) 16.Rxd8#",
+            report.text,
+        )
+
+    def test_a_prose_enumeration_is_not_a_branch_list(self):
+        """Nenhum ramo comeca em lance: a enumeracao e prosa, e prosa nao vira variante.
+
+        Sao as 12 corridas do *Meu Sistema* ("a) ganho material; b) ruptura do
+        contato entre a torre e o peao"), que lidas como ramo viravam variante
+        sem lance nenhum dentro.
+        """
+        page = "1.d4 d5\na) ganho material;\nb) ruptura do contato;\nc) ganho de tempo."
+
+        report = convert_book_text(page, BookImportOptions(locale="pt"))
+
+        self.assertEqual("1.d4 d5 {a) ganho material;} {b) ruptura do contato;} {c) ganho de tempo.}", report.text)
+        self.assertEqual(0, report.stats["labels"])
+
+    def test_a_single_branch_that_starts_on_a_move_is_not_a_branch_list(self):
+        """Um ramo sozinho comecando em lance nao e lista: e a pagina 111 do *Stonewall*.
+
+        Ali o livro escreve `a) 7.Bf4 Bxf4 ...` e `b) White could also start
+        with 7.Nc3`, e so o primeiro comeca em lance. Dois ramos no mesmo
+        meio-lance e o que faz a lista; um so nao diz onde a ancora esta.
+        """
+        page = "6.0-0 0-0\na) 7.Bf4 Bxf4 8.gxf4 and now the normal move is 8...c6\nb) White could also start with 7.Nc3"
+
+        report = convert_book_text(page)
+
+        self.assertEqual(0, report.stats["labels"])
+        self.assertNotIn("( {b)}", report.text)
+
+    def test_the_result_printed_under_the_last_branch_ends_the_game_outside_it(self):
+        """O `1-0` da linha de baixo do ultimo ramo e o termino da partida, nao parte da variante.
+
+        A regra e a de `add_paragraph` (Fase 31): em PGN o resultado vem depois
+        de toda variante fechada. O grupo de rotulos nao a tinha, e o `1-0` da
+        pagina 15 do Hansen saia dentro do `( )` do irmao -- a partida exportava
+        `[Result "*"]` com o `1-0` escrito no movetext.
+        """
+        page = "14...Nd4\n15.Rad1 and now:\na) 15...Qxa4 16.Rxd8#\nb) 15...Nxf3+ 16.Bxf3 and Black resigns 1-0"
+
+        report = convert_book_text(page)
+
+        self.assertEqual(
+            "14...Nd4 15.Rad1 {and now:} {a)} 15...Qxa4 ( {b)} 15...Nxf3+ 16.Bxf3 {and Black resigns} ) 16.Rxd8# 1-0",
+            report.text,
+        )
+
+
 class LabelInASentenceTests(unittest.TestCase):
     """A frase que anuncia as secoes do capitulo nao joga os lances delas.
 
