@@ -1196,7 +1196,7 @@ def _is_citation(tokens: list[_Tok], index: int, end: int, line_played: tuple[in
     """Lance anunciado por um rotulo no meio da frase, ou poucos lances com prosa dos dois lados."""
     if _announced_by_a_label(tokens, index):
         return True
-    surrounded = index > 0 and end < len(tokens) and _in_a_sentence(tokens[index - 1]) and _in_a_sentence(tokens[end])
+    surrounded = index > 0 and _in_a_sentence(tokens[index - 1]) and _the_sentence_goes_on(tokens, end)
     if not surrounded or end - index > _CITATION_RUN_LIMIT:
         return False
     if line_played is not None:
@@ -1204,6 +1204,27 @@ def _is_citation(tokens: list[_Tok], index: int, end: int, line_played: tuple[in
         # o meio-lance seguinte continua a linha, qualquer outro a cita.
         return _token_ply(tokens[index]) != _next_ply(line_played)
     return _opened_by_prose(tokens, index) or _named_and_not_played_on(tokens, index, end)
+
+
+#: Pontuacao e mais nada: o que o livro escreve **depois** do ultimo lance do
+#: paragrafo, sem dizer mais nada sobre ele.
+_ONLY_PUNCTUATION_RE = re.compile(r"^[^\w]+$")
+
+
+def _the_sentence_goes_on(tokens: list[_Tok], end: int) -> bool:
+    """Depois da corrida a frase continua, ou o paragrafo acabou ali?
+
+    "a borda conta como notacao" (`_demote_citations`): lance no fim do
+    paragrafo nao e citacao, porque nao ha o outro lado da frase. O ponto final
+    que o livro imprime colado no lance nao abre esse outro lado -- `a) the
+    cannot be captured 15...Qxa4 16.Rxd8#.` (Hansen, pagina 15) acabava ali, e
+    o `.` sozinho fazia o papel da prosa que falta: a corrida inteira ia ao
+    comentario, e com ela os dois meios-lances do ramo.
+    """
+    rest = tokens[end:]
+    if not rest or all(_ONLY_PUNCTUATION_RE.match(token.text) for token in rest):
+        return False
+    return _in_a_sentence(rest[0])
 
 
 def _token_ply(token: _Tok) -> tuple[int, bool] | None:

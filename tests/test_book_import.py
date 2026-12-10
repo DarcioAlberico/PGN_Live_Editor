@@ -1136,6 +1136,17 @@ class ProseTests(unittest.TestCase):
         converted = convert_book_text("8.Bh4 is met by the simple 8...Nxe4").text
         self.assertEqual("8.Bh4 {is met by the simple} 8...Nxe4", converted)
 
+    def test_the_final_period_is_not_the_other_side_of_the_sentence(self):
+        """O ponto que o livro poe depois do ultimo lance nao e a prosa que falta.
+
+        "a borda conta como notacao": lance no fim do paragrafo nao e citacao,
+        porque nao ha o outro lado da frase. O `.` colado no lance fazia esse
+        papel, e a corrida inteira ia ao comentario -- no Hansen, pagina 15, com
+        ela os dois meios-lances do ramo `a)`.
+        """
+        converted = convert_book_text("the cannot be captured 8...Nxe4 9.Rxd8#.").text
+        self.assertEqual("{the cannot be captured} 8...Nxe4 9.Rxd8#", converted)
+
     def test_the_next_half_move_announced_in_the_prose_continues_the_line(self):
         """`16.Nbd4 ... and now 16...Qb6 seems easiest. 17.Qc2`: `16...Qb6` continua a linha.
 
