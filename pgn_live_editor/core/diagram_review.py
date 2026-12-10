@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 
 import chess
@@ -57,7 +57,7 @@ def upsert_record(records: list[dict[str, Any]], record: dict[str, Any]) -> bool
     return True
 
 
-def record_review_reasons(record: dict[str, Any]) -> list[ReviewReason]:
+def record_review_reasons(record: Mapping[str, Any]) -> list[ReviewReason]:
     """Os motivos da politica de revisao (R-505) para um registro do projeto.
 
     Registro gravado antes da R-504 nao tem origem do lado nem margem de orientacao: essas
@@ -150,8 +150,13 @@ def _apply_reviewed_fen(record: dict[str, Any], fen: str, side_source: str) -> N
     record["review"] = "pending" if record_review_reasons(record) else "accepted"
 
 
-def pending_only_for_side(record: dict[str, Any]) -> bool:
-    """Pendente so porque o livro nao diz de quem e a vez: a unica pergunta que se responde em lote."""
+def pending_only_for_side(record: Mapping[str, Any]) -> bool:
+    """Pendente so porque o livro nao diz de quem e a vez: a unica pergunta que se responde em lote.
+
+    E a maior parte da fila (956 de 1 379 nos quatro livros de teste, Fase 60), e por isso a
+    fila, o resumo do PDF inteiro e o comentario do diagrama no texto a contam a parte de
+    "nao sei ler isto" (Fase 61).
+    """
     return str(record.get("review", "pending")) == "pending" and record_review_reasons(record) == [
         ReviewReason.SIDE_UNKNOWN
     ]

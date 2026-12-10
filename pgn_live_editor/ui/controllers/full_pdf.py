@@ -7,7 +7,7 @@ from pathlib import Path
 from PyQt6.QtWidgets import QMessageBox
 
 from ...chess_diagram_ocr.record_fields import as_int, as_sequence
-from ...core.diagram_review import upsert_record
+from ...core.diagram_review import pending_only_for_side, upsert_record
 from ...core.diagram_text import diagram_comment, diagram_header_block, needs_review
 from ...core.page_order import page_segments
 from .base import Controller
@@ -38,6 +38,7 @@ def full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[st
     blocks: list[str] = []
     records: list[dict[str, object]] = []
     pending = 0
+    side_only = 0
     for page in pages:
         page_number = as_int(page.get("page"))
         blocks.append(f"{{ PDF página {page_number} }}")
@@ -61,6 +62,7 @@ def full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[st
                 # regra propria daqui o resumo dizia "0 pendente(s)" ao lado de um texto que
                 # pedia revisao, em todo registro com estado de revisao desconhecido.
                 pending += needs_review(record)
+                side_only += needs_review(record) and pending_only_for_side(record)
                 blocks.append(diagram_header_block(record))
                 blocks.append(diagram_comment(record, problems=False))
         # Depois do texto, como sempre: a pagina sem OCR de diagramas nao tem diagrama
@@ -70,7 +72,12 @@ def full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[st
             blocks.append(f"{{ OCR de diagramas indisponível nesta página: {ocr_error} }}")
         blocks.append("")
     failed_pages = sum(bool(str(page.get("ocr_error", "")).strip()) for page in pages)
-    suffix = f", {pending} pendente(s) de revisão" if pending else ""
+    # O lado a jogar a parte (Fase 61): e a maior parte das pendencias, e nao pede que se confira
+    # a leitura. A soma das duas continua sendo `needs_review`, a pergunta do `[DiagramOCRReview]`.
+    reading = pending - side_only
+    counts = [f"{reading} pendente(s) de revisão"] if reading else []
+    counts += [f"{side_only} só pelo lado a jogar"] if side_only else []
+    suffix = "".join(f", {count}" for count in counts)
     failure_suffix = f", {failed_pages} página(s) com falha de OCR" if failed_pages else ""
     summary = f"PDF inteiro carregado: {len(pages)} página(s), {len(records)} diagrama(s){suffix}{failure_suffix}."
     return "\n".join(blocks).strip(), records, summary

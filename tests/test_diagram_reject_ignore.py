@@ -96,6 +96,8 @@ class RejectAndIgnoreTests(unittest.TestCase):
         """Abre a fila, clica o botao da primeira linha e fecha."""
 
         def decide(dialog):
+            # O diagrama daqui so espera pelo lado, e a fila abre nas pendencias de leitura.
+            dialog.cmb_state.setCurrentIndex(dialog.cmb_state.findData("pending"))
             dialog.table.selectRow(0)
             getattr(dialog, button).click()
 

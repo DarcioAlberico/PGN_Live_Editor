@@ -18,6 +18,7 @@ from typing import Any, TypedDict
 
 from ..chess_diagram_ocr.provenance import CONFIRMED_SOURCES, castling_deduced, record_fen
 from ..chess_diagram_ocr.record_fields import as_float, as_int
+from .diagram_review import pending_only_for_side
 from .pgn_headers import escape_tag_value, unescape_tag_value
 from .text_ops import TextEdit
 
@@ -365,10 +366,30 @@ def with_pdf_in_origin(comment: str, site: str) -> str:
     return f"{comment[: match.start()]}| origem: {_comment_safe(where)} }}"
 
 
-def _comment(record: Record, *, problems: bool, named: bool) -> str:
-    """O comentario deste registro, com o nome do PDF na origem (`named`) ou so com a pagina."""
+#: O que o comentario dizia de todo diagrama pendente ate a Fase 61, e ainda diz do que nao se
+#: le. Projeto gravado antes dela tem esta nota tambem no diagrama pendente so pelo lado.
+_REVIEW_NOTE = " revisão necessária"
+_SIDE_NOTE = " lado a jogar incerto"
+
+
+def _review_note(record: Record) -> str:
+    """O aviso do comentario: o lado a jogar a parte de "nao sei ler isto" (Fase 61).
+
+    O diagrama pendente so porque o livro nao diz de quem e a vez nao pede que se confira a
+    leitura, e era a maior parte dos avisos (956 de 1 379 nos quatro livros de teste).
+    """
+    if not needs_review(record):
+        return ""
+    return _SIDE_NOTE if pending_only_for_side(record) else _REVIEW_NOTE
+
+
+def _comment(record: Record, *, problems: bool, named: bool, note: str | None = None) -> str:
+    """O comentario deste registro, com o nome do PDF na origem (`named`) ou so com a pagina.
+
+    `note` troca o aviso que o registro gera: e como se escreve a grafia de antes da Fase 61.
+    """
     confidence = f"confiança {_confidence(record):.1%}"
-    review = " revisão necessária" if needs_review(record) else ""
+    review = _review_note(record) if note is None else note
     parts = [f"{_diagram_label(record)}{confidence}{review}"]
     if problems:
         parts.append(f"problemas: {', '.join(_comment_safe(item) for item in record.get('problems', [])) or 'nenhum'}")
@@ -488,6 +509,14 @@ class _Generated:
     nelas muda tambem em `comments`.
     """
 
+    legacy: tuple[tuple[str, str], ...] = ()
+    """O comentario do bloco e o da marca, como o escrevia a versao anterior a Fase 61.
+
+    So o diagrama pendente so pelo lado os tem: ate ali o comentario dele dizia "revisão
+    necessária", e um projeto gravado assim tem de continuar recebendo a revisao. Sem esta
+    grafia, decidir a vez na fila deixava o bloco inteiro como estava -- o FEN junto.
+    """
+
     @classmethod
     def of(cls, record: Record) -> _Generated:
         return cls(
@@ -497,11 +526,26 @@ class _Generated:
             _castling_flag(record),
             (diagram_comment(record, problems=False), diagram_comment(record, problems=True)),
             (mark_comment(record, problems=False), mark_comment(record, problems=True)),
+            _legacy_spellings(record),
         )
 
-    def spellings(self, variant: int) -> tuple[str, str]:
-        """Este comentario nas duas grafias da origem: a do bloco e a da marca `{[#]}`."""
-        return (self.comments[variant], self.mark_comments[variant])
+    def spellings(self, variant: int) -> tuple[str, ...]:
+        """Este comentario nas grafias aceitas: a do bloco, a da marca `{[#]}` e as de antes."""
+        old = self.legacy[variant] if self.legacy else ()
+        return (self.comments[variant], self.mark_comments[variant], *old)
+
+
+def _legacy_spellings(record: Record) -> tuple[tuple[str, str], ...]:
+    """As duas grafias (sem e com problemas) que o comentario deste registro tinha antes da Fase 61."""
+    if _review_note(record) != _SIDE_NOTE:
+        return ()
+    return tuple(
+        (
+            _comment(record, problems=problems, named=False, note=_REVIEW_NOTE),
+            _comment(record, problems=problems, named=True, note=_REVIEW_NOTE),
+        )
+        for problems in (False, True)
+    )
 
 
 @dataclass(frozen=True)

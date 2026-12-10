@@ -198,6 +198,11 @@ def _cell(dialog: DiagramQueueDialog, row: int, header: str) -> str:
     return dialog.table.item(row, headers.index(header)).text()
 
 
+def _all_pending(dialog: DiagramQueueDialog) -> None:
+    """O filtro "Pendentes": o diagrama so pelo lado junto dos outros, como a fila era antes da Fase 61."""
+    dialog.cmb_state.setCurrentIndex(dialog.cmb_state.findData("pending"))
+
+
 class QueueOrderTests(unittest.TestCase):
     """Chegar primeiro na pior leitura: 101 das 1 740 partidas exportadas comecam numa delas."""
 
@@ -208,6 +213,7 @@ class QueueOrderTests(unittest.TestCase):
         ]
         dialog = DiagramQueueDialog(records)
         self.addCleanup(dialog.deleteLater)
+        _all_pending(dialog)
         return dialog
 
     @staticmethod
@@ -259,6 +265,7 @@ class QueueReasonsTests(unittest.TestCase):
         record = _reading().to_record(pdf_path="livro.pdf", page=10)
         dialog = DiagramQueueDialog([record])
         self.addCleanup(dialog.deleteLater)
+        _all_pending(dialog)
 
         self.assertEqual("lado a jogar incerto", _cell(dialog, 0, "Motivos"))
 
@@ -298,6 +305,7 @@ class QueueReasonsTests(unittest.TestCase):
         ]
         dialog = DiagramQueueDialog(records)
         self.addCleanup(dialog.deleteLater)
+        _all_pending(dialog)
 
         dialog.txt_filter.setText("lado a jogar")
 
@@ -323,6 +331,7 @@ class QueueSideDecisionTests(unittest.TestCase):
     def open(self, *records) -> DiagramQueueDialog:
         dialog = DiagramQueueDialog(list(records))
         self.addCleanup(dialog.deleteLater)
+        _all_pending(dialog)
         return dialog
 
     @staticmethod
@@ -472,7 +481,11 @@ class ReviewedBlockTests(unittest.TestCase):
         return self.editor.document_text()
 
     def review_in_queue(self, action):
-        _when_modal_opens(action)
+        def all_pending_then(dialog):
+            _all_pending(dialog)
+            action(dialog)
+
+        _when_modal_opens(all_pending_then)
         trigger(self.window, "Fila de revisão de diagramas...")
 
     def test_the_queue_opened_from_the_window_names_the_side_source_in_words(self):

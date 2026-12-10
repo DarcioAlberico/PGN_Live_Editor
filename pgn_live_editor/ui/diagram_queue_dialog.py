@@ -38,6 +38,24 @@ _SEARCHED_FIELDS = ("pdf_path", "page", "diagram", "side_to_move", "side_source"
 #: A ordem que põe na frente o diagrama que o reconhecedor julgou pior.
 ORDER_BY_CONFIDENCE = "confidence"
 
+#: Os estados do filtro da fila que separam "não sei ler isto" de "não sei de quem é a vez"
+#: (Fase 61): o pendente só pelo lado era 956 de 1 379 nos quatro livros de teste, e
+#: misturado aos outros escondia os que pedem que se confira a leitura.
+STATE_READING = "reading"
+STATE_SIDE_ONLY = "side"
+
+
+def _in_state(record: dict, state: str) -> bool:
+    """O registro passa pelo filtro "Estado" da fila."""
+    if state == "all":
+        return True
+    pending = str(record.get("review", "pending")) == "pending"
+    if state == STATE_READING:
+        return pending and not pending_only_for_side(record)
+    if state == STATE_SIDE_ONLY:
+        return pending_only_for_side(record)
+    return str(record.get("review", "pending")) == state
+
 
 def _side_label(record: dict) -> str:
     """O lado a jogar e de onde ele veio (R-504), como "b (da pergunta do livro)".
@@ -82,6 +100,8 @@ class DiagramQueueDialog(QDialog):
         filters = QHBoxLayout()
         filters.addWidget(QLabel("Estado:"))
         self.cmb_state = QComboBox()
+        self.cmb_state.addItem("Pendentes de leitura", STATE_READING)
+        self.cmb_state.addItem("Só lado a jogar", STATE_SIDE_ONLY)
         self.cmb_state.addItem("Pendentes", "pending")
         self.cmb_state.addItem("Todos", "all")
         self.cmb_state.currentIndexChanged.connect(self._refilter)
@@ -192,7 +212,7 @@ class DiagramQueueDialog(QDialog):
             for column, value in enumerate(values):
                 self.table.setItem(row, column, QTableWidgetItem(value))
         self.table.resizeColumnsToContents()
-        self.lbl_count.setText(f"{len(rows)} pendência(s)")
+        self.lbl_count.setText(f"{len(rows)} na lista; {self._pending_counts()}")
         self.btn_review.setEnabled(bool(rows))
         self.btn_accept.setEnabled(bool(rows))
         self.btn_reject.setEnabled(bool(rows))
@@ -201,6 +221,13 @@ class DiagramQueueDialog(QDialog):
         self.btn_apply.setEnabled(bool(rows))
         self.btn_next.setEnabled(bool(rows))
         self._update_side_buttons()
+
+    def _pending_counts(self) -> str:
+        """As pendências da fila inteira, a leitura a parte do lado a jogar, qualquer que seja o filtro."""
+        unique = {record_key(record): record for record in reversed(self.records)}.values()
+        side = sum(pending_only_for_side(record) for record in unique)
+        reading = sum(_in_state(record, STATE_READING) for record in unique)
+        return f"{reading} pendente(s) de leitura, {side} só pelo lado a jogar"
 
     def _refilter(self):
         # A selecao e por linha: com outro filtro ela apontaria para outros diagramas.
@@ -233,7 +260,7 @@ class DiagramQueueDialog(QDialog):
             if key in seen:
                 continue
             seen.add(key)
-            if state != "all" and str(record.get("review", "pending")) != state:
+            if not _in_state(record, state):
                 continue
             if not band[0] <= float(record.get("min_confidence", 0.0)) <= band[1]:
                 continue
