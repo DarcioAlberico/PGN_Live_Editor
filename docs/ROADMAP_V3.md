@@ -66,6 +66,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 49 | Título do capítulo no `Event` de `FINAL N`; diagrama posicionado pela altura | 3 commits | ✅ 2026-12-09 (branch `fase-49`) |
 | 50 | Origem "da pergunta do livro"; número de prosa; promoção sem `=`; variante alternativa fecha | 6 commits | ✅ 2026-12-09 (branch `fase-50`) |
 | 51 | Palavras de referência; promoção `=Q`; novidade `$146`; alternativa na linha de baixo; índice vira comentário | 8 commits | ✅ 2026-12-09 (branch `fase-51`) |
+| 52 | Nota lateral vira variante do título; lance só nomeado na frase; meio-lance seguinte na frase | 5 commits | ✅ 2026-12-10 (branch `fase-52`) |
 
 ---
 
@@ -2068,16 +2069,65 @@ promoção sai no padrão `f8=Q` (o sinal de xeque fica o do livro), a novidade 
 >   1.ª tentativa; portões verdes.
 >
 > O que ficou aberto:
-> - `5.Nh3` impresso antes do título `A) 5.Bf4!?` (*Stonewall*, p. 107) entra na linha como
+> - ~~`5.Nh3` impresso antes do título `A) 5.Bf4!?` (*Stonewall*, p. 107) entra na linha como
 >   segundo quinto lance; virar variante do título pede olhar o grupo de baixo, e `add_group` fecha
->   variante mas nunca abre. Sobram 149 meios-lances que não avançam no *Stonewall* (eram 219).
-> - O teste `test_a_label_group_closes_the_alternative_it_left_behind` ainda afirma um duplicado,
->   com uma página que o livro não imprime; é o único guarda de "o grupo fecha a alternativa".
-> - Novidade: 19 lances com `N` que não se jogam ali e 14 grafias ainda em prosa (regra de citação).
+>   variante mas nunca abre.~~ (Fase 52) Sobram 149 meios-lances que não avançam no *Stonewall* (eram 219).
+> - ~~O teste `test_a_label_group_closes_the_alternative_it_left_behind` ainda afirma um duplicado,
+>   com uma página que o livro não imprime; é o único guarda de "o grupo fecha a alternativa".~~ (Fase 52)
+> - ~~Novidade: 19 lances com `N` que não se jogam ali e 14 grafias ainda em prosa (regra de citação).~~
+>   (Fase 52: 14 → 6 em prosa; os 19 alertas não são da regra de citação.)
 >   `4.0-0N` (roque com zeros) não fecha átomo; 0 casos nos livros.
 > - `jugada` entrou sem caso medido (0 nos livros), por simetria com as outras palavras em espanhol.
-> - 51 casos de "o lance 2.exd5" (número grudado no lance depois da palavra) continuam lance pela
->   regra da Fase 50; o dano não foi medido.
+> - ~~51 casos de "o lance 2.exd5" (número grudado no lance depois da palavra) continuam lance pela
+>   regra da Fase 50; o dano não foi medido.~~ (Fase 52)
+
+---
+
+## Fase 52 — A nota lateral vira variante do título, o lance só nomeado e o meio-lance seguinte
+
+**Objetivo:** os itens abertos da Fase 51, com a decisão do dono de 2026-12-10: a nota lateral
+impressa acima do título vira "variante do título".
+
+> **Feita em 2026-12-10; 4 commits de código.**
+>
+> - **Nota lateral vira variante do título (`9399040`):** `_Spine._take_side_note` tira do fim da
+>   linha os parágrafos que começam no meio-lance do grupo, e `add_group` os põe entre parênteses
+>   logo depois do primeiro lance do grupo: `5.Bf4!? ( 5.Nh3 {...} )`. Regra lida dos 139 grupos de
+>   rótulo dos quatro livros: em 14 o lance do rótulo já está na linha; em 8 um parágrafo começa
+>   nesse meio-lance, e 6 viram variante (as 2 de fora são rótulos que o leitor de PDF quebrou,
+>   `A3 )`). Os 6 restantes dos 14 têm o lance dentro de uma frase que o chama de linha. 6 páginas
+>   do *Stonewall*; meios-lances que não avançam 149 → 142. `add_group` agora abre variante.
+> - **Teste do guarda (`f652d69`):** `test_a_label_group_closes_the_alternative_it_left_behind`
+>   usa uma página no formato que o livro imprime e não espera mais duplicado. O guarda é real: 30
+>   grupos dos quatro livros fecham variante em `add_group`.
+> - **Lance só nomeado (`c20506a`):** "o lance 3...d6 é incômodo" jogava o lance (55 casos com
+>   `lance`/`move`; 37 chegavam ao movetext, 22 legais e jogados sem alerta). `_is_citation`
+>   ganha `_named_and_not_played_on`: a palavra encostada nomeia o lance e a página não continua a
+>   partir dele. 27 de 49 viram prosa; os 4 lances a jogar de verdade estão entre os 22 que ficam.
+>   `LiveTextNormalizer.MOVE_NOUN` é a lista única, lida por `_REFERENCE_NOUN`.
+> - **Meio-lance seguinte na frase (`e5da74d`):** o nível guardava `started: bool`, e uma vez
+>   promovido qualquer trecho, todo trecho cercado de prosa virava citação — inclusive o meio-lance
+>   que segue o último jogado ("and now 13...b6N seems easiest"). O nível guarda o último
+>   meio-lance jogado, e a numeração da página decide: o seguinte continua, outro número cita.
+>   Novidades jogadas no *Stonewall* 62 → 71; em prosa 14 → 6, todas citações que o livro marca.
+> - **Os quatro livros:** não reconhecidos 7 694 → 7 634; lances no PGN 24 085 → 24 597;
+>   linha principal 15 428 → 15 522; exportadas menos reprovadas no round-trip 846 → 868, nenhuma
+>   que exportava limpa passou a reprovar. python-chess lê as 1 740, 0 erro. Saídas em
+>   `testes-livros/fase-52/`. Citações rebaixadas 1 338 → 973; as três maiores perdas de nós são
+>   páginas com as duas colunas intercaladas pelo OCR.
+> - Suíte por commit 2 390 → 2 396 → 2 396 → 2 400 → 2 403, todas na 1.ª
+>   tentativa; portões verdes.
+>
+> O que ficou aberto:
+> - 79 títulos de seção que recomeçam num lance que a linha já passou (o grosso dos 142 meios-lances
+>   que não avançam no *Stonewall*): pede decidir onde a partida termina.
+> - Novidade: 8 alertas são o primeiro lance de uma variante aberta onde ele não pode ser jogado; 5
+>   são citação com número para trás (`CITATION_COLLECTED`), que hoje vai para comentário.
+> - Rótulo quebrado pelo leitor de PDF (`A3 )`, `B6 )`) vira `{)}`.
+> - Partida do *100 Finais* (p. 291) exporta com FEN de diagrama lido a 6,8 % e marcado para
+>   revisão.
+> - No Hansen, a página `15.Rad1 and now: a) … b) … c)` não dá âncora própria a cada ramo (+1 não
+>   reconhecido).
 
 ---
 
