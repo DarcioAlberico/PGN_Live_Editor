@@ -296,5 +296,52 @@ class ConversionTests(unittest.TestCase):
         self.assertNotIn("confirmado", report.summary())
 
 
+class GuessedSideOfTheGameAboveTests(unittest.TestCase):
+    """A partida de cima parte de um diagrama cuja vez foi chutada: a comparacao le a vez certa.
+
+    O bloco que **abre** a partida traz a vez que o reconhecimento supos (`default` = brancas)
+    e o editor a troca pelos lances impressos (`parser._deduce_start_side`). A comparacao daqui
+    lia a mesma partida sem essa troca: todo lance preto impresso era ilegal, a linha principal
+    nao existia, e o diagrama de baixo saia `NO_MOVES` contra uma linha que ninguem ve.
+
+    Posicoes inventadas: rei e cavalo pretos contra rei e torre brancas, em que `Nd4` so as
+    pretas jogam e as duas vezes sao legais -- que e quando a leitura adivinha.
+    """
+
+    PLACEMENT = "4k3/8/4n3/8/8/8/3R4/4K3"
+    #: Depois de `12...Nd4 13.Rd3`, a posicao do segundo diagrama.
+    AFTER_RD3 = "4k3/8/8/8/3n4/3R4/8/4K3"
+
+    def document(self, side_source: str) -> str:
+        above = diagram_block({**READ, "page": 42, "fen": f"{self.PLACEMENT} w - - 0 1", "side_source": side_source})
+        below = diagram_block({**READ, "page": 43, "fen": f"{self.AFTER_RD3} w - - 0 1", "side_source": side_source})
+        return document(above, "12...Nd4 13.Rd3", below, "13...Nf5 14.Rf3 *")
+
+    def test_the_diagram_below_joins_a_game_that_starts_from_a_guessed_side(self):
+        result = merge_confirmed_diagrams(self.document("default"))
+
+        # O primeiro bloco nao tem partida acima para continuar: ele abre uma, como sempre.
+        self.assertEqual([NO_MOVES, MERGED], [verdict.reason for verdict in result.verdicts])
+        self.assertEqual(0, result.verdicts[1].plies_back)
+        self.assertIn(f"13.Rd3 {DIAGRAM_MARK}", result.text)
+
+    def test_the_joined_game_keeps_every_move_the_page_printed(self):
+        result = merge_confirmed_diagrams(self.document("default"))
+
+        for san in ("12...Nd4", "13.Rd3", "13...Nf5", "14.Rf3"):
+            with self.subTest(san=san):
+                self.assertIn(san, result.text)
+
+    def test_a_side_that_the_page_stated_is_not_second_guessed(self):
+        """Lida, a vez da `[FEN]` manda, mesmo contra os lances: quem avisa e o lado da
+        contradicao (`side_contradicted`), e nao uma troca por baixo da leitura."""
+        result = merge_confirmed_diagrams(self.document("text"))
+
+        # `Nd4` nao e lance das brancas: a linha de cima para no primeiro lance impresso, chega
+        # ao diagrama de baixo numa posicao que nao e a dele, e os dois blocos ficam no texto.
+        self.assertEqual([NO_MOVES, MISMATCH], [verdict.reason for verdict in result.verdicts])
+        self.assertNotIn(DIAGRAM_MARK, result.text)
+
+
 if __name__ == "__main__":
     unittest.main()
