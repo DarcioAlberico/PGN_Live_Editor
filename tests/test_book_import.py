@@ -1361,6 +1361,97 @@ class MoveNumberRegressionTests(unittest.TestCase):
 
         self.assertEqual("7...Be7 ( 7...h6 8.Be3 ( {B)} 8.Bh4? Nxe4 ) Ng4 9.0-0-0 ) 8.0-0-0", report.text)
 
+    def test_the_side_note_above_the_label_becomes_the_variation_of_the_label(self):
+        """O livro imprime a alternativa **antes** do titulo de que ela e alternativa.
+
+        Na pagina 107 do *Playing the Stonewall Dutch* vem primeiro `5.Nh3 is an
+        important option ...` e so depois o titulo da secao, `A) 5.Bf4!?`: os
+        dois sao o quinto lance das brancas, e lidos em sequencia davam dois
+        quintos lances numa linha. O rotulo `A)` e a linha que continua (R-803),
+        entao quem vira variante e a nota de cima.
+        """
+        page = "5.Nh3 is an important option, covered in Chapter 6.\nA) 5.Bf4!?\n5...Be7 6.Nc3"
+
+        report = convert_book_text(page)
+
+        self.assertEqual("5.Bf4!? ( 5.Nh3 {is an important option, covered in Chapter 6.} ) 5...Be7 6.Nc3", report.text)
+        self.assertEqual(1, report.stats["side_notes"])
+        self.assertTrue(report.notes)
+
+    def test_an_external_reader_gets_the_label_as_the_line_and_the_note_as_the_variation(self):
+        """A conta que importa esta no leitor: `5.Bf4!?` e a linha, `5.Nh3` a alternativa dela."""
+        page = "5.Nh3 is an important option, covered in Chapter 6.\nA) 5.Bf4!?\n5...Be7 6.Nc3"
+
+        report = convert_book_text(page)
+
+        position = '[SetUp "1"]\n[FEN "rnbqkb1r/ppp3pp/4pn2/3p1p2/2PP4/6P1/PP2PPBP/RNBQK1NR w KQkq - 0 5"]'
+        game = chess.pgn.read_game(io.StringIO(f"{position}\n\n{report.text} *"))
+        self.assertEqual([], game.errors)
+        self.assertEqual(["Bf4", "Be7", "Nc3"], [node.san() for node in game.mainline()])
+        self.assertEqual(["Nh3"], [game.variations[1].san()])
+
+    def test_the_side_note_takes_the_whole_continuation_the_book_gave_it(self):
+        """A nota lateral entra inteira, com a continuacao que o livro escreveu nela.
+
+        Na pagina 359 do *Stonewall* a nota e uma partida citada que vai do
+        lance 9 ao 10, e era ela que estava na linha principal: so esse caso
+        tira 13 meios-lances de lugar errado (`10.Bf4 ... 16.b4`, Gurevich -
+        Ulybin). Cortada na cabeca, a continuacao ficaria pendurada no lance do
+        rotulo.
+        """
+        page = "9.Bf4 Bb7 10.Rac1 Nd7 left the pawn weak in Gurevich - Ulybin.\nA) 9.b3 Bb7 10.Bb2\nB) 9.cxd5"
+
+        report = convert_book_text(page)
+
+        self.assertEqual(
+            "9.b3 ( 9.Bf4 Bb7 10.Rac1 Nd7 {left the pawn weak in Gurevich - Ulybin.} ) ( {B)} 9.cxd5 ) Bb7 10.Bb2",
+            report.text,
+        )
+
+    def test_a_paragraph_that_advances_the_line_is_not_a_side_note(self):
+        """O paragrafo de cima so e nota lateral quando esta no **mesmo** meio-lance do rotulo.
+
+        `4.Bg2 d5` seguido de `A) 5.Bf4!?` e a pagina comum, e nela o grupo
+        continua a linha: 14 dos 139 grupos dos quatro livros. Virado variante,
+        o livro perderia o lance que ele acabou de jogar.
+        """
+        report = convert_book_text("4.Bg2 d5\nA) 5.Bf4!? 5...Be7\nB) 5.Nf3 5...c6")
+
+        self.assertEqual("4.Bg2 d5 5.Bf4!? ( {B)} 5.Nf3 5...c6 ) 5...Be7", report.text)
+        self.assertEqual(0, report.stats["side_notes"])
+
+    def test_the_move_inside_a_paragraph_that_started_earlier_is_not_a_side_note(self):
+        """Quem diz qual lance e a linha e a frase do livro, e ela fica no paragrafo que a abriu.
+
+        `8...Be7 9.Nd2 is the big main line.` comeca no lance 8 das pretas: o
+        `9.Nd2` esta no meio da frase, e a frase chama **ele** de linha
+        principal. Tirar o paragrafo inteiro da linha contrariaria a pagina, e e
+        por isso que a nota lateral e a corrida de paragrafos que **comecam** no
+        meio-lance do rotulo. Dos 14 grupos dos quatro livros que tem o lance do
+        rotulo na linha, 6 sao deste tipo e ficam como estao -- o segundo nono
+        lance na linha e o que sobra em aberto.
+        """
+        report = convert_book_text("8...Be7 9.Nd2 is the big main line.\nA) 9.Nc3\nB) 9.Qc2")
+
+        self.assertEqual("8...Be7 9.Nd2 {is the big main line.} 9.Nc3 ( {B)} 9.Qc2 )", report.text)
+        self.assertEqual(0, report.stats["side_notes"])
+
+    def test_a_label_the_pdf_reader_broke_does_not_become_a_side_note(self):
+        """A nota lateral tem de caber dentro de `( )`, e o rotulo partido nao cabe.
+
+        O leitor de PDF separa o `)` do rotulo (`A3 )`), e aquele `)` nao abriu
+        parentese nenhum: posto dentro da variante nova, ele a fecharia na
+        cabeca -- `3.Bg5 ( A3 )`, variante vazia, e o lance de volta na linha.
+        Sao 2 dos 8 paragrafos do *Stonewall* que comecam no meio-lance do
+        rotulo (paginas 493 e 512).
+        """
+        page = "2...Nf6\nA2 ) 3.Bf4 [3.c4 is variation B.] A3 ) 3.d5!?\nA1) 3.Bg5 3...Be7"
+
+        report = convert_book_text(page)
+
+        self.assertEqual("2...Nf6 {A2) 3.Bf4} ( 3.c4 {is variation B.} ) A3 {)} 3.d5!? 3.Bg5 3...Be7", report.text)
+        self.assertEqual(0, report.stats["side_notes"])
+
     def test_the_result_ends_the_game_outside_the_variation_the_numbering_opened(self):
         """O resultado e o **termino** da partida, e em PGN o termino vem depois
         de toda variante fechada. A regra 6 abre variante pela numeracao, e o

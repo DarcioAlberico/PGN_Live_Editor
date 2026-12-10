@@ -385,6 +385,7 @@ class BookImportReport:
             ("games", "{n} partida(s) abertas pelo título"),
             ("results", "{n} partida(s) encerradas pelo resultado"),
             ("regressions", "{n} variante(s) deduzida(s) pela numeração"),
+            ("side_notes", "{n} nota(s) lateral(is) viraram variante do rótulo abaixo"),
         ]
         parts = [template.format(n=self.stats[key]) for key, template in pieces if self.stats[key]]
         return " | ".join(parts) if parts else "Nada a converter."
@@ -1822,7 +1823,7 @@ def _assemble(chunks: list[_Chunk], options: BookImportOptions, report: BookImpo
         # antes: a pagina colada comecou no meio de um grupo, ou num separador.
         # Vale como linha solta, no nivel corrente.
         index, rendered, tail = _consume_label_group(chunks, index, report, options.locale)
-        spine.add_group(rendered, tail)
+        spine.add_group(rendered, tail, options.locale)
     return spine.finish()
 
 
@@ -1876,6 +1877,28 @@ def _split_at_final_result(text: str) -> tuple[str, str]:
     if match is None:
         return text, ""
     return text[: match.start()].strip(), match.group(1)
+
+
+def _belongs_to_a_side_note(piece: str, candidate: tuple[int, bool]) -> bool:
+    """O paragrafo pode ser a nota lateral do rotulo (veja `_Spine._take_side_note`)?
+
+    Duas condicoes, e as duas sao da tipografia. Ele tem de **comecar** no
+    meio-lance do rotulo, que e o que o faz alternativa dele e nao da linha. E
+    tem de abrir e fechar todos os parenteses que escreve, porque e isso que
+    permite poe-lo dentro de `( )`: um `)` que ele nao abriu fecharia a variante
+    nova em vez da dele. E o rotulo que o leitor de PDF partiu com um espaco
+    (`A3 )`, que `_to_chunks` nao le como rotulo) -- sem a conferencia, a pagina
+    493 do *Stonewall* saia com a variante vazia `3.Bg5 ( A3 )` e o lance de
+    volta na linha. Sao 2 dos 8 paragrafos que comecam no meio-lance do rotulo.
+    """
+    if _first_move_number(piece) != candidate:
+        return False
+    depth = 0
+    for _index, char in structural_chars(piece, "()"):
+        depth += 1 if char == "(" else -1
+        if depth < 0:
+            return False
+    return not depth
 
 
 @dataclass
@@ -1998,24 +2021,74 @@ class _Spine:
         self.levels[-1].last = _last_move_number(text) or self.levels[-1].last
         self.levels[-1].runs_on = _runs_on(text)
 
-    def add_group(self, rendered: str, tail: tuple[int, bool] | None) -> None:
+    def add_group(self, rendered: str, tail: tuple[int, bool] | None, locale: str) -> None:
         """O grupo de rotulos entra no nivel a que a numeracao dele pertence.
 
         A pergunta e a que `regress` faz pelo paragrafo sem rotulo, e o grupo
         nao a fazia: a variante aberta continuava aberta debaixo dele e engolia
         o resto da pagina. No *Stonewall* o livro escreve a alternativa (`5.Nh3
         is an important option`) e retoma a linha pelo proprio rotulo (`A)
-        5.Bf4!?`) -- a partida 131 saia com um lance na linha principal. O grupo
-        so **fecha** variante: abri-la e da regra 6, e o rotulo ja traz a arvore
-        que o livro escreveu.
+        5.Bf4!?`) -- a partida 131 saia com um lance na linha principal.
+
+        Fechar nao basta, porque o livro tambem imprime a alternativa **antes**
+        do titulo de que ela e alternativa, e e `_take_side_note` que a devolve
+        ao lugar dela.
         """
         if not rendered:
             return
         candidate = _first_move_number(rendered)
         if candidate is not None:
             self._return_to_the_line(candidate, resumes=False)
-        self.pieces.append(rendered)
+        note = self._take_side_note(candidate)
+        if note:
+            head, rendered = _first_move_split(rendered, locale)
+            self.pieces.extend((head, "(", note, ")"))
+            # A linha passou a ser a do rotulo: o ultimo lance dela e o dele, e
+            # nao o da nota, que acabou de sair da linha.
+            self.levels[-1].last = candidate
+        if rendered:
+            self.pieces.append(rendered)
         self.levels[-1].last = tail or self.levels[-1].last
+
+    def _take_side_note(self, candidate: tuple[int, bool] | None) -> str:
+        """Tira da linha os paragrafos que o livro imprimiu antes do rotulo, no mesmo meio-lance.
+
+        A nota lateral e a alternativa escrita **acima** do titulo de que ela e
+        alternativa. Na pagina 107 do *Playing the Stonewall Dutch* o livro
+        imprime `5.Nh3 is an important option ...` e so depois o titulo da secao,
+        `A) 5.Bf4!?`: os dois sao o quinto lance das brancas, e lidos em sequencia
+        davam dois quintos lances numa linha. O rotulo `A)` e a linha que
+        continua (R-803), entao o que vem antes dele no mesmo meio-lance e que e
+        a variante.
+
+        Quem decide e a tipografia, e a unidade dela e o paragrafo: a nota e a
+        corrida de paragrafos do fim da linha que **comecam** nesse meio-lance.
+        Com isso o lance do mesmo meio-lance escrito no meio de um paragrafo que
+        comecou antes nao e nota lateral nenhuma -- `8...Be7 {... F51) 9.Nc3
+        followed by the big main line of} 9.Nd2` continua sendo a linha, e e a
+        frase do livro que o diz. Dos 139 grupos dos quatro livros, 8 tem um
+        paragrafo que comeca nesse meio-lance e 6 viram variante (os outros dois
+        em `_belongs_to_a_side_note`), todos no *Stonewall* -- o unico livro com
+        grupo de rotulos de verdade: 133 contra 6 do *100 Finais*.
+
+        A corrida nunca atravessa a borda do nivel: o `(` e o `)` que `_Spine`
+        escreve sao pedacos sem lance numerado, e o paragrafo partido ao meio por
+        um parentese aberto tambem le `None` (`_own_line` nao le dentro de
+        parentese). Por isso a nota sai sempre inteira.
+        """
+        if candidate is None:
+            return ""
+        start = len(self.pieces)
+        while start and _belongs_to_a_side_note(self.pieces[start - 1], candidate):
+            start -= 1
+        note = " ".join(self.pieces[start:])
+        if note:
+            del self.pieces[start:]
+            self.report.stats["side_notes"] += 1
+            self.report.notes.append(
+                f"{_quoted_head(note)} está no mesmo lance do rótulo que vem abaixo: lido como variante dele."
+            )
+        return note
 
     def finish(self) -> str:
         self._end_game()
