@@ -404,9 +404,14 @@ def _merged_place(text: str, record: Record, blocks: list[_Block]) -> DiagramPla
     clique ainda tem de escrever o bloco ali (o livro de finais do dono tem desses).
     """
     number = str(record.get("diagram", "?"))
-    attached = {block.start() for block, tags in blocks if number in _declared_diagrams(tags)}
+    attached = [block for block, tags in blocks if number in _declared_diagrams(tags)]
+    # Os dois lados em que um comentario fica junto de um bloco (`_block_comment`): a linha
+    # de cima dele e a linha de baixo. Junto de um bloco ele nao e marca de nada, e e o bloco
+    # que diz onde a posicao esta.
+    above = {block.start() for block in attached}
+    below = {block.end() for block in attached}
     for start, end in _comment_spans(text, record):
-        if end + 1 not in attached:
+        if end + 1 not in above and start not in below:
             return DiagramPlace(start, end, merged=True)
     return None
 
@@ -515,7 +520,7 @@ def _block_sync(
             continue
         # Dois registros com o mesmo cabecalho (o mesmo nome de PDF em pastas diferentes):
         # nada no texto diz de qual deles e o bloco.
-        replacement = _rewrite(text, block.start(), tags, *reviews[0]) if len(reviews) == 1 else None
+        replacement = _rewrite(text, block, tags, *reviews[0]) if len(reviews) == 1 else None
         if replacement is None:
             left_alone.append(reviews[0][2])
         elif replacement.replacement != text[replacement.start : replacement.end]:
@@ -632,7 +637,7 @@ def _changed_by_anchor(changes: Iterable[tuple[Record, Record]]) -> dict[tuple[s
 
 
 def _rewrite(
-    text: str, block_start: int, tags: _Tags, old: _Generated, new: _Generated, after: Record
+    text: str, block: re.Match[str], tags: _Tags, old: _Generated, new: _Generated, after: Record
 ) -> TextEdit | None:
     """O bloco com o FEN, a marca e o comentario do registro revisado; None se a pessoa os mudou.
 
@@ -652,7 +657,7 @@ def _rewrite(
         # valendo como esta: exigi-la aqui tiraria a revisao de todo projeto antigo.
         _tag_swaps(tags.get(DIAGRAM_SIDE_TAG, []), old.side_source, new.side_source),
         _tag_swaps(tags.get(DIAGRAM_CASTLING_TAG, []), old.castling_flag, new.castling_flag),
-        _comment_swaps(text, _comment_above(text, block_start, after), old, new, mark=False),
+        _comment_swaps(text, _block_comment(text, block, after), old, new, mark=False),
     ):
         if part is None:
             return None
@@ -723,13 +728,37 @@ def _rewrite_comment(text: str, place: DiagramPlace, old: _Generated, new: _Gene
     return None if value == text[start:end] else TextEdit(start, end, value)
 
 
-def _comment_above(text: str, block_start: int, record: Record) -> tuple[int, int] | None:
-    """O comentario deste diagrama no fim da linha de cima do cabecalho, que e onde o editor o escreve.
+def _block_comment(text: str, block: re.Match[str], record: Record) -> tuple[int, int] | None:
+    """O comentario deste diagrama junto do bloco dele: na linha abaixo, ou na linha de cima.
 
-    A leitura de uma pagina insere no cursor, entao o comentario pode vir colado a lances. Movido
-    para longe do cabecalho, ele nao e procurado: o mesmo diagrama pode ter comentario em mais de
-    um lugar do texto -- a marca `{[#]}` de uma conversao anterior e um deles --, e nada diz que
-    o de longe e o deste bloco.
+    Os dois lugares em que o programa o escreve, e so eles. O reconhecimento do PDF inteiro o
+    poe **abaixo** do bloco, que e onde ele cai dentro da partida que o `[FEN]` dele abre
+    (`ui/controllers/full_pdf.py`). A leitura de uma pagina insere no cursor e o poe acima
+    (`diagram_block`), e e ali que ele esta em todo projeto gravado antes desta fase.
+
+    Movido para longe do bloco, ele nao e procurado: o mesmo diagrama pode ter comentario em
+    mais de um lugar do texto -- a marca `{[#]}` de uma conversao anterior e um deles --, e
+    nada diz que o de longe e o deste bloco.
+    """
+    return _comment_below(text, block.end(), record) or _comment_above(text, block.start(), record)
+
+
+def _comment_below(text: str, block_end: int, record: Record) -> tuple[int, int] | None:
+    """O comentario deste diagrama no inicio da linha logo abaixo do cabecalho.
+
+    No inicio da linha, e nao em qualquer lugar dela: o bloco termina em nova linha, e o que o
+    reconhecimento integral escreve ali e o comentario e mais nada.
+    """
+    if not text.startswith(_diagram_label(record), block_end):
+        return None
+    end = _comment_end(text, record, block_end)
+    return None if end is None else (block_end, end)
+
+
+def _comment_above(text: str, block_start: int, record: Record) -> tuple[int, int] | None:
+    """O comentario deste diagrama no fim da linha de cima do cabecalho.
+
+    A leitura de uma pagina insere no cursor, entao o comentario pode vir colado a lances.
     """
     if block_start == 0:
         return None

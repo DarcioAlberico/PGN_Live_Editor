@@ -36,11 +36,16 @@ BLACK = {**READ, "fen": "4k3/8/5K2/4P3/8/8/8/8 b - - 0 1", "review": "accepted"}
 
 
 def full_pdf_text(*records) -> str:
-    """O texto como o PDF inteiro o escreve: a pagina, o comentario e o cabecalho de cada diagrama."""
+    """O texto como o PDF inteiro o escreve: a pagina, o cabecalho de cada diagrama e o comentario.
+
+    O comentario vem **abaixo** do bloco, que e onde ele cai dentro da partida que o `[FEN]`
+    dele abre (`ui/controllers/full_pdf.py`). A leitura de uma pagina o escreve acima, e os
+    testes dela o montam a mao.
+    """
     blocks = []
     for record in records:
         blocks += [f"{{ PDF página {record['page']} }}", "Texto da página."]
-        blocks += [diagram_comment(record, problems=False), diagram_header_block(record), ""]
+        blocks += [diagram_header_block(record), diagram_comment(record, problems=False), ""]
     return "\n".join(blocks)
 
 
@@ -105,12 +110,13 @@ class GeneratedBlockTests(unittest.TestCase):
             .replace('[White "?"]', '[White "10"]')
             .replace('[Black "?"]', '[Black "Theoretical position"]')
         )
-        text = text.replace('[DiagramOCRReview "1"]\n', '[DiagramOCRReview "1"]\n\n1...Kd8 2.Kf7 *\n')
+        comment = diagram_comment(READ, problems=False)
+        text = text.replace(comment + "\n", comment + "\n1...Kd8 2.Kf7 *\n")
 
         result = synced(text, (READ, BLACK))
 
         self.assertIn('[White "10"]\n[Black "Theoretical position"]', result)
-        self.assertIn('[DiagramOCRReview "0"]\n\n1...Kd8 2.Kf7 *\n', result)
+        self.assertIn("| origem: página 12 }\n1...Kd8 2.Kf7 *\n", result)
         self.assertIn('[FEN "4k3/8/5K2/4P3/8/8/8/8 b - - 0 1"]', result)
 
     def test_a_fen_already_put_in_the_block_counts_as_followed(self):
@@ -167,15 +173,25 @@ class HandEditedBlockTests(unittest.TestCase):
         self.assertEqual(([], [BLACK]), (sync.edits, sync.left_alone))
 
     def test_a_comment_moved_away_from_its_header_is_not_touched(self):
-        """Lances entre o comentario e o cabecalho: so o cabecalho e dele com certeza."""
+        """Lances entre o cabecalho e o comentario: so o cabecalho e dele com certeza."""
         comment = diagram_comment(READ, problems=False)
-        text = full_pdf_text(READ).replace(comment + "\n", comment + "\n1. e4 e5 *\n\n")
+        text = full_pdf_text(READ).replace("\n" + comment, "\n1. e4 e5 *\n\n" + comment)
 
         result = synced(text, (READ, BLACK))
 
-        self.assertIn(comment + "\n1. e4 e5 *", result)
+        self.assertIn("1. e4 e5 *\n\n" + comment, result)
         self.assertIn('[FEN "4k3/8/5K2/4P3/8/8/8/8 b - - 0 1"]', result)
         self.assertIn('[DiagramOCRReview "0"]', result)
+
+    def test_a_comment_above_the_header_of_a_saved_project_still_follows(self):
+        """Todo projeto gravado antes desta fase tem o comentario na linha de cima do bloco."""
+        text = f"Texto da página.\n{diagram_comment(READ, problems=False)}\n{diagram_header_block(READ)}\n"
+
+        result = synced(text, (READ, BLACK))
+
+        self.assertIn("{ Diagrama OCR 0: confiança 100.0% | origem: página 12 }", result)
+        self.assertIn('[FEN "4k3/8/5K2/4P3/8/8/8/8 b - - 0 1"]', result)
+        self.assertNotIn("revisão necessária", result)
 
 
 class AnchorTests(unittest.TestCase):

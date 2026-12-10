@@ -27,6 +27,13 @@ def full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[st
     diagrama vem antes dos lances que partem dele, e o bloco `[FEN ...]` abre uma partida
     nova: escrito no fim da pagina, ele fazia os lances da pagina N serem lidos a partir
     do diagrama da pagina N-1. Diagrama sem o campo continua indo para o fim da pagina.
+
+    O comentario do diagrama vem **depois** do bloco, e nao na linha de cima dele. O bloco
+    abre partida nova, entao tudo o que esta acima dele e movetext da partida anterior: o
+    aviso de "revisão necessária" de um diagrama ficava no fim da partida do diagrama
+    anterior, descrevendo uma `[FEN]` que nao era a dela. Medido nos quatro livros de teste
+    (1.525 diagramas): 1.525 comentarios fora da partida do proprio `[FEN]`, 0 dentro.
+    Depois do bloco ele e a primeira coisa do movetext da partida que a `[FEN]` dele abre.
     """
     blocks: list[str] = []
     records: list[dict[str, object]] = []
@@ -54,8 +61,8 @@ def full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[st
                 # regra propria daqui o resumo dizia "0 pendente(s)" ao lado de um texto que
                 # pedia revisao, em todo registro com estado de revisao desconhecido.
                 pending += needs_review(record)
-                blocks.append(diagram_comment(record, problems=False))
                 blocks.append(diagram_header_block(record))
+                blocks.append(diagram_comment(record, problems=False))
         # Depois do texto, como sempre: a pagina sem OCR de diagramas nao tem diagrama
         # nenhum para intercalar, e o aviso e dela inteira.
         ocr_error = str(page.get("ocr_error", "")).strip()

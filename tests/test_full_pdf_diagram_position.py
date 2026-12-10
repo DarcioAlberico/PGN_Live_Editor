@@ -18,7 +18,10 @@ import unittest
 
 import _isolation  # noqa: F401
 
+from pgn_live_editor.core.diagram_text import sync_reviewed_blocks
+from pgn_live_editor.core.game_splitter import split_games
 from pgn_live_editor.core.page_order import PageText, TextBlock, diagram_text_offset, page_segments
+from pgn_live_editor.core.text_ops import apply_edits
 from pgn_live_editor.ui.controllers.full_pdf import full_pdf_document
 
 Item = tuple[tuple[float, float, float, float], str]
@@ -323,15 +326,14 @@ class FullPdfDocumentTests(unittest.TestCase):
         lines = self.document(diagram(0, text_offset=8)).splitlines()
 
         self.assertEqual("1.e4 e5", lines[1])
-        self.assertTrue(lines[2].startswith("{ Diagrama OCR 0:"), lines[2])
-        self.assertEqual('[Event "PDF Diagram OCR"]', lines[3])
+        self.assertEqual('[Event "PDF Diagram OCR"]', lines[2])
         self.assertEqual("Agora as brancas ganham.", lines[-1])
 
     def test_without_the_field_the_diagram_stays_at_the_end_of_the_page(self):
         lines = self.document(diagram(0)).splitlines()
 
         self.assertEqual(["1.e4 e5", "Agora as brancas ganham."], lines[1:3])
-        self.assertTrue(lines[3].startswith("{ Diagrama OCR 0:"), lines[3])
+        self.assertEqual('[Event "PDF Diagram OCR"]', lines[3])
 
     def test_a_crooked_field_is_the_same_as_no_field(self):
         for value in ("meio da pagina", -1, 10**9, None, [9], float("nan")):
@@ -339,17 +341,53 @@ class FullPdfDocumentTests(unittest.TestCase):
                 lines = self.document(diagram(0, text_offset=value)).splitlines()
 
                 self.assertEqual(["1.e4 e5", "Agora as brancas ganham."], lines[1:3])
-                self.assertTrue(lines[3].startswith("{ Diagrama OCR 0:"), lines[3])
+                self.assertEqual('[Event "PDF Diagram OCR"]', lines[3])
 
     def test_each_diagram_of_the_page_lands_at_its_own_point(self):
         lines = self.document(diagram(0, text_offset=0), diagram(1, text_offset=8)).splitlines()
 
-        self.assertTrue(lines[1].startswith("{ Diagrama OCR 0:"), lines[1])
+        self.assertEqual('[Event "PDF Diagram OCR"]', lines[1])
         # Pela posicao do texto da pagina, e nao por um numero de linha: uma tag nova no
         # bloco de cabecalho empurra tudo o que vem depois dele e nao muda nada disto.
         page_text = lines.index("1.e4 e5")
-        self.assertTrue(lines[page_text + 1].startswith("{ Diagrama OCR 1:"), lines[page_text + 1])
+        self.assertTrue(lines[page_text - 1].startswith("{ Diagrama OCR 0:"), lines[page_text - 1])
+        self.assertEqual('[Event "PDF Diagram OCR"]', lines[page_text + 1])
         self.assertEqual("Agora as brancas ganham.", lines[-1])
+
+    def test_the_comment_of_the_diagram_lands_in_the_game_its_fen_opens(self):
+        """Acima do bloco ele e movetext da partida anterior, e descreve a `[FEN]` dela.
+
+        Medido nos quatro livros de teste pelo fluxo do PDF inteiro: dos 1.525 comentarios,
+        1.525 ficavam na partida do diagrama anterior e 0 na do proprio `[FEN]`.
+        """
+        text = self.document(diagram(0, text_offset=8))
+        segments = split_games(text)
+
+        self.assertEqual(["", "0"], [segment.headers.get("DiagramOCR", "") for segment in segments])
+        self.assertNotIn("Diagrama OCR 0:", segments[0].body)
+        self.assertIn("Diagrama OCR 0:", segments[1].body)
+        self.assertIn("Agora as brancas ganham.", segments[1].body)
+
+    def test_a_fen_corrected_in_the_queue_reaches_the_comment_below_the_block(self):
+        """O elo inteiro no texto do PDF inteiro: o bloco, o comentario e os lances da pagina.
+
+        O comentario e a unica parte do bloco que a revisao procura pelo texto em volta, e nao
+        por uma tag: escrito abaixo do cabecalho, ele precisa ser achado ali
+        (`diagram_text._block_comment`), senao a correcao muda o `[FEN]` e deixa no texto um
+        "revisão necessária" sobre uma posicao que a pessoa acabou de conferir. E tambem o que
+        prova que ele esta encostado no bloco: longe dele, a revisao nao o procura.
+        """
+        read = diagram(0, text_offset=8, review="pending", min_confidence=0.3)
+        reviewed = {**read, "fen": "8/8/8/8/8/8/8/K5kr w - - 0 1", "review": "accepted", "min_confidence": 0.3}
+        text, _records, _summary = full_pdf_document([page(7, "1.e4 e5\nAgora as brancas ganham.\n", [read])])
+
+        result = apply_edits(text, sync_reviewed_blocks(text, [(read, reviewed)]).edits)
+        game = split_games(result)[1]
+
+        self.assertEqual("8/8/8/8/8/8/8/K5kr w - - 0 1", game.headers["FEN"])
+        self.assertEqual("0", game.headers["DiagramOCRReview"])
+        self.assertIn("{ Diagrama OCR 0: confiança 30.0% | origem: página 7 }", game.body)
+        self.assertNotIn("revisão necessária", result)
 
     def test_the_page_text_survives_whole(self):
         document = self.document(diagram(0, text_offset=8))
