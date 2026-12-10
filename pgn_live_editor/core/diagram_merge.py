@@ -63,9 +63,10 @@ from .candidates import CONFIDENCE_AUTO_APPLY
 from .diagram_review import apply_confirmed_fen, mark_side_contradicted
 from .diagram_text import (
     DIAGRAM_TAG,
+    ParseFlags,
     leading_comment,
+    parse_flags,
     record_anchor,
-    side_was_guessed,
     side_was_read,
     sync_reviewed_blocks,
     trailing_comment,
@@ -301,13 +302,14 @@ class _Game:
     text: str
     body_start: int
     start_fen: str
-    side_guessed: bool = False
-    """A vez de jogar de `start_fen` foi adivinhada (`[DiagramOCRSide "default"]`).
+    flags: ParseFlags
+    """O que o cabecalho desta partida diz ao parser sobre `start_fen` (`diagram_text.parse_flags`).
 
-    Guardada junto da FEN porque e o cabecalho que a sabe, e e a FEN que ela qualifica: sem
-    ela `_Reader.main_line` lia com as brancas a partida que **parte** de um diagrama de vez
-    chutada, todo lance impresso das pretas era ilegal, e o diagrama seguinte era comparado
-    com uma linha principal que morria no primeiro lance -- ou nao existia (`NO_MOVES`).
+    Guardadas junto da FEN porque e o cabecalho que as sabe, e e a FEN que elas qualificam: sem
+    `start_side_guessed` o `_Reader.main_line` lia com as brancas a partida que **parte** de um
+    diagrama de vez chutada, todo lance impresso das pretas era ilegal, e o diagrama seguinte
+    era comparado com uma linha principal que morria no primeiro lance -- ou nao existia
+    (`NO_MOVES`).
     """
 
     @classmethod
@@ -316,7 +318,7 @@ class _Game:
             raw_text[segment.start_offset : segment.end_offset],
             segment.raw_offset - segment.start_offset,
             start_fen_of(segment.headers),
-            side_was_guessed(segment.headers),
+            parse_flags(segment.headers),
         )
 
     def absorb(self, raw_text: str, segment: GameSegment, at: int, *, as_variation: bool = False) -> None:
@@ -487,27 +489,19 @@ class _Reader:
         self._parser = TolerantParser(locale=locale)
 
     def main_line(self, game: _Game) -> list[MoveNode]:
-        """A linha principal desta partida, com a vez que o editor usa para ler esta mesma partida.
+        """A linha principal desta partida, lida como o editor le esta mesma partida.
 
-        `start_side_guessed` e o que falta para a comparacao enxergar a linha que o editor
-        mostra: so com ela o parser troca a vez chutada do bloco pela que os lances impressos
-        provam (`parser._deduce_start_side`). Sem ela, a partida que parte de um diagrama de
-        vez chutada era lida com a vez errada, e o diagrama de baixo era recusado contra uma
-        linha que ninguem ve -- por `NO_MOVES` quando nenhum lance impresso era legal para a
-        vez chutada, e por `MISMATCH` quando alguns eram e a linha ia para outro lugar.
-
-        As outras duas bandeiras de `parse` ficam de fora, e nao por esquecimento.
-        `start_castling_deduced` so emite aviso, e aviso nenhum sai daqui.
-        `start_fen_from_diagram` muda o numero de lance de onde a partida comeca: medido nos
-        quatro livros de teste, nao move diagrama nenhum (94/108/8/17, os mesmos sem ela), e
-        o veredito aqui e sobre colocacao de pecas, que numero de lance nao muda.
+        As bandeiras do cabecalho inteiras, pelo lugar unico que as monta
+        (`diagram_text.parse_flags`), e nao uma escolha propria daqui: o que faltava era
+        `start_side_guessed`, e so com ela o parser troca a vez chutada do bloco pela que os
+        lances impressos provam (`parser._deduce_start_side`). Sem ela, a partida que parte de
+        um diagrama de vez chutada era lida com a vez errada, e o diagrama de baixo era
+        recusado contra uma linha que ninguem ve -- por `NO_MOVES` quando nenhum lance impresso
+        era legal para a vez chutada, e por `MISMATCH` quando alguns eram e a linha ia para
+        outro lugar.
         """
         normalized = self._normalizer.normalize_with_mapping(game.text[game.body_start :], game.body_start)
-        return self._parser.parse(
-            self._tokenizer.tokenize(normalized),
-            start_fen=game.start_fen,
-            start_side_guessed=game.side_guessed,
-        ).moves
+        return self._parser.parse(self._tokenizer.tokenize(normalized), start_fen=game.start_fen, **game.flags).moves
 
     def body_continues_from_the_mark(
         self, body: str, at_the_mark: chess.Board, after_the_mark: MoveNode, end_of_line: MoveNode

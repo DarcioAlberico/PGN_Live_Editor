@@ -25,7 +25,7 @@ from PyQt6.QtCore import pyqtSignal as Signal
 from PyQt6.QtCore import pyqtSlot as Slot
 
 from ..core.candidates import as_dictionary
-from ..core.diagram_text import castling_was_deduced, fen_came_from_diagram, side_was_guessed
+from ..core.diagram_text import parse_flags
 from ..core.fen_tools import start_fen_of
 from ..core.game_splitter import (
     DEFAULT_SEPARATOR_PATTERN,
@@ -365,13 +365,7 @@ class ParsePipeline:
             # O cabecalho e o unico lugar que sabe de onde esta FEN veio -- de um diagrama lido
             # ou da mao da pessoa -- e se a vez de jogar e o roque dela foram lidos na pagina
             # ou deduzidos pelo reconhecimento; o parser so veria a FEN.
-            ast = self.parser.parse(
-                tokens,
-                start_fen=start_fen,
-                start_side_guessed=side_was_guessed(segment.headers),
-                start_castling_deduced=castling_was_deduced(segment.headers),
-                start_fen_from_diagram=fen_came_from_diagram(segment.headers),
-            )
+            ast = self.parser.parse(tokens, start_fen=start_fen, **parse_flags(segment.headers))
             metrics.update(moves=sum(1 for _ in iter_moves(ast.moves)), issues=len(ast.issues))
         ast.headers = list(segment.headers.items())
         if ast.start_fen:

@@ -14,7 +14,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
-from typing import Any
+from typing import Any, TypedDict
 
 from ..chess_diagram_ocr.provenance import CONFIRMED_SOURCES, castling_deduced, record_fen
 from ..chess_diagram_ocr.record_fields import as_float, as_int
@@ -187,6 +187,42 @@ def castling_was_deduced(headers: Mapping[str, str]) -> bool:
     na FEN mandaria a pessoa conferir no livro um direito que o PGN nao da a ninguem.
     """
     return headers.get(DIAGRAM_CASTLING_TAG) == _CASTLING_DEDUCED_FLAG
+
+
+class ParseFlags(TypedDict):
+    """As tres bandeiras de `parser.TolerantParser.parse` que o cabecalho da partida decide.
+
+    Um tipo, e nao tres argumentos soltos: nomeadas uma a uma em cada chamada, duas delas
+    faltavam em dois dos tres lugares que montavam a chamada (ver `parse_flags`). Como
+    `TypedDict`, faltar uma e erro de tipo, e nao um silencio.
+    """
+
+    start_side_guessed: bool
+    start_castling_deduced: bool
+    start_fen_from_diagram: bool
+
+
+def parse_flags(headers: Mapping[str, str]) -> ParseFlags:
+    """O que este cabecalho de partida diz ao parser sobre a `[FEN]` de onde a partida parte.
+
+    **O lugar unico da conta.** Tres lugares a faziam por conta propria --
+    `services.parse_worker.analyze_segment`, `diagram_merge._Reader.main_line` e as sondas das
+    Fases 53 e 55 --, e dois deles esqueceram `start_side_guessed`. E a bandeira que autoriza
+    o parser a trocar a vez chutada do bloco pela que os lances impressos provam
+    (`parser._deduce_start_side`): no *Stonewall* 697 dos 813 blocos trazem
+    `[DiagramOCRSide "default"]`, e sem ela a partida que parte de um diagrama era lida com as
+    brancas e morria no primeiro lance preto impresso. A sonda errou a medicao da Fase 53 por
+    isso, e a juncao de diagramas recusava 42 blocos por isso.
+
+    Quem chama `parse` a partir de um cabecalho de partida passa `**parse_flags(headers)`, e
+    nao as bandeiras uma a uma. Quem parte de uma FEN sem cabecalho -- a mao da pessoa, um
+    `.pgn` de fora -- nao passa nenhuma, que e o padrao de `parse`.
+    """
+    return ParseFlags(
+        start_side_guessed=side_was_guessed(headers),
+        start_castling_deduced=castling_was_deduced(headers),
+        start_fen_from_diagram=fen_came_from_diagram(headers),
+    )
 
 
 def _castling_flag(record: Record) -> str:
