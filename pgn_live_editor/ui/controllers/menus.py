@@ -80,6 +80,7 @@ class Menus(Controller):
         add(book_menu, "Relatório de qualidade", None, window.reports.show_quality_report)
         add(book_menu, "Salvar relatório de qualidade...", None, window.reports.save_quality_report)
         book_menu.addSeparator()
+        add(book_menu, "Editar posição inicial...", None, book.edit_start_position)
         add(book_menu, "Usar a posição do tabuleiro como inicial", None, book.set_start_fen_from_board)
         add(book_menu, "Converter marcadores de diagrama", None, book.normalize_diagrams)
         book_menu.addSeparator()

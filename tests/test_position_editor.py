@@ -4,6 +4,10 @@ A lógica está em `core/position_draft.py` e tem teste sem Qt: que roque pode s
 que casa pode estar em en passant, por que a posição é ilegal e o que cada ferramenta da
 paleta escreve. Com janela ficam só os testes que precisam de widget -- a linha do FEN nos
 dois sentidos, o OK desligado, o gesto do mouse e o recorte da página ao lado do tabuleiro.
+
+O último grupo é o do editor aberto para a partida do editor de texto ("Editar posição
+inicial..."), onde o que importa não é a caixa: é o cabeçalho que ela escreve e o aviso de
+que os lances da partida deixam de sair da posição nova.
 """
 
 from __future__ import annotations
@@ -11,15 +15,18 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _isolation  # noqa: F401
 import chess
 from pdf_fixture import write_pdf
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtGui import QGuiApplication, QMouseEvent
-from PyQt6.QtWidgets import QApplication, QDialogButtonBox
+from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox
+from window_driver import trigger
 
 from pgn_live_editor.core.position_draft import PALETTE, TOOL_ERASE, TOOL_MOVE, PositionDraft
+from pgn_live_editor.ui.main_window import MainWindow
 from pgn_live_editor.ui.position_editor import PositionEditorDialog, record_crop
 
 _app = QApplication.instance() or QApplication([])
@@ -31,6 +38,11 @@ BOTH_SIDES_CAN_CASTLE = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"
 PAGE_291 = "2k5/8/p1P5/P2K4/8/8/8/8 w - - 0 1"
 
 BOARD_SIZE = 440
+
+#: A posição inicial sem o peão de e2: dela "1. e4" não é lance nenhum.
+NO_E_PAWN = "rnbqkbnr/pppppppp/8/8/8/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1"
+#: A posição inicial sem o cavalo de g1: "1. e4 e5" continua saindo dela.
+NO_G1_KNIGHT = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R w KQkq - 0 1"
 
 
 def tool(key: str):
@@ -441,6 +453,91 @@ class RecordTests(unittest.TestCase):
 
     def test_a_record_pointing_past_the_last_page_opens_without_the_crop(self):
         self.assertIsNone(record_crop(self.record(page=99)))
+
+
+class StartPositionTests(unittest.TestCase):
+    """ "Editar posição inicial...": o mesmo editor, para a partida que está no texto."""
+
+    def setUp(self):
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            self.window = MainWindow()
+        self.addCleanup(self.window.deleteLater)
+        self.addCleanup(self.window.editor_panel.shutdown)
+        self.editor = self.window.editor_panel
+        self.editor.load_document_text("1. e4 e5 *")
+        self.editor.reparse_now()
+
+    def edit(self, fen: str, *, accept: bool = True):
+        """A pessoa abre o editor, monta `fen` e confirma (ou desiste, com `accept=False`)."""
+        code = QDialog.DialogCode.Accepted if accept else QDialog.DialogCode.Rejected
+        with (
+            mock.patch.object(PositionEditorDialog, "exec", return_value=code),
+            mock.patch.object(PositionEditorDialog, "reviewed_fen", return_value=fen),
+        ):
+            trigger(self.window, "Editar posição inicial...")
+
+    def test_the_position_the_person_built_becomes_the_header_of_the_game(self):
+        self.edit(NO_G1_KNIGHT)
+
+        text = self.editor.document_text()
+        self.assertIn(f'[FEN "{NO_G1_KNIGHT}"]', text)
+        self.assertIn('[SetUp "1"]', text)
+        self.assertIn("1. e4 e5", text)
+
+    def test_one_ctrl_z_undoes_the_change_of_the_initial_position(self):
+        before = self.editor.document_text()
+
+        self.edit(NO_G1_KNIGHT)
+        self.editor.text_edit.undo()
+
+        self.assertEqual(before, self.editor.document_text())
+
+    def test_giving_up_in_the_editor_leaves_the_text_alone(self):
+        before = self.editor.document_text()
+
+        self.edit(NO_G1_KNIGHT, accept=False)
+
+        self.assertEqual(before, self.editor.document_text())
+
+    def test_the_editor_opens_on_the_position_the_game_already_starts_from(self):
+        self.editor.load_document_text('[SetUp "1"]\n[FEN "' + PAGE_291 + '"]\n\n1. Kd6 *\n')
+        self.editor.reparse_now()
+        seen: list[str] = []
+
+        def refuse(dialog: PositionEditorDialog) -> QDialog.DialogCode:
+            """O `exec` entra como função simples: chamada no objeto, ela recebe o diálogo."""
+            seen.append(dialog.draft.fen)
+            return QDialog.DialogCode.Rejected
+
+        with mock.patch.object(PositionEditorDialog, "exec", refuse):
+            trigger(self.window, "Editar posição inicial...")
+
+        self.assertEqual([PAGE_291], seen)
+
+    def test_a_position_the_moves_do_not_come_out_of_is_asked_about_first(self):
+        """Nenhum lance e apagado: o aviso existe para a pessoa decidir se vale."""
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No) as asked:
+            self.edit(NO_E_PAWN)
+
+        self.assertNotIn("[FEN", self.editor.document_text())
+        self.assertIn("passa de 0 para 2 alerta(s) de erro", asked.call_args.args[2])
+        self.assertIn("Nenhum lance é apagado", asked.call_args.args[2])
+        self.assertEqual("A posição inicial ficou como estava.", self.window.statusBar().currentMessage())
+
+    def test_the_person_can_take_the_position_anyway(self):
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            self.edit(NO_E_PAWN)
+
+        self.assertIn(f'[FEN "{NO_E_PAWN}"]', self.editor.document_text())
+        self.assertIn("1. e4 e5", self.editor.document_text())
+
+    def test_a_position_the_moves_still_come_out_of_asks_nothing(self):
+        """Tirar o cavalo de g1 nao impede "1. e4 e5": nada a avisar."""
+        with mock.patch.object(QMessageBox, "question") as asked:
+            self.edit(NO_G1_KNIGHT)
+
+        asked.assert_not_called()
+        self.assertIn("1. e4 e5", self.editor.document_text())
 
 
 if __name__ == "__main__":

@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
+from PyQt6.QtWidgets import QMessageBox
+
 from ...core.parser import iter_moves
 from ..header_dialog import HeaderDialog
+from ..position_editor import PositionEditorDialog
 from .base import Controller
 
 
@@ -104,6 +109,60 @@ class BookController(Controller):
 
     def set_start_fen_from_board(self):
         self.window.report(self.editor.action_set_start_fen(self.window.chess_panel.board.fen()))
+
+    def edit_start_position(self):
+        """Abre o editor de posicao na posicao inicial da partida sob o cursor.
+
+        E o mesmo editor da fila de revisao de diagramas, e grava pelo mesmo caminho dos
+        cabecalhos (`action_set_start_fen` -> `[SetUp "1"]` + `[FEN]`), entao um Ctrl+Z desfaz.
+        """
+        current = self.editor.current_start_fen
+        dialog = PositionEditorDialog(current, title="Editar posição inicial da partida", parent=self.window)
+        if dialog.exec() != PositionEditorDialog.DialogCode.Accepted:
+            return
+
+        fen = dialog.reviewed_fen()
+        if fen != current and not self._moves_survive(current, fen):
+            self.window.report("A posição inicial ficou como estava.")
+            return
+        self.window.report(self.editor.action_set_start_fen(fen))
+
+    def _moves_survive(self, before: str, after: str) -> bool:
+        """Pergunta antes de por uma posicao inicial de que os lances da partida nao saem.
+
+        **Lance nenhum e descartado**: o que muda e o cabecalho, e o texto segue inteiro. O
+        que a pessoa precisa saber e que dali em diante o analisador deixa de entender lances
+        que entendia -- e e ela quem decide se vale.
+        """
+        before_errors, after_errors = self._error_count(before), self._error_count(after)
+        if after_errors <= before_errors:
+            return True
+        # A conta e de alertas, e nao de lances: um lance que deixa de ser legal leva consigo
+        # os que vinham depois dele, e dizer "2 lances" sobre dois alertas seria inventar.
+        answer = QMessageBox.question(
+            self.window,
+            "Lances que a posição nova não aceita",
+            f"Desta posição a partida passa de {before_errors} para {after_errors} alerta(s) de erro: "
+            "há lance que o analisador deixa de entender a partir dela.\n\n"
+            "Nenhum lance é apagado: o texto segue inteiro e um Ctrl+Z desfaz a troca. "
+            "Usar esta posição mesmo assim?",
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _error_count(self, fen: str) -> int:
+        """Quantos alertas de erro a partida sob o cursor tem partindo de `fen`.
+
+        A conta sai do analisador do programa, sobre a partida com o cabecalho que ela teria
+        depois da troca: perguntar a um segundo validador escrito aqui seria ter duas
+        respostas para "este lance e legal".
+        """
+        segment = self.editor.active_segment()
+        if segment is None:
+            return 0
+        headers = {**segment.headers, "FEN": fen, "SetUp": "1"}
+        pipeline = self.editor.async_parser.pipeline
+        analysis = pipeline.analyze_segment(self.editor.document_text(), replace(segment, headers=headers))
+        return analysis.issue_counts["error"]
 
     def normalize_diagrams(self):
         self.window.report(self.editor.action_normalize_diagrams())
