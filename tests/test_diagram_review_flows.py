@@ -214,28 +214,26 @@ class QueueOrderTests(unittest.TestCase):
     def pages(dialog: DiagramQueueDialog) -> list[str]:
         return [dialog.table.item(row, 1).text() for row in range(dialog.table.rowCount())]
 
-    def test_the_queue_keeps_the_order_of_the_document_until_it_is_asked_otherwise(self):
+    def test_the_queue_opens_with_the_least_confident_reading_first(self):
         dialog = self.open(0.99, 0.07, 0.5)
+
+        self.assertEqual(ORDER_BY_CONFIDENCE, dialog.cmb_order.currentData())
+        self.assertEqual(["11", "12", "10"], self.pages(dialog))
+
+    def test_the_order_of_the_document_is_one_choice_away(self):
+        dialog = self.open(0.99, 0.07, 0.5)
+
+        dialog.cmb_order.setCurrentIndex(dialog.cmb_order.findData(None))
 
         self.assertEqual(["10", "11", "12"], self.pages(dialog))
 
-    def test_the_least_confident_reading_comes_first_when_asked(self):
-        dialog = self.open(0.99, 0.07, 0.5)
-
-        dialog.cmb_order.setCurrentIndex(dialog.cmb_order.findData(ORDER_BY_CONFIDENCE))
-
-        self.assertEqual(["11", "12", "10"], self.pages(dialog))
-
     def test_two_readings_of_the_same_confidence_keep_the_order_of_the_document(self):
         dialog = self.open(0.5, 0.07, 0.5)
-
-        dialog.cmb_order.setCurrentIndex(dialog.cmb_order.findData(ORDER_BY_CONFIDENCE))
 
         self.assertEqual(["11", "10", "12"], self.pages(dialog))
 
     def test_reviewing_the_next_one_takes_the_most_doubtful_of_the_list(self):
         dialog = self.open(0.99, 0.07)
-        dialog.cmb_order.setCurrentIndex(dialog.cmb_order.findData(ORDER_BY_CONFIDENCE))
 
         with (
             _person_confirms(),
@@ -337,7 +335,8 @@ class QueueSideDecisionTests(unittest.TestCase):
         dialog.cmb_reason.setCurrentIndex(dialog.cmb_reason.findText("confiança baixa"))
         self.assertEqual(["11"], self.pages(dialog))
         dialog.cmb_reason.setCurrentIndex(dialog.cmb_reason.findText("lado a jogar incerto"))
-        self.assertEqual(["10", "11"], self.pages(dialog))
+        # A fila abre pela menor confianca, entao a de 50% vem antes da de 99%.
+        self.assertEqual(["11", "10"], self.pages(dialog))
 
     def test_accepting_the_assumed_side_leaves_every_other_row_as_it_was(self):
         rejected = {**_reading().to_record(pdf_path="livro.pdf", page=13), "review": "rejected"}

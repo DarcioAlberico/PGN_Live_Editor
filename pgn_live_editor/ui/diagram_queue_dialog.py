@@ -103,8 +103,10 @@ class DiagramQueueDialog(QDialog):
         filters.addWidget(self.spn_confidence_max)
         filters.addWidget(QLabel("Ordem:"))
         self.cmb_order = QComboBox()
-        self.cmb_order.addItem("do documento", None)
+        # A fila abre pela pior leitura: e para as duvidosas que ela existe. A ordem do
+        # documento continua na caixa, para quem quiser percorrer o livro de ponta a ponta.
         self.cmb_order.addItem("menor confiança primeiro", ORDER_BY_CONFIDENCE)
+        self.cmb_order.addItem("do documento", None)
         self.cmb_order.setToolTip("Com a menor primeiro, 'Revisar próximo' pega a mais duvidosa da lista.")
         self.cmb_order.currentIndexChanged.connect(self._refilter)
         filters.addWidget(self.cmb_order)

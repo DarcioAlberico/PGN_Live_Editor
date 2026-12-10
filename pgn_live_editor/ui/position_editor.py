@@ -5,9 +5,11 @@ clique, e os 101 diagramas que o reconhecedor reprova precisam de mais: são pá
 algarismo impresso sobre a casa, em que meia posição sai errada, e a correção quase sempre
 inclui dizer de quem é a vez e tirar um roque que a posição não sustenta.
 
-O que decide o desenho é que **a posição ilegal não sai daqui**. O OK fica desligado enquanto
-`Board.status()` reprovar, e o motivo aparece por extenso ao lado dele -- antes dava para
-confirmar uma leitura com dois reis brancos, e o PGN exportado ficava com ela.
+O que decide o desenho é que **a posição ilegal não sai daqui calada**. O motivo aparece por
+extenso ao lado do OK enquanto `Board.status()` reprovar, e confirmar assim mesmo pede um sim
+-- antes dava para gravar uma leitura com dois reis brancos sem reparar, e o PGN exportado
+ficava com ela. O sim existe porque há diagrama de livro legitimamente impossível: posição
+composta, diagrama cortado com um rei de fora.
 
 A lógica mora em `core/position_draft.py`, que não conhece Qt: que roque pode ser marcado,
 que casa pode estar em en passant e por que a posição é ilegal têm teste sem janela nenhuma.
@@ -37,6 +39,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -417,10 +420,27 @@ class PositionEditorDialog(QDialog):
         problems = self.draft.problems()
         pending = f" — {len(self.uncertain_squares)} casa(s) incerta(s)" if self.uncertain_squares else ""
         self.lbl_status.setText(f"Posição ilegal: {', '.join(problems)}." if problems else f"Posição legal{pending}.")
-        self._allow_ok(not problems)
+        self._allow_ok(True)
+
+    def accept(self) -> None:
+        """O OK confirma; a posição ilegal passa, mas só depois de a pessoa dizer que sim.
+
+        Há diagrama de livro legitimamente impossível -- posição composta, diagrama cortado
+        com um rei de fora --, e o OK travado deixava esses sem saída nenhuma. O motivo já
+        está na tela o tempo todo; a pergunta é para que um erro de leitura não seja gravado
+        sem ninguém reparar.
+        """
+        problems = self.draft.problems()
+        if problems and not self._taken_anyway(problems):
+            return
+        super().accept()
+
+    def _taken_anyway(self, problems: Sequence[str]) -> bool:
+        question = f"A posição é ilegal ({', '.join(problems)}): gravar assim mesmo?"
+        return QMessageBox.question(self, "Posição ilegal", question) == QMessageBox.StandardButton.Yes
 
     def _allow_ok(self, allowed: bool) -> None:
-        """Liga ou desliga o OK. Posição ilegal não sai daqui, e o motivo está ao lado."""
+        """Liga ou desliga o OK. Só o texto que nem FEN é o desliga: o tabuleiro não o mostra."""
         ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         if ok is not None:
             ok.setEnabled(allowed)

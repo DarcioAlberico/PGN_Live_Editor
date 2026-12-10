@@ -3,7 +3,7 @@
 A lógica está em `core/position_draft.py` e tem teste sem Qt: que roque pode ser marcado,
 que casa pode estar em en passant, por que a posição é ilegal e o que cada ferramenta da
 paleta escreve. Com janela ficam só os testes que precisam de widget -- a linha do FEN nos
-dois sentidos, o OK desligado, o gesto do mouse e o recorte da página ao lado do tabuleiro.
+dois sentidos, o sim que a posição ilegal pede, o gesto do mouse e o recorte da página.
 
 O último grupo é o do editor aberto para a partida do editor de texto ("Editar posição
 inicial..."), onde o que importa não é a caixa: é o cabeçalho que ela escreve e o aviso de
@@ -249,16 +249,43 @@ class EditorDialogTests(unittest.TestCase):
         self.assertFalse(self.ok_enabled(dialog))
         self.assertEqual(PAGE_291, dialog.reviewed_fen())
 
-    def test_the_ok_is_off_while_the_position_is_illegal_and_says_the_reason(self):
+    def test_the_reason_the_position_is_illegal_is_on_the_screen_while_it_is(self):
         dialog = self.open(EMPTY)
 
-        self.assertFalse(self.ok_enabled(dialog))
         self.assertIn("falta o rei branco", dialog.lbl_status.text())
+        self.assertTrue(self.ok_enabled(dialog), "ilegal sai daqui, mas so com um sim")
 
         dialog.txt_fen.textEdited.emit(PAGE_291)
 
-        self.assertTrue(self.ok_enabled(dialog))
         self.assertIn("Posição legal", dialog.lbl_status.text())
+
+    def test_confirming_an_illegal_position_takes_a_yes(self):
+        """Ha diagrama de livro legitimamente impossivel, e ha erro de leitura: quem separa
+        os dois e a pessoa, e por isso o motivo vai na pergunta."""
+        dialog = self.open(EMPTY)
+
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No) as asked:
+            dialog.accept()
+
+        self.assertEqual(0, dialog.result())
+        self.assertEqual(
+            "A posição é ilegal (falta o rei branco, falta o rei preto, tabuleiro vazio): gravar assim mesmo?",
+            asked.call_args.args[2],
+        )
+
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            dialog.accept()
+
+        self.assertEqual((QDialog.DialogCode.Accepted, EMPTY), (dialog.result(), dialog.reviewed_fen()))
+
+    def test_a_legal_position_is_confirmed_without_a_question(self):
+        dialog = self.open(PAGE_291)
+
+        with mock.patch.object(QMessageBox, "question") as asked:
+            dialog.accept()
+
+        asked.assert_not_called()
+        self.assertEqual(QDialog.DialogCode.Accepted, dialog.result())
 
     def test_choosing_a_piece_in_the_palette_and_clicking_puts_it_on_the_square(self):
         dialog = self.open(EMPTY)
@@ -332,7 +359,6 @@ class EditorDialogTests(unittest.TestCase):
         labels = [dialog.cmb_ep.itemText(index) for index in range(dialog.cmb_ep.count())]
 
         self.assertEqual(["nenhuma", "e6 (impossível)"], labels)
-        self.assertFalse(self.ok_enabled(dialog))
 
     def test_the_side_to_move_comes_from_the_box(self):
         dialog = self.open(PAGE_291)
@@ -361,7 +387,6 @@ class EditorDialogTests(unittest.TestCase):
 
         dialog.btn_clear.click()
         self.assertEqual(EMPTY, dialog.reviewed_fen())
-        self.assertFalse(self.ok_enabled(dialog))
 
     def test_flipping_the_board_turns_the_squares_around_without_moving_a_piece(self):
         dialog = self.open(PAGE_291)
