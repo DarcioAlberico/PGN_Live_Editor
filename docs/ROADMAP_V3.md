@@ -68,6 +68,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 51 | Palavras de referência; promoção `=Q`; novidade `$146`; alternativa na linha de baixo; índice vira comentário | 8 commits | ✅ 2026-12-09 (branch `fase-51`) |
 | 52 | Nota lateral vira variante do título; lance só nomeado na frase; meio-lance seguinte na frase | 5 commits | ✅ 2026-12-10 (branch `fase-52`) |
 | 53 | Corpo do rótulo na frase não é lance; rótulo da linha que continua chega ao PGN; títulos e FEN duvidoso medidos | 3 commits | ✅ 2026-12-10 (branch `fase-53`) |
+| 54 | Editor de posição completo; fila pela menor confiança; posição inicial da partida | 6 commits | ✅ 2026-12-10 (branch `fase-54`) |
 
 ---
 
@@ -2184,6 +2185,44 @@ completo para eu corrigir" (Fase 54).
 > - O desempate de orientação (`TightMarginFallback`) usa a confiança de casa reparada, que é ruído;
 >   medido: 18 de 52 trocariam de orientação sem mudar nenhuma exportação. Não mexido.
 > - A tabela da p. 17 do *100 Finais* passa pelo detector de imagem como diagrama.
+
+---
+
+## Fase 54 — Editor de posição completo
+
+**Objetivo:** o pedido do dono de 2026-12-10 diante das 101 partidas que começam num FEN que o
+reconhecedor reprova: "um editor de posição completo para que eu possa corrigir". Decisões do
+dono no mesmo dia: a fila abre pela menor confiança, e a posição ilegal passa com um sim.
+
+> **Feita em 2026-12-10; 5 commits de código.**
+>
+> - **Editor de posição (`ce998fc`):** `core/position_draft.py` (modelo sem Qt: paleta, roque
+>   que só se marca com rei e torre na casa, en passant só nas casas que o `Board.status()`
+>   aceita, motivos da ilegalidade em português) e `ui/position_editor.py`
+>   (`PositionEditorDialog`: paleta de 12 peças, mover e apagar; arrastar entre casas; botão
+>   direito ou arrastar para fora apaga; FEN nos dois sentidos; vez, roque, en passant,
+>   relógios; posição inicial, limpar, inverter, copiar e colar FEN; recorte da página do PDF ao
+>   lado). Substitui `DiagramReviewDialog`, o editor casa a casa, com os testes adaptados.
+> - **Fila de diagramas (`8f41e93`, `823d721`):** faixa "Confiança de/até" (antes só havia piso,
+>   que escondia as ruins) e "Ordem", que abre em "menor confiança primeiro"; "Revisar próximo"
+>   pega a mais duvidosa.
+> - **Posição inicial da partida (`41b56db`):** menu do livro, "Editar posição inicial…", grava
+>   `[SetUp "1"]`/`[FEN]` por `action_set_start_fen` (Ctrl+Z desfaz). Antes de gravar, reanalisa a
+>   partida com o cabeçalho novo; se os alertas sobem, pergunta, dizendo de quanto a quanto, e
+>   nenhum lance é apagado.
+> - **Elo inteiro (`9a1968c`):** teste do caso real (algarismo lido como peão): a correção na
+>   fila chega ao `[FEN]` do texto, a `[DiagramOCRReview "0"]`, ao PGN exportado, e a partida é
+>   reanalisada sem erro. Nada de produção faltava no elo.
+> - **Posição ilegal (`823d721`):** OK pergunta "A posição é ilegal (motivo): gravar assim
+>   mesmo?"; só desliga com texto que ainda não é FEN. O registro gravado mantém o motivo na fila.
+> - Suíte por commit 2 406 → 2 447 → 2 452 → 2 459 → 2 460 → 2 462, todas na 1.ª tentativa;
+>   portões verdes, nada novo em allowlist.
+>
+> O que ficou aberto:
+> - No fluxo "PDF inteiro" o texto da página entra acima do bloco do diagrama: os lances ficam na
+>   partida anterior e a correção não os revalida (Fase 56).
+> - Os botões padrão dos diálogos saem em inglês ("Cancel"): a tradução do Qt não é carregada
+>   em nenhum diálogo do programa.
 
 ---
 
