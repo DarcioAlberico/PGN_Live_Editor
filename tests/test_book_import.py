@@ -1066,6 +1066,50 @@ class ProseTests(unittest.TestCase):
         converted = convert_book_text("8.Bh4 is met by the simple 8...Nxe4").text
         self.assertEqual("8.Bh4 {is met by the simple} 8...Nxe4", converted)
 
+    def test_the_next_half_move_announced_in_the_prose_continues_the_line(self):
+        """`16.Nbd4 ... and now 16...Qb6 seems easiest. 17.Qc2`: `16...Qb6` continua a linha.
+
+        O nivel guardava um `ja comecou`, e com ele todo lance cercado de prosa
+        numa linha comecada virava citacao -- inclusive o meio-lance **seguinte**
+        ao ultimo jogado, que e como o *Stonewall* anuncia a novidade que
+        recomenda ("and now 13...b6N= seems easiest"). Guardando o meio-lance em
+        vez do `bool`, e a numeracao da pagina que decide.
+        """
+        page = "16.Nbd4 This was Hansen - Sargissian, 1999, and now 16...Qb6 seems easiest. 17.Qc2"
+
+        converted = convert_book_text(page).text
+
+        self.assertEqual(
+            "16.Nbd4 {This was Hansen - Sargissian, 1999, and now} 16...Qb6 {seems easiest.} 17.Qc2", converted
+        )
+
+    def test_the_novelty_the_prose_recommends_reaches_the_movetext(self):
+        """A mesma forma com a marca de novidade colada, que e como o livro a imprime.
+
+        Das 95 grafias coladas do *Stonewall*, 14 ficavam em prosa; 8 delas eram
+        esta forma. O `N` do token e o `$146` que a exportacao escreve, a decisao
+        do dono de 2026-12-09.
+        """
+        page = "16.Nbd4 This was Hansen - Sargissian, 1999, and now 16...Qb6N= seems easiest. 17.Qc2"
+
+        ast = parse(convert_book_text(page).text)
+
+        self.assertEqual(["Nbd4", "Qb6", "Qc2"], [move.san for move in ast.moves])
+        self.assertEqual(["N", "="], ast.moves[1].nags)
+
+    def test_a_half_move_that_does_not_follow_the_last_one_is_still_a_citation(self):
+        """`16.Nbd4 ... 18...Qb6 ... 17.Qc2`: numero que nao continua a linha segue citacao.
+
+        E o contra-exemplo que mantem a regra estreita: a pagina cita um lance de
+        outro ponto da partida, e `transposes to the 6.Be3 e6 variation` (acima)
+        e a mesma coisa pelo numero para tras.
+        """
+        page = "16.Nbd4 The same plan works after 18...Qb6 in the other game. 16...Qb6 17.Qc2"
+
+        converted = convert_book_text(page).text
+
+        self.assertEqual("16.Nbd4 {The same plan works after 18...Qb6 in the other game.} 16...Qb6 17.Qc2", converted)
+
 
 class LabelInASentenceTests(unittest.TestCase):
     """A frase que anuncia as secoes do capitulo nao joga os lances delas.

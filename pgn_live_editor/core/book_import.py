@@ -993,13 +993,21 @@ def _demote_citations(tokens: list[_Tok], report: BookImportReport) -> None:
     Duas condicoes contem a regra, e as duas vieram de contra-exemplos do
     proprio livro:
 
-    - a linha ja tem de ter **comecado** naquele nivel. `[After 16.Bg2?!
-      e5!µ White doesn't...]` tem prosa dos dois lados e mesmo assim e uma
-      variante de verdade -- porque `16.Bg2` e o primeiro lance dali.
+    - a linha ja tem de ter **comecado** naquele nivel, e a corrida nao pode
+      estar continuando-a. `[After 16.Bg2?! e5!µ White doesn't...]` tem prosa
+      dos dois lados e mesmo assim e uma variante de verdade -- porque
+      `16.Bg2` e o primeiro lance dali.
     - a borda conta como notacao: `B) 8.Bh4? falls into a trap: 8...Nxe4!µ`
       termina em lance, e lance no fim do paragrafo nao e citacao.
+
+    O que cada nivel guarda, por isso, e o **meio-lance** que ele jogou por
+    ultimo, e nao um "ja comecou": era um `bool`, e com ele a pagina que numera
+    todo meio-lance perdia a continuacao anunciada na prosa -- `13.Rc1 This was
+    T. Hansen - Sargissian, Yerevan 1999, and now 13...b6N= seems easiest.`
+    tinha prosa dos dois lados, a linha comecada, e `13...b6` e o meio-lance
+    seguinte a `13.Rc1`, nao uma citacao.
     """
-    started: list[bool] = [False]
+    played: list[tuple[int, bool] | None] = [None]
     index = 0
 
     while index < len(tokens):
@@ -1007,57 +1015,67 @@ def _demote_citations(tokens: list[_Tok], report: BookImportReport) -> None:
         if token.kind != "notation":
             index += 1
         elif token.text == "(":
-            started.append(False)
+            played.append(None)
             index += 1
         elif token.text == ")":
-            if len(started) > 1:
-                started.pop()
+            if len(played) > 1:
+                played.pop()
             index += 1
         else:
-            index = _settle_run(tokens, index, started, report)
+            index = _settle_run(tokens, index, played, report)
 
 
-def _settle_run(tokens: list[_Tok], index: int, started: list[bool], report: BookImportReport) -> int:
+def _settle_run(tokens: list[_Tok], index: int, played: list[tuple[int, bool] | None], report: BookImportReport) -> int:
     """A sequencia de lances que comeca em `index` volta a prosa se for citacao; devolve onde ela acaba."""
     end = index
     while end < len(tokens) and tokens[end].kind == "notation" and tokens[end].text not in "()":
         end += 1
-    if _is_citation(tokens, index, end, started[-1]):
+    if _is_citation(tokens, index, end, played[-1]):
         for item in tokens[index:end]:
             item.kind = "prose"
         report.stats["citations"] += 1
     elif end > index:
-        started[-1] = True
+        played[-1] = _last_ply(tokens[index:end]) or played[-1]
     return max(end, index + 1)
 
 
-def _is_citation(tokens: list[_Tok], index: int, end: int, line_started: bool) -> bool:
+def _last_ply(run: list[_Tok]) -> tuple[int, bool] | None:
+    """O ultimo meio-lance **numerado** da corrida, ou None quando nenhum token dela traz numero.
+
+    Numerado, e nao contado: `13.Rc1 Nfd7` para em `13.`, e o nivel fica
+    sabendo um meio-lance a menos do que jogou. E de proposito -- contar os
+    lances sem numero aqui seria uma segunda escrita do `_line_plies`, que faz
+    essa conta no texto montado. A pagina que numera todo meio-lance, que e a
+    forma pela qual a regra existe, nao passa por isto.
+    """
+    return next((ply for ply in map(_token_ply, reversed(run)) if ply is not None), None)
+
+
+def _is_citation(tokens: list[_Tok], index: int, end: int, line_played: tuple[int, bool] | None) -> bool:
     """Lance anunciado por um rotulo no meio da frase, ou poucos lances com prosa dos dois lados."""
     if _announced_by_a_label(tokens, index):
         return True
     surrounded = index > 0 and end < len(tokens) and _in_a_sentence(tokens[index - 1]) and _in_a_sentence(tokens[end])
     if not surrounded or end - index > _CITATION_RUN_LIMIT:
         return False
-    return line_started or _opened_by_prose(tokens, index) or _named_and_not_played_on(tokens, index, end)
-
-
-#: O numero no comeco do token, do jeito que `_token_re` o grudou no lance --
-#: a mesma forma, e nao uma segunda escrita dela.
-_TOKEN_NUMBER_RE = re.compile(_MOVE_NUMBER)
+    if line_played is not None:
+        # A linha comecou neste nivel: o que decide e a numeracao da pagina --
+        # o meio-lance seguinte continua a linha, qualquer outro a cita.
+        return _token_ply(tokens[index]) != _next_ply(line_played)
+    return _opened_by_prose(tokens, index) or _named_and_not_played_on(tokens, index, end)
 
 
 def _token_ply(token: _Tok) -> tuple[int, bool] | None:
     """`(numero, e_das_brancas)` do lance que o token traz, ou None quando ele nao traz numero.
 
-    A conta dos pontos e a de `LiveTextNormalizer._format_move_number`, e a
-    ordem entre dois meio-lances e a de `_ply_order`: um ponto e o lance das
-    brancas, dois ou tres e o das pretas.
+    Quem le o numero e `_numbered_ply`, o mesmo leitor que a montagem usa para
+    pedir a ordem dos meio-lances a `_Spine` -- aqui so se aponta a forma para o
+    **comeco do token**, que e onde `_token_re` grudou o numero no lance. Uma
+    segunda conta de pontos aqui diria `13...b6` de uma forma na regra de prosa
+    e de outra na espinha.
     """
-    match = _TOKEN_NUMBER_RE.match(token.text)
-    if match is None:
-        return None
-    number = match.group(0)
-    return int(number[: number.index(".")]), number.count(".") == 1
+    match = _LEADING_NUMBER_RE.match(token.text)
+    return _numbered_ply(match) if match is not None else None
 
 
 def _named_and_not_played_on(tokens: list[_Tok], index: int, end: int) -> bool:
