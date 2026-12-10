@@ -35,6 +35,9 @@ from .position_editor import PositionEditorDialog
 
 _SEARCHED_FIELDS = ("pdf_path", "page", "diagram", "side_to_move", "side_source", "problems", "review")
 
+#: A ordem que põe na frente o diagrama que o reconhecedor julgou pior.
+ORDER_BY_CONFIDENCE = "confidence"
+
 
 def _side_label(record: dict) -> str:
     """O lado a jogar e de onde ele veio (R-504), como "b (da pergunta do livro)".
@@ -90,13 +93,21 @@ class DiagramQueueDialog(QDialog):
             self.cmb_reason.addItem(reason.label, reason)
         self.cmb_reason.currentIndexChanged.connect(self._refilter)
         filters.addWidget(self.cmb_reason)
-        filters.addWidget(QLabel("Confiança mínima:"))
-        self.spn_confidence = QDoubleSpinBox()
-        self.spn_confidence.setRange(0.0, 100.0)
-        self.spn_confidence.setValue(0.0)
-        self.spn_confidence.setSuffix("%")
-        self.spn_confidence.valueChanged.connect(self._refilter)
+        filters.addWidget(QLabel("Confiança de:"))
+        self.spn_confidence = self._confidence_box(0.0)
         filters.addWidget(self.spn_confidence)
+        filters.addWidget(QLabel("até:"))
+        # O teto e o que leva as duvidosas para a tela: o piso sozinho escondia justamente
+        # as 101 partidas que o reconhecedor reprova.
+        self.spn_confidence_max = self._confidence_box(100.0)
+        filters.addWidget(self.spn_confidence_max)
+        filters.addWidget(QLabel("Ordem:"))
+        self.cmb_order = QComboBox()
+        self.cmb_order.addItem("do documento", None)
+        self.cmb_order.addItem("menor confiança primeiro", ORDER_BY_CONFIDENCE)
+        self.cmb_order.setToolTip("Com a menor primeiro, 'Revisar próximo' pega a mais duvidosa da lista.")
+        self.cmb_order.currentIndexChanged.connect(self._refilter)
+        filters.addWidget(self.cmb_order)
         self.txt_filter = QLineEdit()
         self.txt_filter.setPlaceholderText("Buscar PDF, página, diagrama, motivo ou problema…")
         self.txt_filter.textChanged.connect(self._refilter)
@@ -199,11 +210,20 @@ class DiagramQueueDialog(QDialog):
         self.btn_side_assumed.setEnabled(selected)
         self.btn_side_black.setEnabled(selected)
 
+    def _confidence_box(self, value: float) -> QDoubleSpinBox:
+        """Uma ponta da faixa de confiança, em por cento."""
+        box = QDoubleSpinBox()
+        box.setRange(0.0, 100.0)
+        box.setValue(value)
+        box.setSuffix("%")
+        box.valueChanged.connect(self._refilter)
+        return box
+
     def _visible_records(self) -> list[dict]:
         state = self.cmb_state.currentData()
         reason = self.cmb_reason.currentData()
         query = self.txt_filter.text().strip().casefold()
-        minimum = self.spn_confidence.value() / 100.0
+        band = (self.spn_confidence.value() / 100.0, self.spn_confidence_max.value() / 100.0)
         result = []
         seen = set()
         for record in self.records:
@@ -213,13 +233,16 @@ class DiagramQueueDialog(QDialog):
             seen.add(key)
             if state != "all" and str(record.get("review", "pending")) != state:
                 continue
-            if float(record.get("min_confidence", 0.0)) < minimum:
+            if not band[0] <= float(record.get("min_confidence", 0.0)) <= band[1]:
                 continue
             if reason is not None and reason not in record_review_reasons(record):
                 continue
             if query and query not in _haystack(record):
                 continue
             result.append(record)
+        if self.cmb_order.currentData() == ORDER_BY_CONFIDENCE:
+            # Ordenação estável: entre duas de mesma confiança vale a ordem do documento.
+            result.sort(key=lambda record: float(record.get("min_confidence", 0.0)))
         return result
 
     def _selected_record(self) -> dict | None:

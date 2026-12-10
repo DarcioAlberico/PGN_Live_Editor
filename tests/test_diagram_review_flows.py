@@ -27,7 +27,7 @@ from pgn_live_editor.services.diagram_ocr import DiagramRecognition
 from pgn_live_editor.services.export_service import build_book_pgn
 from pgn_live_editor.services.parse_worker import build_games_for_export
 from pgn_live_editor.services.project_service import Project, ProjectState, load_project, save_project
-from pgn_live_editor.ui.diagram_queue_dialog import DiagramQueueDialog
+from pgn_live_editor.ui.diagram_queue_dialog import ORDER_BY_CONFIDENCE, DiagramQueueDialog
 from pgn_live_editor.ui.main_window import MainWindow
 from pgn_live_editor.ui.position_editor import PositionEditorDialog
 
@@ -193,6 +193,64 @@ def _cell(dialog: DiagramQueueDialog, row: int, header: str) -> str:
     """O texto da celula desta linha na coluna com este titulo."""
     headers = [dialog.table.horizontalHeaderItem(column).text() for column in range(dialog.table.columnCount())]
     return dialog.table.item(row, headers.index(header)).text()
+
+
+class QueueOrderTests(unittest.TestCase):
+    """Chegar primeiro na pior leitura: 101 das 1 740 partidas exportadas comecam numa delas."""
+
+    def open(self, *confidences: float) -> DiagramQueueDialog:
+        records = [
+            _reading(min_confidence=value).to_record(pdf_path="livro.pdf", page=10 + index)
+            for index, value in enumerate(confidences)
+        ]
+        dialog = DiagramQueueDialog(records)
+        self.addCleanup(dialog.deleteLater)
+        return dialog
+
+    @staticmethod
+    def pages(dialog: DiagramQueueDialog) -> list[str]:
+        return [dialog.table.item(row, 1).text() for row in range(dialog.table.rowCount())]
+
+    def test_the_queue_keeps_the_order_of_the_document_until_it_is_asked_otherwise(self):
+        dialog = self.open(0.99, 0.07, 0.5)
+
+        self.assertEqual(["10", "11", "12"], self.pages(dialog))
+
+    def test_the_least_confident_reading_comes_first_when_asked(self):
+        dialog = self.open(0.99, 0.07, 0.5)
+
+        dialog.cmb_order.setCurrentIndex(dialog.cmb_order.findData(ORDER_BY_CONFIDENCE))
+
+        self.assertEqual(["11", "12", "10"], self.pages(dialog))
+
+    def test_two_readings_of_the_same_confidence_keep_the_order_of_the_document(self):
+        dialog = self.open(0.5, 0.07, 0.5)
+
+        dialog.cmb_order.setCurrentIndex(dialog.cmb_order.findData(ORDER_BY_CONFIDENCE))
+
+        self.assertEqual(["11", "10", "12"], self.pages(dialog))
+
+    def test_reviewing_the_next_one_takes_the_most_doubtful_of_the_list(self):
+        dialog = self.open(0.99, 0.07)
+        dialog.cmb_order.setCurrentIndex(dialog.cmb_order.findData(ORDER_BY_CONFIDENCE))
+
+        with (
+            _person_confirms(),
+            mock.patch.object(PositionEditorDialog, "reviewed_fen", return_value=BLACK_TO_MOVE),
+        ):
+            dialog.btn_next.click()
+
+        self.assertEqual(("accepted", BLACK_TO_MOVE), (dialog.records[1]["review"], dialog.records[1]["fen"]))
+        self.assertEqual("pending", dialog.records[0]["review"])
+
+    def test_the_band_of_confidence_leaves_out_what_is_above_the_ceiling(self):
+        dialog = self.open(0.99, 0.07, 0.5)
+
+        dialog.spn_confidence_max.setValue(80.0)
+        self.assertEqual(["11", "12"], self.pages(dialog))
+
+        dialog.spn_confidence.setValue(10.0)
+        self.assertEqual(["12"], self.pages(dialog))
 
 
 class QueueReasonsTests(unittest.TestCase):
