@@ -21,7 +21,7 @@ from window_driver import trigger
 
 from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance
 from pgn_live_editor.core.diagram_review import apply_manual_fen, record_review_reasons
-from pgn_live_editor.core.diagram_text import diagram_comment, mark_comment
+from pgn_live_editor.core.diagram_text import diagram_block, diagram_comment, mark_comment
 from pgn_live_editor.core.fen_tools import DIAGRAM_MARK
 from pgn_live_editor.services.diagram_ocr import DiagramRecognition
 from pgn_live_editor.services.export_service import build_book_pgn
@@ -39,6 +39,9 @@ FEN = "8/8/5N2/8/7p/8/8/5K1k w - - 0 1"
 BLACK_TO_MOVE = "8/8/5N2/8/7p/8/8/5K1k b - - 0 1"
 # Legal com as brancas jogando; com as pretas, o rei branco ficaria em xeque sem ser a vez dele.
 WHITE_IN_CHECK = "4k3/8/8/8/8/8/8/4K2r w - - 0 1"
+# A posicao da O-02 com um peao branco fantasma em g4, do tipo que um algarismo impresso na
+# casa produz (Fase 53): a posicao e legal, e o lance que o livro imprime nao sai dela.
+PHANTOM_PAWN = "8/8/5N2/8/6Pp/8/8/5K1k w - - 0 1"
 
 
 def _reading(**fields) -> DiagramRecognition:
@@ -564,6 +567,45 @@ class ReviewedBlockTests(unittest.TestCase):
         self.assertIn('[DiagramOCRReview "0"]', _diagram_block(text))
         self.assertIn("{ Diagrama OCR 1: confiança 99.0% | problemas: nenhum | origem: página 1 }", text)
         self.assertNotIn("revisão necessária", text)
+
+    def test_a_fen_corrected_in_the_queue_reaches_the_pgn_and_the_moves_are_judged_again(self):
+        """O elo inteiro: a correcao na fila, o `[FEN]` do texto, o PGN exportado e os lances.
+
+        E a forma que o conversor de livro produz: o bloco do diagrama e, na mesma partida, os
+        lances que partem dele. 52 das 101 partidas que comecam num FEN que o reconhecedor
+        reprova tem lances, e e nelas que a correcao precisa chegar ate o julgamento deles.
+
+        O caso e o da Fase 53: um algarismo impresso na casa lido como peca. Com o peao branco
+        fantasma em g4, `1. Ng4` nao e lance nenhum; apagado o fantasma, e.
+        """
+        phantom = DiagramProvenance.from_record(
+            {"fen": PHANTOM_PAWN, "side_source": "default", "orientation_margin": 0.9}
+        )
+        record = _reading(provenance=phantom, min_confidence=0.3).to_record(pdf_path=str(self.book), page=10)
+        self.window.project.state.diagram_records.append(record)
+        self.editor.load_document_text(f"{diagram_block(record)}\n1. Ng4 *\n", cursor_position=0)
+        before = self.game_from_fen(PHANTOM_PAWN)
+        self.assertEqual(1, before.issue_counts["error"], "com o fantasma em g4, `Ng4` nao sai desta posicao")
+
+        def correct(dialog):
+            dialog.table.selectRow(0)
+            with _person_confirms(), mock.patch.object(PositionEditorDialog, "reviewed_fen", return_value=FEN):
+                dialog.btn_review.click()
+
+        self.review_in_queue(correct)
+
+        block = _diagram_block(self.editor.document_text())
+        self.assertIn(f'[FEN "{FEN}"]', block)
+        self.assertIn('[DiagramOCRReview "0"]', block)
+        pgn, _report = build_book_pgn(build_games_for_export(self.editor.analyze_whole_book()))
+        self.assertIn(f'[FEN "{FEN}"]', pgn)
+        self.assertIn("1. Ng4", pgn)
+        after = self.game_from_fen(FEN)
+        self.assertEqual((0, 1), (after.issue_counts["error"], after.move_count))
+
+    def game_from_fen(self, fen: str):
+        """A partida do livro que parte de `fen`, analisada agora."""
+        return next(item for item in self.editor.analyze_whole_book() if item.start_fen == fen)
 
     def test_a_block_changed_by_hand_is_left_alone_and_the_person_is_told(self):
         hand_fen = "8/8/5N2/8/8/7p/8/5K1k w - - 0 1"
