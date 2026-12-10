@@ -11,6 +11,7 @@ from __future__ import annotations
 import unittest
 
 import _isolation  # noqa: F401
+import chess
 
 from pgn_live_editor.core.issues import DANGLING_NAG, EMPTY_VARIATION, PROSE_WITHOUT_MOVES, UNCLOSED_VARIATION
 from pgn_live_editor.core.move_tree import render_game_movetext
@@ -19,9 +20,9 @@ from pgn_live_editor.core.parser import TolerantParser
 from pgn_live_editor.core.tokenizer import PGNTokenizer
 
 
-def parse(text: str):
+def parse(text: str, start_fen: str = chess.STARTING_FEN):
     normalized = LiveTextNormalizer(locale="en").normalize_with_mapping(text)
-    return TolerantParser(locale="en").parse(PGNTokenizer().tokenize(normalized))
+    return TolerantParser(locale="en").parse(PGNTokenizer().tokenize(normalized), start_fen)
 
 
 def codes(ast) -> list[str]:
@@ -60,6 +61,15 @@ class SilentLossTests(unittest.TestCase):
         ast = parse("Only prose, no moves at all.")
 
         self.assertEqual([PROSE_WITHOUT_MOVES], codes(ast))
+
+    def test_a_position_without_any_move_keeps_its_caption(self):
+        # Sem lance nenhum nao havia quem recebesse a prosa de antes do primeiro lance: a
+        # posicao saia com `*` e sem a legenda, que era a unica coisa que ela dizia.
+        ast = parse("{Empate: o rei branco nao sai do canto}", "7k/8/8/8/8/8/8/R6K w - - 0 1")
+
+        self.assertIn("Empate: o rei branco nao sai do canto", render_game_movetext(ast))
+        # E nada se perde, entao o aviso de "nao ha partida para exportar" nao cabe aqui.
+        self.assertEqual([], codes(ast))
 
     def test_a_normal_game_has_none_of_these_alerts(self):
         ast = parse("1. e4 e5 (1... c5 2. Nf3) 2. Nf3 Nc6! {bom} 3. Bb5 1-0")

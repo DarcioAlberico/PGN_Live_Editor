@@ -471,6 +471,10 @@ def build_structural_json(games: Sequence[ExportGame]) -> str:
                 "headers": dict(game.ast.headers),
                 "start_fen": game.start_fen,
                 "result": game.ast.result,
+                # A legenda de uma posicao sem lance; com lances a prosa de antes do
+                # primeiro vai no `comments_before` dele. Sem esta linha a saida que "nao
+                # perde nada" perderia justo a unica prosa dessas partidas.
+                "comments": list(game.ast.comments),
                 "moves": [_move_to_dict(move) for move in game.ast.moves],
                 "issues": [
                     {

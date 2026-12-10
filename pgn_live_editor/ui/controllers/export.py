@@ -163,7 +163,10 @@ class ExportController(Controller):
             )
             return
 
-        if not ast.moves and not ast.result:
+        # A posicao e partida: o bloco de um diagrama nao tem lance nem resultado, e o
+        # arquivo dele e `[SetUp "1"]`, `[FEN]`, a legenda e `*`. Era esta linha que
+        # recusava exportar a partida que a exportacao do livro ja levava ao arquivo.
+        if not ast.moves and not ast.result and not dict(ast.headers).get("FEN", "").strip():
             QMessageBox.information(self.window, "Exportar PGN", "Não há PGN analisado para exportar.")
             return
 

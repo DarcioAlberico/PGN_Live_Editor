@@ -219,6 +219,12 @@ class GameAST:
         #: o cabecalho nao trazia `FEN`. `None`: a partida parte de onde o
         #: chamador mandou.
         self.start_fen: str | None = None
+        #: A prosa de antes do primeiro lance quando nao ha primeiro lance: a
+        #: legenda da posicao de um diagrama. Com lances ela e
+        #: `moves[0].comments_before`; sem nenhum, nao havia onde guarda-la e
+        #: ela se perdia (ver `_keep_unclaimed_comments`). Vai ao movetext
+        #: antes do resultado.
+        self.comments: list[str] = []
 
 
 def iter_moves(moves: list[MoveNode]) -> Iterable[MoveNode]:
@@ -1503,6 +1509,7 @@ class TolerantParser:
 
         self._settle_pending_diagrams(state, final=True)
         self._flag_unclosed_variations(state.stack)
+        self._keep_unclaimed_comments(state)
         self._flag_prose_without_moves(tokens)
         self._finish_comments(self.ast.moves)
         self._flag_invalid_characters(tokens)
@@ -2132,9 +2139,47 @@ class TolerantParser:
                 Token(type="VARIANT_OPEN", value="(", start_index=start, end_index=start + 1),
             )
 
+    def _start_position(self) -> str:
+        """A posicao que a partida afirma, ou `""` quando ela parte da inicial implicita.
+
+        `ast.headers` ainda esta vazia aqui: quem a preenche e `parse_worker.analyze_segment`,
+        depois do parse. A posicao do cabecalho chega como o parametro `start_fen`, e a do
+        diagrama lido no meio do texto fica em `ast.start_fen`.
+        """
+        if self.ast.start_fen:
+            return self.ast.start_fen
+        return "" if self._start_fen == chess.STARTING_FEN else self._start_fen
+
+    def _keep_unclaimed_comments(self, state: _ParseState) -> None:
+        """A prosa que nenhum lance reclamou, numa POSICAO sem lance nenhum.
+
+        `_ParseState.pending` guarda o que vem antes do primeiro lance, e `add_move` o
+        entrega ao primeiro lance que aparece. Sem lance nenhum nao havia quem recebesse, e
+        a prosa morria aqui: a posicao de um diagrama ia ao PGN com `[FEN]` e `*`, sem a
+        legenda que era a unica coisa que ela dizia (116 legendas nos quatro livros).
+
+        Tres condicoes, e cada uma barra um caso medido:
+
+        - `ast.moves` vazia. Havendo lances, um `pending` que sobrou veio de variante aberta
+          e nunca fechada e pertence ao FIM da partida; `ast.comments` o poria no comeco.
+        - uma posicao (`_start_position`). Sem `[FEN]` o trecho e prosa -- titulo de
+          capitulo, marcador de pagina --, e guardar a prosa dele levava o livro inteiro ao
+          PGN: medido nos quatro livros, +149 KB de prosa em 213 partidas, nenhuma delas
+          uma posicao. A decisao do dono e exportar a POSICAO com a legenda dela.
+        - algo em `pending`. O bloco de diagrama sem legenda nenhuma sai como ja saia.
+        """
+        if self.ast.moves or not state.pending or not self._start_position():
+            return
+        self.ast.comments.extend(state.pending)
+        state.pending = []
+
     def _flag_prose_without_moves(self, tokens: list[Token]) -> None:
         """Trecho so de prosa: nada vai para o PGN, e isso precisa ser dito (R-209)."""
         if self.ast.moves:
+            return
+        if self._start_position():
+            # Uma posicao e partida: `[FEN]`, `[SetUp "1"]`, a legenda em `ast.comments` e
+            # `*` vao ao arquivo (Fase 57). Nada se perde, logo nao ha perda a avisar.
             return
         prose = [token for token in tokens if token.type in {"TEXT", "COMMENT"} and token.value.strip("{} ")]
         if not prose:
@@ -2148,11 +2193,13 @@ class TolerantParser:
 
     def _finish_comments(self, moves: list[MoveNode]) -> None:
         """Junta, uma vez so, a prosa acumulada em `_TextRun` (ver `_append_comment`)."""
+        lists = [self.ast.comments]
         for move in iter_moves(moves):
-            for comments in (move.comments_before, move.comments_after):
-                for position, comment in enumerate(comments):
-                    if isinstance(comment, _TextRun):
-                        comments[position] = comment.text()
+            lists.extend((move.comments_before, move.comments_after))
+        for comments in lists:
+            for position, comment in enumerate(comments):
+                if isinstance(comment, _TextRun):
+                    comments[position] = comment.text()
 
     def _flag_invalid_characters(self, tokens: list[Token]) -> None:
         """U+FFFD no texto e um caractere que nao era texto ao entrar (R-107)."""

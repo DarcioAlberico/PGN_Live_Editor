@@ -300,9 +300,15 @@ def _movetext_line(moves: Sequence[MoveNode], canonical_nags: bool) -> str:
 def render_game_movetext(ast: GameAST, result_override: str | None = None, canonical_nags: bool = False) -> str:
     movetext = _movetext_line(ast.moves, canonical_nags).strip()
     result = result_override or ast.result or "*"
+    # `ast.comments` so tem algo numa partida sem lance nenhum (ver
+    # `parser._keep_unclaimed_comments`): e a legenda da posicao de um diagrama, e sem ela
+    # o movetext seria so o resultado. Com lances, a prosa de antes do primeiro esta em
+    # `moves[0].comments_before` e sai de `_movetext_line`.
+    parts = _movetext_comments(ast.comments)
     if movetext:
-        return f"{movetext} {result}".strip()
-    return result
+        parts.append(movetext)
+    parts.append(result)
+    return " ".join(parts)
 
 
 def _side_dependent_code(move: MoveNode, entry: Nag) -> str:
@@ -415,6 +421,10 @@ def render_game_html(ast: GameAST, entries: Sequence[MoveEntry], current_node_id
     _by_node_id, by_move_identity = build_entry_maps(entries)
 
     movetext = _html_line(ast.moves, by_move_identity, current_node_id)
+    # A legenda de uma posicao sem lance (ver `parser._keep_unclaimed_comments`): sem ela o
+    # painel mostrava o aviso de "cole o texto" numa partida que tem posicao e legenda.
+    if ast.comments:
+        movetext = f"{_html_comments(ast.comments)} {movetext}".strip()
     if ast.result:
         movetext = f"{movetext} <span class='result'>{escape(ast.result)}</span>".strip()
 
