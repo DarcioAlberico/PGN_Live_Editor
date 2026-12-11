@@ -301,3 +301,47 @@ def test_kings_that_touch_with_nowhere_to_go_are_declared_not_invented():
     assert result.changed_squares == []
     assert not result.constraints_satisfied
     assert result.remaining_kinds == (TipoDeViolacao.REIS_SE_TOCAM,)
+
+
+# Hansen p. 50 (Fase 62): o bispo branco de b5 da xeque ao rei de e8, e a dama de d1, lida como
+# preta com 0,68, poe o rei de e1 em xeque tambem. A partida do livro segue `10...Ke7 11.Qd6+`.
+HANSEN_P50_READ = "rnb1k2r/pp3pbp/4p3/qBP2p2/8/2N2N2/PPP2PPP/R2qK2R"
+HANSEN_P50_PRINTED = "rnb1k2r/pp3pbp/4p3/qBP2p2/8/2N2N2/PPP2PPP/R2QK2R"
+
+
+def _hansen_p50():
+    return _doubt(probabilities(HANSEN_P50_READ, confidence=0.99), "d1", q=0.68, Q=0.32)
+
+
+def test_both_kings_in_check_are_repaired_by_the_cheapest_square():
+    """Nenhuma vez fecha com os dois reis em xeque: a regra nao precisa do lado a jogar."""
+    result = decode_constrained(_hansen_p50())
+
+    assert result.constraints_satisfied
+    assert result.fen_board == HANSEN_P50_PRINTED
+    assert result.changed_squares == [(square("d1"), PIECE_TO_IDX["q"], PIECE_TO_IDX["Q"])]
+
+
+def test_the_classic_rules_leave_both_kings_in_check():
+    result = decode_constrained(_hansen_p50(), rules=CLASSIC_RULES)
+
+    assert (result.fen_board, result.changed_squares) == (HANSEN_P50_READ, [])
+
+
+def test_one_king_in_check_is_left_to_the_side_to_move():
+    """Um rei so em xeque e a posicao de toda partida com xeque: quem decide e a vez, e ela nao esta aqui."""
+    one_check = "4k3/8/8/1B6/8/8/8/4K3"
+
+    result = decode_constrained(probabilities(one_check, confidence=0.99))
+
+    assert (result.fen_board, result.changed_squares, result.constraints_satisfied) == (one_check, [], True)
+
+
+def test_both_kings_in_check_with_no_doubt_anywhere_are_declared():
+    """Sem casa em duvida, trocar quem da xeque custa caro, e a leitura pode sair marcada em vez de remendada."""
+    both = "4k3/8/8/1B6/8/8/8/3qK3"
+
+    result = decode_constrained(probabilities(both, confidence=0.999), max_changes=0)
+
+    assert not result.constraints_satisfied
+    assert result.remaining_kinds == (TipoDeViolacao.REIS_EM_XEQUE,)

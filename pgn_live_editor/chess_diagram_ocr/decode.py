@@ -11,7 +11,8 @@ entre as que respeitam as regras? Como o argmax é o ótimo irrestrito, a respos
 "o argmax com o menor número de trocas mais baratas possível".
 
 As restrições são todas verificáveis sem saber o lado a jogar -- que o diagrama de livro
-não carrega. Xeque não entra aqui por isso (ver `fen_utils`, S-05).
+não carrega. Xeque não entra aqui por isso (ver `fen_utils`, S-05), salvo os **dois reis em
+xeque**: aí nenhuma das duas vezes fecha, e a regra volta a não depender do lado (Fase 62).
 
 **O rei que falta só é reparado onde a rede vê rei (R-601).** Figura de esquema, grade de
 algarismos e tabuleiro com estrelas por cima podem não ter rei nenhum, e a busca punha um na
@@ -35,6 +36,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
+import chess
 import numpy as np
 
 from .config import PIECE_CLASSES, PIECE_TO_IDX
@@ -53,6 +55,7 @@ class TipoDeViolacao(Enum):
     PECAS_DEMAIS = "pecas_demais"
     PROMOVIDAS_DEMAIS = "promovidas_demais"
     REIS_SE_TOCAM = "reis_se_tocam"
+    REIS_EM_XEQUE = "reis_em_xeque"
 
 
 EMPTY = PIECE_TO_IDX["empty"]
@@ -92,16 +95,18 @@ class DecodeRules:
     `bishop_colors`: bispos de um lado em casas da mesma cor contam como promovidos na conta
     de peões ausentes. `adjacent_kings`: reis que se tocam são uma violação.
     `min_king_probability`: a menor probabilidade com que uma casa pode virar rei; zero é o
-    decodificador que sempre punha o rei que faltava.
+    decodificador que sempre punha o rei que faltava. `kings_in_check`: os dois reis em xeque
+    ao mesmo tempo são uma violação (Fase 62).
     """
 
     bishop_colors: bool = True
     adjacent_kings: bool = True
     min_king_probability: float = MIN_KING_PROBABILITY
+    kings_in_check: bool = True
 
 
 DEFAULT_RULES = DecodeRules()
-CLASSIC_RULES = DecodeRules(bishop_colors=False, adjacent_kings=False, min_king_probability=0.0)
+CLASSIC_RULES = DecodeRules(bishop_colors=False, adjacent_kings=False, min_king_probability=0.0, kings_in_check=False)
 """O decodificador de antes da R-601, para medir quanto cada regra nova vale."""
 
 
@@ -196,6 +201,52 @@ def _adjacent_kings(state: tuple[int, ...]) -> tuple[int, ...]:
     return tuple(sorted(set(touching)))
 
 
+def _board_square(index: int) -> chess.Square:
+    """A casa do python-chess para o índice em ordem de leitura (0 é a8, 63 é h1)."""
+    return chess.square(index % 8, 7 - index // 8)
+
+
+def _state_index(square: chess.Square) -> int:
+    return (7 - chess.square_rank(square)) * 8 + chess.square_file(square)
+
+
+def _kings_in_check(state: tuple[int, ...]) -> tuple[int, ...]:
+    """Onde mexer quando os dois reis estão em xeque: as peças que dão xeque e as casas entre elas e o rei.
+
+    Vazio quando há outro número de reis (outra regra cuida) ou quando ao menos um rei está fora
+    de xeque. Com os dois em xeque nenhuma vez fecha -- o lado que não joga estaria em xeque de
+    qualquer jeito --, e é por isso que esta é a única regra de xeque que não precisa do lado.
+
+    Desfazer um dos xeques é tirar ou trocar quem o dá, ou pôr peça no caminho dele: as casas
+    devolvidas são exatamente essas, e ramificar sobre elas é completo. O rei fica de fora --
+    trocá-lo criaria a falta de rei, que outra regra já pune.
+
+    O caso que a pediu: *Hansen*, p. 50, tabuleiro miúdo e borrado. A rede dá à dama de d1 0,68
+    de preta e 0,32 de branca; com o bispo branco em b5 dando xeque ao rei de e8, a dama preta
+    põe o rei de e1 em xeque também, e a partida que o livro imprime (`10...Ke7 11.Qd6+`) não
+    sai da posição lida.
+    """
+    if state.count(WHITE_KING) != 1 or state.count(BLACK_KING) != 1:
+        return ()
+    board = chess.Board(None)
+    for index, cls in enumerate(state):
+        if cls != EMPTY:
+            board.set_piece_at(_board_square(index), chess.Piece.from_symbol(PIECE_CLASSES[cls]))
+    squares: set[int] = set()
+    for color in (chess.WHITE, chess.BLACK):
+        king = board.king(color)
+        assert king is not None
+        # O rei que encosta no outro tambem o "ataca", mas isso e `REIS_SE_TOCAM`, que tem
+        # reparo proprio: contado aqui, a busca trocava um rei para desfazer o xeque.
+        checkers = board.attackers(not color, king) - chess.SquareSet(board.kings)
+        if not checkers:
+            return ()
+        for checker in checkers:
+            squares.add(_state_index(checker))
+            squares.update(_state_index(between) for between in chess.SquareSet(chess.between(checker, king)))
+    return tuple(sorted(squares))
+
+
 def _king_without_evidence(square: int, target: int, probs: np.ndarray, rules: DecodeRules) -> bool:
     """Pôr um rei nesta casa seria inventá-lo: a rede quase não lhe dá massa ali."""
     return target in (WHITE_KING, BLACK_KING) and probs[square, target] < rules.min_king_probability
@@ -263,6 +314,11 @@ def _find_violations(
         touching = _adjacent_kings(state)
         if touching:
             violations.append(_Violation(TipoDeViolacao.REIS_SE_TOCAM, touching, None))
+
+    if rules.kings_in_check:
+        checking = _kings_in_check(state)
+        if checking:
+            violations.append(_Violation(TipoDeViolacao.REIS_EM_XEQUE, checking, None))
 
     return violations
 
