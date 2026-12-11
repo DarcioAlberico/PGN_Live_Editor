@@ -77,6 +77,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 60 | Pesos e código de leitura do ChessVisionOFF; "leitura inválida" recalibrada | 4 commits | ✅ 2026-12-10 (branch `fase-60`) |
 | 61 | A fila e os textos separam o lado a jogar de "não sei ler isto" | 2 commits | ✅ 2026-12-10 (branch `fase-61`) |
 | 62 | Decodificador: os dois reis em xeque são violação (Hansen p. 50) | 2 commits | ✅ 2026-12-10 (branch `fase-62`) |
+| 63 | Tabuleiro dividido: uma leitura por parte, e os lances à metade que o texto nomeia | 3 commits | ✅ 2026-12-11 (branch `fase-63`) |
 
 ---
 
@@ -2491,6 +2492,53 @@ está" (o roque segue sendo pendência de leitura).
 >   3 692 → 3 701; exportadas 160 → 159 (o diagrama órfão entrou na partida); round-trip
 >   reprovado 24 → 23. Os outros três livros não mudam. Saídas em `testes-livros/fase-62/`.
 > - Os 343 testes do OCR passam (4 novos); suíte e portões verdes.
+
+---
+
+## Fase 63 — O tabuleiro dividido
+
+**Objetivo:** o 8×8 que alguns livros imprimem com um traço grosso no meio e um fragmento de
+posição de cada lado. Decisão do dono de 2026-12-11: **ler cada metade** — cada parte vira um
+diagrama à parte, com as casas das outras partes vazias; como fragmento ela quase nunca tem
+os dois reis e vai para a fila por "falta o rei", e isso está aceito.
+
+> **Feita em 2026-12-11; 2 commits de código (`49a5b98`, `0def426`).**
+>
+> - **O sinal:** uma fronteira interna k/8 é *sólida* quando alguma linha, dentro de ±3 % do
+>   lado em volta dela, é escura (< 100) em ≥ 95 % do comprimento. O tabuleiro está dividido
+>   naquele eixo quando a **central** é sólida e nenhuma outra é. Não conta pixel nenhum, e por
+>   isso vale igual no `board_rgb` embutido (321 px) e no de contorno (800 px) — contar
+>   espessura perdia três recortes cujo traço tem 1 pixel cheio a 321.
+> - **Por que só a central:** a p. 32 do *100 Finais* é um tabuleiro **inteiro** com dois traços
+>   de anotação em 5/8 (delimitam a zona do quadrado do peão). Traço sólido fora do meio também
+>   é anotação, e não há como separá-los pelo traço.
+> - **Nos 1 522 recortes** (21 308 fronteiras) a regra dispara em 12 eixos e só neles: os 11
+>   recortes divididos, conferidos a olho. Os quatro livros relidos: 1 522 registros viram
+>   1 535, 11 mudam, 13 nascem, nenhum outro muda nem num campo.
+> - **As 24 partes, conferidas a olho** contra o recorte da sub-caixa: 24 de 24 certas, todas
+>   com rotação 0 e confiança mínima ≥ 0,9994. Quatro recortes que saíam a 180° (p. 78, 110 d1,
+>   111 d0, 125) ficam de pé; a p. 83 vai de 3,8e-07 de confiança mínima para 0,9998 e a
+>   p. 126 d1 de 2,8e-12 para 0,9996.
+> - **Numeração:** a primeira parte fica com o índice do candidato e as outras entram depois do
+>   último candidato da página, para nenhum `source_id`, `record_key` ou âncora
+>   `[DiagramOCR "n"]` passar a apontar para outro diagrama. O `bbox_pdf` de cada parte é a
+>   sub-caixa dela, e o aviso vai em `detection_warnings` (que a busca da fila passou a ler).
+> - **Os lances vão à metade que o texto nomeia (`0def426`).** O livro imprime um trecho de
+>   lances para as duas metades, e ele virava o corpo da última escrita (sempre a da direita).
+>   Decisão do dono de 2026-12-11, "ler a legenda": a **última** metade nomeada ("à esquerda",
+>   "à direita") antes do primeiro lance numerado recebe os lances (`page_order._named_part_last`).
+>   A última e não a primeira: na p. 111 o texto diz "À direita segue… À esquerda não é tão
+>   imediato… 1.Rxa5", e os lances são da esquerda. Dos cinco divididos com lances (p. 78, 83,
+>   110, 111 e 126) a regra acerta os cinco; antes a p. 78 e a p. 111 iam à metade errada.
+> - **Livros:** Hansen e Stonewall iguais; *100 Finais* 428 → 431 partidas sem mudar um lance;
+>   *Meu Sistema* 309 → 319 partidas, não reconhecidos 3 592 → 3 581, lances no PGN
+>   5 086 → 5 097, linha principal 3 218 → 3 227. Saídas em `testes-livros/fase-63/`.
+> - Os 351 testes do OCR passam (8 novos); suíte 2 530 → 2 535; portões verdes.
+>
+> O que ficou aberto:
+> - *Meu Sistema* p. 77 e p. 112 são divididos de verdade, mas o **recorte** sai deslocado meia
+>   coluna e o traço cai em 5/8; continuam lidos como uma posição só. O defeito ali é do
+>   recorte, não da divisão.
 
 ---
 
