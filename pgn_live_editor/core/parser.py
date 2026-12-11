@@ -321,6 +321,11 @@ def _next_reprinted_move(tokens: list[Token], index: int, *, through_prose: bool
     return None
 
 
+INITIAL_LINE_MIN_PLIES = 4
+"""Meios-lances que a variante tem de jogar da posicao inicial para ser lida como linha desde o
+lance 1 (`TolerantParser._initial_position_citation_end`)."""
+
+
 def _variation_pair_end(tokens: list[Token], open_index: int) -> int | None:
     """O indice depois do `)` que fecha o `(` de `open_index`; `None` se ele nao fecha."""
     depth = 0
@@ -1519,7 +1524,7 @@ class TolerantParser:
     # Um manipulador por tipo de token. Devolve onde a leitura continua quando
     # consome mais que o proprio token; `None` e o token seguinte.
 
-    def _open_variation(self, state: _ParseState, token: Token) -> None:
+    def _open_variation(self, state: _ParseState, token: Token) -> int | None:
         if not state.moves:
             self._add_issue(
                 "warning",
@@ -1534,12 +1539,17 @@ class TolerantParser:
             # ignorado. Contado aqui, o `)` e consumido calado e nada mais muda:
             # os lances de dentro do par seguem na linha, como ja seguiam.
             state.ignored_opens += 1
-            return
+            return None
 
         # A previa da variante ja e lida no idioma das variantes.
         self._use_line_locale(in_variation=True)
         preview_tokens = self._collect_variant_preview_tokens(state.tokens, state.index + 1)
         anchor_move, anchor_after, anchor_fen = self._choose_variation_anchor(state.moves, preview_tokens)
+        cited_end = self._initial_position_citation_end(state, anchor_fen, preview_tokens)
+        if cited_end is not None:
+            self._use_line_locale(in_variation=bool(state.stack))
+            state.add_comment(self._keep_initial_position_line(state.tokens, state.index, cited_end), "TEXT")
+            return cited_end
         variation = Variation(anchor_after=anchor_after, span=(token.start_index, token.end_index))
         anchor_move.variations.append(variation)
         reopens_current = self._variation_reopens_the_current_move(state.moves, anchor_move, anchor_after)
@@ -1557,6 +1567,44 @@ class TolerantParser:
         if anchor_fen:
             self.validator.set_board(self.validator.board_at(anchor_fen))
             self._desynchronized = False
+        return None
+
+    def _initial_position_citation_end(
+        self, state: _ParseState, anchor_fen: str | None, preview_tokens: list[Token]
+    ) -> int | None:
+        """Onde termina a variante, se ela e uma linha desde o lance 1 numa partida de outra posicao.
+
+        O livro cita a abertura inteira ("1.Nf3 Nc6 2.e3...") dentro de uma partida que comeca
+        num diagrama, e o conversor a fecha entre parenteses. Nenhuma posicao da partida joga
+        aqueles lances: a variante saia pendurada no melhor candidato e cada lance dela virava
+        `UNRECOGNIZED_MOVE` (Fase 64: 445 dos 7 533 dos quatro livros de teste; e 13 lances da
+        linha principal eram o primeiro lance de uma citacao, "1.d4 **d5**"). Pendura-la na
+        posicao inicial jogaria os lances, mas o PGN fica invalido: variante tem de sair da
+        posicao do lance a que se prende. Decisao do dono (2026-12-11): fica como comentario,
+        com o alerta de citacao, e sem erro.
+
+        Linha desde o lance 1 e a previa que joga **melhor** da posicao inicial do que da ancora
+        escolhida e joga dali pelo menos 4 meios-lances. Os 4 separam a abertura citada do estudo
+        de final que por acaso joga um lance de la; e a mesma guarda que a medicao provou nos
+        quatro livros. Variante que nao fecha fica como estava: a alternativa seria engolir o
+        resto do texto.
+        """
+        if anchor_fen == chess.STARTING_FEN:
+            return None
+        start = self._score_variant_candidate(chess.STARTING_FEN, preview_tokens)
+        if start[1] < INITIAL_LINE_MIN_PLIES or start <= self._score_variant_candidate(anchor_fen, preview_tokens):
+            return None
+        return _variation_pair_end(state.tokens, state.index)
+
+    def _keep_initial_position_line(self, tokens: list[Token], start_index: int, end: int) -> str:
+        """A linha desde o lance 1 como comentario, com o alerta `info` de citacao."""
+        return self._collect_as_comment(
+            tokens,
+            start_index,
+            end,
+            CITATION_COLLECTED,
+            "Linha desde o lance 1 numa partida que começa em outra posição: guardada como comentário.",
+        )
 
     def _variation_reopens_the_current_move(
         self, active_list: list[MoveNode], anchor_move: MoveNode, anchor_after: bool

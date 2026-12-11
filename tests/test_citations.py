@@ -138,5 +138,51 @@ class CitationTests(unittest.TestCase):
         self.assertIn("Bb5", movetext)
 
 
+# Final de rei e peao: nenhuma posicao desta partida joga uma abertura.
+ENDGAME = "8/8/4k3/8/4P3/4K3/8/8 w - - 0 1"
+
+
+def parse_from(text: str, fen: str):
+    normalized = LiveTextNormalizer(locale="en").normalize_with_mapping(text)
+    return TolerantParser(locale="en").parse(PGNTokenizer().tokenize(normalized), start_fen=fen)
+
+
+class InitialPositionLineTests(unittest.TestCase):
+    """A linha desde o lance 1 numa partida de diagrama vira comentario, sem erro (Fase 64)."""
+
+    def test_the_line_from_move_one_is_kept_as_a_comment(self):
+        ast = parse_from("1. Kd3 Kd6 ( 1. e4 e5 2. Nf3 Nc6 ) 2. Kd4 Ke6", ENDGAME)
+
+        self.assertEqual(["Kd3", "Kd6", "Kd4", "Ke6"], [m.san for m in ast.moves])
+        self.assertEqual([], [i.code for i in ast.issues if i.severity == "error"])
+        self.assertEqual(["( 1. e4 e5 2. Nf3 Nc6 )"], ast.moves[1].comments_after)
+        self.assertFalse(ast.moves[1].variations)
+
+    def test_the_kept_line_is_shown_for_review(self):
+        ast = parse_from("1. Kd3 Kd6 ( 1. e4 e5 2. Nf3 Nc6 ) 2. Kd4", ENDGAME)
+
+        (issue,) = [i for i in ast.issues if i.code == CITATION_COLLECTED]
+        self.assertEqual("info", issue.severity)
+
+    def test_three_plies_from_the_start_are_not_enough(self):
+        # A guarda dos 4 meios-lances: menos que isso pode ser um lance do proprio final
+        # que por acaso tambem joga da posicao inicial.
+        ast = parse_from("1. Kd3 Kd6 ( 1. e4 e5 2. Nf3 ) 2. Kd4", ENDGAME)
+
+        self.assertEqual([], [i.code for i in ast.issues if i.code == CITATION_COLLECTED])
+
+    def test_a_variation_that_plays_from_the_game_is_still_a_variation(self):
+        ast = parse_from("1. Kd3 Kd6 ( 1... Kf6 2. Kf4 Ke6 3. e5 ) 2. Kd4", ENDGAME)
+
+        self.assertEqual(1, len(ast.moves[0].variations))
+        self.assertEqual([], [i.code for i in ast.issues if i.code == CITATION_COLLECTED])
+
+    def test_in_a_game_from_the_initial_position_the_line_is_a_variation(self):
+        ast = parse("1. e4 e5 2. Nf3 ( 1. d4 d5 2. c4 e6 ) 2... Nc6")
+
+        self.assertEqual(1, sum(len(m.variations) for m in ast.moves))
+        self.assertEqual([], [i.code for i in ast.issues if i.code == CITATION_COLLECTED])
+
+
 if __name__ == "__main__":
     unittest.main()
