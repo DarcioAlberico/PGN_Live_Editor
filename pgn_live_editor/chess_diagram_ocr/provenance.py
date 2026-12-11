@@ -151,6 +151,28 @@ class DiagramProvenance:
         )
 
 
+_DIVIDED_HEAD = "Tabuleiro dividido: esta leitura e a parte "
+_DIVIDED_TAIL = ", com as outras casas vazias."
+
+
+def divided_board_warning(label: str) -> str:
+    """O aviso que a parte de um tabuleiro dividido leva em `detection_warnings` (Fase 63).
+
+    Mora aqui, e nao em `board_split`, porque quem o le de volta (`divided_board_part`, a
+    ordem das partes no texto da pagina) e o nucleo do editor, que nao carrega o OpenCV.
+    """
+    return f"{_DIVIDED_HEAD}{label}{_DIVIDED_TAIL}"
+
+
+def divided_board_part(warnings: object) -> str | None:
+    """Que parte de um tabuleiro dividido este registro e ("da esquerda", "de cima"...), ou None."""
+    for warning in as_sequence(warnings):
+        text = str(warning)
+        if text.startswith(_DIVIDED_HEAD) and text.endswith(_DIVIDED_TAIL):
+            return text[len(_DIVIDED_HEAD) : -len(_DIVIDED_TAIL)]
+    return None
+
+
 def record_fen(record: Mapping[str, object]) -> str:
     """O FEN que este registro de diagrama representa, com o roque que a leitura deduziu.
 

@@ -26,10 +26,12 @@ JSON entre dois processos e volta do `.plez`.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from ..chess_diagram_ocr.provenance import divided_board_part
 from ..chess_diagram_ocr.record_fields import as_bbox, as_optional_int
 
 Record = Mapping[str, Any]
@@ -237,4 +239,48 @@ def page_segments[R: Record](text: str, records: Sequence[R]) -> list[tuple[str,
         segments.append((text[cursor:stop].strip(), [record]))
         cursor = stop
     segments.append((text[cursor:].strip(), []))
+    _give_each_body_its_part(segments)
     return segments
+
+
+def _give_each_body_its_part[R: Record](segments: list[tuple[str, list[R]]]) -> None:
+    """Cada grupo de diagramas olha o trecho que vem depois dele (`_named_part_last`)."""
+    for here, after in zip(segments, segments[1:], strict=False):
+        _named_part_last(here[1], after[0])
+
+
+#: O primeiro lance numerado do trecho: ate ele o texto ainda esta dizendo de que diagrama fala.
+_FIRST_MOVE_RE = re.compile(r"\d+\.\s*(?:\.\.\s*)?[KQRBNO]?[a-h]?[1-8]?x?[a-h][1-8]|\d+\.\s*O-O")
+#: "a esquerda", "a direita" -- com crase ou sem, maiuscula ou nao: a parte que o texto nomeia.
+_NAMED_SIDE_RE = re.compile(r"\b[àÀaA]\s+(esquerda|direita)\b")
+
+
+def _named_part_last[R: Record](records: list[R], body: str) -> None:
+    """Poe por ultimo a parte do tabuleiro dividido de que o trecho seguinte fala (Fase 63).
+
+    O livro imprime **uma** legenda e **um** trecho de lances para as duas metades, e o trecho
+    vira o corpo do ultimo diagrama escrito antes dele. Sem esta regra, era sempre a metade da
+    direita. Decisao do dono (2026-12-11), "ler a legenda": vale a **ultima** metade nomeada
+    ("a esquerda", "a direita") antes do primeiro lance numerado. A ultima, e nao a primeira:
+    na p. 111 do *Meu Sistema* o texto diz "A direita segue Rh1... A esquerda nao e tao
+    imediato... 1.Rxa5", e os lances sao da esquerda. Nos quatro livros de teste ha cinco
+    tabuleiros divididos com lances (p. 78, 83, 110, 111 e 126), e a regra acerta os cinco;
+    antes dela a p. 78 e a p. 111 davam os lances a metade errada.
+
+    Sem nome, ou com um nome que nao aponta uma parte so (os quatro quartos tem duas "a
+    esquerda"), a ordem fica como estava.
+    """
+    if len(records) < 2:
+        return
+    move = _FIRST_MOVE_RE.search(body)
+    named = _NAMED_SIDE_RE.findall(body[: move.start()] if move else body)
+    if not named:
+        return
+    side = named[-1].casefold()
+    parts = [
+        record for record in records if (divided_board_part(record.get("detection_warnings")) or "").endswith(side)
+    ]
+    if len(parts) != 1:
+        return
+    records.remove(parts[0])
+    records.append(parts[0])

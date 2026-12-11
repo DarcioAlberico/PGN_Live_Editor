@@ -18,6 +18,7 @@ import unittest
 
 import _isolation  # noqa: F401
 
+from pgn_live_editor.chess_diagram_ocr.provenance import divided_board_part, divided_board_warning
 from pgn_live_editor.core.diagram_text import sync_reviewed_blocks
 from pgn_live_editor.core.game_splitter import split_games
 from pgn_live_editor.core.page_order import PageText, TextBlock, diagram_text_offset, page_segments
@@ -313,6 +314,45 @@ class PageSegmentTests(unittest.TestCase):
 
         self.assertEqual(["um", "dois"], [piece for piece, _found in segments if piece])
         self.assertEqual([[1], [0], []], [[d["diagram"] for d in found] for _piece, found in segments])
+
+
+def half(index: int, label: str) -> dict[str, object]:
+    """Uma parte de tabuleiro dividido no mesmo ponto do texto que as outras (Fase 63)."""
+    return diagram(index, text_offset=0, detection_warnings=[divided_board_warning(label)])
+
+
+def last_part(body: str, *labels: str) -> str | None:
+    """A parte que fica por ultimo -- a que recebe o trecho de lances seguinte."""
+    records = [half(index, label) for index, label in enumerate(labels)]
+    found = page_segments(body, records)[0][1]
+    return divided_board_part(found[-1].get("detection_warnings"))
+
+
+class DividedBoardBodyTests(unittest.TestCase):
+    """O trecho de lances vai a parte que o texto nomeia por ultimo antes do primeiro lance."""
+
+    def test_the_named_half_takes_the_moves(self):
+        body = "Levaremos a manobra a uma posicao (diagrama 58 à esquerda). 1.Kb4 Ka6 2.Kc5"
+
+        self.assertEqual("da esquerda", last_part(body, "da esquerda", "da direita"))
+
+    def test_the_last_half_named_before_the_first_move_wins(self):
+        body = "À direita segue Rh1, ...g6 e g4. À esquerda não é tão imediato: 1.Rxa5 bxa5 2.b6"
+
+        self.assertEqual("da esquerda", last_part(body, "da esquerda", "da direita"))
+
+    def test_a_half_named_after_the_first_move_does_not_count(self):
+        body = "1.f5 Kf7 2.Ke5, e à esquerda nada muda"
+
+        self.assertEqual("da direita", last_part(body, "da esquerda", "da direita"))
+
+    def test_without_a_name_the_order_stays(self):
+        self.assertEqual("da direita", last_part("1.Bh7+ Kh8", "da esquerda", "da direita"))
+
+    def test_a_name_that_points_at_two_quarters_changes_nothing(self):
+        quarters = ("de cima a esquerda", "de cima a direita", "de baixo a esquerda", "de baixo a direita")
+
+        self.assertEqual("de baixo a direita", last_part("Veja à esquerda: 1.e4", *quarters))
 
 
 class FullPdfDocumentTests(unittest.TestCase):

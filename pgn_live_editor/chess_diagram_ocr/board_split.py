@@ -52,6 +52,7 @@ import cv2
 import numpy as np
 
 from .config import BOARD_SIZE, CELL_SIZE
+from .provenance import divided_board_warning
 
 DARK_LEVEL = 100
 """Abaixo disto o pixel conta como escuro. O traco divisor e preto chapado; a hachura da
@@ -89,7 +90,7 @@ class BoardPart:
     @property
     def warning(self) -> str:
         """O aviso que vai ao registro, para o dono saber que isto e meio tabuleiro."""
-        return f"Tabuleiro dividido: esta leitura e a parte {self.label}, com as outras casas vazias."
+        return divided_board_warning(self.label)
 
 
 def solid_boundaries(gray: np.ndarray, axis: int) -> set[int]:
