@@ -78,6 +78,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 61 | A fila e os textos separam o lado a jogar de "não sei ler isto" | 2 commits | ✅ 2026-12-10 (branch `fase-61`) |
 | 62 | Decodificador: os dois reis em xeque são violação (Hansen p. 50) | 2 commits | ✅ 2026-12-10 (branch `fase-62`) |
 | 63 | Tabuleiro dividido: uma leitura por parte, e os lances à metade que o texto nomeia | 3 commits | ✅ 2026-12-11 (branch `fase-63`) |
+| 64 | A linha desde o lance 1 numa partida de diagrama vira citação, sem erro | 2 commits | ✅ 2026-12-11 (branch `fase-64`) |
 
 ---
 
@@ -2539,6 +2540,53 @@ os dois reis e vai para a fila por "falta o rei", e isso está aceito.
 > - *Meu Sistema* p. 77 e p. 112 são divididos de verdade, mas o **recorte** sai deslocado meia
 >   coluna e o traço cai em 5/8; continuam lidos como uma posição só. O defeito ali é do
 >   recorte, não da divisão.
+
+---
+
+## Fase 64 — A linha desde o lance 1 numa partida de diagrama
+
+**Objetivo:** a maior causa corrigível dos lances não reconhecidos. Antes de escolher, uma
+medição classificou os 7 533 `UNRECOGNIZED_MOVE` dos quatro livros da Fase 63. Só **2 966**
+são primeiras falhas; os outros 4 567 (61 %) vêm arrastados de uma falha anterior, sem nenhum
+lance jogado entre as duas. A régua honesta é a das primeiras falhas.
+
+| Causa | 1ªs falhas | Arrastados |
+|---|---:|---:|
+| Posição fora de alcance (diagrama lido errado, posição só em prosa) | 1 904 | 3 277 |
+| **Linha desde o lance 1 dentro de partida de diagrama** | 337 | 645 |
+| Meio-lance perdido no texto | 448 | 426 |
+| Lado a jogar do diagrama | 226 | 128 |
+| Linha reancorada por número impresso | 51 | 91 |
+
+> **Feita em 2026-12-11; 1 commit de código (`2f0079b`).**
+>
+> - **O defeito:** o livro cita a abertura inteira ("1.Nf3 Nc6 2.e3…") dentro de uma partida
+>   que começa num diagrama, e o conversor a fecha entre parênteses. Nenhuma posição da partida
+>   joga aqueles lances, e cada lance virava `UNRECOGNIZED_MOVE`.
+> - **Pendurar a linha na posição inicial foi medido e recusado.** Os lances jogariam, mas
+>   uma variante tem de partir da posição do lance a que se prende. No PGN exportado, o
+>   python-chess quebra no *Meu Sistema* e acusa 13 erros no *Stonewall*.
+> - **Decisão do dono (2026-12-11), "comentário sem erro":** quando a prévia joga melhor da
+>   posição inicial do que da âncora escolhida, e dali joga pelo menos 4 meios-lances,
+>   o `( … )` inteiro vira comentário com `CITATION_COLLECTED` (info)
+>   (`parser._initial_position_citation_end`). A guarda dos 4 meios-lances separa a abertura
+>   citada do estudo de final que, por acaso, joga um lance dela.
+> - **Livros:** não reconhecidos 7 533 → 7 088 (*Meu Sistema* 3 581 → 3 164, *Stonewall*
+>   2 782 → 2 754; *100 Finais* e Hansen iguais). O python-chess segue com 0 erro. A linha
+>   principal perde 13 lances, e os 13 eram falsos: o primeiro lance de uma citação
+>   ("1.d4 **d5**") jogado na partida por acaso. Os lances no PGN caem de 5 097 para 4 933 no
+>   *Meu Sistema*, porque o que a variante mal ancorada jogava por acaso agora fica no
+>   comentário. Saídas em `testes-livros/fase-64/`.
+> - 5 testes novos em `test_citations.py`.
+>
+> O que ficou aberto:
+> - **Meio-lance perdido no texto:** 448 primeiras falhas. 253 têm reparo de um meio-lance
+>   verificado (o token e os dois lances seguintes voltam a jogar), 108 com solução única.
+> - **Posição fora de alcance:** é a maior causa, mas vem do diagrama lido errado ou da posição
+>   que só existe na prosa. Não tem conserto de parser.
+> - A medição descartou, com número: prosa tomada por lance (22 tokens em 37 785), OCR da
+>   notação (3 casos), direitos de roque do diagrama (0 recuperados) e reancorar pelo número
+>   impresso (0 de 6 932 passam a guarda).
 
 ---
 
