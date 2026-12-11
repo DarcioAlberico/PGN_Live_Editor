@@ -76,6 +76,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 59 | Motivo "leitura inválida"; linha que volta atrás abre parágrafo; ramos `a) b) c)`; ponto final no fim do parágrafo | 5 commits | ✅ 2026-12-10 (branch `fase-59`) |
 | 60 | Pesos e código de leitura do ChessVisionOFF; "leitura inválida" recalibrada | 4 commits | ✅ 2026-12-10 (branch `fase-60`) |
 | 61 | A fila e os textos separam o lado a jogar de "não sei ler isto" | 2 commits | ✅ 2026-12-10 (branch `fase-61`) |
+| 62 | Decodificador: os dois reis em xeque são violação (Hansen p. 50) | 2 commits | ✅ 2026-12-10 (branch `fase-62`) |
 
 ---
 
@@ -2434,8 +2435,8 @@ leitura".
 > - Suíte por commit 2 521 → 2 521 → 2 520 → 2 521, todas na 1.ª tentativa; portões verdes.
 >
 > O que ficou aberto:
-> - Hansen p. 50: o leitor novo acerta o bispo de b5 e lê a dama branca de d1 como preta; a
->   partida cai de 10 lances para 1 (fica na fila, confiança 51,8 %).
+> - ~~Hansen p. 50: o leitor novo acerta o bispo de b5 e lê a dama branca de d1 como preta; a
+>   partida cai de 10 lances para 1 (fica na fila, confiança 51,8 %).~~ (Fase 62)
 > - ~~90,6 % das leituras seguem pendentes, 1 274 de 1 379 só por "lado a jogar incerto": a fila
 >   mistura "não sei de quem é a vez" com "não sei ler isto".~~ (Fase 61; a conta certa é 956
 >   só pelo lado.)
@@ -2466,6 +2467,30 @@ está" (o roque segue sendo pendência de leitura).
 > - **Os quatro livros:** números iguais aos da Fase 60; no PGN, dos 1 190 "revisão necessária",
 >   868 viram "lado a jogar incerto" e 322 continuam. Saídas em `testes-livros/fase-61/`.
 > - Suíte 2 521 → 2 530 na 1.ª tentativa; portões verdes.
+
+---
+
+## Fase 62 — Os dois reis em xeque
+
+**Objetivo:** a regressão que a Fase 60 deixou no Hansen, p. 50. Decisão do dono de
+2026-12-10: investigá-la.
+
+> **Feita em 2026-12-10; 1 commit de código (`75002cb`).**
+>
+> - **A causa:** tabuleiro miúdo e borrado; a rede dá à dama de d1 0,68 de preta e 0,32 de
+>   branca. Com o bispo branco de b5 dando xeque ao rei de e8, a dama preta põe o rei de e1 em
+>   xeque também: nenhuma vez fecha. O decodificador só aplicava regras que não dependem do lado
+>   a jogar e por isso deixava o xeque de fora; com os dois reis em xeque a regra volta a não
+>   depender dele.
+> - **A regra:** `TipoDeViolacao.REIS_EM_XEQUE` (`DecodeRules.kings_in_check`). O reparo mexe em
+>   quem dá xeque e no caminho até o rei; o rei encostado no outro fica com `REIS_SE_TOCAM`.
+> - **Os 1 522 diagramas relidos:** só a p. 50 muda, para `R2QK2R` (a posição impressa), com
+>   confiança 0,32 (casa reparada, fica na fila). A partida volta inteira (`10.Bb5+ {[#]} 10...Ke7
+>   ... 15.Nc4`), e o diagrama entra nela como marca.
+> - **Hansen:** não reconhecidos 273 → 264; lances no PGN 4 464 → 4 473; linha principal
+>   3 692 → 3 701; exportadas 160 → 159 (o diagrama órfão entrou na partida); round-trip
+>   reprovado 24 → 23. Os outros três livros não mudam. Saídas em `testes-livros/fase-62/`.
+> - Os 343 testes do OCR passam (4 novos); suíte e portões verdes.
 
 ---
 
