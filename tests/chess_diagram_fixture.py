@@ -80,6 +80,36 @@ def board_rgb(placement: str, *, size: int = 240) -> np.ndarray:
     return np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(pixmap.height, pixmap.width, 3).copy()
 
 
+def divided_board_rgb(parts: list[str], *, axis: str, size: int = 240) -> np.ndarray:
+    """Um tabuleiro dividido como os livros imprimem (Fase 63): um fragmento por parte da moldura.
+
+    `axis` e `"vertical"` (duas colunas de 4 casas), `"horizontal"` (duas faixas de 4 fileiras)
+    ou `"ambos"` (quatro quartos), e `parts` traz um `placement` por parte, em ordem de leitura.
+    Cada parte e recortada do tabuleiro inteiro que ela descreve, e o traco divisor vai por
+    cima, preto e com a espessura que o acervo tem (medido: 2 px em 321, ou 0,6% do lado).
+    """
+    import numpy as np
+
+    cortes = {
+        "vertical": [((0, 8), (0, 4)), ((0, 8), (4, 8))],
+        "horizontal": [((0, 4), (0, 8)), ((4, 8), (0, 8))],
+        "ambos": [((0, 4), (0, 4)), ((0, 4), (4, 8)), ((4, 8), (0, 4)), ((4, 8), (4, 8))],
+    }[axis]
+    passo = size / 8
+    imagem = board_rgb(parts[0], size=size)
+    for placement, ((linha0, linha1), (coluna0, coluna1)) in zip(parts, cortes, strict=True):
+        fonte = board_rgb(placement, size=size)
+        fatia = np.s_[round(linha0 * passo) : round(linha1 * passo), round(coluna0 * passo) : round(coluna1 * passo)]
+        imagem[fatia] = fonte[fatia]
+    grosso = max(2, round(size * 0.006))
+    meio = size // 2
+    if axis in ("vertical", "ambos"):
+        imagem[:, meio - grosso : meio + grosso] = 0
+    if axis in ("horizontal", "ambos"):
+        imagem[meio - grosso : meio + grosso, :] = 0
+    return imagem
+
+
 def png_from_rgb(image: np.ndarray) -> bytes:
     import pymupdf
 

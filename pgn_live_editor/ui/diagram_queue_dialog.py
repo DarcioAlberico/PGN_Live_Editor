@@ -33,7 +33,20 @@ from ..core.diagram_review import (
 )
 from .position_editor import PositionEditorDialog
 
-_SEARCHED_FIELDS = ("pdf_path", "page", "diagram", "side_to_move", "side_source", "problems", "review")
+#: `detection_warnings` esta aqui porque e onde o reconhecimento diz o que so ele sabe, e
+#: nada mais na linha da fila conta: buscar "dividido" acha as partes de um tabuleiro
+#: dividido (Fase 63), que entram na fila por `MISSING_KING` como qualquer posicao sem rei e
+#: sem isto nao teriam como ser separadas delas.
+_SEARCHED_FIELDS = (
+    "pdf_path",
+    "page",
+    "diagram",
+    "side_to_move",
+    "side_source",
+    "problems",
+    "review",
+    "detection_warnings",
+)
 
 #: A ordem que põe na frente o diagrama que o reconhecedor julgou pior.
 ORDER_BY_CONFIDENCE = "confidence"

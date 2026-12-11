@@ -23,6 +23,7 @@ pymupdf = pytest.importorskip("pymupdf")
 from chess_diagram_fixture import (  # noqa: E402
     board_png,
     board_rgb,
+    divided_board_rgb,
     draw_vector_board,
     new_page,
     png_from_rgb,
@@ -44,6 +45,10 @@ ITALIAN = "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR"
 # Rei preto em xeque pela torre de e7: so pode ser a vez das pretas.
 BLACK_IN_CHECK = "4k3/4R3/8/8/8/8/8/4K3"
 QUIET = "k3r3/8/8/8/8/8/8/4K2R"
+# As duas metades de um tabuleiro dividido: cada uma tem um rei so, e juntas dariam dois
+# reis pretos -- o sintoma do defeito na p. 111 do *Meu Sistema*.
+SPLIT_LEFT = "1k6/1rr5/8/8/8/R7/8/8"
+SPLIT_RIGHT = "7k/6p1/8/8/8/8/6P1/5R2"
 
 DIAGRAM = pymupdf.Rect(100, 200, 300, 400)
 
@@ -322,6 +327,51 @@ def test_diagrams_cut_by_the_page_limit_are_reported_on_the_ones_kept(service):
 
     (warning,) = diagram.provenance.detection_warnings
     assert "1 candidato(s)" in warning and "limite de 1" in warning
+
+
+def test_a_divided_board_is_read_as_one_diagram_per_half(service):
+    """Fase 63: cada metade vira um diagrama, com as casas da outra vazias.
+
+    Lido inteiro, o recorte sai com dois reis pretos e uma posicao que nao existe. A prova e
+    que cada metade volta com **as pecas dela**, e so com elas, e que o registro diz que
+    aquilo e meio tabuleiro -- do contrario quem revisa veria so "falta um rei".
+    """
+    imagem = divided_board_rgb([SPLIT_LEFT, SPLIT_RIGHT], axis="vertical")
+    pdf = _pdf(lambda page: page.insert_image(DIAGRAM, stream=png_from_rgb(imagem)))
+
+    esquerda, direita = _read(service, pdf)
+
+    assert (esquerda.placement, direita.placement) == (SPLIT_LEFT, SPLIT_RIGHT)
+    # A caixa de cada parte e a metade da do candidato, que e o que poe as duas em ordem no texto.
+    assert esquerda.bbox_pdf == pytest.approx((100.0, 200.0, 200.0, 400.0))
+    assert direita.bbox_pdf == pytest.approx((200.0, 200.0, 300.0, 400.0))
+    for diagram, lado in ((esquerda, "da esquerda"), (direita, "da direita")):
+        (warning,) = diagram.provenance.detection_warnings
+        assert warning == f"Tabuleiro dividido: esta leitura e a parte {lado}, com as outras casas vazias."
+
+
+def test_the_extra_halves_are_numbered_after_the_last_candidate_of_the_page(service):
+    """O indice e a identidade do diagrama no registro, na fila e na ancora do texto (Fase 63).
+
+    Numerar a segunda metade como diagrama 1 empurraria o diagrama 1 da pagina para o 2, e
+    toda revisao ja feita nele passaria a apontar para outro diagrama.
+    """
+
+    def build(page):
+        page.insert_image(
+            pymupdf.Rect(60, 200, 260, 400),
+            stream=png_from_rgb(divided_board_rgb([SPLIT_LEFT, SPLIT_RIGHT], axis="vertical")),
+        )
+        page.insert_image(pymupdf.Rect(330, 200, 530, 400), stream=board_png(ENDGAME))
+
+    diagrams = _read(service, _pdf(build))
+
+    # Ordem de leitura na lista, identidade no indice: o tabuleiro inteiro continua sendo o 1.
+    assert [(d.index, d.placement) for d in diagrams] == [
+        (0, SPLIT_LEFT),
+        (2, SPLIT_RIGHT),
+        (1, ENDGAME),
+    ]
 
 
 def test_a_password_protected_pdf_is_refused_before_reading():

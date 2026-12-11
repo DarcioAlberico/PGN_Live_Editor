@@ -38,6 +38,7 @@ import cv2
 import numpy as np
 
 from .board_detection import NoBoardDetectedError, detect_boards
+from .board_split import part_bbox, split_divided_board
 from .config import (
     BOARD_SIZE,
     DEFAULT_MAX_BOARDS,
@@ -135,7 +136,13 @@ class RecognizedDiagram:
     model_sha256: str = ""
     model_arch: str = ""
     detection_warnings: tuple[str, ...] = ()
-    """O que degradou a deteccao desta pagina (O-12); ver `DiagramCandidate.warnings`."""
+    """O que degradou a deteccao desta pagina (O-12; ver `DiagramCandidate.warnings`), mais o
+    que ha de particular neste diagrama -- hoje so ser a parte de um tabuleiro dividido (Fase 63).
+
+    O aviso da parte mora aqui, e nao num campo novo, porque este ja chega ao registro pela
+    `DiagramProvenance` e e o unico campo de texto livre do registro feito para dizer o que o
+    detector sabe e o FEN nao conta. Um campo novo pediria linha em `provenance`,
+    `record_fields`, no adaptador e na leitura de JSONL antigo, para o mesmo efeito."""
 
     prediction: BoardPrediction | None = None
     """A leitura completa, quando houve OCR. É de onde sai o tooltip das 3 classes."""
@@ -371,6 +378,14 @@ class OcrService:
         veio --, e conferir pelo que ele carrega (contar caixas, comparar bbox) daria uma
         resposta que parece garantia e não é. Quem chama guarda a lista com a página ao lado; a
         janela em Qt faz isso em `_candidatos_desta_pagina`.
+
+        **Um candidato pode render mais de um diagrama** desde a Fase 63: o tabuleiro dividido
+        vira duas ou quatro leituras. O candidato `n` continua sendo o diagrama `n` -- e a
+        primeira parte dele --, e as partes restantes recebem indices depois do ultimo
+        candidato, de modo que nenhum diagrama ja numerado muda de numero. Ver `_plan_reads`.
+        Por isso a lista devolvida pode ser mais longa que `candidates`, e o indice de um
+        diagrama nao e mais a posicao dele na lista; quem precisa do retangulo de uma leitura
+        usa `bbox_pdf`, que em cada parte e a sub-caixa dela.
         """
         if page_rgb is None:
             page_rgb = self.render_page(pdf_source, page_index, dpi=options.dpi)
@@ -452,25 +467,27 @@ class OcrService:
         diagrams: list[RecognizedDiagram] = []
         with self.model_session(options.model_path) as (model, device):
             model_sha256, model_arch = _model_identity(model)
-            for idx, (board_rgb, quad) in enumerate(boards):
-                # Sem quad nao ha o que refinar: o recorte e o tabuleiro (O-06).
-                if refine and quad is not None:
-                    board_for_pred, quad_for_item = refine_board_from_quad(image_rgb, quad)
-                else:
-                    board_for_pred, quad_for_item = board_rgb, quad
+            for item in _plan_reads(
+                boards,
+                image_rgb=image_rgb,
+                contexts=contexts,
+                detection_sources=detection_sources,
+                detection_warnings=detection_warnings,
+                bboxes_pdf=bboxes_pdf,
+                refine=refine,
+            ):
                 oriented = predict_with_orientation(
-                    board_for_pred,
+                    item.board_rgb,
                     model,
                     device,
                     mode=options.orientation,  # type: ignore[arg-type]
                 )
                 prediction = oriented.prediction
-                context = contexts[idx] if idx < len(contexts) else None
-                side: SideToMove = infer_side_to_move(prediction.fen_board, context)
+                side: SideToMove = infer_side_to_move(prediction.fen_board, item.context)
                 diagrams.append(
                     RecognizedDiagram.from_prediction(
-                        idx,
-                        board_for_pred,
+                        item.index,
+                        item.board_rgb,
                         prediction,
                         side=side,
                         rotation=oriented.rotation,
@@ -478,11 +495,11 @@ class OcrService:
                         orientation_reason=oriented.reason,
                         # Imposta, a orientacao nao tem descartada e a margem 0 nao mede nada.
                         orientation_margin=oriented.margin if oriented.alternative is not None else None,
-                        quad=quad_for_item.tolist() if quad_for_item is not None else None,
-                        bbox_pdf=bboxes_pdf[idx] if idx < len(bboxes_pdf) else None,
-                        context=context,
-                        detection_source=detection_sources[idx] if idx < len(detection_sources) else "",
-                        detection_warnings=detection_warnings[idx] if idx < len(detection_warnings) else (),
+                        quad=item.quad.tolist() if item.quad is not None else None,
+                        bbox_pdf=item.bbox_pdf,
+                        context=item.context,
+                        detection_source=item.detection_source,
+                        detection_warnings=item.detection_warnings,
                         model_sha256=model_sha256,
                         model_arch=model_arch,
                     )
@@ -490,6 +507,101 @@ class OcrService:
         return diagrams
 
     # ---------------------------------------------------------------------------- dataset
+
+
+@dataclass(frozen=True)
+class _BoardToRead:
+    """Um tabuleiro na fila do leitor, ja com tudo que a `RecognizedDiagram` dele precisa.
+
+    Existe porque um candidato nem sempre e um diagrama: um tabuleiro dividido (Fase 63) vira
+    duas ou quatro leituras. Com as seis sequencias paralelas de `_predict_boards` indexadas
+    pelo mesmo `idx`, inserir uma leitura no meio exigia mexer nas seis em sincronia -- o tipo
+    de costura que so quebra quando ja esta em producao.
+    """
+
+    index: int
+    board_rgb: np.ndarray
+    quad: np.ndarray | None
+    bbox_pdf: tuple[float, float, float, float] | None
+    context: DiagramContext | None
+    detection_source: str
+    detection_warnings: tuple[str, ...]
+
+
+def _plan_reads(
+    boards: Sequence[tuple[np.ndarray, np.ndarray | None]],
+    *,
+    image_rgb: np.ndarray,
+    contexts: Sequence[DiagramContext | None],
+    detection_sources: Sequence[str],
+    detection_warnings: Sequence[tuple[str, ...]],
+    bboxes_pdf: Sequence[tuple[float, float, float, float]],
+    refine: bool,
+) -> list[_BoardToRead]:
+    """O que vai ser lido, em ordem de leitura, com o indice de cada leitura ja decidido.
+
+    **Numerar as partes no fim da pagina nao e capricho.** O indice do diagrama e a identidade
+    dele em tres lugares que vivem fora desta execucao: o `source_id` do registro (sha de
+    `pdf_path|pagina|indice`), a chave `record_key` com que a fila de revisao reencontra o que
+    ja foi revisado, e a ancora `[DiagramOCR "n"]` que o bloco do diagrama deixa no texto do
+    editor. Dar a segunda parte o indice seguinte **empurraria** todos os diagramas posteriores
+    da pagina para um numero novo, e cada revisao ja feita neles passaria a apontar para outro
+    diagrama. Entao a primeira parte fica com o indice do candidato -- a pagina continua com o
+    diagrama `n` que sempre teve -- e as outras entram depois do ultimo candidato.
+
+    A **ordem da lista** e outra coisa: e a de leitura, com as partes de um candidato juntas,
+    logo apos ele. E dela que `core/page_order.page_segments` desempata duas partes que caem no
+    mesmo ponto do texto, e por isso a parte da esquerda tem de vir antes da parte da direita.
+    """
+    plan: list[_BoardToRead] = []
+    extra = len(boards)
+    for idx, (board_rgb, quad) in enumerate(boards):
+        # Sem quad nao ha o que refinar: o recorte e o tabuleiro (O-06).
+        if refine and quad is not None:
+            board_rgb, quad = refine_board_from_quad(image_rgb, quad)
+        bbox = bboxes_pdf[idx] if idx < len(bboxes_pdf) else None
+        context = contexts[idx] if idx < len(contexts) else None
+        source = detection_sources[idx] if idx < len(detection_sources) else ""
+        warnings = detection_warnings[idx] if idx < len(detection_warnings) else ()
+
+        parts = split_divided_board(board_rgb)
+        if not parts:
+            plan.append(
+                _BoardToRead(
+                    index=idx,
+                    board_rgb=board_rgb,
+                    quad=quad,
+                    bbox_pdf=bbox,
+                    context=context,
+                    detection_source=source,
+                    detection_warnings=warnings,
+                )
+            )
+            continue
+
+        logger.info("Candidato %d e um tabuleiro dividido: %d partes (Fase 63).", idx, len(parts))
+        for order, part in enumerate(parts):
+            if order:
+                index = extra
+                extra += 1
+            else:
+                index = idx
+            plan.append(
+                _BoardToRead(
+                    index=index,
+                    board_rgb=part.board_rgb,
+                    # Os cantos sao os do tabuleiro inteiro, e nao os desta parte: repeti-los
+                    # aqui diria que a parte ocupa a moldura toda. `None` e o que o resto do
+                    # pipeline ja entende por "nao ha cantos medidos"; quem quer saber onde a
+                    # parte esta le `bbox_pdf`.
+                    quad=None,
+                    bbox_pdf=None if bbox is None else part_bbox(bbox, part),
+                    context=context,
+                    detection_source=source,
+                    detection_warnings=(*warnings, part.warning),
+                )
+            )
+    return plan
 
 
 def _model_identity(model: Any) -> tuple[str, str]:
