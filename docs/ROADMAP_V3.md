@@ -83,6 +83,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 66 | A vez tirada do lance da legenda também se deduz do primeiro lance | 2 commits | ✅ 2026-12-12 (branch `fase-66`) |
 | 67 | O traço divisor fora do meio, com peça dos dois lados | 2 commits | ✅ 2026-12-12 (branch `fase-67`) |
 | 68 | A posição fora de alcance, medida: a leitura provisória esconde a falha | 1 commit (só roadmap) | ✅ 2026-12-12, medição (branch `fase-68`) |
+| 69 | A leitura por semelhança vira recusa com hipótese, não lance jogado | 2 commits | ✅ 2026-12-12 (branch `fase-69`) |
 
 ---
 
@@ -2734,6 +2735,34 @@ primeiras falhas e 3 277 arrastados), que se supunha ser diagrama lido errado. S
 > - A legenda "Posição após" (42 erros no *Meu Sistema*).
 > - As 436 falhas na linha principal de diagrama que nenhuma casa conserta, e as 993 dentro de
 >   variantes, seguem sem causa única.
+
+---
+
+## Fase 69 — A leitura por semelhança vira recusa
+
+**Objetivo:** o achado da Fase 68. Quando o lance impresso não é legal, o lance legal mais
+parecido (Levenshtein) não entra mais na partida, nem em caráter provisório.
+
+> **Feita em 2026-12-12.**
+>
+> - **A regra:** a recusa vale para toda leitura cuja melhor hipótese vem do Levenshtein. Ela
+>   fica no `UNRECOGNIZED_MOVE`, a um "Aceitar", e aprender a correção continua igual.
+> - **O que segue provisório:** a leitura duvidosa de outras fontes (descritiva ambígua,
+>   leitura inglesa num livro em português) não muda.
+> - **Fiel ao SPEC:** o §7.2 já dizia que o Levenshtein gera candidato e nunca autoriza
+>   sozinho. A tabela do §2.3 dizia que de 0,60 a 0,89 o lance não se aplica.
+> - **Nos quatro livros** (`testes-livros/fase-69/`):
+>   - Os não reconhecidos sobem: *Meu Sistema* 3 153 → 3 807, *Stonewall* 2 722 → 3 606,
+>     *100 Finais* 906 → 1 176, *Hansen* 264 → 351.
+>   - O PGN perde 1 840 lances (678, 864, 251 e 47), quase exatamente os 1 834 lances por
+>     semelhança que eram jogados. Os lances seguintes já caíam antes.
+>   - O python-chess segue com 0 erro nos quatro.
+> - **No gabarito:** no *Najdorf* convertido só pelo texto, os lances do PGN que existem no PGN
+>   oficial sobem de 288 para 345, e os que não existem caem de 665 para 295. A precisão vai
+>   de 30 % para 54 %.
+> - **Testes:** os que usavam `Bh5`→`Bb5` como leitura duvidosa agora aceitam e aprendem a
+>   hipótese a partir do erro, ou usam a descritiva ambígua (`C3B`, `N-B3`). Os testes da
+>   regra reprovam sem ela. Suíte 2 543, portões verdes.
 
 ---
 
