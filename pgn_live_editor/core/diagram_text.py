@@ -129,20 +129,31 @@ def _confidence(record: Record) -> float:
 DIAGRAM_SIDE_TAG = "DiagramOCRSide"
 
 #: O valor de `side_source` que diz "nada no PDF diz de quem e a vez; supondo brancas"
-#: (`chess_diagram_ocr/semantics.infer_side_to_move`). E o unico que autoriza o parser a
-#: deduzir o lado do primeiro lance.
+#: (`chess_diagram_ocr/semantics.infer_side_to_move`).
 SIDE_SOURCE_DEFAULT = "default"
+
+#: As origens que nao sao palavra do livro sobre a vez, e que por isso deixam o parser deduzi-la
+#: do primeiro lance: o chute (`default`) e o primeiro lance numerado da legenda
+#: (`caption-move`, D-14). O lance da legenda acerta onde a legenda abre com o lance que se vai
+#: jogar (`64...Kd7?`), mas no *Stonewall* ela costuma trazer o lance que levou ao diagrama, e a
+#: vez sai trocada: 11 partidas comecavam com o primeiro lance recusado. Texto, pergunta e
+#: legalidade ficam de fora -- `Mas e a vez das brancas: 1.Kc1!` depois de `1...Kb2` e o livro
+#: dizendo a vez contra o primeiro lance impresso.
+_DEDUCIBLE_SIDE_SOURCES = frozenset({SIDE_SOURCE_DEFAULT, "caption-move"})
 
 
 def side_was_guessed(headers: Mapping[str, str]) -> bool:
     """Este cabecalho de partida diz que o lado a jogar da `[FEN]` dele foi adivinhado.
 
+    Adivinhado e chutado (`default`) ou tirado do lance da legenda (`caption-move`): nos dois
+    o livro nao disse a vez com palavras (`_DEDUCIBLE_SIDE_SOURCES`).
+
     Cabecalho sem a tag -- bloco escrito por uma versao anterior, ou `[FEN]` posto a mao --
     responde `False`: sem saber de onde veio o lado, trocar a vez seria adivinhar duas vezes.
-    O valor nao precisa de `unescape_tag_value`: `default` nao tem o que escapar, e qualquer
-    outra coisa ja nao autoriza deducao nenhuma.
+    O valor nao precisa de `unescape_tag_value`: as duas origens nao tem o que escapar, e
+    qualquer outra coisa ja nao autoriza deducao nenhuma.
     """
-    return headers.get(DIAGRAM_SIDE_TAG) == SIDE_SOURCE_DEFAULT
+    return headers.get(DIAGRAM_SIDE_TAG) in _DEDUCIBLE_SIDE_SOURCES
 
 
 def side_was_read(headers: Mapping[str, str]) -> bool:

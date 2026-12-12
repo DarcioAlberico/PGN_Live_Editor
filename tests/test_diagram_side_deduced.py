@@ -19,6 +19,7 @@ import _isolation  # noqa: F401
 from pgn_live_editor.core.diagram_text import (
     diagram_comment,
     diagram_header_block,
+    parse_flags,
     side_was_guessed,
     sync_reviewed_blocks,
 )
@@ -85,9 +86,34 @@ class HeaderTagTests(unittest.TestCase):
 
     def test_only_the_guess_authorizes_deducing(self):
         self.assertTrue(side_was_guessed({"DiagramOCRSide": "default"}))
-        for value in ("manual", "caption-move", "text", "question", "legality", "impossible", "?", ""):
+        for value in ("manual", "text", "question", "legality", "impossible", "moves", "?", ""):
             with self.subTest(value=value):
                 self.assertFalse(side_was_guessed({"DiagramOCRSide": value}))
+
+    def test_the_caption_move_is_a_guess_too(self):
+        """A legenda que traz o lance que levou ao diagrama da a vez trocada (Fase 66)."""
+        self.assertTrue(side_was_guessed({"DiagramOCRSide": "caption-move"}))
+
+    def test_a_caption_move_side_is_turned_by_the_first_move_of_the_book(self):
+        """O cabecalho inteiro: `caption-move` chega ao parser como vez adivinhada e e trocada."""
+        headers = {"FEN": READ_FEN, "SetUp": "1", "DiagramOCRSide": "caption-move"}
+        flags = parse_flags(headers)
+        tokens = PGNTokenizer().tokenize(CONTINUES)
+
+        ast = TolerantParser(locale="en").parse(tokens, start_fen=READ_FEN, **flags)
+
+        self.assertIn(DIAGRAM_SIDE_DEDUCED, codes(ast))
+        self.assertNotIn(UNRECOGNIZED_MOVE, codes(ast))
+
+    def test_a_side_the_text_declares_is_not_turned(self):
+        """`text` e o livro dizendo a vez: o primeiro lance contra ela fica recusado."""
+        headers = {"FEN": READ_FEN, "SetUp": "1", "DiagramOCRSide": "text"}
+        tokens = PGNTokenizer().tokenize(CONTINUES)
+
+        ast = TolerantParser(locale="en").parse(tokens, start_fen=READ_FEN, **parse_flags(headers))
+
+        self.assertNotIn(DIAGRAM_SIDE_DEDUCED, codes(ast))
+        self.assertIn(UNRECOGNIZED_MOVE, codes(ast))
 
     def test_a_header_without_the_tag_does_not_authorize_deducing(self):
         """Bloco de uma versao anterior, ou `[FEN]` posto a mao pela pessoa."""
