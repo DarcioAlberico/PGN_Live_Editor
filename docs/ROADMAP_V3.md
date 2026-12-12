@@ -81,6 +81,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 64 | A linha desde o lance 1 numa partida de diagrama vira citação, sem erro | 2 commits | ✅ 2026-12-11 (branch `fase-64`) |
 | 65 | O lance que falta antes do lance recusado: medida e descartada | 1 commit (só roadmap) | ✅ 2026-12-11, descartada (branch `fase-65`) |
 | 66 | A vez tirada do lance da legenda também se deduz do primeiro lance | 2 commits | ✅ 2026-12-12 (branch `fase-66`) |
+| 67 | O traço divisor fora do meio, com peça dos dois lados | 2 commits | ✅ 2026-12-12 (branch `fase-67`) |
 
 ---
 
@@ -2662,6 +2663,39 @@ arrastados). Antes de mexer, a medição mostrou que o nome engana.
 >   é de antes) fica como está, com o erro que já tinha.
 > - O lado a jogar deixou de ser causa à parte: o que sobra nele é meio-lance perdido ou
 >   variante presa no ponto errado.
+
+---
+
+## Fase 67 — O traço divisor fora do meio
+
+**Objetivo:** o que a Fase 63 deixou aberto. *Meu Sistema* p. 77 e p. 112 são tabuleiros
+divididos e continuavam lidos como uma posição só (dois reis pretos na p. 112, as duas
+leituras giradas 180°).
+
+> **Feita em 2026-12-12; 1 commit de código.**
+>
+> - **O diagnóstico da Fase 63 estava errado.** O recorte não sai deslocado meia coluna: é o
+>   livro que imprime o traço em 5/8, cinco colunas de um lado e três do outro. A legenda e o
+>   texto dizem "à direita", e as peças da direita estão em f–h.
+> - **Os cinco eixos com traço fora do meio** nos 1 522 recortes eram três casos: *100 Finais*
+>   p. 32, traço nos dois eixos, anotação de um tabuleiro inteiro; *Meu Sistema* p. 77 e
+>   p. 112, divididos de verdade; *Meu Sistema* p. 194, a ala da dama e o centro com as duas
+>   colunas depois do traço vazias.
+> - **A regra (`board_split._off_center_cut`):** um traço só, num eixo só, divide ali se houver
+>   peça dos dois lados. A casa com peça é a que tem a média de cinza do miolo a mais de 2 da
+>   mediana das casas da mesma cor (`_occupied_cells`). Medido: casa vazia a 0,5, a mais apagada
+>   com peça (peão branco na hachura) a 3,9. A diferença para o ladrilho vazio não serve,
+>   porque a hachura de duas casas vazias raramente cai na mesma fase. O traço central continua
+>   como estava.
+> - **Releitura dos quatro livros:** 1 535 → 1 537 registros, só p. 77 e p. 112 mudam, e as
+>   quatro partes saem certas casa a casa, com confiança mínima ≥ 0,9997 e de pé.
+> - **Livros:** *Meu Sistema* 319 → 321 partidas, não reconhecidos 3 164 → 3 153, lances no PGN
+>   4 933 → 4 944, linha principal 3 218 → 3 223. Os lances vão à metade da direita, que é a
+>   que o texto nomeia (`1.Kf3 Kg7 2.Kf4 Kf6` na p. 77, `1.Nxg7 Bxg7 2.f6` na p. 112). Os
+>   outros três livros saem com o PGN idêntico, e o python-chess segue com 0 erro. Saídas em
+>   `testes-livros/fase-67/`.
+> - Testes do OCR 351 → 354 (3 novos, 1 renomeado); os três mutantes (sem a guarda do lado
+>   vazio, sem a do outro eixo, sem o traço fora do meio) reprovam.
 
 ---
 
