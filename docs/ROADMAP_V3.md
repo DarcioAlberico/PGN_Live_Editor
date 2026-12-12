@@ -82,6 +82,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 65 | O lance que falta antes do lance recusado: medida e descartada | 1 commit (só roadmap) | ✅ 2026-12-11, descartada (branch `fase-65`) |
 | 66 | A vez tirada do lance da legenda também se deduz do primeiro lance | 2 commits | ✅ 2026-12-12 (branch `fase-66`) |
 | 67 | O traço divisor fora do meio, com peça dos dois lados | 2 commits | ✅ 2026-12-12 (branch `fase-67`) |
+| 68 | A posição fora de alcance, medida: a leitura provisória esconde a falha | 1 commit (só roadmap) | ✅ 2026-12-12, medição (branch `fase-68`) |
 
 ---
 
@@ -2696,6 +2697,43 @@ leituras giradas 180°).
 >   `testes-livros/fase-67/`.
 > - Testes do OCR 351 → 354 (3 novos, 1 renomeado); os três mutantes (sem a guarda do lado
 >   vazio, sem a do outro eixo, sem o traço fora do meio) reprovam.
+
+---
+
+## Fase 68 — A posição fora de alcance, medida
+
+**Objetivo:** a maior causa que sobrava na Fase 64, a posição fora de alcance (1 904
+primeiras falhas e 3 277 arrastados), que se supunha ser diagrama lido errado. Só medição.
+
+> **Medida em 2026-12-12; nenhum código entrou.** Sobre as saídas de `testes-livros/fase-67/`.
+>
+> - **O diagrama lido errado é pouco.** Das 2 822 primeiras falhas, 755 têm reparo local (a
+>   vez trocada, um meio-lance, voltar alguns lances). Das que sobram, só 604 estão na linha
+>   principal de uma partida de diagrama. Ali, trocar **uma** casa do diagrama faz a linha
+>   jogar com uma troca só em 34 (18 de peça que faltou) e com 2 ou 3 trocas em mais 36. Em
+>   436 nenhuma casa serve.
+> - **A legenda "Posição após 35...Re6"** traz o lance que levou ao diagrama, já jogado nele,
+>   e o parser tenta jogá-lo de novo: 22 primeiras falhas e 20 arrastadas, só no *Meu Sistema*.
+> - **O achado grande é a leitura provisória.** Quando o lance impresso não é legal, o parser
+>   joga em caráter provisório o lance legal mais parecido (`AMBIGUOUS_MOVE`). São 1 835 nos
+>   quatro livros, e 40 % das primeiras falhas sem reparo local têm uma delas a menos de
+>   120 caracteres antes. Em 1 264 os dois lances impressos seguintes não jogam depois dela; só
+>   198 são confirmadas por eles; 373 não têm lance seguinte. Ela não conserta a linha: joga um
+>   lance que o livro não imprimiu, e a recusa aparece mais adiante.
+> - **O gabarito confirma.** O *Najdorf Bg5 Revisited* (o PGN oficial da editora fica fora do
+>   repositório) convertido só pelo texto dá 374 leituras provisórias: 312 caem numa posição
+>   que não existe no PGN oficial, e nas 62 que existem o lance lido é o do livro só em 4, todas
+>   `e4` da posição inicial de um exercício, por acaso.
+> - **Os quatro livros vêm da camada de texto do PDF.** O lance impresso é copiado, não lido por
+>   OCR: quando ele não joga, quem está errado é o tabuleiro.
+> - **Sem a leitura provisória** (contrafactual): não reconhecidos 7 045 → 8 979, primeiras
+>   falhas 3 315 → 3 245, e uns 1 835 lances falsos saem do PGN.
+> - **Decisão do dono (2026-12-12), "provisória vira recusa":** é a Fase 69.
+>
+> O que ficou aberto:
+> - A legenda "Posição após" (42 erros no *Meu Sistema*).
+> - As 436 falhas na linha principal de diagrama que nenhuma casa conserta, e as 993 dentro de
+>   variantes, seguem sem causa única.
 
 ---
 
