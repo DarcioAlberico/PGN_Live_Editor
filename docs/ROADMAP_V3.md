@@ -79,6 +79,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 62 | Decodificador: os dois reis em xeque são violação (Hansen p. 50) | 2 commits | ✅ 2026-12-10 (branch `fase-62`) |
 | 63 | Tabuleiro dividido: uma leitura por parte, e os lances à metade que o texto nomeia | 3 commits | ✅ 2026-12-11 (branch `fase-63`) |
 | 64 | A linha desde o lance 1 numa partida de diagrama vira citação, sem erro | 2 commits | ✅ 2026-12-11 (branch `fase-64`) |
+| 65 | O lance que falta antes do lance recusado: medida e descartada | 1 commit (só roadmap) | ✅ 2026-12-11, descartada (branch `fase-65`) |
 
 ---
 
@@ -2587,6 +2588,42 @@ lance jogado entre as duas. A régua honesta é a das primeiras falhas.
 > - A medição descartou, com número: prosa tomada por lance (22 tokens em 37 785), OCR da
 >   notação (3 casos), direitos de roque do diagrama (0 recuperados) e reancorar pelo número
 >   impresso (0 de 6 932 passam a guarda).
+
+---
+
+## Fase 65 — O lance que falta antes do lance recusado (descartada)
+
+**Objetivo:** a segunda causa da Fase 64, o meio-lance perdido no texto (448 primeiras
+falhas). O livro deixa cair um lance, o tabuleiro fica meio lance atrás, e o lance seguinte é
+recusado. Já existia `parser._missing_move_candidates`, que propõe o lance que falta no aviso
+de número impresso (`MOVE_NUMBER_MISMATCH`), mas nunca o aplica sozinho.
+
+> **Medida e descartada em 2026-12-11; nenhum código entrou.**
+>
+> - **Aplicar o reparo sozinho foi medido e recusado pelo dono.** Inserir o lance único que
+>   faz o recusado e os seguintes jogarem, e trocar o lance anterior quando outro serve:
+>   não reconhecidos 7 088 → 6 696 (−392). Mas o preço eram uns 54 lances que o livro não
+>   imprime entrando na partida e uns 33 lances impressos trocados por outros. Só a inserção:
+>   −242.
+> - **Decisão do dono (2026-12-11), "só sugerir no erro":** o `UNRECOGNIZED_MOVE` da primeira
+>   recusa, sem número impresso na frente, traria o lance que falta com "Aceitar". Feito e
+>   medido nos quatro livros, com testes e mutantes das duas guardas, e descartado:
+>   - só **21** dos 7 088 erros receberam a sugestão (*Meu Sistema* 5, *Stonewall* 14,
+>     *100 Finais* 1, Hansen 1);
+>   - em pelo menos 5 dos 12 conferidos ela estava errada: repetia o lance impresso logo
+>     antes ("5.Bc4 Be7" propunha "Bc4 Be7"). Ali o defeito é a variante presa no ponto
+>     errado, não um lance perdido;
+>   - a análise ficou 33 % mais lenta (9,5 s → 12,6 s no *Meu Sistema* e no *Stonewall*,
+>     duas rodadas de cada).
+> - **Por que o número da Fase 64 enganou:** os 253 reparos verificados e os 108 únicos
+>   foram contados com retrovisor, sobre a falha já classificada. No parser, a leitura por
+>   Levenshtein já "conserta" o lance seguinte em caráter provisório (`AMBIGUOUS_MOVE`), e a
+>   primeira recusa cai mais adiante, onde o tabuleiro já não está só meio lance atrás.
+>
+> O que ficou aberto:
+> - **Lado a jogar do diagrama:** 226 primeiras falhas e 128 arrastados.
+> - O meio-lance perdido segue como está: o aviso de número impresso continua sendo o único
+>   lugar que propõe o lance que falta.
 
 ---
 
