@@ -304,6 +304,11 @@ _CHAPTER_HEADER_RE = re.compile(r"^Chapter\s+\d+$", re.IGNORECASE)
 _PART_HEADER_RE = re.compile(r"^Part\s+[IVXLC]+$", re.IGNORECASE)
 _BARE_NUMBER_RE = re.compile(r"^\d{1,4}$")
 _POSITION_AFTER_RE = re.compile(r"^(?:Position after|Posi[cç][aã]o ap[oó]s)\s*:", re.IGNORECASE)
+#: As duas palavras de `Posição após 6.Bd2` na legenda do diagrama, cada uma como o token de
+#: prosa que ela e (veja `_named_by_a_position_caption`). A primeira so com maiuscula, que e a
+#: forma da legenda: na prosa corrida, `a quiet position after 23.Nxh4 Qxh4` segue a linha.
+_POSITION_WORD_RE = re.compile(r"Position|Posi[cç][aã]o")
+_AFTER_WORD_RE = re.compile(r"(?:after|ap[oó]s):?", re.IGNORECASE)
 
 _FURNITURE_LINES = frozenset(
     {
@@ -1168,6 +1173,13 @@ def _demote_citations(tokens: list[_Tok], report: BookImportReport) -> None:
 
 def _settle_run(tokens: list[_Tok], index: int, played: list[tuple[int, bool] | None], report: BookImportReport) -> int:
     """A sequencia de lances que comeca em `index` volta a prosa se for citacao; devolve onde ela acaba."""
+    if _named_by_a_position_caption(tokens, index):
+        # So a cabeca: o resto da corrida e a linha que o livro joga dali. E a linha continua
+        # do lance nomeado, que o diagrama ja mostra jogado.
+        tokens[index].kind = "prose"
+        report.stats["citations"] += 1
+        played[-1] = _token_ply(tokens[index])
+        return index + 1
     end = index
     while end < len(tokens) and tokens[end].kind == "notation" and tokens[end].text not in "()":
         end += 1
@@ -1178,6 +1190,30 @@ def _settle_run(tokens: list[_Tok], index: int, played: list[tuple[int, bool] | 
     elif end > index:
         played[-1] = _last_ply(tokens[index:end]) or played[-1]
     return max(end, index + 1)
+
+
+def _named_by_a_position_caption(tokens: list[_Tok], index: int) -> bool:
+    """O lance e o da legenda `Posição após 6.Bd2`, o que levou a posicao do diagrama?
+
+    A legenda nomeia o lance que o diagrama **ja mostra jogado**. Como lance, ele era jogado de
+    novo na posicao do diagrama, onde nao e legal, e a partida inteira dali caia com ele: 22
+    partidas do *Meu Sistema*, cada uma com a linha arrastada atras. A regra geral de citacao
+    nao o alcanca, porque o lance costuma ser o meio-lance seguinte da linha de cima, e por
+    isso parece continua-la.
+
+    So o lance numerado conta, e so ele sai da corrida: em `Posição após 4.e5 4...Ne4!` o
+    `4...Ne4` e o primeiro lance da partida do diagrama. E so a legenda, com maiuscula: na prosa
+    corrida do *Stonewall*, `leads to a quiet position after 23.Nxh4 Qxh4` e a linha seguindo
+    dali, e tirar a cabeca dela custava 29 lances ao PGN do livro.
+    """
+    return (
+        index >= 2
+        and tokens[index - 1].kind == "prose"
+        and _AFTER_WORD_RE.fullmatch(tokens[index - 1].text) is not None
+        and tokens[index - 2].kind == "prose"
+        and _POSITION_WORD_RE.fullmatch(tokens[index - 2].text) is not None
+        and _token_ply(tokens[index]) is not None
+    )
 
 
 def _last_ply(run: list[_Tok]) -> tuple[int, bool] | None:

@@ -1827,6 +1827,87 @@ class ReferenceNumberTests(unittest.TestCase):
 
         self.assertIn("{Por exemplo} 3...Bc4", report.text)
 
+    def test_the_move_of_a_position_caption_is_a_citation(self):
+        """`Posição após 4.Ba4` nomeia o lance que o diagrama ja mostra jogado: ele vai a legenda.
+
+        A prosa de cima ja jogou `4.Ba4`. Como lance, o da legenda repetia o numero e abria uma
+        variante falsa (`regressions_to_variations`), e a continuacao do livro ia junto para dentro
+        dela. Fica so a cabeca: `4...Nf6` e o primeiro lance que o livro joga dali.
+        """
+        page = (
+            "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6\nAs pretas resistem,\nporém após 4.Ba4 sua situação\nfica difícil.\n"
+            "Diagrama 2 – Posição após 4.Ba4\nA defesa natural: 4...Nf6\n5.O-O Be7"
+        )
+
+        report = convert_book_text(page, BookImportOptions(locale="pt"))
+
+        self.assertIn("{Diagrama 2 - Posição após 4.Ba4} {A defesa natural:} 4...Nf6 5.O-O Be7", report.text)
+        self.assertNotIn("(", report.text)
+
+    def test_the_line_goes_on_from_the_move_of_the_caption(self):
+        """Na mesma linha da legenda, `4...Nf6!` e o primeiro lance da partida, nao outra citacao.
+
+        Depois da legenda a frase de cima tem mais de tres palavras, e a regra geral leria o lance
+        seguinte como assunto dela (`_opened_by_prose`). E a linha continuando do lance nomeado
+        que diz que `4...Nf6` e o meio-lance seguinte.
+        """
+        page = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6\nDiagrama 2 – Posição após 4.Ba4 4...Nf6! E por ora o cavalo\nfica bem. 5.O-O Be7"
+
+        report = convert_book_text(page, BookImportOptions(locale="pt"))
+
+        self.assertIn("{Diagrama 2 - Posição após 4.Ba4} 4...Nf6!", report.text)
+
+    def test_the_english_position_caption_too(self):
+        page = "1.d4 d5 2.c4 e6\nWhite now continues 3.Nc3 with pressure.\nPosition after 3.Nc3\nThe usual reply is 3...Nf6 4.Bg5"
+
+        report = convert_book_text(page)
+
+        self.assertIn("{Position after 3.Nc3} {The usual reply is} 3...Nf6 4.Bg5", report.text)
+        self.assertNotIn("(", report.text)
+
+    def test_a_position_after_in_the_running_prose_keeps_its_line(self):
+        """`a quiet position after 4.Bg5 Be7` na prosa corrida e a linha seguindo, nao legenda."""
+        page = "1.d4 d5 2.c4 e6 3.Nc3 Nf6\nThis leads to a quiet position after 4.Bg5 Be7 5.e3 O-O 6.Nf3"
+
+        report = convert_book_text(page)
+
+        self.assertIn("{This leads to a quiet position after} 4.Bg5 Be7 5.e3", report.text)
+
+    def test_the_diagram_game_starts_after_the_caption_move(self):
+        """O dano se mede no parser: a partida do diagrama nao joga de novo o lance da legenda.
+
+        A posicao e a de depois de `4.Ba4`, com a vez lida errada (`default`): o primeiro lance
+        do livro, `4...Nf6`, vira a vez (Fase 44), e a linha inteira joga.
+        """
+        block = diagram_block(
+            {
+                "diagram": "0",
+                "fen": "r1bqkbnr/1ppp1ppp/p1n5/4p3/B3P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 1",
+                "pdf": "Livro.pdf",
+                "page": 7,
+                "confidence": 0.99,
+                "side_to_move": "w",
+                "side_source": "default",
+                "problems": [],
+            }
+        )
+        # A linha de cima parou em `3...a6`: o `4.Ba4` da legenda e o meio-lance seguinte dela.
+        page = (
+            f"1.e4 e5 2.Nf3 Nc6 3.Bb5 a6\n{block}Diagrama 2 – Posição após 4.Ba4\nA defesa natural: 4...Nf6\n5.O-O Be7"
+        )
+
+        segments = split_games(convert_book_text(page, BookImportOptions(locale="pt")).text)
+        segment = next(segment for segment in segments if "FEN" in segment.headers)
+        ast = TolerantParser(locale="pt").parse(
+            PGNTokenizer().tokenize(segment.body),
+            start_fen=segment.headers["FEN"],
+            start_side_guessed=True,
+            start_fen_from_diagram=True,
+        )
+
+        self.assertEqual(["Nf6", "O-O", "Be7"], [move.san for move in ast.moves])
+        self.assertTrue(all(move.is_valid for move in ast.moves))
+
     def test_the_line_the_sentence_names_keeps_its_moves(self):
         """`o lance 4.Bc4 e fraco devido a 4...Nf6 5.d3` cita uma **linha**, e o limite de corrida a protege.
 
