@@ -84,6 +84,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 67 | O traço divisor fora do meio, com peça dos dois lados | 2 commits | ✅ 2026-12-12 (branch `fase-67`) |
 | 68 | A posição fora de alcance, medida: a leitura provisória esconde a falha | 1 commit (só roadmap) | ✅ 2026-12-12, medição (branch `fase-68`) |
 | 69 | A leitura por semelhança vira recusa com hipótese, não lance jogado | 2 commits | ✅ 2026-12-12 (branch `fase-69`) |
+| 70 | O lance da legenda "Posição após" é citação, e a linha segue dele | 2 commits | ✅ 2026-12-12 (branch `fase-70`) |
 
 ---
 
@@ -2763,6 +2764,36 @@ parecido (Levenshtein) não entra mais na partida, nem em caráter provisório.
 > - **Testes:** os que usavam `Bh5`→`Bb5` como leitura duvidosa agora aceitam e aprendem a
 >   hipótese a partir do erro, ou usam a descritiva ambígua (`C3B`, `N-B3`). Os testes da
 >   regra reprovam sem ela. Suíte 2 543, portões verdes.
+
+---
+
+## Fase 70 — O lance da legenda "Posição após"
+
+**Objetivo:** o que a Fase 68 deixou aberto. A legenda `Diagrama 5 – Posição após 6.Bd2` nomeia o
+lance que o diagrama já mostra jogado, e o programa o jogava de novo.
+
+> **Feita em 2026-12-12; decisão do dono: "Legenda 'Posição após'".**
+>
+> - **O defeito:** a legenda virava comentário, mas o lance dela ficava de fora. A regra geral
+>   de citação o lia como o meio-lance seguinte da linha de cima.
+>   - Na partida do diagrama, ele era jogado na posição onde já estava jogado.
+>   - Sem diagrama, o número repetido abria uma variante falsa, e a continuação ia para dentro
+>     dela.
+> - **A regra** (`_named_by_a_position_caption`): o lance numerado logo depois de `Posição
+>   após`/`Position after` volta à prosa, só ele. A linha continua desse lance, então o lance
+>   seguinte (`4...Ne4!`) é o primeiro da partida, não outra citação.
+> - **Só com maiúscula, que é a forma da legenda.** Na prosa corrida do *Stonewall*, `leads to a
+>   quiet position after 23.Nxh4 Qxh4` é a linha seguindo dali. A primeira versão, sem a
+>   maiúscula, custava 29 lances ao PGN desse livro.
+> - **Nos quatro livros** (`testes-livros/fase-70/`):
+>   - *Meu Sistema*: não reconhecidos 3 807 → 3 594; lances no PGN 4 266 → 4 391; linha
+>     principal 2 896 → 2 913.
+>   - A partida a menos (321 → 320) é o diagrama 52, que agora a própria linha confirma
+>     (`32.Bxe6 {[#]}`). Era uma partida separada, duplicada.
+>   - Os outros três livros saem com o PGN idêntico; o python-chess segue com 0 erro nos quatro.
+> - **Testes:** cinco testes novos com posições inventadas, incluindo a partida do diagrama no
+>   parser. Eles reprovam sem a regra, sem a maiúscula e sem a linha continuar do lance nomeado.
+>   Suíte 2 548, portões verdes.
 
 ---
 
