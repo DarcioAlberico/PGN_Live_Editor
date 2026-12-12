@@ -80,6 +80,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 63 | Tabuleiro dividido: uma leitura por parte, e os lances à metade que o texto nomeia | 3 commits | ✅ 2026-12-11 (branch `fase-63`) |
 | 64 | A linha desde o lance 1 numa partida de diagrama vira citação, sem erro | 2 commits | ✅ 2026-12-11 (branch `fase-64`) |
 | 65 | O lance que falta antes do lance recusado: medida e descartada | 1 commit (só roadmap) | ✅ 2026-12-11, descartada (branch `fase-65`) |
+| 66 | A vez tirada do lance da legenda também se deduz do primeiro lance | 2 commits | ✅ 2026-12-12 (branch `fase-66`) |
 
 ---
 
@@ -2624,6 +2625,43 @@ de número impresso (`MOVE_NUMBER_MISMATCH`), mas nunca o aplica sozinho.
 > - **Lado a jogar do diagrama:** 226 primeiras falhas e 128 arrastados.
 > - O meio-lance perdido segue como está: o aviso de número impresso continua sendo o único
 >   lugar que propõe o lance que falta.
+
+---
+
+## Fase 66 — A vez tirada do lance da legenda
+
+**Objetivo:** a causa "lado a jogar do diagrama" da Fase 64 (226 primeiras falhas e 128
+arrastados). Antes de mexer, a medição mostrou que o nome engana.
+
+> **Feita em 2026-12-12; 1 commit de código.**
+>
+> - **O que a causa era de fato:** o oráculo da Fase 64 testava a vez trocada **antes** do
+>   meio-lance perdido, e todo lance perdido que não mexe na linha seguinte caía ali. Das 241
+>   primeiras falhas com esse reparo, só 27 acontecem na posição do próprio diagrama; as
+>   outras 214 são do meio da linha, a mesma família da Fase 65. E 106 das 241 só conferiam o
+>   próprio lance, sem os dois seguintes.
+> - **O defeito corrigível:** a vez de um diagrama vem da leitura com uma origem
+>   (`[DiagramOCRSide]`), e o parser só a trocava pelo primeiro lance do livro quando ela era
+>   chute (`default`, Fase 44). O `caption-move` (D-14) tira a vez do primeiro lance numerado
+>   da legenda; no *Stonewall* a legenda costuma trazer o lance que levou ao diagrama, e a vez
+>   saía trocada.
+> - **Oráculo nas cinco origens lidas:** `caption-move` troca 11 partidas do *Stonewall*,
+>   todas confirmadas pelo número impresso; `question` troca 1 no Hansen (−50 erros);
+>   `text` troca 1 no *100 Finais* e erra ("Mas é a vez das brancas: 1.Kc1!" depois de
+>   `1...Kb2`); `legality` e `text-page-scope` não trocam nenhuma.
+> - **Decisão do dono (2026-12-12), "só caption-move":** `diagram_text.side_was_guessed`
+>   responde sim para `default` e `caption-move`. Texto e pergunta do livro continuam valendo.
+> - **Livros:** *Stonewall* não reconhecidos 2 754 → 2 722, `AMBIGUOUS_MOVE` 805 → 794, linha
+>   principal 5 911 → 5 934, lances no PGN 10 506 → 10 538. *Meu Sistema*, *100 Finais* e
+>   Hansen com o PGN idêntico. O python-chess segue com 0 erro. Saídas em
+>   `testes-livros/fase-66/`.
+> - 3 testes novos e 1 ajustado em `test_diagram_side_deduced.py`.
+>
+> O que ficou aberto:
+> - A `question` do Hansen (p. 25: a pergunta fala da posição depois de `11.c4`, e o diagrama
+>   é de antes) fica como está, com o erro que já tinha.
+> - O lado a jogar deixou de ser causa à parte: o que sobra nele é meio-lance perdido ou
+>   variante presa no ponto errado.
 
 ---
 
