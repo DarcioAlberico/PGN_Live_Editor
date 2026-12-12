@@ -386,11 +386,12 @@ class ParsePipelineTests(unittest.TestCase):
     def test_learning_a_correction_invalidates_the_cache(self):
         text = "1.e4 e5 2.Nf3 Nc6 3.Bh5"
         before = self.pipeline.analyze(text, 0)
-        self.assertTrue(before.ast.moves[-1].needs_review)
+        self.assertFalse(before.ast.moves[-1].is_valid)
 
         self.pipeline.configure(ParseConfig.build(dictionary={"Bh5": "Bb5"}))
         after = self.pipeline.analyze(text, 0)
 
+        self.assertTrue(after.ast.moves[-1].is_valid)
         self.assertFalse(after.ast.moves[-1].needs_review)
 
     def test_highlighting_survives_an_edit_that_pushes_the_later_games(self):
@@ -535,7 +536,7 @@ class OtherExportFormatsTests(unittest.TestCase):
 
     BOOK = (
         '[Event "Torneio"]\n[White "Smyslov"]\n[Black "Rudakovsky"]\n\n'
-        "1.e4 c5 {Siciliana} 2.Nf3 e6 (2... d6 3.d4) 3.Bh5 1-0\n"
+        "1.e4 c5 {Siciliana} 2.Nf3 e6 (2... d6 3.d4) 3.Cc3 1-0\n"
     )
 
     def _games(self):
@@ -562,8 +563,8 @@ class OtherExportFormatsTests(unittest.TestCase):
         moves = payload["games"][0]["moves"]
 
         corrected = [move for move in moves if "read_as" in move]
-        self.assertEqual(["Bh5"], [move["read_as"] for move in corrected])
-        self.assertEqual(["Bb5"], [move["san"] for move in corrected])
+        self.assertEqual(["Cc3"], [move["read_as"] for move in corrected])
+        self.assertEqual(["Nc3"], [move["san"] for move in corrected])
 
     def test_the_variation_is_nested_in_the_json(self):
         payload = json.loads(build_structural_json(self._games()))

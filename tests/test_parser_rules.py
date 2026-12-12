@@ -454,17 +454,17 @@ class ContinuationTieTests(unittest.TestCase):
         self.assertTrue(ast.moves[2].is_valid)
         self.assertEqual([], [i for i in ast.issues if i.severity == "error"])
 
-    def test_a_reading_at_the_confidence_floor_is_applied_in_yellow(self):
-        # `Qxd5` sem dama que possa tomar: a leitura mais proxima (`exd5`) vale
-        # exatamente o piso de confianca. O piso aplica -- recusar aqui faria o
-        # resto da linha virar erro em cascata -- mas deixa o lance em revisao.
+    def test_a_reading_by_resemblance_is_offered_not_played(self):
+        # `Qxd5` sem dama que possa tomar: o lance legal mais parecido (`exd5`) nao e o que
+        # o livro imprimiu. Ele fica como hipotese do erro, a um "Aceitar", e nao entra na
+        # partida (Fase 69): quando o lance impresso nao joga, o errado e o tabuleiro.
         ast = parse("1. e4 d5 Qxd5")
 
-        self.assertEqual(["e4", "d5", "exd5"], sans(ast.moves))
-        self.assertTrue(ast.moves[2].is_valid)
-        self.assertTrue(ast.moves[2].needs_review)
-        self.assertEqual(1, len(codes(ast, AMBIGUOUS_MOVE)))
-        self.assertEqual([], codes(ast, UNRECOGNIZED_MOVE))
+        self.assertFalse(ast.moves[2].is_valid)
+        self.assertEqual("exd5", ast.moves[2].candidates[0].san)
+        (issue,) = codes(ast, UNRECOGNIZED_MOVE)
+        self.assertIn("exd5", issue.message)
+        self.assertEqual([], codes(ast, AMBIGUOUS_MOVE))
 
 
 class ContinuationLookaheadTests(unittest.TestCase):

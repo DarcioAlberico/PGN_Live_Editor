@@ -147,12 +147,12 @@ class ConvertToAlgebraicTests(unittest.TestCase):
         )
 
     def test_a_guess_that_still_needs_review_keeps_the_text_of_the_book(self):
-        """`Nf6` nao e legal ali: `Nf3` e palpite do programa, nao o lance do livro."""
-        text = "1. d4 d5 2. c4 e6 3. e4 PXP, Nf6\n"
+        """`N-B3` serve aos dois cavalos: `Nf3` e palpite do programa, nao o lance do livro."""
+        text = "1. d4 d5 2. c4 e6 3. e4 PXP, N-B3\n"
 
         result = convert_to_algebraic(text, 0, len(text), parse(text))
 
-        self.assertEqual("1. d4 d5 2. c4 e6 3. e4 dxe4 Nf6\n", apply_edits(text, result.edits))
+        self.assertEqual("1. d4 d5 2. c4 e6 3. e4 dxe4 N-B3\n", apply_edits(text, result.edits))
         self.assertEqual(
             "1 lance(s) convertido(s) para notação algébrica."
             " 1 lance(s) lido(s) sem certeza ficaram como estavam -- confira os alertas.",
@@ -161,8 +161,8 @@ class ConvertToAlgebraicTests(unittest.TestCase):
 
     def test_a_span_with_nothing_but_a_guess_says_nothing_was_converted(self):
         """Sem lance convertido, a mensagem nao pode dizer que o trecho ja estava em algebrica."""
-        text = "1. d4 d5 2. c4 e6 3. e4 PXP, Nf6\n"
-        start = text.index("Nf6")
+        text = "1. d4 d5 2. c4 e6 3. e4 PXP, N-B3\n"
+        start = text.index("N-B3")
 
         result = convert_to_algebraic(text, start, len(text), parse(text))
 

@@ -191,9 +191,9 @@ class LeftAsReadTests(unittest.TestCase):
         self.assertIsNone(ast.start_fen)
         self.assertNotIn(DIAGRAM_SIDE_DEDUCED, codes(ast))
         # O que a Fase 44 veio consertar, e que fica como esta quando alguem leu a vez: o
-        # primeiro lance do livro nao e o que a partida recebe, e os seguintes caem com ele.
-        self.assertNotEqual("Nd4", ast.moves[0].display_san)
-        self.assertEqual([UNRECOGNIZED_MOVE] * 3, codes(ast)[1:])
+        # primeiro lance do livro nao entra na partida, e os seguintes caem com ele.
+        self.assertFalse(ast.moves[0].is_valid)
+        self.assertEqual([UNRECOGNIZED_MOVE] * 3, [code for code in codes(ast) if code == UNRECOGNIZED_MOVE])
 
     def test_moves_the_diagram_already_shows_played_do_not_turn_the_side(self):
         """O livro repete ali os lances que levaram ao diagrama: nenhum e legal para as pretas."""

@@ -137,9 +137,10 @@ class KindTests(unittest.TestCase):
         ast = TolerantParser(locale=locale).parse(PGNTokenizer().tokenize(normalized))
         return [item.kind for item in build_pgn_tree(ast)]
 
-    def test_a_translated_move_is_fixed_and_a_doubtful_correction_asks_for_review(self):
-        """`Cf3` e so o cavalo em portugues; `Bh5` vira `Bb5`, mas mudar a casa e duvidoso."""
-        self.assertEqual(["valid", "valid", "fixed", "fixed", "review"], self.kinds("1.e4 e5 2.Cf3 Cc6 3.Bh5", "pt"))
+    def test_a_translated_move_is_fixed_and_a_doubtful_reading_asks_for_review(self):
+        """`Cf3` e so o cavalo em portugues; `C3B` serve aos dois cavalos, e a escolha e duvidosa."""
+        self.assertEqual(["valid", "valid", "fixed", "fixed"], self.kinds("1.e4 e5 2.Cf3 Cc6", "pt"))
+        self.assertEqual(["valid", "valid", "review"], self.kinds("1.e4 e5 2.C3B", "pt"))
 
     def test_an_impossible_move_is_an_error(self):
         self.assertEqual(["valid", "valid", "error"], self.kinds("1.e4 e5 2.Qxh8", "en"))

@@ -265,7 +265,7 @@ class MainWindowSmokeTests(unittest.TestCase):
         self.assertTrue(panel.board_flipped)
 
     def test_issues_panel_shows_what_the_parser_did(self):
-        self.window.editor_panel.load_document_text("1.e4 e5 2.4Jf3 Cc6 3.Bh5")
+        self.window.editor_panel.load_document_text("1.e4 e5 2.d4 4Jc6 3.C3B")
         panel = self.window.issues_panel
 
         codes = [issue.code for issue in panel.issues]
@@ -275,10 +275,11 @@ class MainWindowSmokeTests(unittest.TestCase):
         self.assertIn("aviso", panel.lbl_summary.text())
 
     def test_accepting_a_correction_rewrites_the_raw_text_and_clears_the_alert(self):
+        # `Bh5` nao joga, e `Bb5` fica de hipotese do erro: aceitar e um clique (Fase 69).
         self.window.editor_panel.load_document_text("1.e4 e5 2.Nf3 Nc6 3.Bh5")
         panel = self.window.issues_panel
 
-        issue = next(issue for issue in panel.issues if issue.code == "AMBIGUOUS_MOVE")
+        issue = next(issue for issue in panel.issues if issue.code == "UNRECOGNIZED_MOVE")
         self.window.issues_panel.accept_requested_signal.emit(issue)
 
         self.assertEqual("1.e4 e5 2.Nf3 Nc6 3.Bb5", self.window.editor_panel.document_text())
@@ -298,7 +299,7 @@ class MainWindowSmokeTests(unittest.TestCase):
         self.window.editor_panel.load_document_text("1.e4 e5 2.Nf3 Nc6 3.Bh5")
         panel = self.window.issues_panel
 
-        issue = next(issue for issue in panel.issues if issue.code == "AMBIGUOUS_MOVE")
+        issue = next(issue for issue in panel.issues if issue.code == "UNRECOGNIZED_MOVE")
         self.window.issues_panel.learn_requested_signal.emit(issue)
 
         self.assertEqual({"Bh5": "Bb5"}, self.window.project.dictionary.token_map("pt"))
@@ -349,22 +350,22 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         self.addCleanup(self.window.deleteLater)
         self.addCleanup(self.window.editor_panel.shutdown)
 
-    def _ambiguous_issue(self):
+    def _rejected_issue(self):
         self.window.editor_panel.load_document_text("1.e4 e5 2.Nf3 Nc6 3.Bh5")
-        return next(issue for issue in self.window.issues_panel.issues if issue.code == "AMBIGUOUS_MOVE")
+        return next(issue for issue in self.window.issues_panel.issues if issue.code == "UNRECOGNIZED_MOVE")
 
-    def _accept_the_ambiguous_move(self):
-        self.window.issues_panel.accept_requested_signal.emit(self._ambiguous_issue())
+    def _accept_the_hypothesis(self):
+        self.window.issues_panel.accept_requested_signal.emit(self._rejected_issue())
 
     def test_the_third_acceptance_offers_to_learn_the_correction(self):
         counters = self.window.project.state.accepted_corrections
 
         with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes) as asked:
             for _ in range(2):
-                self._accept_the_ambiguous_move()
+                self._accept_the_hypothesis()
             self.assertEqual(0, asked.call_count, "duas vezes ainda e coincidencia")
 
-            self._accept_the_ambiguous_move()
+            self._accept_the_hypothesis()
             self.assertEqual(1, asked.call_count, "na terceira, o programa pergunta")
 
         self.assertEqual(3, counters["Bh5→Bb5"])
@@ -373,7 +374,7 @@ class DictionaryInTheWindowTests(unittest.TestCase):
     def test_declining_the_offer_leaves_the_dictionary_alone(self):
         with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
             for _ in range(3):
-                self._accept_the_ambiguous_move()
+                self._accept_the_hypothesis()
 
         self.assertEqual(0, len(self.window.project.dictionary))
 
@@ -435,8 +436,8 @@ class ReviewModeTests(unittest.TestCase):
         self.addCleanup(self.window.editor_panel.shutdown)
 
     def test_the_counts_separate_confirmed_from_touched(self):
-        # `Bh5` e corrigido em carater provisorio; o resto entra sem duvida.
-        self.window.editor_panel.load_document_text("1.e4 e5 2.Nf3 Nc6 3.Bh5")
+        # `C3B` serve aos dois cavalos e entra em carater provisorio; o resto entra sem duvida.
+        self.window.editor_panel.load_document_text("1.e4 e5 2.d4 exd4 3.C3B")
 
         counts = self.window.editor_panel.touch_counts()
 
@@ -450,7 +451,7 @@ class ReviewModeTests(unittest.TestCase):
         self.assertEqual(1, self.window.editor_panel.touch_counts()["nao_entendido"])
 
     def test_turning_the_mode_on_dims_what_was_only_confirmed(self):
-        self.window.editor_panel.load_document_text("1.e4 e5 2.Nf3 Nc6 3.Bh5")
+        self.window.editor_panel.load_document_text("1.e4 e5 2.d4 exd4 3.C3B")
         self.assertFalse(self.window.editor_panel.review_mode)
 
         trigger(self.window, REVIEW_MODE)

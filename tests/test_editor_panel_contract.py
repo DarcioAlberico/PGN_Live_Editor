@@ -455,14 +455,14 @@ class HighlightingTests(PanelTestCase):
         self.assertEqual(BOLD, painted.fontWeight())
 
     def test_a_doubtful_correction_is_dotted_and_only_the_main_line_is_bold(self):
-        """`Bh5` vira `Bb5`, mas mudar a casa e duvidoso: pede conferencia."""
-        text = "1. e4 e5 2. Nf3 Nc6 3. Bh5 (3. Bh5) (3. Qxh8) *"
+        """`N-B3` serve aos dois cavalos: a escolha e duvidosa e pede conferencia."""
+        text = "1. e4 e5 2. N-B3 (2. N-B3) (2. Qxh8) *"
         self.panel.configure_recognition("en", {}, [])
         self.panel.load_document_text(text)
         colors = palette_of(self.panel.theme)
 
-        main_line = painted_format(self.panel, text.index("Bh5"))
-        variation = painted_format(self.panel, text.index("(3. Bh5") + len("(3. "))
+        main_line = painted_format(self.panel, text.index("N-B3"))
+        variation = painted_format(self.panel, text.index("(2. N-B3") + len("(2. "))
         variation_error = painted_format(self.panel, text.index("Qxh8"))
 
         for painted in (main_line, variation):

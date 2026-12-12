@@ -30,8 +30,8 @@ EXPORT_THIS_GAME = "Exportar esta partida..."
 #: `C3B` -> `Nf3` pelo desempate da continuacao: aplicado sem pedir revisao.
 READ_FROM_CONTINUATION = "1. d4 d5 2. a3 Bg4 3. C3B, BXC\n"
 
-#: `Nf6` nao e legal ali, e `Nf3` e palpite abaixo do limiar: `needs_review`.
-CORRECTED_BELOW_THE_FLOOR = "1. d4 d5 2. c4 e6 3. e4 PXP, Nf6\n"
+#: `N-B3` serve aos dois cavalos, e `Nf3` e palpite abaixo do limiar: `needs_review`.
+CORRECTED_BELOW_THE_FLOOR = "1. d4 d5 2. c4 e6 3. e4 PXP, N-B3\n"
 
 
 class UncertainReadingWarningTests(unittest.TestCase):
@@ -77,7 +77,7 @@ class UncertainReadingWarningTests(unittest.TestCase):
 
         warned.assert_called_once()
         self.assertIn("1 lance(s) o programa leu sem certeza", warned.call_args.args[2])
-        self.assertIn("Nf6 -> Nf3", warned.call_args.args[2])
+        self.assertIn("N-B3 -> Nf3", warned.call_args.args[2])
         save_dialog.assert_not_called()
 
     def test_the_warning_says_both_reasons_because_it_counts_both(self):

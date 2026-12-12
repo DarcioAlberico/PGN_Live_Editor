@@ -34,7 +34,7 @@ def variation(text: str, *, anchor_after: bool) -> Variation:
 
 class PgnLineQueueTests(unittest.TestCase):
     def test_the_variations_of_an_unrecognized_move_keep_the_order_of_the_text(self):
-        ast = parse("1. e4 e5 2. Rxz4 Nc6 1-0")
+        ast = parse("1. e4 e5 2. Rxz4 Nc3 1-0")
         unrecognized = ast.moves[2]
         self.assertFalse(unrecognized.is_valid)
         # A `anchor_after` primeiro, que e o caso em que ordenar pela ancoragem
@@ -47,4 +47,4 @@ class PgnLineQueueTests(unittest.TestCase):
         by_move = {move.san: alternatives for move, alternatives in pgn_line(ast.moves)}
 
         self.assertEqual([], by_move["Rxz4"], "lance nao reconhecido nao leva alternativa")
-        self.assertEqual(["d4", "c4"], [line[0].san for line in by_move["Nc6"]])
+        self.assertEqual(["d4", "c4"], [line[0].san for line in by_move["Nc3"]])

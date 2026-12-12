@@ -114,22 +114,24 @@ class D4DangerousRescueTests(unittest.TestCase):
         self.assertIsNone(ast.moves[0].corrected_san)
         self.assertEqual("UNRECOGNIZED_MOVE", ast.issues[0].code)
 
-    def test_piece_change_is_flagged_instead_of_applied_silently(self):
+    def test_piece_change_is_offered_instead_of_applied(self):
+        # Fase 69: o lance parecido nem em carater provisorio entra; fica como hipotese.
         ast = parse("1.e4 e5 2.Nc6")
 
         move = ast.moves[-1]
-        self.assertTrue(move.needs_review, "correção duvidosa deveria pedir revisão")
+        self.assertFalse(move.is_valid)
+        self.assertIsNone(move.corrected_san)
         self.assertLess(move.confidence, 0.90)
-        self.assertEqual("AMBIGUOUS_MOVE", ast.issues[0].code)
-        self.assertEqual("warning", ast.issues[0].severity)
+        self.assertEqual("UNRECOGNIZED_MOVE", ast.issues[0].code)
 
-    def test_destination_change_is_flagged(self):
+    def test_destination_change_is_offered_instead_of_applied(self):
         ast = parse("1.e4 e5 2.Nf3 Nc6 3.Bh5")
 
         move = ast.moves[-1]
-        self.assertEqual("Bb5", move.corrected_san)
-        self.assertTrue(move.needs_review)
-        self.assertEqual("warning", ast.issues[0].severity)
+        self.assertFalse(move.is_valid)
+        self.assertIsNone(move.corrected_san)
+        self.assertEqual("Bb5", move.candidates[0].san)
+        self.assertEqual("error", ast.issues[0].severity)
 
     def test_locale_mapping_is_high_confidence_and_applied(self):
         ast = parse("1.e4 e5 2.Cf3 Cc6")

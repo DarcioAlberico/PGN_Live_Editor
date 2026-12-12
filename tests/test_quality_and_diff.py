@@ -51,13 +51,13 @@ def test_quality_report_detects_pending_or_invalid_moves():
 
 
 def test_one_bad_move_and_two_ambiguous_are_one_error_and_two_warnings():
-    # Nc6 e Nf3 sao ambiguos; Kd5 nao tem leitura; o Nf6 depois dele e cascata.
-    text = "1.e4 e5 2.Nc6 Nf3 3.Bc4 Bc5 4.Kd5 Nf6"
+    # Os dois `N-B3` servem a dois cavalos; Kd5 nao tem leitura; o Nf6 depois dele e cascata.
+    text = "1.e4 e5 2.N-B3 N-B3 3.Kd5 Nf6"
 
     findings = validate_book([(0, _parse(text))])
 
     assert _summary(format_quality_report(findings)) == "1 erro, 2 avisos"
-    assert [text[item.start : item.end] for item in findings] == ["Nc6", "Nf3", "Kd5"]
+    assert [text[item.start : item.end] for item in findings] == ["N-B3", "N-B3", "Kd5"]
 
 
 def test_info_findings_are_counted_in_the_summary():

@@ -91,10 +91,10 @@ class ReanchorTests(unittest.TestCase):
         # N-13: a posicao depois de `Xq9` nao existe; antes levantava InvalidMoveError.
         from pgn_live_editor.core.text_ops import reanchor_variation
 
-        text = "1. e4 e5 2. Xq9 Nc6 (2... d6) 3. Bb5"
+        text = "1. e4 e5 2. Xq9 Nc3 (2... d6) 3. Bb5"
         ast = parse(text)
 
-        result = reanchor_variation(text, move(ast, "Nc6"), 0, move(ast, "Xq9"), anchor_after=True)
+        result = reanchor_variation(text, move(ast, "Nc3"), 0, move(ast, "Xq9"), anchor_after=True)
 
         self.assertEqual([], result.edits)
         self.assertIn("Xq9", result.message)

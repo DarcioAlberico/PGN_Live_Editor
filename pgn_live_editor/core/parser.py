@@ -1049,13 +1049,22 @@ class TolerantParser:
         )
 
     def _resolve_reading(self, node: MoveNode, token: Token, lookahead: tuple[list[Token], int]) -> None:
-        """O token nao e legal como esta: o resolvedor propoe leituras, e a melhor decide."""
+        """O token nao e legal como esta: o resolvedor propoe leituras, e a melhor decide.
+
+        A leitura por semelhanca (`levenshtein`, o lance legal mais parecido com o impresso)
+        nunca e jogada: vira recusa, com ela como hipotese no "Aceitar" (Fase 69). Medido nos
+        quatro livros de teste, eram 1 834 lances jogados assim, e so 198 eram confirmados
+        pelos dois lances impressos seguintes; contra o PGN oficial do *Najdorf*, nenhuma das
+        374 era o lance do livro. O livro imprime o lance certo, e quando ele nao joga quem
+        esta errado e o tabuleiro: o lance parecido punha na partida um lance que o livro nao
+        imprimiu, e a recusa aparecia mais adiante, longe de onde a linha quebrou.
+        """
         candidates = self.resolver.resolve(token.value, self.validator.board)
         if len(candidates) > 1 and candidates[0].confidence < CONFIDENCE_AUTO_APPLY:
             candidates = self._break_tie_by_continuation(candidates, self._following_move_tokens(*lookahead))
         node.candidates = candidates
         best = candidates[0] if candidates else None
-        if best is None or best.confidence < CONFIDENCE_PROVISIONAL:
+        if best is None or best.confidence < CONFIDENCE_PROVISIONAL or best.source == "levenshtein":
             self._reject_reading(node, token, best)
             return
 
