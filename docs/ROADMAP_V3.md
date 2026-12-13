@@ -86,6 +86,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 69 | A leitura por semelhança vira recusa com hipótese, não lance jogado | 2 commits | ✅ 2026-12-12 (branch `fase-69`) |
 | 70 | O lance da legenda "Posição após" é citação, e a linha segue dele | 2 commits | ✅ 2026-12-12 (branch `fase-70`) |
 | 71 | O título que fecha a página vai para a partida que começou nela | 2 commits | ✅ 2026-12-13 (branch `fase-71`) |
+| 72 | O lance impresso acima do diagrama abre a partida do diagrama | 2 commits | ✅ 2026-12-13 (branch `fase-72`) |
 
 ---
 
@@ -2828,6 +2829,38 @@ sem diagrama e sem posição (268 lances não reconhecidos). A causa é o quadro
 >   estava. A regra não sabe de qual partida aquele comentário é.
 > - **Testes:** quatro testes novos com texto inventado. Eles reprovam sem a regra, sem a
 >   conferência do `1.` e sem a linha do `1.`. Suíte 2 552, portões verdes.
+
+---
+
+## Fase 72 — O lance acima do diagrama
+
+**Objetivo:** depois da Fase 71 não sobrou causa grande e única nos livros. O maior achado foi o
+lance impresso sozinho logo acima do diagrama, que virava variante falsa da partida de cima.
+
+> **Feita em 2026-12-13; o dono escolheu esta entre as opções da medição.**
+>
+> - **O defeito:** no *Stonewall* o lance da linha principal sai sozinho numa linha (`11...Ng4!`),
+>   e o diagrama vem logo embaixo com a posição **de antes** dele.
+>   - Deixada acima do bloco, a linha ficava com a partida de cima, onde voltava ao lance 11 no
+>     fim de uma variante e virava variante falsa ou lance recusado.
+>   - A partida do diagrama perdia o lance que diz de quem é a vez: o lado ficava no chute das
+>     brancas, e o lance de baixo saía da posição errada.
+> - **A regra** (`core/diagram_lead.py`, no começo de `convert_book_text`): a linha de lances logo
+>   acima do bloco passa para baixo dele quando os lances jogam da posição do diagrama, na vez
+>   que o primeiro número diz.
+>   - A vez lida da página e contrária ao lance não é trocada.
+>   - A prosa acima do diagrama fica onde está.
+> - **Nos quatro livros** (`testes-livros/fase-71/` → `testes-livros/fase-72/`):
+>   - *Stonewall*: 333 das 813 linhas acima de um diagrama passaram. Não reconhecidos
+>     3 606 → 2 044; lances no PGN 9 674 → 11 195; linha principal 5 606 → 6 121.
+>   - O livro sai com 112 partidas a menos (793 → 681): com o lance no lugar, os diagramas se
+>     juntam à própria linha.
+>   - Nos outros três livros nenhuma linha joga da posição do diagrama, e o PGN sai idêntico.
+> - **A medição tinha previsto pouco** (75 variantes falsas, 31 recusas): a maioria das linhas
+>   não estava entre parênteses, e sim jogada na linha de cima como se fosse dela.
+> - **Testes:** seis testes novos com partida inventada. Eles reprovam sem a regra, sem a
+>   conferência dos lances, sem a guarda da vez lida e sem a exigência do número. Suíte 2 558,
+>   portões verdes.
 
 ---
 
