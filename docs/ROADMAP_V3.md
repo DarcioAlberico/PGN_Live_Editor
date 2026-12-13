@@ -85,6 +85,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 68 | A posição fora de alcance, medida: a leitura provisória esconde a falha | 1 commit (só roadmap) | ✅ 2026-12-12, medição (branch `fase-68`) |
 | 69 | A leitura por semelhança vira recusa com hipótese, não lance jogado | 2 commits | ✅ 2026-12-12 (branch `fase-69`) |
 | 70 | O lance da legenda "Posição após" é citação, e a linha segue dele | 2 commits | ✅ 2026-12-12 (branch `fase-70`) |
+| 71 | O título que fecha a página vai para a partida que começou nela | 2 commits | ✅ 2026-12-13 (branch `fase-71`) |
 
 ---
 
@@ -2794,6 +2795,39 @@ lance que o diagrama já mostra jogado, e o programa o jogava de novo.
 > - **Testes:** cinco testes novos com posições inventadas, incluindo a partida do diagrama no
 >   parser. Eles reprovam sem a regra, sem a maiúscula e sem a linha continuar do lance nomeado.
 >   Suíte 2 548, portões verdes.
+
+---
+
+## Fase 71 — O título que fecha a página
+
+**Objetivo:** a medição sobre a Fase 70 achou 29 partidas do *Meu Sistema* começando no meio,
+sem diagrama e sem posição (268 lances não reconhecidos). A causa é o quadro do título.
+
+> **Feita em 2026-12-13; o dono pediu para continuar as implementações.**
+>
+> - **O defeito:** o quadro do título (`Partida 4 / Lee - Nimzovitsch / Ostende, 1907 / Abertura
+>   do Peão da Dama`) sai no fim do texto da página em que a partida começa, depois do rodapé. A
+>   partida nova era aberta ali, no meio da outra.
+>   - A metade de cima ficava sem cabeçalho, colada na partida anterior.
+>   - A de baixo começava no lance 33, sem posição.
+> - **A regra** (`book_games.mark_games`): a regra vale quando o bloco do título é o fim da página
+>   e a página seguinte continua uma partida (o primeiro lance numerado não é o `1.`). Nesse caso
+>   o título vai para o começo da partida que começou nesta página.
+>   - Esse começo é o separador do resultado da partida anterior.
+>   - Sem resultado impresso, é a última linha da página que abre no `1.`.
+>   - O nome da abertura vai junto.
+> - **O título no pé da página cuja partida começa no `1.` da página de baixo** fica onde está:
+>   ele é da partida de baixo.
+> - **Nos quatro livros** (`testes-livros/fase-70/` → `testes-livros/fase-71/`):
+>   - *Meu Sistema*: não reconhecidos 3 594 → 3 167; lances no PGN 4 391 → 5 222; linha
+>     principal 2 913 → 3 521.
+>   - O livro tem 19 partidas a menos (320 → 301): eram as metades.
+>   - Os outros três livros saem com o PGN idêntico; o python-chess segue com 0 erro nos quatro.
+> - **O que ficou:** quando o resultado da partida anterior vem logo antes do título e a página
+>   de baixo continua o comentário dela (`Após 24...Qxe6 o mate é forçado`), o título fica onde
+>   estava. A regra não sabe de qual partida aquele comentário é.
+> - **Testes:** quatro testes novos com texto inventado. Eles reprovam sem a regra, sem a
+>   conferência do `1.` e sem a linha do `1.`. Suíte 2 552, portões verdes.
 
 ---
 
