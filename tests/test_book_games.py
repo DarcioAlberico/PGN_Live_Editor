@@ -110,6 +110,69 @@ class TitleOpensAGameTests(unittest.TestCase):
         self.assertEqual(1, len(split_games(report.text)))
 
 
+class TitleAtTheFootOfThePageTests(unittest.TestCase):
+    """O quadro do titulo que o texto da pagina traz no fim, depois do rodape.
+
+    No livro ele fica ao lado do comeco da partida, mas a camada de texto do PDF o poe por
+    ultimo: a partida comecou no meio da pagina, e a pagina seguinte a continua.
+    """
+
+    PAGE = (
+        "{ PDF página 10 }\n1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3 d6 0-1\n"
+        "Partida ilustrativa do centro.\n1.d4 d5 2.c4 e6 3.Nc3 Nf6\nAs pretas seguem firmes\n"
+        "10\nPartida 3\nA.Varandas - P.Negreiros\nVilnius, 1912\nGambito inventado\n"
+        "{ PDF página 11 }\nno centro.\n4.Bg5 Be7 5.e3 O-O\n"
+    )
+
+    def test_the_title_goes_to_the_game_that_began_on_that_page(self):
+        first, game = segments(self.PAGE, "pt")
+
+        self.assertEqual({}, first.headers)
+        self.assertEqual("A.Varandas", game.headers["White"])
+        self.assertIn("1.d4 d5", game.body)
+        self.assertIn("4.Bg5 Be7", game.body)
+        self.assertIn("{Gambito inventado}", game.body)
+
+    def test_the_game_reads_whole_in_the_parser(self):
+        """O dano se mede no parser: a metade de baixo nao fica mais sem posicao."""
+        game = segments(self.PAGE, "pt")[1]
+
+        ast = TolerantParser(locale="pt").parse(PGNTokenizer().tokenize(game.body))
+
+        self.assertEqual(10, len(ast.moves))
+        self.assertTrue(all(move.is_valid for move in ast.moves))
+
+    def test_without_a_printed_result_the_title_goes_to_the_first_move_of_the_page(self):
+        """A partida de cima acabou sem resultado impresso: a de baixo comeca na linha do `1.`."""
+        page = (
+            "{ PDF página 10 }\n1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 e as pretas abandonaram.\n"
+            "1.d4 d5 2.c4 e6 3.Nc3 Nf6\nAs pretas seguem firmes\n"
+            "10\nPartida 3\nA.Varandas - P.Negreiros\nVilnius, 1912\nGambito inventado\n"
+            "{ PDF página 11 }\nno centro.\n4.Bg5 Be7 5.e3 O-O\n"
+        )
+
+        first, game = segments(page, "pt")
+
+        self.assertNotIn("1.d4", first.body)
+        self.assertEqual("A.Varandas", game.headers["White"])
+        self.assertIn("1.d4 d5", game.body)
+        self.assertIn("4.Bg5 Be7", game.body)
+
+    def test_a_title_whose_game_starts_on_the_next_page_stays_there(self):
+        """A pagina de baixo comeca no `1.`: o titulo e da partida dela, nao da linha citada acima."""
+        page = (
+            "{ PDF página 10 }\n1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 0-1\nUma partida curta:\n1.d4 d5 2.c4 e6\n"
+            "Partida 3\nA.Varandas - P.Negreiros\nVilnius, 1912\n"
+            "{ PDF página 11 }\n1.c4 e5 2.Nc3 Nf6\n"
+        )
+
+        game = segments(page, "pt")[-1]
+
+        self.assertEqual("A.Varandas", game.headers["White"])
+        self.assertNotIn("1.d4", game.body)
+        self.assertIn("1.c4 e5", game.body)
+
+
 class ChapterTitleNamesTheGameTests(unittest.TestCase):
     """O titulo de capitulo embaixo do numero vira o nome da partida.
 

@@ -119,6 +119,19 @@ _HAS_LETTER_RE = re.compile(r"[^\W\d_]")
 #: e seguido de `{ PDF página 129 }` e de `128` antes do nome dos jogadores.
 _FILLER_RE = re.compile(r"^(?:\{[^{}]*\}|\d{1,4})$")
 
+#: O marcador que o leitor de PDF escreve antes de cada pagina: `{ PDF página 48 }`.
+_PAGE_MARK_RE = re.compile(r"^\{\s*PDF página \d+")
+
+#: O primeiro lance numerado de um trecho: `33.Bxd5`, `29...Qd1`, `1.0-0`.
+_NUMBERED_MOVE_RE = re.compile(r"(?<![\w.])(\d{1,3})\s*\.{1,3}\s*(?:[KQRBN]?[a-h]|O-O|0-0)")
+
+#: A linha que abre uma partida pelo primeiro lance: `1.d4 Nf6 2.c4`.
+_FIRST_MOVE_LINE_RE = re.compile(r"^\s*1\s*\.\s*(?:[KQRBN]?[a-h]|O-O|0-0)")
+
+#: Quantas linhas o bloco do titulo ainda traz depois do evento e antes da virada de pagina:
+#: o nome da abertura (`Abertura do Peão da Dama`), e folga para uma quebra de coluna nele.
+_TRAILING_TITLE_LIMIT = 2
+
 #: Quantas linhas de enfeite se pula antes de desistir de achar o cabecalho. Em
 #: tres caberia o pior caso medido (marcador de pagina + numero de pagina);
 #: quatro deixa folga para o marcador que o leitor de PDF escreve duas vezes na
@@ -213,12 +226,21 @@ def mark_games(text: str) -> GameMarks:
     while index < len(lines):
         opening = _read_opening(lines, index)
         if opening is not None:
-            out += ["", f"=== {opening.title} ==="]
-            out += opening.headers
-            out += opening.filler
+            block = ["", f"=== {opening.title} ===", *opening.headers]
+            page_turn = _closes_its_page(lines, opening.next_index)
+            begun = _game_begun_on_this_page(out) if page_turn is not None else None
+            if page_turn is not None and begun is not None:
+                # O titulo e da partida que comecou nesta pagina: vai para o comeco dela, com o
+                # nome da abertura que veio junto, e o texto da pagina seguinte a continua.
+                at, replaces = begun
+                out[at : at + int(replaces)] = block + lines[opening.next_index : page_turn]
+                out += opening.filler
+                index = page_turn
+            else:
+                out += block + opening.filler
+                index = opening.next_index
             marks.opened += 1
             marks.titles_without_headers += int(not opening.names_players)
-            index = opening.next_index
             continue
 
         line = lines[index]
@@ -231,6 +253,63 @@ def mark_games(text: str) -> GameMarks:
     marks.closed -= _drop_trailing_closer(out)
     marks.text = "\n".join(out)
     return marks
+
+
+def _closes_its_page(lines: list[str], index: int) -> int | None:
+    """O bloco do titulo e o fim do texto da pagina, e a pagina seguinte continua uma partida?
+
+    Devolve o indice do marcador da pagina seguinte, ou None. No *Meu Sistema* o quadro com o
+    titulo (`Partida 4 / Lee - Nimzovitsch / Ostende, 1907 / Abertura do Peão da Dama`) sai no
+    fim do texto da pagina em que a partida comeca, depois do rodape -- e a pagina seguinte
+    continua essa partida no lance 33. Aberta ali, a partida nova cortava a outra ao meio, e
+    a metade de baixo ficava sem posicao: 29 partidas assim, 268 lances nao reconhecidos.
+
+    A pagina seguinte tem de seguir no meio de uma partida: o titulo no pe da pagina, com a
+    partida comecando no `1.` da pagina de baixo, e o titulo dela mesma.
+    """
+    trailing = 0
+    for cursor in range(index, len(lines)):
+        line = lines[cursor].strip()
+        if _PAGE_MARK_RE.match(line):
+            return cursor if _continues_a_game(lines, cursor + 1) else None
+        if not line:
+            continue
+        trailing += 1
+        if trailing > _TRAILING_TITLE_LIMIT or any(looks_like_move(word) for word in line.split()):
+            return None
+    return None
+
+
+def _continues_a_game(lines: list[str], index: int) -> bool:
+    """O primeiro lance numerado dali em diante e de uma partida ja em andamento (nao o `1.`)?"""
+    for line in lines[index:]:
+        move = _NUMBERED_MOVE_RE.search(line)
+        if move is not None:
+            return move[1] != "1"
+    return False
+
+
+def _game_begun_on_this_page(out: list[str]) -> tuple[int, bool] | None:
+    """Onde comecou a partida em andamento, se foi nesta pagina; e se o titulo substitui o que esta la.
+
+    O melhor sinal e o separador que o resultado da partida anterior escreveu depois do ultimo
+    marcador de pagina: o titulo toma o lugar dele, e a prosa que apresenta a partida
+    (`Partida ilustrativa do posto avançado...`) fica com ela. Sem resultado impresso, a
+    partida comeca na ultima linha da pagina que abre no `1.`, e o titulo entra antes dela. No
+    *Meu Sistema* e essa linha que acha o comeco de mais 5 partidas, e e ela que leva a linha
+    principal do livro de 2 976 a 3 521 lances.
+    Sem nenhum dos dois, a partida veio de antes, e o titulo nao tem para onde ir.
+    """
+    first_move = None
+    for cursor in range(len(out) - 1, -1, -1):
+        line = out[cursor].strip()
+        if line == _CLOSING_SEPARATOR:
+            return cursor, True
+        if _PAGE_MARK_RE.match(line):
+            break
+        if first_move is None and _FIRST_MOVE_LINE_RE.match(line):
+            first_move = cursor
+    return None if first_move is None else (first_move, False)
 
 
 def _drop_trailing_closer(out: list[str]) -> int:
