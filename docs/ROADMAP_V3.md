@@ -88,6 +88,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 71 | O título que fecha a página vai para a partida que começou nela | 2 commits | ✅ 2026-12-13 (branch `fase-71`) |
 | 72 | O lance impresso acima do diagrama abre a partida do diagrama | 2 commits | ✅ 2026-12-13 (branch `fase-72`) |
 | 73 | A resposta das pretas sozinha na linha volta ao lance das brancas | 2 commits | ✅ 2026-12-13 (branch `fase-73`) |
+| 74 | As notas depois do resultado ficam fora da partida nova | 2 commits | ✅ 2026-12-14 (branch `fase-74`) |
 
 ---
 
@@ -2889,6 +2890,35 @@ lance impresso sozinho logo acima do diagrama, que virava variante falsa da part
 >   - Os outros três livros saem com o PGN idêntico.
 > - **Testes:** seis testes novos com texto inventado. Eles reprovam sem a regra, sem a exigência
 >   do lance das brancas e sem a do lance sozinho. Suíte 2 564, portões verdes.
+
+---
+
+## Fase 74 — As notas depois do resultado
+
+**Objetivo:** a medição sobre a Fase 73 achou partidas do *Meu Sistema* ainda começando no meio,
+sem posição. A maior delas, Johner - Nimzovitsch, somava 147 lances recusados.
+
+> **Feita em 2026-12-14; o dono escolheu esta entre as opções da medição.**
+>
+> - **O defeito:** a regra da Fase 71 punha o título do pé da página no lugar do separador que o
+>   resultado da partida anterior escreveu. Entre o resultado e o `1.` da partida nova vinham as
+>   notas finais da que acabou (`1–0 / Após 25...Bg7 26.Ne5+ Bxe5 / ... / 1.d4 Nf6`), e com o
+>   título antes delas a partida nova começava no lance 25.
+> - **A regra** (`book_games._game_begun_on_this_page`): quando há lance numerado entre o
+>   separador e a linha do `1.`, o título vai para a linha do `1.`
+>   (`_notes_after_the_result`).
+>   - Sem lance entre os dois, a prosa que apresenta a partida continua com ela, como na Fase 71.
+> - **Nos quatro livros** (`testes-livros/fase-73/` → `testes-livros/fase-74/`):
+>   - *Meu Sistema*: não reconhecidos 2 569 → 2 424; linha principal 3 841 → 3 862;
+>     Johner - Nimzovitsch de 1 para 20 lances.
+>   - O livro sai com 2 partidas a mais (297 → 299): as notas finais ficam num trecho só delas,
+>     depois do resultado. Lances no PGN 5 781 → 5 764.
+>   - Os outros três livros saem com o PGN idêntico.
+> - **O que ficou:** o título no pé da página cuja partida começa só no meio da página seguinte,
+>   depois das notas da anterior (Tarrasch - Mieses, 26 recusas), continua antes das notas.
+> - **Testes:** um teste novo com texto inventado, e o teste do título agora exige que a prosa de
+>   apresentação fique com a partida. Eles reprovam sem a regra e com a regra sempre ligada.
+>   Suíte 2 565, portões verdes.
 
 ---
 
