@@ -731,12 +731,39 @@ def _split_label(paragraph: str, *, branch: bool) -> tuple[str, str]:
     return (match.group(1), paragraph[match.end() :]) if match else ("", paragraph)
 
 
+#: A resposta das pretas sem numero, sozinha na linha: `hxg6`, `Nfxd7`, `Ke7`, `0-0`. As
+#: letras de peca sao as do SAN ingles e as dos livros ibericos (`D`, `T`, `C`).
+_LONE_REPLY_RE = re.compile(
+    r"^(?:[KQRBNDTCA]?[a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBNDTC])?|O-O(?:-O)?|0-0(?:-0)?)[+#†]?[!?]*$"
+)
+
+#: O paragrafo que acaba no lance das brancas, ainda sem a resposta: `... 14.Bxg6+`.
+_ENDS_IN_WHITE_MOVE_RE = re.compile(r"(?<![\w.])\d{1,3}\.\s*[^\s.]\S*$")
+
+
+def _rejoin_lone_replies(paragraphs: list[str]) -> list[str]:
+    """A resposta das pretas que a coluna estreita deixou sozinha na linha volta ao lance das brancas.
+
+    No *Meu Sistema* a coluna e estreita, e o livro imprime o par de lances partido em duas
+    linhas curtas: `14.Bxg6+` numa, `hxg6` na de baixo, `15.Qxg6+` na seguinte. Linha curta
+    nao bate na margem, e cada uma virava um paragrafo -- o `hxg6` sozinho no dele, sem lance
+    vizinho, ia para a prosa como `{hxg6}`, e a linha seguia sem a resposta das pretas.
+    """
+    rejoined: list[str] = []
+    for paragraph in paragraphs:
+        if rejoined and _LONE_REPLY_RE.match(paragraph) and _ENDS_IN_WHITE_MOVE_RE.search(rejoined[-1]):
+            rejoined[-1] = f"{rejoined[-1]} {paragraph}"
+        else:
+            rejoined.append(paragraph)
+    return rejoined
+
+
 def _to_chunks(lines: list[str]) -> list[_Chunk]:
     """Junta as linhas em paragrafos logicos, cortando em cada rotulo."""
     chunks: list[_Chunk] = []
     pending_separator = ""
 
-    paragraphs = [line.strip() for line in join_wrapped_lines(lines)]
+    paragraphs = _rejoin_lone_replies([line.strip() for line in join_wrapped_lines(lines)])
     branches = _branch_group(paragraphs)
     for index, stripped in enumerate(paragraphs):
         if _is_separator(stripped):

@@ -2033,5 +2033,49 @@ class RealBookPageTests(unittest.TestCase):
         return sorted(found)
 
 
+class LoneReplyTests(unittest.TestCase):
+    """A resposta das pretas que a coluna estreita deixa sozinha na linha (`_rejoin_lone_replies`)."""
+
+    def convert(self, page: str) -> str:
+        return convert_book_text(page, BookImportOptions(locale="pt")).text
+
+    def test_the_reply_alone_on_its_line_stays_a_move(self):
+        text = self.convert("As brancas jogaram 10.Qh5+ g6\n11.Bxg6+\nhxg6\n12.Qxg6+\nKe7\nE ganharam.\n")
+
+        self.assertIn("11.Bxg6+ hxg6 12.Qxg6+ Ke7", text)
+        self.assertNotIn("{hxg6}", text)
+
+    def test_the_line_reads_whole_in_the_parser(self):
+        """O dano se mede no parser: sem a resposta, o lance seguinte das brancas cai."""
+        text = self.convert("1.e4 e5 2.Nf3 Nc6\n3.Bb5\na6\n4.Ba4\nNf6\n5.O-O Be7\n")
+
+        ast = TolerantParser(locale="pt").parse(PGNTokenizer().tokenize(text))
+
+        self.assertEqual(10, len(ast.moves))
+        self.assertTrue(all(move.is_valid for move in ast.moves))
+
+    def test_a_lone_word_that_is_no_move_stays_prose(self):
+        text = self.convert("11.Bxg6+\nbrancas\n12.Qxg6+ Ke7\n")
+
+        self.assertIn("{brancas}", text)
+
+    def test_a_lone_move_after_prose_stays_where_the_rule_of_neighbours_puts_it(self):
+        """Sem o lance das brancas logo acima, a linha sozinha nao e resposta de ninguem."""
+        text = self.convert("Os peões avançam rápido\nhxg6\nE o rei foge.\n")
+
+        self.assertIn("{hxg6}", text)
+
+    def test_only_a_lone_move_is_rejoined(self):
+        """A linha de baixo que nao e so um lance -- aqui o titulo da partida seguinte -- fica onde esta."""
+        text = self.convert("1.e4 e5 2.Nf3 Nc6 3.Bb5\n=== Partida 2 ===\n1.d4 d5\n")
+
+        self.assertEqual(2, len(split_games(text)))
+
+    def test_a_lone_move_after_a_black_move_is_not_rejoined(self):
+        text = self.convert("11...Kh8\nRf1\nE o rei foge.\n")
+
+        self.assertIn("{Rf1}", text)
+
+
 if __name__ == "__main__":
     unittest.main()
