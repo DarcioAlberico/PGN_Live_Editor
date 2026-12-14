@@ -299,17 +299,33 @@ def _game_begun_on_this_page(out: list[str]) -> tuple[int, bool] | None:
     *Meu Sistema* e essa linha que acha o comeco de mais 5 partidas, e e ela que leva a linha
     principal do livro de 2 976 a 3 521 lances.
     Sem nenhum dos dois, a partida veio de antes, e o titulo nao tem para onde ir.
+
+    O separador perde para a linha do `1.` quando entre os dois ha lance numerado: sao as notas
+    finais da partida que acabou (`_notes_after_the_result`). No *Meu Sistema* elas punham a
+    partida Johner - Nimzovitsch inteira a comecar no lance 25, com 147 lances recusados.
     """
     first_move = None
     for cursor in range(len(out) - 1, -1, -1):
         line = out[cursor].strip()
         if line == _CLOSING_SEPARATOR:
+            if first_move is not None and _notes_after_the_result(out[cursor + 1 : first_move]):
+                return first_move, False
             return cursor, True
         if _PAGE_MARK_RE.match(line):
             break
         if first_move is None and _FIRST_MOVE_LINE_RE.match(line):
             first_move = cursor
     return None if first_move is None else (first_move, False)
+
+
+def _notes_after_the_result(lines: list[str]) -> bool:
+    """Entre o resultado e o `1.` da partida nova ha lance numerado: as notas finais da anterior.
+
+    `25.hxg5 1–0 / Após 25...Bg7 26.Ne5+ Bxe5 / ... / Esta partida ilustra... / 1.d4 Nf6`: o
+    titulo no lugar do resultado poria as notas da partida que acabou no comeco da nova, e a
+    partida nova comecaria no lance 25, sem posicao.
+    """
+    return any(_NUMBERED_MOVE_RE.search(line) for line in lines)
 
 
 def _drop_trailing_closer(out: list[str]) -> int:

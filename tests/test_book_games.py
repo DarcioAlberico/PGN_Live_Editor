@@ -132,6 +132,7 @@ class TitleAtTheFootOfThePageTests(unittest.TestCase):
         self.assertIn("1.d4 d5", game.body)
         self.assertIn("4.Bg5 Be7", game.body)
         self.assertIn("{Gambito inventado}", game.body)
+        self.assertIn("ilustrativa do centro", game.body)
 
     def test_the_game_reads_whole_in_the_parser(self):
         """O dano se mede no parser: a metade de baixo nao fica mais sem posicao."""
@@ -157,6 +158,24 @@ class TitleAtTheFootOfThePageTests(unittest.TestCase):
         self.assertEqual("A.Varandas", game.headers["White"])
         self.assertIn("1.d4 d5", game.body)
         self.assertIn("4.Bg5 Be7", game.body)
+
+    def test_the_notes_after_the_result_stay_out_of_the_new_game(self):
+        """Lances entre o resultado e o `1.` sao notas da partida que acabou: o titulo vai para o `1.`."""
+        page = (
+            "{ PDF página 10 }\n1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 0-1\n"
+            "Depois de 3...a6 4.Ba4 Nf6 as pretas igualam.\n"
+            "1.d4 d5 2.c4 e6 3.Nc3 Nf6\nAs pretas seguem firmes\n"
+            "10\nPartida 3\nA.Varandas - P.Negreiros\nVilnius, 1912\nGambito inventado\n"
+            "{ PDF página 11 }\nno centro.\n4.Bg5 Be7 5.e3 O-O\n"
+        )
+
+        game = segments(page, "pt")[-1]
+
+        self.assertEqual("A.Varandas", game.headers["White"])
+        self.assertNotIn("3...a6", game.body)
+        ast = TolerantParser(locale="pt").parse(PGNTokenizer().tokenize(game.body))
+        self.assertEqual(10, len(ast.moves))
+        self.assertTrue(all(move.is_valid for move in ast.moves))
 
     def test_a_title_whose_game_starts_on_the_next_page_stays_there(self):
         """A pagina de baixo comeca no `1.`: o titulo e da partida dela, nao da linha citada acima."""
