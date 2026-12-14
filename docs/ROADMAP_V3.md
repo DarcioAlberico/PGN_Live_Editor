@@ -87,6 +87,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 70 | O lance da legenda "Posição após" é citação, e a linha segue dele | 2 commits | ✅ 2026-12-12 (branch `fase-70`) |
 | 71 | O título que fecha a página vai para a partida que começou nela | 2 commits | ✅ 2026-12-13 (branch `fase-71`) |
 | 72 | O lance impresso acima do diagrama abre a partida do diagrama | 2 commits | ✅ 2026-12-13 (branch `fase-72`) |
+| 73 | A resposta das pretas sozinha na linha volta ao lance das brancas | 2 commits | ✅ 2026-12-13 (branch `fase-73`) |
 
 ---
 
@@ -2861,6 +2862,33 @@ lance impresso sozinho logo acima do diagrama, que virava variante falsa da part
 > - **Testes:** seis testes novos com partida inventada. Eles reprovam sem a regra, sem a
 >   conferência dos lances, sem a guarda da vez lida e sem a exigência do número. Suíte 2 558,
 >   portões verdes.
+
+---
+
+## Fase 73 — A resposta sozinha na linha
+
+**Objetivo:** a medição sobre a Fase 72 achou 187 lances entre chaves no *Meu Sistema*
+(`14.Bxg6+ {hxg6} 15.Qxg6+`): a resposta das pretas saía como comentário.
+
+> **Feita em 2026-12-13; o dono escolheu esta entre as opções da medição.**
+>
+> - **O defeito:** a coluna do *Meu Sistema* é estreita, e o livro imprime o par de lances
+>   partido em linhas curtas: `14.Bxg6+` numa, `hxg6` na de baixo.
+>   - Linha curta não bate na margem, e cada uma virava um parágrafo próprio.
+>   - O `hxg6` sozinho no dele não tinha lance vizinho e ia para a prosa; a linha seguia sem a
+>     resposta das pretas.
+> - **A regra** (`book_import._rejoin_lone_replies`, em `_to_chunks`): a linha que é só um lance
+>   sem número volta ao parágrafo de cima quando ele acaba num lance numerado das brancas.
+>   - Linha que não é lance, ou que vem depois de prosa ou de um lance das pretas, fica onde
+>     estava.
+> - **Nos quatro livros** (`testes-livros/fase-72/` → `testes-livros/fase-73/`):
+>   - *Meu Sistema*: não reconhecidos 3 167 → 2 569; lances no PGN 5 222 → 5 781; linha
+>     principal 3 521 → 3 841; lances entre chaves 187 → 18.
+>   - Mais 4 diagramas se juntam à própria linha (15 → 19), e o livro sai com 4 partidas a menos
+>     (301 → 297).
+>   - Os outros três livros saem com o PGN idêntico.
+> - **Testes:** seis testes novos com texto inventado. Eles reprovam sem a regra, sem a exigência
+>   do lance das brancas e sem a do lance sozinho. Suíte 2 564, portões verdes.
 
 ---
 
