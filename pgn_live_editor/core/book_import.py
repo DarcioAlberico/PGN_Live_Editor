@@ -50,7 +50,7 @@ from .book_games import mark_games
 from .candidates import ENGLISH_PIECE_LETTERS, LOCALE_PIECE_MAPS, PAWN_TO_LAST_RANK
 from .delimiters import comment_spans, in_comment, structural_chars
 from .descriptive import FALLBACK_ORDER, LANGUAGES, parse_descriptive
-from .diagram_lead import move_leads_into_diagrams
+from .diagram_lead import move_leads_into_diagrams, restart_games_after_diagrams
 from .diagram_merge import DiagramVerdict, merge_confirmed_diagrams
 from .fen_tools import DIAGRAM_MARK
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols, suffix_nag_pattern
@@ -400,6 +400,7 @@ class BookImportReport:
             ("diagrams", "{n} marcador(es) de diagrama"),
             ("merged_diagrams", "{n} diagrama(s) confirmado(s) pelos lances da própria partida"),
             ("diagram_leads", "{n} lance(s) de cima do diagrama passaram para a partida dele"),
+            ("diagram_restarts", "{n} partida(s) recomeçada(s) do lance 1 logo depois do diagrama"),
             ("exercises", "{n} exercício(s) viraram partidas"),
             ("games", "{n} partida(s) abertas pelo título"),
             ("results", "{n} partida(s) encerradas pelo resultado"),
@@ -1819,6 +1820,7 @@ def convert_book_text(text: str, options: BookImportOptions | None = None) -> Bo
     options = options or BookImportOptions()
     report = BookImportReport(text=text)
     text, report.stats["diagram_leads"] = move_leads_into_diagrams(text)
+    text, report.stats["diagram_restarts"] = restart_games_after_diagrams(text)
     marked = _mark_games(text, report) if options.exercises_to_games else text
     pieces = [
         region.text if region.verbatim else _convert_region(region.text, options, report)

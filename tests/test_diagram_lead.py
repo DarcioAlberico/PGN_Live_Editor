@@ -1,5 +1,7 @@
 """O lance impresso logo acima do diagrama abre a partida do diagrama (`core/diagram_lead.py`).
 
+E a partida que recomeca do lance 1 logo depois do diagrama abre partida propria.
+
 A forma e a do *Playing the Stonewall Dutch* -- a linha de lances sozinha, e o diagrama logo
 embaixo com a posicao de antes dela --, mas a partida e as frases sao inventadas: o texto dos
 livros nao entra no repositorio.
@@ -102,6 +104,75 @@ class LeadMoveOpensTheDiagramTests(unittest.TestCase):
         report = convert_book_text(page("Now 4...Nf6 is natural."), BookImportOptions(locale="en"))
 
         self.assertEqual(0, report.stats["diagram_leads"])
+
+
+#: Os lances que levam a posicao de `FEN`, desde o comeco.
+OPENING = "1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 4.Nc3"
+
+
+def restart(after: str, **kwargs: str):
+    return convert_book_text(block(**kwargs) + "\n" + after, BookImportOptions(locale="en"))
+
+
+class GameRestartedAfterTheDiagramTests(unittest.TestCase):
+    """A partida que recomeca do lance 1 logo depois do diagrama (`restart_games_after_diagrams`)."""
+
+    def test_the_moves_from_the_start_open_a_game_of_their_own(self):
+        report = restart(f"The diagram arises after the moves:\n{OPENING}\nBlack to play.\n")
+
+        diagram, game = split_games(report.text)
+
+        self.assertIn("arises", diagram.body)
+        self.assertNotIn("1.e4", diagram.body)
+        self.assertIn("1.e4 e5", game.body)
+        self.assertEqual(1, report.stats["diagram_restarts"])
+
+    def test_the_new_game_reads_whole_from_the_initial_position(self):
+        """O dano se mede no parser: lidos a partir do diagrama, nenhum lance era legal."""
+        text = restart(f"The diagram arises after the moves:\n{OPENING}\n").text
+
+        game = analyze(text)[-1]
+
+        self.assertEqual(chess.STARTING_FEN, game.start_fen)
+        self.assertEqual(7, game.move_count)
+        self.assertTrue(all(move.is_valid for move in game.ast.moves))
+
+    def test_the_game_starts_in_the_middle_of_the_line(self):
+        report = restart(f"It arises after {OPENING} and Black plays.\n")
+
+        diagram, game = split_games(report.text)
+
+        self.assertIn("It arises after", diagram.body)
+        self.assertIn("1.e4 e5", game.body)
+
+    def test_a_first_move_the_diagram_plays_stays_in_the_diagram_game(self):
+        """`1.d3` sai da posicao inicial, mas tambem do diagrama: a partida e a dele."""
+        report = restart("1.d3 d6 2.h3 h6\n")
+
+        self.assertEqual(0, report.stats["diagram_restarts"])
+
+    def test_only_the_first_move_of_white_restarts(self):
+        self.assertEqual(0, restart("4...Nf6 5.d3 d6\n").stats["diagram_restarts"])
+        self.assertEqual(0, restart("1...e5 2.Nf3 Nc6\n").stats["diagram_restarts"])
+        self.assertEqual(0, restart("2.Nf3 Nc6 3.Bc4\n").stats["diagram_restarts"])
+
+    def test_two_moves_must_come_from_the_initial_position(self):
+        self.assertEqual(0, restart("1.e4 Ke7 2.Nf3\n").stats["diagram_restarts"])
+        self.assertEqual(0, restart("1.e4\nWhite opens.\n").stats["diagram_restarts"])
+
+    def test_an_index_entry_keeps_its_label(self):
+        """`A) 1.e4 e5 12` e linha de indice: partida-la tirava o rotulo da linha."""
+        self.assertEqual(0, restart("A) 1.e4 e5 12\n").stats["diagram_restarts"])
+
+    def test_a_comment_line_is_not_read_for_moves(self):
+        """O `100.0%` do comentario tem cara de numero de lance; a linha de baixo e a que conta."""
+        report = restart(f"{{ confiança 100.0% }}\n{OPENING}\n")
+
+        self.assertEqual(1, report.stats["diagram_restarts"])
+
+    def test_the_search_stops_at_the_next_game(self):
+        self.assertEqual(0, restart(f"See below.\n=== Game 2 ===\n{OPENING}\n").stats["diagram_restarts"])
+        self.assertEqual(0, restart(f'See below.\n[Event "Game 2"]\n\n{OPENING}\n').stats["diagram_restarts"])
 
 
 if __name__ == "__main__":
