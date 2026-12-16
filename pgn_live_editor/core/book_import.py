@@ -1916,7 +1916,21 @@ def _repair_glyphs(text: str, options: BookImportOptions, report: BookImportRepo
         text, repaired = _BROKEN_HYPHEN_RE.subn("-", text)
         if repaired:
             report.notes.append(f"{repaired} hífen(s) quebrado(s) pelo extrator de PDF remontado(s).")
-    return _close_spaced_captures(text.translate(_STRUCTURAL_GLYPHS), report)
+    text, checks = _DAGGER_CHECK_RE.subn("+", text.translate(_STRUCTURAL_GLYPHS))
+    if checks:
+        report.notes.append(f"{checks} xeque(s) impressos como cruz (`†`) lidos como `+`.")
+    return _close_spaced_captures(text, report)
+
+
+#: A cruz colada ao fim de um lance (`23.Qe6†`) e o xeque da fonte da Chessage
+#: (*Playing the Stonewall Dutch*). Solta, ela nao e lance nem palavra, e
+#: `_classify` a dava por prosa: dois xeques seguidos (`23.Qe6† Kg7 24.Qe5†`)
+#: deixavam a resposta e o lance entre duas "palavras", e `_demote_citations`
+#: os lia como citacao e os punha no comentario. So depois do que acaba um
+#: lance: a casa (`Qe6†`), a promocao (`d1=Q†`) ou o roque, com letra ou com
+#: zero (`O-O†`, `0-0†`). Depois de outra letra nao, porque ai a cruz e a nota
+#: de rodape da prosa (`note†`).
+_DAGGER_CHECK_RE = re.compile(r"(?:(?<=[1-8])|(?<==[QRBN])|(?<=O-O)|(?<=0-0))†")
 
 
 #: A captura com espacos que o extrator de PDF entrega nos livros ingleses

@@ -2077,5 +2077,37 @@ class LoneReplyTests(unittest.TestCase):
         self.assertIn("{Rf1}", text)
 
 
+class DaggerCheckTests(unittest.TestCase):
+    """O xeque que a fonte do livro imprime como cruz (`_DAGGER_CHECK_RE`, em `_repair_glyphs`)."""
+
+    def convert(self, page: str) -> str:
+        return convert_book_text(page, BookImportOptions(locale="en")).text
+
+    def test_two_checks_in_a_row_stay_moves(self):
+        """Duas cruzes seguidas faziam da resposta e do lance do meio uma citacao entre chaves."""
+        text = self.convert("The king runs: 7.Nd5† Kd6 8.Nc4† Kc6 and Black is lost.\n")
+
+        self.assertIn("7.Nd5+ Kd6 8.Nc4+ Kc6", text)
+        self.assertNotIn("†", text)
+
+    def test_the_line_reads_whole_in_the_parser(self):
+        text = self.convert("1.e4 e5 2.Nf3 Nc6 3.Bc4 Nd4 4.Nxe5 Qg5 5.Bxf7† Ke7 6.Nc3 Qxg2 7.Nd5† Kd6 8.Nc4† Kc6\n")
+
+        ast = TolerantParser(locale="en").parse(PGNTokenizer().tokenize(text))
+
+        self.assertEqual(16, len(ast.moves))
+        self.assertTrue(all(move.is_valid for move in ast.moves))
+
+    def test_castling_with_letters_or_zeros_takes_the_check(self):
+        self.assertIn("4.O-O+ Nf6", self.convert("1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 4.O-O† Nf6\n"))
+        self.assertIn("4.0-0+ Nf6", self.convert("1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 4.0-0† Nf6\n"))
+
+    def test_the_promotion_takes_the_check(self):
+        self.assertIn("2.b8=Q+ Kh7", self.convert("1.b7 Kg8 2.b8=Q† Kh7\n"))
+
+    def test_the_footnote_mark_of_the_prose_stays(self):
+        self.assertIn("{See the note† below.}", self.convert("See the note† below.\n"))
+
+
 if __name__ == "__main__":
     unittest.main()
