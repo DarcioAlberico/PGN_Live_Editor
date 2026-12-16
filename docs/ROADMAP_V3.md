@@ -89,6 +89,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 72 | O lance impresso acima do diagrama abre a partida do diagrama | 2 commits | ✅ 2026-12-13 (branch `fase-72`) |
 | 73 | A resposta das pretas sozinha na linha volta ao lance das brancas | 2 commits | ✅ 2026-12-13 (branch `fase-73`) |
 | 74 | As notas depois do resultado ficam fora da partida nova | 2 commits | ✅ 2026-12-14 (branch `fase-74`) |
+| 75 | O xeque impresso como cruz (`†`) é lido como `+` | 2 commits | ✅ 2026-12-16 (branch `fase-75`) |
 
 ---
 
@@ -2919,6 +2920,33 @@ sem posição. A maior delas, Johner - Nimzovitsch, somava 147 lances recusados.
 > - **Testes:** um teste novo com texto inventado, e o teste do título agora exige que a prosa de
 >   apresentação fique com a partida. Eles reprovam sem a regra e com a regra sempre ligada.
 >   Suíte 2 565, portões verdes.
+
+---
+
+## Fase 75 — O xeque impresso como cruz
+
+**Objetivo:** a medição sobre a Fase 74 achou, no *Playing the Stonewall Dutch*, lances legais
+dentro de comentários: `23.Qe6 {† Kg7 24.Qe5 † Qf6 25.Qxf6 †} Kxf6`. Eram 29 primeiras recusas,
+que arrastavam outras 225.
+
+> **Feita em 2026-12-16; o dono escolheu esta entre as opções da medição.**
+>
+> - **O defeito:** a fonte da Chessage imprime o xeque como cruz colada ao lance (`23.Qe6†`).
+>   Solta, a cruz não é lance nem palavra, e `_classify` a dava por prosa. Com dois xeques
+>   seguidos, a resposta e o lance do meio ficavam entre duas "palavras", e
+>   `_demote_citations` os lia como citação e os punha no comentário.
+> - **A regra** (`book_import._DAGGER_CHECK_RE`, em `_repair_glyphs`): a cruz colada ao fim de um
+>   lance vira `+`. Vale depois da casa, da promoção (`d1=Q†`) e do roque com letra ou com zero.
+>   - Depois de outra letra a cruz é nota de rodapé da prosa (`note†`) e fica como está.
+> - **Nos quatro livros** (`testes-livros/fase-74/` → `testes-livros/fase-75/`):
+>   - *Stonewall*: não reconhecidos 2 044 → 1 698; lances no PGN 11 195 → 11 793; linha
+>     principal 6 121 → 6 478. As 530 cruzes viram `+`, e nenhuma sobra no PGN.
+>   - O livro sai com 5 partidas a menos (681 → 676): são 5 diagramas a mais juntados à
+>     partida deles (202 → 207), agora que os lances depois deles são legais.
+>   - Os outros três livros não usam a cruz e saem com o PGN idêntico.
+> - **Testes:** 5 testes novos com texto inventado (`DaggerCheckTests`), que reprovam sob cinco
+>   mutantes: sem a regra, com a cruz depois de qualquer letra, e sem cada um dos casos de
+>   roque e de promoção. Suíte 2 570, portões verdes.
 
 ---
 
