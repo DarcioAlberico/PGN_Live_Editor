@@ -90,6 +90,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 73 | A resposta das pretas sozinha na linha volta ao lance das brancas | 2 commits | ✅ 2026-12-13 (branch `fase-73`) |
 | 74 | As notas depois do resultado ficam fora da partida nova | 2 commits | ✅ 2026-12-14 (branch `fase-74`) |
 | 75 | O xeque impresso como cruz (`†`) é lido como `+` | 2 commits | ✅ 2026-12-16 (branch `fase-75`) |
+| 76 | A partida que recomeça do lance 1 depois do diagrama abre partida própria | 2 commits | ✅ 2026-12-16 (branch `fase-76`) |
 
 ---
 
@@ -2947,6 +2948,40 @@ que arrastavam outras 225.
 > - **Testes:** 5 testes novos com texto inventado (`DaggerCheckTests`), que reprovam sob cinco
 >   mutantes: sem a regra, com a cruz depois de qualquer letra, e sem cada um dos casos de
 >   roque e de promoção. Suíte 2 570, portões verdes.
+
+---
+
+## Fase 76 — A partida que recomeça do lance 1 depois do diagrama
+
+**Objetivo:** a medição sobre a Fase 75 achou, no *Meu Sistema*, partidas de diagrama cujo
+primeiro lance é o `1.` de uma partida desde o começo (`O diagrama 135 mostra uma posição que
+surge após os lances: 1.e4 e5 2.Nf3 ...`). Lidos a partir da posição do diagrama, nenhum
+desses lances é legal, e a partida inteira era recusada.
+
+> **Feita em 2026-12-16; o dono escolheu esta entre as opções da medição.**
+>
+> - **A regra** (`diagram_lead.restart_games_after_diagrams`, logo depois de
+>   `move_leads_into_diagrams`): quando o primeiro lance numerado depois do bloco é o `1.` das
+>   brancas, os dois primeiros lances saem da posição inicial e o primeiro não sai do diagrama,
+>   o separador `=== ===` entra antes do `1.`, partindo a linha se preciso.
+>   - O diagrama fica com a prosa que o apresenta.
+>   - A entrada de índice com rótulo (`A) 1.d4 e6 2.Nf3 f5 252`) fica como está: partida, ela
+>     deixava de ser lida como índice.
+>   - A busca para no cabeçalho ou no separador seguinte, com título ou sem.
+> - **Nos quatro livros** (`testes-livros/fase-75/` → `testes-livros/fase-76/`):
+>   - *Meu Sistema*: 14 partidas abertas; não reconhecidos 2 424 → 2 235; linha principal
+>     3 862 → 4 045; lances no PGN 5 764 → 6 077; partidas 299 → 310.
+>   - *Stonewall*: 3 partidas abertas (aberturas de capítulo); não reconhecidos 1 698 → 1 689;
+>     linha principal 6 478 → 6 507.
+>   - *Hansen*: 1 partida aberta e os mesmos lances (o reparo `initial` já a lia).
+>   - *100 Finais*: PGN idêntico.
+>   - De bônus, 3 diagramas a mais se juntam à partida deles (*Meu Sistema* 19 → 20,
+>     *Stonewall* 207 → 209).
+> - **O que ficou:** as variantes de lances anteriores ao diagrama, penduradas na raiz da
+>   partida dele (no *Stonewall*, 60 primeiras recusas e 150 com as arrastadas), não têm
+>   conserto claro: a parte da partida a que elas pertencem ficou antes do diagrama.
+> - **Testes:** 9 testes novos com texto inventado (`GameRestartedAfterTheDiagramTests`), que
+>   reprovam sob nove mutantes. Suíte 2 579, portões verdes.
 
 ---
 
