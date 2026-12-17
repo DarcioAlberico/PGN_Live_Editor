@@ -60,6 +60,32 @@ Compatibilidade com o launcher antigo:
 uv run python main.py
 ```
 
+## Linha de comando
+
+Com um comando o programa trabalha sem abrir janela. Cada comando passa pelo mesmo caminho
+da janela: o conversor de livro, a análise, a exportação e a conferência do motor.
+
+```powershell
+uv run pgn-live-editor converter livro.pdf --projeto livro.plez   # PDF, .jsonl ou texto -> PGN
+uv run pgn-live-editor verificar livro.plez                       # um alerta por linha
+uv run pgn-live-editor exportar livro.plez -o livro.html          # PGN, HTML, JSON ou texto
+uv run pgn-live-editor motor partida.pgn --partida 3 --tempo 200  # conferência com o Stockfish
+uv run pgn-live-editor --ajuda
+```
+
+- **Entrada:** projeto `.plez` (lido com o idioma, o dicionário e os alertas silenciados
+  dele), `.pdf` (reconhecido como na janela, com o extra `diagram-ocr`), `.jsonl` (as páginas
+  já reconhecidas) ou texto (`.txt`, `.pgn`).
+- **Idioma:** `--idioma auto` (o padrão) detecta a notação pelo texto; `pt`, `en`, `es`, `de`,
+  `fr` e `it` forçam um.
+- **Saída:** um alerta por linha, no formato `arquivo:linha:coluna: severidade CÓDIGO: mensagem`.
+  Com `--json` sai um objeto só, para outro programa ler.
+- **Código de saída:** 0 sem problema; 1 quando o `verificar` acha erro; 2 para entrada ou
+  opção inválida.
+
+A linha de comando é a do programa instalado pelo `uv` ou pelo `pip`. O `.exe` empacotado não
+tem console, e por isso não mostra o que ela escreve.
+
 ## Fluxo de trabalho
 
 1. **Colar** o texto do PDF (ou **importar** um `.pgn`/`.txt` com `Ctrl+I`).

@@ -13,6 +13,15 @@ def main() -> None:
 
         raise SystemExit(run_worker(sys.argv[2:]))
 
+    # Linha de comando (`converter`, `verificar`, `exportar`, `motor`): trabalha e sai
+    # sem abrir janela nem criar a QApplication (`cli.py`).
+    from .cli import is_cli_call
+
+    if is_cli_call(sys.argv[1:]):
+        from .cli import main as cli_main
+
+        raise SystemExit(cli_main(sys.argv[1:]))
+
     # `--diagnostico ARQUIVO` grava o diagnostico e sai, sem abrir janela: e o
     # jeito de conferir um executavel empacotado (que nao tem console) e de
     # mandar o relatorio para suporte.

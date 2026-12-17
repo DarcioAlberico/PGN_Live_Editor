@@ -1,0 +1,605 @@
+"""Linha de comando: converter, verificar, exportar e conferir com o motor, sem abrir janela.
+
+Uso: ``pgn-live-editor <comando> [opcoes]``. Sem comando o programa abre a janela, como
+sempre; ``pgn-live-editor --ajuda`` lista os comandos.
+
+Cada comando passa pelo mesmo caminho da janela -- o conversor de livro, a analise, a
+exportacao e a varredura do motor sao as funcoes que ela chama --, entao a saida da
+linha de comando e a da janela nao divergem. O projeto `.plez` entra com a configuracao
+dele (idioma, dicionario, alertas silenciados), como a janela o abre.
+
+A saida em texto e uma linha por achado, no formato dos compiladores
+(``arquivo:linha:coluna: severidade CODIGO: mensagem``); com ``--json`` sai um objeto so,
+para outro programa ler. Codigo de saida: 0 sem problema, 1 quando ha erro de leitura no
+texto (``verificar``) ou nada a gravar, 2 para entrada ou opcao invalida.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, TextIO
+
+from .core.book_import import BookImportOptions, convert_book_text
+from .core.diagram_merge import apply_diagram_verdicts
+from .core.diagram_review import upsert_record
+from .core.issues import Issue
+from .core.notation_detect import detect_notation_locale
+from .core.substitutions import Dictionary
+
+if TYPE_CHECKING:
+    from .services.engine_service import EngineSettings
+    from .services.parse_worker import SegmentAnalysis
+
+#: Os comandos; qualquer outro primeiro argumento abre a janela.
+COMMANDS = ("converter", "verificar", "exportar", "motor")
+#: O que tambem cai aqui em vez de abrir a janela: o pedido de ajuda.
+HELP_FLAGS = ("-h", "--help", "--ajuda", "ajuda")
+
+EXIT_OK = 0
+EXIT_PROBLEMS = 1
+EXIT_USAGE = 2
+
+#: O idioma quando o texto nao diz o dele: o mesmo padrao da janela.
+DEFAULT_LOCALE = "pt"
+AUTO_LOCALE = "auto"
+#: Mesma lista de `services.preferences_service.LOCALES`, sem importar o modulo de preferencias.
+LOCALE_CHOICES = ("pt", "en", "es", "de", "fr", "it")
+
+#: Formato de saida do `exportar` pela extensao do arquivo.
+FORMAT_BY_SUFFIX = {".pgn": "pgn", ".html": "html", ".htm": "html", ".json": "json", ".txt": "texto"}
+FORMATS = ("pgn", "html", "json", "texto")
+SUFFIX_BY_FORMAT = {"pgn": ".pgn", "html": ".html", "json": ".json", "texto": ".txt"}
+
+SEVERITY_ORDER = ("error", "warning", "info")
+
+
+class CliError(Exception):
+    """Entrada ou opcao que o comando nao pode atender; a mensagem vai para a pessoa."""
+
+
+@dataclass
+class Document:
+    """O texto a analisar e a configuracao com que a janela o leria."""
+
+    source: Path
+    text: str
+    locale: str
+    main_line_locale: str = ""
+    dictionary: Dictionary = field(default_factory=Dictionary)
+    ignored_tokens: tuple[str, ...] = ()
+    #: Os registros de diagrama do reconhecimento do PDF (`.jsonl`/`.pdf`) ou do projeto.
+    records: list[dict[str, object]] = field(default_factory=list)
+    #: O resumo do reconhecimento do PDF; vazio para as outras entradas.
+    recognition: str = ""
+    from_project: bool = False
+
+
+@dataclass(frozen=True)
+class Finding:
+    """Um alerta com o lugar dele no texto analisado."""
+
+    game: int
+    line: int
+    column: int
+    issue: Issue
+
+    def as_dict(self) -> dict[str, object]:
+        issue = self.issue
+        return {
+            "partida": self.game,
+            "linha": self.line,
+            "coluna": self.column,
+            "severidade": issue.severity,
+            "codigo": issue.code,
+            "mensagem": issue.message,
+            "texto": issue.raw_text,
+            "candidatos": [candidate.san for candidate in issue.candidates],
+        }
+
+    def as_line(self, source: Path) -> str:
+        issue = self.issue
+        shown = f" [{issue.raw_text}]" if issue.raw_text else ""
+        return f"{source}:{self.line}:{self.column}: {issue.severity} {issue.code}: {issue.message}{shown}"
+
+
+# ----------------------------------------------------------------------
+# Entrada
+# ----------------------------------------------------------------------
+
+
+def _pick_locale(requested: str, text: str, fallback: str = DEFAULT_LOCALE) -> str:
+    if requested != AUTO_LOCALE:
+        return requested
+    return detect_notation_locale(text) or fallback
+
+
+def _read_pages(path: Path) -> list[dict[str, object]]:
+    """As paginas do reconhecimento; linha torta e o arquivo inteiro recusado com o numero dela."""
+    pages: list[dict[str, object]] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            page = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise CliError(f"{path}:{number}: linha que não é JSON ({exc.msg}).") from exc
+        if not isinstance(page, dict):
+            raise CliError(f"{path}:{number}: a linha não é uma página do reconhecimento.")
+        pages.append(page)
+    return pages
+
+
+def _from_pages(path: Path, pages: list[dict[str, object]], requested_locale: str) -> Document:
+    from .services.pdf_document import full_pdf_document
+
+    text, records, summary = full_pdf_document(pages)
+    return Document(
+        source=path, text=text, locale=_pick_locale(requested_locale, text), records=records, recognition=summary
+    )
+
+
+def _relay_progress(line: str, err: TextIO) -> None:
+    """`PROGRESS feitas total diagramas_da_pagina diagramas` do worker, em portugues."""
+    parts = line.split()
+    if len(parts) == 5 and parts[0] == "PROGRESS":
+        _tag, done, total, _page_diagrams, diagrams = parts
+        print(f"Página {done} de {total}, {diagrams} diagrama(s) até aqui", file=err, flush=True)
+
+
+def recognize_pdf(path: Path, output: Path, err: TextIO, command: Sequence[str] | None = None) -> None:
+    """Roda o reconhecimento do PDF inteiro no processo filho, como a janela faz.
+
+    O filho e o mesmo `--worker full-pdf` da janela: precisa do extra `diagram-ocr`.
+    O progresso sai em `err`; o fim do `stderr` do filho vai na mensagem de falha.
+    """
+    from .services.worker_commands import worker_command
+
+    argv = list(command) if command is not None else worker_command("full-pdf", str(path), "--output", str(output))
+    tail: list[str] = []
+    with subprocess.Popen(
+        argv, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace"
+    ) as process:
+        assert process.stderr is not None
+        for line in process.stderr:
+            if line.startswith("PROGRESS "):
+                _relay_progress(line, err)
+            else:
+                tail = [*tail, line.rstrip("\n")][-20:]
+    if process.returncode != 0:
+        detail = "\n".join(tail).strip() or f"código de saída {process.returncode}"
+        raise CliError(f"O reconhecimento do PDF falhou: {detail}")
+
+
+def _from_project(path: Path, requested_locale: str) -> Document:
+    from .services.dictionary_service import DictionaryService
+    from .services.project_service import load_project
+
+    project = load_project(path)
+    service = DictionaryService(locale=project.meta.dictionary_locale)
+    service.set_project(project.dictionary)
+    locale = project.meta.notation_locale if requested_locale == AUTO_LOCALE else requested_locale
+    return Document(
+        source=path,
+        text=project.raw_text,
+        locale=locale,
+        main_line_locale=project.meta.main_line_locale,
+        dictionary=service.merged(),
+        ignored_tokens=tuple(project.state.ignored_issue_tokens),
+        records=list(project.state.diagram_records),
+        from_project=True,
+    )
+
+
+def read_document(path: Path, requested_locale: str, err: TextIO) -> Document:
+    """Le a entrada pelo tipo do arquivo: projeto, paginas do reconhecimento, PDF ou texto."""
+    if not path.is_file():
+        raise CliError(f"Arquivo não encontrado: {path}")
+    suffix = path.suffix.lower()
+    if suffix == ".plez":
+        return _from_project(path, requested_locale)
+    if suffix == ".jsonl":
+        return _from_pages(path, _read_pages(path), requested_locale)
+    if suffix == ".pdf":
+        with tempfile.TemporaryDirectory(prefix="pgn-live-editor-pdf-") as scratch:
+            pages_path = Path(scratch) / "paginas.jsonl"
+            recognize_pdf(path, pages_path, err)
+            return _from_pages(path, _read_pages(pages_path), requested_locale)
+    from .services.project_service import import_text_file
+
+    text = import_text_file(path)
+    return Document(source=path, text=text, locale=_pick_locale(requested_locale, text))
+
+
+# ----------------------------------------------------------------------
+# Analise
+# ----------------------------------------------------------------------
+
+
+def analyze(document: Document) -> list[SegmentAnalysis]:
+    """As partidas do texto analisadas com a configuracao do documento."""
+    from .services.parse_worker import ParseConfig, ParsePipeline
+
+    config = ParseConfig.build(
+        locale=document.locale,
+        main_line_locale=document.main_line_locale,
+        dictionary=document.dictionary,
+        ignored_tokens=document.ignored_tokens,
+    )
+    return ParsePipeline(config).analyze_all(document.text)
+
+
+def _line_starts(text: str) -> list[int]:
+    starts = [0]
+    starts.extend(index + 1 for index, char in enumerate(text) if char == "\n")
+    return starts
+
+
+def _position(starts: list[int], offset: int) -> tuple[int, int]:
+    """Linha e coluna (contadas de 1) do caractere `offset` do texto."""
+    from bisect import bisect_right
+
+    line = bisect_right(starts, offset)
+    return line, offset - starts[line - 1] + 1
+
+
+def locate(text: str, games: Iterable[tuple[SegmentAnalysis, Sequence[Issue]]]) -> list[Finding]:
+    """Os alertas de cada partida, com a posicao deles no texto inteiro.
+
+    O `raw_start` ja conta do inicio do documento: e o mesmo indice que o painel de
+    alertas entrega ao editor para selecionar o trecho.
+    """
+    starts = _line_starts(text)
+    findings: list[Finding] = []
+    for analysis, issues in games:
+        for issue in issues:
+            line, column = _position(starts, issue.raw_start)
+            findings.append(Finding(game=analysis.segment.index + 1, line=line, column=column, issue=issue))
+    return findings
+
+
+def _severity_counts(findings: Sequence[Finding]) -> dict[str, int]:
+    counts: Counter[str] = Counter(finding.issue.severity for finding in findings)
+    return {severity: counts[severity] for severity in SEVERITY_ORDER}
+
+
+# ----------------------------------------------------------------------
+# Saida
+# ----------------------------------------------------------------------
+
+
+def _emit(out: TextIO, as_json: bool, payload: dict[str, object], lines: Sequence[str]) -> None:
+    if as_json:
+        out.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+        return
+    for line in lines:
+        out.write(line + "\n")
+
+
+def _game_count(analyses: Sequence[SegmentAnalysis]) -> tuple[int, int]:
+    with_moves = [analysis for analysis in analyses if analysis.move_count]
+    return len(with_moves), sum(analysis.move_count for analysis in with_moves)
+
+
+# ----------------------------------------------------------------------
+# Comandos
+# ----------------------------------------------------------------------
+
+
+def _output_path(args_output: str | None, source: Path, suffix: str) -> Path:
+    target = Path(args_output) if args_output else source.with_suffix(suffix)
+    if target.resolve() == source.resolve():
+        raise CliError(f"A saída não pode ser o próprio arquivo de entrada: {target}")
+    return target
+
+
+def cmd_converter(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    """Texto do livro (ou o reconhecimento do PDF) -> PGN, pelo conversor da janela."""
+    from .services.export_service import build_book_pgn, write_pgn
+    from .services.parse_worker import build_games_for_export
+    from .services.project_service import Project, save_project
+
+    source = Path(args.entrada)
+    document = read_document(source, args.idioma, err)
+    if document.from_project:
+        raise CliError("O projeto já está convertido: use `exportar` para tirar o PGN dele.")
+    target = _output_path(args.saida, source, ".pgn")
+
+    report = convert_book_text(document.text, BookImportOptions(locale=document.locale))
+    project = Project(raw_text="")
+    for record in document.records:
+        upsert_record(project.state.diagram_records, record)
+    acceptance = apply_diagram_verdicts(report.text, project.state.diagram_records, report.diagram_verdicts)
+    converted = replace(document, text=acceptance.text)
+    analyses = analyze(converted)
+    pgn_text, book = build_book_pgn(build_games_for_export(analyses))
+    if not pgn_text.strip():
+        raise CliError(f"Nenhuma partida para gravar. {book.summary()}")
+    write_pgn(target, pgn_text)
+
+    saved_project = None
+    if args.projeto:
+        project.raw_text = converted.text
+        project.meta.title = args.titulo or source.stem
+        project.meta.source = source.name
+        project.meta.locale = project.meta.notation_locale = document.locale
+        if source.suffix.lower() == ".pdf":
+            project.state.pdf_path = str(source)
+        saved_project = save_project(project, Path(args.projeto))
+
+    findings = locate(converted.text, [(analysis, analysis.ast.issues) for analysis in analyses])
+    games, moves = _game_count(analyses)
+    counts = _severity_counts(findings)
+    payload: dict[str, object] = {
+        "comando": "converter",
+        "entrada": str(source),
+        "idioma": document.locale,
+        "pgn": str(target),
+        "projeto": str(saved_project) if saved_project else None,
+        "reconhecimento": document.recognition or None,
+        "partidas": games,
+        "lances": moves,
+        "alertas": counts,
+        "exportacao": book.summary(),
+        "partidas_exportadas": book.games,
+        "quarentena": len(book.quarantined),
+    }
+    lines = [line for line in [document.recognition] if line]
+    lines += [
+        f"Idioma da notação: {document.locale}",
+        f"{games} partida(s) com lances, {moves} lance(s); "
+        f"{counts['error']} erro(s), {counts['warning']} aviso(s), {counts['info']} nota(s)",
+        book.summary(),
+        f"PGN gravado em {target}",
+    ]
+    if saved_project:
+        lines.append(f"Projeto gravado em {saved_project}")
+    _emit(out, args.json, payload, lines)
+    return EXIT_OK
+
+
+def cmd_verificar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    """Os alertas da analise, um por linha; sai com 1 se algum for erro."""
+    source = Path(args.entrada)
+    document = read_document(source, args.idioma, err)
+    analyses = analyze(document)
+    findings = locate(document.text, [(analysis, analysis.ast.issues) for analysis in analyses])
+    if args.so_erros:
+        findings = [finding for finding in findings if finding.issue.severity == "error"]
+    games, moves = _game_count(analyses)
+    counts = _severity_counts(findings)
+    payload: dict[str, object] = {
+        "comando": "verificar",
+        "entrada": str(source),
+        "idioma": document.locale,
+        "partidas": games,
+        "lances": moves,
+        "alertas": counts,
+        "problemas": [finding.as_dict() for finding in findings],
+    }
+    lines = [finding.as_line(source) for finding in findings]
+    lines.append(
+        f"{games} partida(s), {moves} lance(s): "
+        f"{counts['error']} erro(s), {counts['warning']} aviso(s), {counts['info']} nota(s)"
+    )
+    _emit(out, args.json, payload, lines)
+    return EXIT_PROBLEMS if counts["error"] else EXIT_OK
+
+
+def _format_for(args: argparse.Namespace, target: Path) -> str:
+    if args.formato:
+        return str(args.formato)
+    chosen = FORMAT_BY_SUFFIX.get(target.suffix.lower())
+    if chosen is None:
+        raise CliError(f"Não sei o formato de {target.name}: use --formato ({', '.join(FORMATS)}).")
+    return chosen
+
+
+def cmd_exportar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    """As partidas do texto ou do projeto em PGN, HTML, JSON estrutural ou texto normalizado."""
+    from .services.durable_io import write_durable_text
+    from .services.export_service import (
+        build_book_pgn,
+        build_html,
+        build_normalized_text,
+        build_structural_json,
+        write_pgn,
+    )
+    from .services.parse_worker import build_games_for_export
+
+    source = Path(args.entrada)
+    target = _output_path(args.saida, source, SUFFIX_BY_FORMAT[args.formato or "pgn"])
+    chosen = _format_for(args, target)
+    document = read_document(source, args.idioma, err)
+    games = build_games_for_export(analyze(document))
+    if not games:
+        raise CliError("Nenhuma partida para exportar.")
+    summary = f"{len(games)} partida(s)"
+    if chosen == "pgn":
+        pgn_text, book = build_book_pgn(games)
+        if not pgn_text.strip():
+            raise CliError(f"Nenhuma partida para gravar. {book.summary()}")
+        write_pgn(target, pgn_text)
+        summary = book.summary()
+    else:
+        builders = {"html": build_html, "json": build_structural_json, "texto": build_normalized_text}
+        write_durable_text(target, builders[chosen](games))
+    payload: dict[str, object] = {
+        "comando": "exportar",
+        "entrada": str(source),
+        "saida": str(target),
+        "formato": chosen,
+        "partidas": len(games),
+        "resumo": summary,
+    }
+    _emit(out, args.json, payload, [summary, f"{chosen.upper()} gravado em {target}"])
+    return EXIT_OK
+
+
+def _engine_settings(args: argparse.Namespace) -> EngineSettings:
+    """As regulagens salvas pela janela, com o que a linha de comando trocar por cima."""
+    from .services.engine_service import load_engine_settings
+
+    saved = load_engine_settings()
+    return replace(
+        saved,
+        path=args.motor_caminho or saved.path,
+        movetime_ms=saved.movetime_ms if args.tempo is None else args.tempo,
+        depth=saved.depth if args.profundidade is None else args.profundidade,
+        threshold_cp=saved.threshold_cp if args.limiar is None else args.limiar,
+        include_variations=saved.include_variations and not args.sem_variantes,
+    )
+
+
+def _wanted_games(analyses: Sequence[SegmentAnalysis], numbers: Sequence[int] | None) -> list[SegmentAnalysis]:
+    with_moves = [analysis for analysis in analyses if analysis.move_count]
+    if not numbers:
+        return with_moves
+    wanted = set(numbers)
+    chosen = [analysis for analysis in with_moves if analysis.segment.index + 1 in wanted]
+    missing = sorted(wanted - {analysis.segment.index + 1 for analysis in chosen})
+    if missing:
+        raise CliError(f"Partida(s) sem lances ou inexistente(s): {', '.join(map(str, missing))}")
+    return chosen
+
+
+def cmd_motor(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    """A varredura do motor da janela: lances que derrubam a avaliacao, partida a partida."""
+    from .services.engine_service import EngineSession, EngineUnavailable, scan_game
+
+    source = Path(args.entrada)
+    document = read_document(source, args.idioma, err)
+    chosen = _wanted_games(analyze(document), args.partida)
+    settings = _engine_settings(args)
+    scanned_games = []
+    try:
+        with EngineSession(settings) as session:
+            for number, analysis in enumerate(chosen, start=1):
+                print(f"Partida {analysis.segment.index + 1} ({number} de {len(chosen)})", file=err, flush=True)
+                report = scan_game(analysis.ast, analysis.start_fen, session.evaluate, settings)
+                scanned_games.append((analysis, report))
+    except EngineUnavailable as exc:
+        raise CliError(str(exc)) from exc
+    findings = locate(document.text, [(analysis, report.issues) for analysis, report in scanned_games])
+    scanned = sum(report.scanned_moves for _analysis, report in scanned_games)
+    counts = _severity_counts(findings)
+    payload: dict[str, object] = {
+        "comando": "motor",
+        "entrada": str(source),
+        "partidas": len(chosen),
+        "lances_conferidos": scanned,
+        "alertas": counts,
+        "problemas": [finding.as_dict() for finding in findings],
+    }
+    lines = [finding.as_line(source) for finding in findings]
+    lines.append(
+        f"{len(chosen)} partida(s), {scanned} lance(s) conferido(s): "
+        f"{counts['error']} erro(s), {counts['warning']} suspeita(s), {counts['info']} nota(s)"
+    )
+    _emit(out, args.json, payload, lines)
+    return EXIT_OK
+
+
+# ----------------------------------------------------------------------
+# Argumentos
+# ----------------------------------------------------------------------
+
+
+def _locale_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--idioma",
+        choices=(AUTO_LOCALE, *LOCALE_CHOICES),
+        default=AUTO_LOCALE,
+        help="idioma da notação; 'auto' detecta pelo texto (padrão), e o projeto usa o dele",
+    )
+
+
+def _json_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--json", action="store_true", help="um objeto JSON na saída, para outro programa ler")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="pgn-live-editor",
+        description="Sem comando, abre a janela. Com um comando, trabalha sem janela.",
+        epilog="Entrada: .plez (projeto), .pdf, .jsonl (páginas já reconhecidas), ou texto (.txt, .pgn).",
+    )
+    commands = parser.add_subparsers(dest="comando", required=True, metavar="comando")
+
+    converter = commands.add_parser("converter", help="texto ou PDF do livro -> PGN, pelo conversor de livro")
+    converter.add_argument("entrada")
+    converter.add_argument("-o", "--saida", help="o PGN; padrão: a entrada com .pgn")
+    converter.add_argument("--projeto", help="grava também o projeto .plez com o texto convertido")
+    converter.add_argument("--titulo", help="título do projeto; padrão: o nome da entrada")
+    _locale_option(converter)
+    _json_option(converter)
+
+    verificar = commands.add_parser("verificar", help="lista os alertas da análise; sai com 1 se houver erro")
+    verificar.add_argument("entrada")
+    verificar.add_argument("--so-erros", action="store_true", help="só os alertas de severidade erro")
+    _locale_option(verificar)
+    _json_option(verificar)
+
+    exportar = commands.add_parser("exportar", help="partidas em PGN, HTML, JSON estrutural ou texto")
+    exportar.add_argument("entrada")
+    exportar.add_argument("-o", "--saida", help="o arquivo de saída; o formato sai da extensão")
+    exportar.add_argument("--formato", choices=FORMATS, help="força o formato, seja qual for a extensão")
+    _locale_option(exportar)
+    _json_option(exportar)
+
+    motor = commands.add_parser("motor", help="confere as partidas com o motor UCI (Stockfish)")
+    motor.add_argument("entrada")
+    motor.add_argument("--partida", type=int, action="append", help="só esta partida (repita para mais de uma)")
+    motor.add_argument("--tempo", type=int, help="milissegundos por posição")
+    motor.add_argument("--profundidade", type=int, help="profundidade fixa em vez de tempo")
+    motor.add_argument("--limiar", type=int, help="queda mínima, em centipeões, para suspeitar do lance")
+    motor.add_argument("--sem-variantes", action="store_true", help="só a linha principal")
+    motor.add_argument("--motor", dest="motor_caminho", help="caminho do executável UCI")
+    _locale_option(motor)
+    _json_option(motor)
+    return parser
+
+
+HANDLERS: dict[str, Callable[[argparse.Namespace, TextIO, TextIO], int]] = {
+    "converter": cmd_converter,
+    "verificar": cmd_verificar,
+    "exportar": cmd_exportar,
+    "motor": cmd_motor,
+}
+
+
+def is_cli_call(argv: Sequence[str]) -> bool:
+    """O primeiro argumento pede a linha de comando, e nao a janela."""
+    return bool(argv) and (argv[0] in COMMANDS or argv[0] in HELP_FLAGS)
+
+
+def main(argv: Sequence[str], out: TextIO | None = None, err: TextIO | None = None) -> int:
+    from .services.worker_commands import stream_in_utf8
+
+    if out is None:
+        stream_in_utf8(sys.stdout)
+        out = sys.stdout
+    if err is None:
+        stream_in_utf8(sys.stderr)
+        err = sys.stderr
+    arguments = ["--help"] if list(argv[:1]) in (["--ajuda"], ["ajuda"]) else list(argv)
+    parser = build_parser()
+    try:
+        args = parser.parse_args(arguments)
+    except SystemExit as exc:
+        return int(exc.code or 0)
+    try:
+        return HANDLERS[args.comando](args, out, err)
+    except CliError as exc:
+        print(f"erro: {exc}", file=err)
+        return EXIT_USAGE
+    except OSError as exc:
+        print(f"erro: {exc}", file=err)
+        return EXIT_USAGE

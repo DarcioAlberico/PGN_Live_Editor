@@ -91,7 +91,7 @@ docstring-code-format = true
 [tool.mypy]
 python_version = "3.12"
 ignore_missing_imports = true
-files = ["pgn_live_editor/core", "pgn_live_editor/services"]
+files = ["pgn_live_editor/core", "pgn_live_editor/services", "pgn_live_editor/cli.py"]
 
 # Catraca da `ui/` (R-703), conferida por `tools/ci/mypy_ratchet.py` no CI. Cada
 # linha do `baseline` e o teto de erros de um arquivo que ainda nao esta limpo: o

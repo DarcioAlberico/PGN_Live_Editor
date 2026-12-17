@@ -1,0 +1,451 @@
+"""A linha de comando (Fase 78): os quatro comandos pelo mesmo caminho da janela.
+
+Texto e partidas inventados; nada de livro de verdade. O que se confere aqui e o que a
+linha de comando acrescenta: de onde vem a configuracao, onde cai cada alerta no texto,
+o codigo de saida, o formato da saida e o processo filho do PDF.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import _isolation  # noqa: F401
+import chess.pgn
+
+from pgn_live_editor import cli
+from pgn_live_editor.services import engine_service
+from pgn_live_editor.services.engine_service import EngineUnavailable, ScanReport
+from pgn_live_editor.services.project_service import Project, load_project, save_project
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+#: Duas partidas; o lance torto da segunda esta na linha 8, coluna 7.
+TWO_GAMES = '[Event "A"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n\n[Event "B"]\n\n1. d4 d5\n2. c4 Qz7 3. e3 1-0\n'
+CLEAN_GAME = '[Event "A"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n'
+BOOK_TEXT = "Capitulo 1\n\nDepois de 1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 as brancas jogam 4.Ba4 Nf6 5.O-O com jogo normal.\n"
+#: Notacao em portugues: so le sem erro com o idioma `pt`.
+PORTUGUESE = "1. e4 e5 2. Cf3 Cc6 3. Bb5 a6 1-0\n"
+
+
+def run(*argv: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    code = cli.main(list(argv), out=out, err=err)
+    return code, out.getvalue(), err.getvalue()
+
+
+def mainline(pgn_path: Path) -> list[str]:
+    with pgn_path.open(encoding="utf-8") as handle:
+        game = chess.pgn.read_game(handle)
+    assert game is not None
+    board = game.board()
+    sans = []
+    for move in game.mainline_moves():
+        sans.append(board.san(move))
+        board.push(move)
+    return sans
+
+
+class TempDirTest(unittest.TestCase):
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory(prefix="pgn-cli-")
+        self.addCleanup(self._dir.cleanup)
+        self.dir = Path(self._dir.name)
+
+    def write(self, name: str, text: str) -> Path:
+        path = self.dir / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def project(self, name: str, text: str, locale: str) -> Path:
+        project = Project(raw_text=text)
+        project.meta.notation_locale = locale
+        return save_project(project, self.dir / name)
+
+
+class DispatchTests(unittest.TestCase):
+    def test_commands_and_help_go_to_the_command_line(self):
+        for argv in (["converter", "x"], ["verificar"], ["exportar"], ["motor"], ["--ajuda"], ["-h"], ["ajuda"]):
+            self.assertTrue(cli.is_cli_call(argv), argv)
+
+    def test_anything_else_opens_the_window(self):
+        for argv in ([], ["livro.pgn"], ["--worker", "full-pdf"], ["--diagnostico", "x.txt"], ["Converter"]):
+            self.assertFalse(cli.is_cli_call(argv), argv)
+
+    def test_help_lists_the_four_commands_and_exits_zero(self):
+        buffer = io.StringIO()
+        with mock.patch.object(sys, "stdout", buffer):
+            code = cli.main(["--ajuda"], out=io.StringIO(), err=io.StringIO())
+        self.assertEqual(0, code)
+        for command in cli.COMMANDS:
+            self.assertIn(command, buffer.getvalue())
+
+    def test_a_bad_option_is_a_usage_error(self):
+        with mock.patch.object(sys, "stderr", io.StringIO()):
+            code = cli.main(["verificar"], out=io.StringIO(), err=io.StringIO())
+        self.assertEqual(cli.EXIT_USAGE, code)
+
+
+class VerifyTests(TempDirTest):
+    def test_each_finding_points_at_its_line_and_column_in_the_whole_text(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+
+        code, out, _err = run("verificar", str(source))
+
+        self.assertEqual(cli.EXIT_PROBLEMS, code)
+        first = out.splitlines()[0]
+        self.assertTrue(first.startswith(f"{source}:8:7: error UNRECOGNIZED_MOVE:"), first)
+        self.assertIn("[Qz7]", first)
+        self.assertTrue(out.splitlines()[-1].startswith("2 partida(s)"))
+
+    def test_json_names_the_game_and_the_candidates(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+
+        code, out, _err = run("verificar", str(source), "--json")
+
+        payload = json.loads(out)
+        self.assertEqual(cli.EXIT_PROBLEMS, code)
+        self.assertEqual("verificar", payload["comando"])
+        problem = payload["problemas"][0]
+        self.assertEqual((2, 8, 7), (problem["partida"], problem["linha"], problem["coluna"]))
+        self.assertEqual(
+            ("error", "UNRECOGNIZED_MOVE", "Qz7"), (problem["severidade"], problem["codigo"], problem["texto"])
+        )
+        self.assertIn("Qd7", problem["candidatos"])
+        self.assertEqual(payload["alertas"]["error"], sum(p["severidade"] == "error" for p in payload["problemas"]))
+
+    def test_a_clean_game_exits_zero(self):
+        code, out, _err = run("verificar", str(self.write("limpa.pgn", CLEAN_GAME)))
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertEqual(["1 partida(s), 4 lance(s): 0 erro(s), 0 aviso(s), 0 nota(s)"], out.splitlines())
+
+    def test_only_errors_leaves_warnings_out(self):
+        source = self.write("pt.txt", PORTUGUESE)
+
+        _code, everything, _err = run("verificar", str(source), "--idioma", "en", "--json")
+        _code, errors, _err = run("verificar", str(source), "--idioma", "en", "--json", "--so-erros")
+
+        severities = {p["severidade"] for p in json.loads(everything)["problemas"]}
+        self.assertIn("warning", severities, "o texto de teste precisa ter um aviso para o filtro tirar")
+        self.assertEqual({"error"}, {p["severidade"] for p in json.loads(errors)["problemas"]})
+
+    def test_auto_detects_the_notation_and_an_explicit_language_wins(self):
+        source = self.write("pt.txt", PORTUGUESE)
+
+        auto, _out, _err = run("verificar", str(source))
+        forced, _out, _err = run("verificar", str(source), "--idioma", "en")
+
+        self.assertEqual((cli.EXIT_OK, cli.EXIT_PROBLEMS), (auto, forced))
+
+    def test_a_project_is_read_in_its_own_language(self):
+        portuguese = self.project("pt.plez", PORTUGUESE, "pt")
+        english = self.project("en.plez", PORTUGUESE, "en")
+
+        self.assertEqual(cli.EXIT_OK, run("verificar", str(portuguese))[0])
+        self.assertEqual(cli.EXIT_PROBLEMS, run("verificar", str(english))[0], "o projeto em ingles nao le Cf3")
+        self.assertEqual(cli.EXIT_OK, run("verificar", str(english), "--idioma", "pt")[0])
+
+    def test_a_missing_file_is_a_usage_error(self):
+        code, out, err = run("verificar", str(self.dir / "nao-existe.txt"))
+
+        self.assertEqual((cli.EXIT_USAGE, ""), (code, out))
+        self.assertIn("Arquivo não encontrado", err)
+
+
+class ConvertTests(TempDirTest):
+    def test_book_text_becomes_a_pgn_next_to_it(self):
+        source = self.write("livro.txt", BOOK_TEXT)
+
+        code, out, _err = run("converter", str(source))
+
+        self.assertEqual(cli.EXIT_OK, code)
+        target = self.dir / "livro.pgn"
+        self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6", "O-O"], mainline(target))
+        self.assertIn(f"PGN gravado em {target}", out)
+
+    def test_the_project_keeps_the_converted_text(self):
+        source = self.write("livro.txt", BOOK_TEXT)
+        target = self.dir / "saida.pgn"
+
+        code, out, _err = run("converter", str(source), "-o", str(target), "--projeto", str(self.dir / "p"), "--json")
+
+        payload = json.loads(out)
+        project = load_project(Path(payload["projeto"]))
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertEqual(str(target), payload["pgn"])
+        self.assertEqual(
+            ("livro", "livro.txt", "en"), (project.meta.title, project.meta.source, project.meta.notation_locale)
+        )
+        self.assertIn("{as brancas jogam}", project.raw_text)
+        self.assertEqual((1, 9), (payload["partidas"], payload["lances"]))
+
+    def test_recognized_pages_carry_the_recognition_summary(self):
+        page = {"page": 3, "text": BOOK_TEXT, "text_method": "text-layer", "diagrams": [], "ocr_error": ""}
+        source = self.write("paginas.jsonl", json.dumps(page) + "\n\n")
+
+        code, out, _err = run("converter", str(source), "--json")
+
+        payload = json.loads(out)
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertTrue(payload["reconhecimento"].startswith("PDF inteiro carregado: 1 página(s), 0 diagrama(s)"))
+        self.assertEqual(
+            ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6", "O-O"], mainline(self.dir / "paginas.pgn")
+        )
+
+    def test_a_broken_page_line_names_the_line(self):
+        source = self.write("paginas.jsonl", '{"page": 1, "text": ""}\n{quebrada\n')
+
+        code, _out, err = run("converter", str(source))
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertIn(f"{source}:2: linha que não é JSON", err)
+
+    def test_a_project_is_not_converted_again(self):
+        code, _out, err = run("converter", str(self.project("p.plez", CLEAN_GAME, "en")))
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertIn("use `exportar`", err)
+
+    def test_the_output_never_overwrites_the_input(self):
+        source = self.write("livro.pgn", CLEAN_GAME)
+
+        code, _out, err = run("converter", str(source))
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertIn("próprio arquivo de entrada", err)
+        self.assertEqual(CLEAN_GAME, source.read_text(encoding="utf-8"))
+
+    def test_text_without_moves_writes_nothing(self):
+        source = self.write("prosa.txt", "Só prosa, nenhum lance.\n")
+
+        code, _out, err = run("converter", str(source))
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertIn("Nenhuma partida", err)
+        self.assertFalse((self.dir / "prosa.pgn").exists())
+
+
+class ExportTests(TempDirTest):
+    def test_the_format_comes_from_the_extension(self):
+        source = self.project("p.plez", PORTUGUESE, "pt")
+        cases = {"p.html": "<html", "p.json": '"games"', "p.txt": "# 1."}
+        for name, marker in cases.items():
+            with self.subTest(name=name):
+                code, _out, _err = run("exportar", str(source), "-o", str(self.dir / name))
+                self.assertEqual(cli.EXIT_OK, code)
+                self.assertIn(marker, (self.dir / name).read_text(encoding="utf-8"))
+        json.loads((self.dir / "p.json").read_text(encoding="utf-8"))
+
+    def test_the_pgn_of_a_project_is_read_with_its_language(self):
+        source = self.project("p.plez", PORTUGUESE, "pt")
+
+        code, out, _err = run("exportar", str(source), "--json")
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5", "a6"], mainline(self.dir / "p.pgn"))
+        self.assertEqual(("pgn", 1), (json.loads(out)["formato"], json.loads(out)["partidas"]))
+
+    def test_an_explicit_format_wins_over_the_extension(self):
+        source = self.write("a.pgn", CLEAN_GAME)
+        target = self.dir / "saida.dat"
+
+        code, _out, _err = run("exportar", str(source), "-o", str(target), "--formato", "html")
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertIn("<html", target.read_text(encoding="utf-8"))
+
+    def test_an_unknown_extension_asks_for_the_format(self):
+        source = self.write("a.pgn", CLEAN_GAME)
+
+        code, _out, err = run("exportar", str(source), "-o", str(self.dir / "saida.dat"))
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertIn("--formato", err)
+
+    def test_the_default_name_follows_the_format(self):
+        source = self.write("a.pgn", CLEAN_GAME)
+
+        code, _out, _err = run("exportar", str(source), "--formato", "texto")
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertTrue((self.dir / "a.txt").is_file())
+
+
+class _FakeSession:
+    """O motor sem processo: toda posicao vale zero, entao nenhum lance cai."""
+
+    def __init__(self, settings):
+        self.settings = settings
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc_info):
+        return None
+
+    def evaluate(self, _board):
+        return 0
+
+
+class EngineTests(TempDirTest):
+    def test_only_the_chosen_games_go_to_the_engine(self):
+        source = self.write("duas.pgn", TWO_GAMES.replace("Qz7", "Qd7"))
+        scanned = []
+
+        def scan(ast, start_fen, evaluate, settings):
+            scanned.append(len(ast.moves))
+            return ScanReport(scanned_moves=len(ast.moves))
+
+        with (
+            mock.patch.object(engine_service, "EngineSession", _FakeSession),
+            mock.patch.object(engine_service, "scan_game", scan),
+        ):
+            code, out, err = run("motor", str(source), "--partida", "2", "--json")
+
+        payload = json.loads(out)
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertEqual([5], scanned)
+        self.assertEqual((1, 5), (payload["partidas"], payload["lances_conferidos"]))
+        self.assertIn("Partida 2 (1 de 1)", err)
+
+    def test_a_game_without_moves_is_refused_by_number(self):
+        source = self.write("uma.pgn", CLEAN_GAME)
+
+        with mock.patch.object(engine_service, "EngineSession", _FakeSession):
+            code, _out, err = run("motor", str(source), "--partida", "1", "--partida", "7")
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertIn("inexistente(s): 7", err)
+
+    def test_the_whole_scan_runs_with_a_quiet_engine(self):
+        source = self.write("uma.pgn", CLEAN_GAME)
+
+        with mock.patch.object(engine_service, "EngineSession", _FakeSession):
+            code, out, _err = run("motor", str(source))
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertEqual(
+            ["1 partida(s), 4 lance(s) conferido(s): 0 erro(s), 0 suspeita(s), 0 nota(s)"], out.splitlines()
+        )
+
+    def test_an_engine_that_will_not_start_is_a_usage_error(self):
+        source = self.write("uma.pgn", CLEAN_GAME)
+
+        def refuse(self):
+            raise EngineUnavailable("Nenhum motor UCI encontrado.")
+
+        with mock.patch.object(engine_service.EngineSession, "open", refuse):
+            code, _out, err = run("motor", str(source))
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertIn("Nenhum motor UCI encontrado.", err)
+
+    def test_the_options_override_the_saved_settings(self):
+        args = cli.build_parser().parse_args(
+            [
+                "motor",
+                "x.pgn",
+                "--tempo",
+                "50",
+                "--profundidade",
+                "12",
+                "--limiar",
+                "150",
+                "--sem-variantes",
+                "--motor",
+                "sf.exe",
+            ]
+        )
+
+        settings = cli._engine_settings(args)
+
+        self.assertEqual(
+            ("sf.exe", 50, 12, 150, False),
+            (settings.path, settings.movetime_ms, settings.depth, settings.threshold_cp, settings.include_variations),
+        )
+
+    def test_without_options_the_saved_settings_stay(self):
+        saved = engine_service.EngineSettings(path="meu.exe", movetime_ms=321, depth=4, threshold_cp=77)
+        args = cli.build_parser().parse_args(["motor", "x.pgn"])
+
+        with mock.patch.object(engine_service, "load_engine_settings", return_value=saved):
+            self.assertEqual(saved, cli._engine_settings(args))
+
+
+class PdfTests(TempDirTest):
+    def script(self, body: str) -> list[str]:
+        path = self.write("filho.py", body)
+        return [sys.executable, str(path)]
+
+    def test_the_progress_of_the_child_comes_out_in_portuguese(self):
+        child = self.script(
+            "import sys\n"
+            "print('PROGRESS 1 2 3 3', file=sys.stderr)\n"
+            "print('aviso solto', file=sys.stderr)\n"
+            "print('PROGRESS 2 2 0 3', file=sys.stderr)\n"
+        )
+        err = io.StringIO()
+
+        cli.recognize_pdf(self.dir / "livro.pdf", self.dir / "p.jsonl", err, command=child)
+
+        self.assertEqual(
+            ["Página 1 de 2, 3 diagrama(s) até aqui", "Página 2 de 2, 3 diagrama(s) até aqui"],
+            err.getvalue().splitlines(),
+        )
+
+    def test_a_failing_child_brings_the_end_of_its_stderr(self):
+        child = self.script(
+            "import sys\nprint('PROGRESS 1 9 0 0', file=sys.stderr)\nprint('sem pymupdf', file=sys.stderr)\nsys.exit(3)\n"
+        )
+
+        with self.assertRaises(cli.CliError) as caught:
+            cli.recognize_pdf(self.dir / "livro.pdf", self.dir / "p.jsonl", io.StringIO(), command=child)
+
+        self.assertIn("sem pymupdf", str(caught.exception))
+        self.assertNotIn("PROGRESS", str(caught.exception))
+
+    def test_a_pdf_goes_through_the_recognition_child(self):
+        pdf = self.write("livro.pdf", "%PDF falso")
+        page = {"page": 1, "text": BOOK_TEXT, "text_method": "text-layer", "diagrams": [], "ocr_error": ""}
+
+        def recognize(path, output, err, command=None):
+            self.assertEqual(pdf, path)
+            output.write_text(json.dumps(page) + "\n", encoding="utf-8")
+
+        with mock.patch.object(cli, "recognize_pdf", recognize):
+            code, _out, _err = run("converter", str(pdf), "--projeto", str(self.dir / "livro.plez"))
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertEqual(str(pdf), load_project(self.dir / "livro.plez").state.pdf_path)
+        self.assertEqual(9, len(mainline(self.dir / "livro.pgn")))
+
+
+class EntryPointTests(TempDirTest):
+    def test_python_m_runs_the_command_without_a_window(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+        env = {**os.environ, "PYTHONPATH": str(REPO_ROOT), "PYTHONIOENCODING": "utf-8"}
+
+        done = subprocess.run(
+            [sys.executable, "-m", "pgn_live_editor", "verificar", str(source), "--so-erros"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            timeout=120,
+            check=False,
+        )
+
+        self.assertEqual(cli.EXIT_PROBLEMS, done.returncode, done.stderr)
+        self.assertIn(":8:7: error UNRECOGNIZED_MOVE", done.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
