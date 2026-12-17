@@ -400,7 +400,11 @@ class _ParseState:
 
     def add_move(self, node: MoveNode) -> None:
         if self.pending:
-            node.comments_before.extend(self.pending)
+            # A lista passa inteira ao lance, sem copia: o `[#]` de um diagrama
+            # que ainda espera conferir guarda a lista em que entrou
+            # (`add_mark`). Numa copia, `_move_diagram_mark` apagava a marca de
+            # uma lista que ninguem mais le, e a partida saia com duas.
+            node.comments_before = self.pending
             self.pending = []
         self.pending_floor = 0
         self.moves.append(node)

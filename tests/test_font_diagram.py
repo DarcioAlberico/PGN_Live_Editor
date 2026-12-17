@@ -292,6 +292,21 @@ class CheckpointTests(unittest.TestCase):
         self.assertTrue(report.ok, report.problems)
         self.assertIn("7. a4 Be6 {[#]} 8. axb5", pgn)
 
+    def test_a_diagram_before_the_first_move_leaves_a_single_mark(self):
+        """Partida de `[FEN]` com o diagrama impresso antes do primeiro lance: um `[#]` so.
+
+        O `[#]` entrava nos comentarios de antes do primeiro lance, `add_move` os
+        copiava para o lance e a marca saia so da lista antiga: eram duas.
+        """
+        start = board_after("e4").fen()
+        ast = parse(font_diagram(board_after("e4 e5 Nf3")) + "\n\n1... e5 2. Nf3 Nc6", start_fen=start)
+
+        self.assertIn(DIAGRAM_CONFIRMED, codes(ast))
+        self.assertEqual([], ast.moves[0].comments_before)
+        self.assertEqual(["[#]"], ast.moves[1].comments_after)
+        marks = [c for m in ast.moves for c in (*m.comments_before, *m.comments_after) if c == "[#]"]
+        self.assertEqual(1, len(marks))
+
     def test_diagram_that_never_matches_is_a_warning_with_the_squares(self):
         board = board_after("d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 e4 b5 e5 Nd5")
         board.remove_piece_at(chess.A7)
