@@ -19,7 +19,7 @@ from test_diagram_review_flows import FEN, _reading
 from pgn_live_editor.core.diagram_review import apply_manual_fen, side_decision_fen
 from pgn_live_editor.core.diagram_text import diagram_block, diagram_comment, sync_reviewed_blocks
 from pgn_live_editor.core.text_ops import apply_edits
-from pgn_live_editor.ui.controllers.full_pdf import full_pdf_document
+from pgn_live_editor.services.pdf_document import full_pdf_document
 from pgn_live_editor.ui.diagram_queue_dialog import STATE_READING, STATE_SIDE_ONLY, DiagramQueueDialog
 
 _app = QApplication.instance() or QApplication([])

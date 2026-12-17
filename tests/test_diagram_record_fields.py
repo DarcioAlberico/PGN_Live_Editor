@@ -32,7 +32,7 @@ from pgn_live_editor.chess_diagram_ocr.provenance import DiagramProvenance, Revi
 from pgn_live_editor.core.diagram_review import record_key, record_review_reasons
 from pgn_live_editor.core.diagram_text import diagram_block, place_in_text, sync_reviewed_blocks
 from pgn_live_editor.services.diagram_ocr import DiagramRecognition
-from pgn_live_editor.ui.controllers.full_pdf import full_pdf_document
+from pgn_live_editor.services.pdf_document import full_pdf_document
 
 FEN = "8/8/8/8/8/8/4K3/7k w - - 0 1"
 

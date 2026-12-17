@@ -23,7 +23,7 @@ from pgn_live_editor.core.diagram_text import sync_reviewed_blocks
 from pgn_live_editor.core.game_splitter import split_games
 from pgn_live_editor.core.page_order import PageText, TextBlock, diagram_text_offset, page_segments
 from pgn_live_editor.core.text_ops import apply_edits
-from pgn_live_editor.ui.controllers.full_pdf import full_pdf_document
+from pgn_live_editor.services.pdf_document import full_pdf_document
 
 Item = tuple[tuple[float, float, float, float], str]
 

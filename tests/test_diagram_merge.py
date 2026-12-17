@@ -68,7 +68,7 @@ def block_with_the_comment_below(**changes) -> str:
     """O bloco como o reconhecimento do PDF inteiro o escreve: cabecalho e, abaixo, o comentario.
 
     O bloco abre partida nova, entao o comentario acima dele ficava no fim da partida anterior,
-    descrevendo uma `[FEN]` que nao era a dela (`ui/controllers/full_pdf.full_pdf_document`).
+    descrevendo uma `[FEN]` que nao era a dela (`services/pdf_document.full_pdf_document`).
     Sem os problemas, como ali.
     """
     record = {**READ, **changes}
