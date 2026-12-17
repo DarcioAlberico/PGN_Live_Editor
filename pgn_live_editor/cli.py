@@ -1,4 +1,4 @@
-"""Linha de comando: converter, verificar, exportar e conferir com o motor, sem abrir janela.
+"""Linha de comando: converter, verificar, exportar, conferir com o motor e testar a IA, sem janela.
 
 Uso: ``pgn-live-editor <comando> [opcoes]``. Sem comando o programa abre a janela, como
 sempre; ``pgn-live-editor --ajuda`` lista os comandos.
@@ -12,6 +12,9 @@ A saida em texto e uma linha por achado, no formato dos compiladores
 (``arquivo:linha:coluna: severidade CODIGO: mensagem``); com ``--json`` sai um objeto so,
 para outro programa ler. Codigo de saida: 0 sem problema, 1 quando ha erro de leitura no
 texto (``verificar``) ou nada a gravar, 2 para entrada ou opcao invalida.
+
+A IA e local por padrao; a nuvem (Claude) so entra com ``--provedor claude`` escrito na
+linha de comando, e a linha de comando avisa em ``stderr`` antes de mandar algo para la.
 """
 
 from __future__ import annotations
@@ -35,11 +38,12 @@ from .core.notation_detect import detect_notation_locale
 from .core.substitutions import Dictionary
 
 if TYPE_CHECKING:
+    from .services.ai_providers import AiSettings, Provider
     from .services.engine_service import EngineSettings
     from .services.parse_worker import SegmentAnalysis
 
 #: Os comandos; qualquer outro primeiro argumento abre a janela.
-COMMANDS = ("converter", "verificar", "exportar", "motor")
+COMMANDS = ("converter", "verificar", "exportar", "motor", "ia")
 #: O que tambem cai aqui em vez de abrir a janela: o pedido de ajuda.
 HELP_FLAGS = ("-h", "--help", "--ajuda", "ajuda")
 
@@ -59,6 +63,9 @@ FORMATS = ("pgn", "html", "json", "texto")
 SUFFIX_BY_FORMAT = {"pgn": ".pgn", "html": ".html", "json": ".json", "texto": ".txt"}
 
 SEVERITY_ORDER = ("error", "warning", "info")
+
+#: Mesma lista de `services.ai_providers.PROVIDERS`, sem importar o modulo para montar a ajuda.
+PROVIDER_CHOICES = ("ollama", "lmstudio", "claude")
 
 
 class CliError(Exception):
@@ -507,6 +514,55 @@ def cmd_motor(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
+def _ia_provider(args: argparse.Namespace, err: TextIO) -> tuple[AiSettings, Provider]:
+    from .services.ai_providers import PROVIDER_LABELS, load_ai_settings, make_provider
+
+    settings = load_ai_settings()
+    provider = make_provider(args.provedor or settings.provider, settings, args.modelo or "")
+    if provider.cloud and args.acao == "testar":
+        label = PROVIDER_LABELS[provider.name]
+        print(f"Vai para a nuvem ({label}, modelo {provider.model}): só a pergunta de teste.", file=err, flush=True)
+    return settings, provider
+
+
+def cmd_ia(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    """Testa a conexao com um provedor de IA ou lista os modelos dele."""
+    from .services.ai_providers import (
+        LOCAL_PROVIDERS,
+        PROVIDER_LABELS,
+        AiError,
+        check_connection,
+        save_ai_settings,
+    )
+
+    if args.salvar and (args.acao != "testar" or (args.provedor or "ollama") not in LOCAL_PROVIDERS):
+        raise CliError("--salvar vale só com `ia testar` e provedor local: a nuvem não vira padrão.")
+    payload: dict[str, object] = {"comando": "ia", "acao": args.acao}
+    try:
+        settings, provider = _ia_provider(args, err)
+        payload.update(provedor=provider.name, modelo=provider.model, nuvem=provider.cloud)
+        label = f"{PROVIDER_LABELS[provider.name]} ({provider.model})"
+        if args.acao == "modelos":
+            models = provider.models()
+            payload["modelos"] = models
+            lines = [*models, f"{len(models)} modelo(s) em {PROVIDER_LABELS[provider.name]}"]
+        else:
+            answer = check_connection(provider)
+            payload["segundos"] = round(answer.seconds, 1)
+            lines = [f"{label} respondeu em {answer.seconds:.1f} s: conexão ok"]
+            if args.salvar:
+                save_ai_settings(replace(settings, provider=provider.name, model=provider.model))
+                lines.append(f"{label} gravado como padrão")
+    except AiError as exc:
+        payload.update(ok=False, erro=str(exc))
+        _emit(out, args.json, payload, [])
+        print(f"erro: {exc}", file=err)
+        return EXIT_PROBLEMS
+    payload["ok"] = True
+    _emit(out, args.json, payload, lines)
+    return EXIT_OK
+
+
 # ----------------------------------------------------------------------
 # Argumentos
 # ----------------------------------------------------------------------
@@ -564,6 +620,15 @@ def build_parser() -> argparse.ArgumentParser:
     motor.add_argument("--motor", dest="motor_caminho", help="caminho do executável UCI")
     _locale_option(motor)
     _json_option(motor)
+
+    ia = commands.add_parser("ia", help="testa um provedor de IA ou lista os modelos dele")
+    ia.add_argument("acao", choices=("testar", "modelos"))
+    ia.add_argument(
+        "--provedor", choices=PROVIDER_CHOICES, help="padrão: o local gravado (ollama); a nuvem só se escrita aqui"
+    )
+    ia.add_argument("--modelo", help="o modelo do provedor; padrão: o gravado para ele")
+    ia.add_argument("--salvar", action="store_true", help="se o teste passar, grava o provedor local como padrão")
+    _json_option(ia)
     return parser
 
 
@@ -572,6 +637,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace, TextIO, TextIO], int]] = {
     "verificar": cmd_verificar,
     "exportar": cmd_exportar,
     "motor": cmd_motor,
+    "ia": cmd_ia,
 }
 
 

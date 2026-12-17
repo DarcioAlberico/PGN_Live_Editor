@@ -58,6 +58,21 @@ def load_json[T](
     return decode(payload), []
 
 
+def load_logged[T](
+    path: Path, decode: Callable[[object], T], default: Callable[[], T], *, fallback: str, log: logging.Logger
+) -> T:
+    """`load_json` com os avisos no log de quem chamou.
+
+    Para as regulagens que nao tem dialogo a avisar (motor, IA): quem abre as
+    preferencias ve os valores que valem agora, e o log e o unico lugar onde fica
+    o que se perdeu.
+    """
+    value, warnings = load_json(path, decode, default, fallback=fallback)
+    for warning in warnings:
+        log.warning("%s", warning)
+    return value
+
+
 def _keep_unreadable(path: Path) -> str:
     """Copia o ilegivel para `<nome>.corrompido` e diz onde ele ficou."""
     kept = path.with_name(path.name + CORRUPT_SUFFIX)

@@ -52,7 +52,7 @@ from ..core.issues import (
 )
 from ..core.parser import GameAST, MoveNode
 from .executables import which_executable
-from .json_store import load_json, save_json
+from .json_store import load_logged, save_json
 from .project_service import app_data_dir
 from .schemas import from_payload
 from .worker_host import JobContext, WorkerHost
@@ -199,15 +199,13 @@ def load_engine_settings() -> EngineSettings:
     valem agora, e o que se perdeu e o caminho do motor e os limites que o
     usuario escolheu. O log e o unico lugar onde isso fica.
     """
-    settings, warnings = load_json(
+    return load_logged(
         _settings_file(),
         EngineSettings.from_dict,
         EngineSettings,
         fallback="valem as regulagens padrão do motor",
+        log=logger,
     )
-    for warning in warnings:
-        logger.warning("%s", warning)
-    return settings
 
 
 def save_engine_settings(settings: EngineSettings) -> None:

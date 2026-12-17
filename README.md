@@ -70,6 +70,7 @@ uv run pgn-live-editor converter livro.pdf --projeto livro.plez   # PDF, .jsonl 
 uv run pgn-live-editor verificar livro.plez                       # um alerta por linha
 uv run pgn-live-editor exportar livro.plez -o livro.html          # PGN, HTML, JSON ou texto
 uv run pgn-live-editor motor partida.pgn --partida 3 --tempo 200  # conferência com o Stockfish
+uv run pgn-live-editor ia testar                                  # a IA local responde?
 uv run pgn-live-editor --ajuda
 ```
 
@@ -80,8 +81,28 @@ uv run pgn-live-editor --ajuda
   `fr` e `it` forçam um.
 - **Saída:** um alerta por linha, no formato `arquivo:linha:coluna: severidade CÓDIGO: mensagem`.
   Com `--json` sai um objeto só, para outro programa ler.
-- **Código de saída:** 0 sem problema; 1 quando o `verificar` acha erro; 2 para entrada ou
-  opção inválida.
+- **Código de saída:** 0 sem problema; 1 quando o `verificar` acha erro ou a IA não responde;
+  2 para entrada ou opção inválida.
+
+### IA
+
+A IA é **local por padrão**: o Ollama, com o modelo `gemma4:e2b-it-qat`. O LM Studio também
+serve (`--provedor lmstudio --modelo <nome>`). O Claude só entra quando `--provedor claude`
+está escrito na linha de comando. Ele roda pela CLI `claude` já instalada, na sua assinatura,
+sem chave de API, e usa o modelo `sonnet` por padrão. Antes de mandar algo para a nuvem, a
+linha de comando avisa no `stderr`.
+
+```powershell
+uv run pgn-live-editor ia testar                                   # o provedor local padrão
+uv run pgn-live-editor ia modelos --provedor lmstudio              # os modelos que ele tem
+uv run pgn-live-editor ia testar --provedor lmstudio --modelo google/gemma-3-4b --salvar
+uv run pgn-live-editor ia testar --provedor claude                 # nuvem, só a pergunta de teste
+```
+
+`--salvar` grava o provedor local que passou no teste como padrão, em `ia.json`, na pasta de
+dados do programa. Esse arquivo também guarda os endereços dos servidores locais, o tempo
+limite e o teto de tokens da resposta. A nuvem nunca vira padrão: um `ia.json` editado à mão
+com `claude` volta para o padrão local.
 
 A linha de comando é a do programa instalado pelo `uv` ou pelo `pip`. O `.exe` empacotado não
 tem console, e por isso não mostra o que ela escreve.
