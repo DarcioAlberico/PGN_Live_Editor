@@ -91,6 +91,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 74 | As notas depois do resultado ficam fora da partida nova | 2 commits | ✅ 2026-12-14 (branch `fase-74`) |
 | 75 | O xeque impresso como cruz (`†`) é lido como `+` | 2 commits | ✅ 2026-12-16 (branch `fase-75`) |
 | 76 | A partida que recomeça do lance 1 depois do diagrama abre partida própria | 2 commits | ✅ 2026-12-16 (branch `fase-76`) |
+| 77 | O diagrama antes do primeiro lance deixa uma marca só | 2 commits | ✅ 2026-12-16 (branch `fase-77`) |
 
 ---
 
@@ -1684,7 +1685,7 @@ desde as Fases 37 e 39.
 >   diagrama que nunca confere mantém o `[#]` onde o texto o pôs.
 > - **Roque:** partida que parte de `[FEN]` de cabeçalho não avisa; o relógio de meio-lances
 >   (0) e o en passant (`-`) do diagrama seguem deduzidos calados.
-> - **Defeito anterior, não corrigido:** diagrama com `[#]` antes do primeiro lance da linha
+> - **Defeito anterior, corrigido na Fase 77:** diagrama com `[#]` antes do primeiro lance da linha
 >   (cabeçalho `[FEN]` mais diagrama impresso antes dos lances) que confere adiante sai com
 >   **duas** marcas: `add_move` copia `pending` para `comments_before` e a marca só sai da
 >   lista antiga. Reproduzido igual no master de antes.
@@ -2982,6 +2983,40 @@ desses lances é legal, e a partida inteira era recusada.
 >   conserto claro: a parte da partida a que elas pertencem ficou antes do diagrama.
 > - **Testes:** 9 testes novos com texto inventado (`GameRestartedAfterTheDiagramTests`), que
 >   reprovam sob nove mutantes. Suíte 2 579, portões verdes.
+
+---
+
+## Fase 77 — A marca dupla do diagrama antes do primeiro lance
+
+**Objetivo:** a medição sobre a Fase 76 mostrou que o que resta de recusas nos quatro livros
+está espalhado, e o dono mandou procurar melhorias fora do conversor. Do levantamento das
+listas "O que ficou aberto", o defeito confirmado e reproduzível de menor custo era o da
+Fase 42: partida de `[FEN]` com o diagrama impresso antes do primeiro lance, que confere
+adiante, saía com duas marcas (`{[#]} 1... e5 2. Nf3 {[#]} Nc6`).
+
+> **Feita em 2026-12-16; 1 commit de código.**
+>
+> - **O que o conversor ainda tinha, medido e deixado:** das 1 584 primeiras recusas dos
+>   quatro livros, nenhuma família grande tem conserto claro. A variante que começa repetindo
+>   o lance já jogado (`8.c5+- ( 8.c5 Kd8 )`, 138 variantes) já entra sem erro; as 50 falhas
+>   contadas dentro delas vêm de outras causas. O retorno à partida anunciado em prosa
+>   ("Voltemos à partida") dá 8 casos. O resto é texto embaralhado por coluna, lance perdido e
+>   variante de lance anterior ao diagrama.
+> - **A causa:** o `[#]` entrava nos comentários de antes do primeiro lance (`add_mark` guarda
+>   a lista e a posição), `_ParseState.add_move` copiava a lista para o lance, e
+>   `_move_diagram_mark` apagava a marca da lista antiga, que ninguém mais lê.
+> - **A correção:** `add_move` passa a lista inteira ao lance, sem cópia. A marca sai de onde o
+>   livro a pôs e entra depois do lance que o diagrama mostra.
+> - **Livros:** os quatro PGNs idênticos aos da Fase 76 (o caso não aparece neles). Saídas em
+>   `testes-livros/fase-77/`.
+> - **Teste:** 1 novo em `test_font_diagram.py`, que reprova com a cópia de volta. Suíte
+>   2 580, portões verdes.
+>
+> O que ficou aberto, do mesmo levantamento:
+> - `services/worker_host.run_process` não fecha o pipe de stderr do filho, e se a leitura
+>   falha no meio o filho segue rodando (o teste mostra `ResourceWarning`).
+> - A exportação do livro não avisa de lance duvidoso; no editor, o lance lido pela
+>   continuação sai verde, não amarelo (Fase 42).
 
 ---
 
