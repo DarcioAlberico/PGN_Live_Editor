@@ -93,6 +93,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 76 | A partida que recomeça do lance 1 depois do diagrama abre partida própria | 2 commits | ✅ 2026-12-16 (branch `fase-76`) |
 | 77 | O diagrama antes do primeiro lance deixa uma marca só | 2 commits | ✅ 2026-12-16 (branch `fase-77`) |
 | 78 | Linha de comando: converter, verificar, exportar e motor sem janela | 3 commits | ✅ 2026-12-17 (branch `fase-78`) |
+| 79 | Camada de IA: Ollama e LM Studio locais, Claude só com `--provedor`, teste de conexão | 3 commits | ✅ 2026-12-17 (branch `fase-79`) |
 
 ---
 
@@ -3059,6 +3060,70 @@ outras.
 > - **Próximas fases, na ordem combinada:** 79, a camada de IA (provedores, opção de nuvem,
 >   teste de conexão); 80, a IA propõe a leitura do lance recusado e o python-chess decide se
 >   é legal; 81, a limpeza de comentários; e o modo agente sobre o `--json` desta fase.
+
+## Fase 79 — A camada de IA
+
+O dono pediu a IA local e o Claude na linha de comando. A nuvem entra só com opção
+explícita. Esta fase faz o provedor, a regra de privacidade e o teste de conexão; consertar
+recusas é a Fase 80.
+
+Medição antes do desenho, com uma pergunta inventada ("P4R" recusado; qual é o SAN?):
+
+| Provedor | Tempo | Resposta |
+|---|---|---|
+| Ollama `gemma4:e2b-it-qat` | 11–26 s | errou uma de duas (disse d4) e cerca o JSON com ```json |
+| LM Studio `gemma-4-12b-qat` | mais de 300 s | raciocina antes: 300 tokens deram 43 s, sem resposta |
+| Claude CLI (padrão da assinatura) | 5 s | acertou (e4) |
+
+Decisões do dono:
+- O padrão local é o Ollama com o gemma4.
+- O Claude usa o Sonnet por padrão.
+- O Codex fica para depois, porque não está instalado nesta máquina.
+
+> **Feita em 2026-12-17; 2 commits de código.**
+>
+> - **`services/executables.py`:** `which_executable` e `path_directories` saíram, sem
+>   mudança no corpo, do `engine_service`, que importa o Qt. O motor e a CLI do Claude são
+>   achados pelo nome com a mesma proteção contra um executável plantado na pasta corrente
+>   (S-15).
+> - **`services/ai_providers.py`** (sem Qt, sem dependência nova):
+>   - O Ollama e o LM Studio falam a mesma rota de chat no formato da OpenAI, então um
+>     cliente `urllib` só serve aos dois.
+>   - O Claude roda pela CLI `claude -p` na assinatura do dono, sem ferramentas, sem MCP, sem
+>     sessão gravada e numa pasta temporária.
+>   - Cada falha vira uma frase para a pessoa: servidor fechado, HTTP, tempo limite, modelo
+>     que gasta a resposta pensando, CLI fora do PATH, recusa do Claude.
+>   - O `extract_json` tira o objeto do primeiro `{` ao último `}`, o que resolve a cerca
+>     ```json e a frase em volta.
+> - **Privacidade:**
+>   - O `ia.json` só aceita provedor local como padrão. Um `claude` escrito à mão volta ao
+>     padrão local, com aviso no log, e a gravação recusa a nuvem.
+>   - O Claude só entra com `--provedor claude`.
+>   - A linha de comando avisa no `stderr` antes de mandar algo para a nuvem.
+> - **`ia testar|modelos`:**
+>   - O `testar` pede um JSON fixo, de texto inventado, e confere a volta.
+>   - O `--salvar` grava como padrão só um provedor local que passou no teste.
+>   - Falha sai com o código 1.
+> - **Na máquina:** todos responderam com conexão ok.
+>
+>   | Provedor | Tempo |
+>   |---|---|
+>   | Ollama gemma4 | 14 s |
+>   | LM Studio gemma-3-4b | 20 s |
+>   | LM Studio gemma-4-12b | 41 s |
+>   | Claude sonnet | 3,5 s |
+> - **Testes:**
+>   - 30 novos em `test_ai_providers.py`, com servidor e CLI falsos.
+>   - Dos 21 mutantes, 20 morreram. O vivo mostrou uma condição redundante no
+>     `extract_json`, que foi removida.
+>   - Suíte 2 643, portões verdes.
+>
+> O que ficou aberto:
+> - O Codex não tem provedor; quando estiver instalado, ele entra como o Claude, por
+>   `codex exec`.
+> - O teste de conexão confere que o modelo segue o formato, não que ele lê xadrez. A
+>   qualidade da leitura é medida na Fase 80, com a legalidade decidida pelo python-chess.
+> - O LM Studio não tem modelo padrão: o modelo vem de `--modelo` ou do `--salvar`.
 
 ---
 
