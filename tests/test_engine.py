@@ -297,7 +297,7 @@ class EngineSessionTests(unittest.TestCase):
         self.addCleanup(self._restore)
         # `which` fica fixo para o teste valer tanto na maquina com Stockfish
         # quanto na sem.
-        patcher = mock.patch("pgn_live_editor.services.engine_service.shutil.which", return_value=None)
+        patcher = mock.patch("pgn_live_editor.services.executables.shutil.which", return_value=None)
         patcher.start()
         self.addCleanup(patcher.stop)
         # Idem para o motor que acompanha o projeto em `engine/`.
