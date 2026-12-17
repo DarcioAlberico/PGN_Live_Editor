@@ -92,6 +92,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 75 | O xeque impresso como cruz (`†`) é lido como `+` | 2 commits | ✅ 2026-12-16 (branch `fase-75`) |
 | 76 | A partida que recomeça do lance 1 depois do diagrama abre partida própria | 2 commits | ✅ 2026-12-16 (branch `fase-76`) |
 | 77 | O diagrama antes do primeiro lance deixa uma marca só | 2 commits | ✅ 2026-12-16 (branch `fase-77`) |
+| 78 | Linha de comando: converter, verificar, exportar e motor sem janela | 3 commits | ✅ 2026-12-17 (branch `fase-78`) |
 
 ---
 
@@ -3017,6 +3018,47 @@ adiante, saía com duas marcas (`{[#]} 1... e5 2. Nf3 {[#]} Nc6`).
 >   falha no meio o filho segue rodando (o teste mostra `ResourceWarning`).
 > - A exportação do livro não avisa de lance duvidoso; no editor, o lance lido pela
 >   continuação sai verde, não amarelo (Fase 42).
+
+## Fase 78 — A linha de comando
+
+**Objetivo:** o dono pediu uma linha de comando completa, com IA local, Claude e Codex.
+Decisões dele em 2026-12-17: os comandos `converter`, `verificar`, `exportar` e `motor`; a IA
+para consertar recusas, para o modo agente e para limpar comentários; os provedores chamados
+pelas CLIs instaladas (`claude -p`, `codex exec`) e pela API local do Ollama e do LM Studio,
+sem dependência nova; o texto do livro só sai da máquina com opção explícita na linha de
+comando, e só o trecho necessário. Esta fase faz a linha de comando sem IA, que é a base das
+outras.
+
+> **Feita em 2026-12-17; 2 commits de código.**
+>
+> - **O documento do PDF inteiro sem Qt:** `full_pdf_document` passou, sem mudança, do
+>   controlador da janela para `services/pdf_document.py`. O controlador importava
+>   `QtWidgets` no topo, e a linha de comando monta o livro pela mesma função.
+> - **`cli.py`:** `pgn-live-editor <comando>` despacha antes de criar a `QApplication`; sem
+>   comando a janela abre como sempre. Os quatro comandos chamam as funções da janela: o
+>   conversor de livro com os vereditos dos diagramas, a análise, a exportação do livro (com a
+>   quarentena) e a varredura do motor. O projeto `.plez` entra com o idioma, o dicionário e
+>   os alertas silenciados dele. O PDF passa pelo mesmo `--worker full-pdf` da janela, com o
+>   progresso traduzido no `stderr`.
+> - **Saída:** um alerta por linha (`arquivo:linha:coluna: severidade CÓDIGO: mensagem
+>   [texto]`), com `--json` um objeto só. O `raw_start` do alerta já conta do início do
+>   documento: o primeiro protótipo somava o início da partida e errava a posição de 40% dos
+>   alertas, conferidos contra o texto nos livros. Código de saída 0, 1 (o `verificar` achou
+>   erro) ou 2 (entrada ou opção inválida).
+> - **Livros:** os quatro, convertidos pela linha de comando a partir das páginas
+>   reconhecidas, saem com o PGN idêntico ao da Fase 77; o `exportar` do projeto que ela grava
+>   também.
+> - **Testes:** 33 novos em `test_cli.py`, com texto inventado; 16 mutantes, todos mortos. O
+>   `cli.py` entra no mypy. Suíte 2 613, portões verdes.
+>
+> O que ficou aberto:
+> - O `.exe` é `--windowed` e não tem console: a linha de comando é a do programa instalado
+>   pelo `uv` ou pelo `pip`.
+> - Os vereditos dos diagramas no `converter` só têm a prova dos quatro livros, sem teste
+>   unitário próprio.
+> - **Próximas fases, na ordem combinada:** 79, a camada de IA (provedores, opção de nuvem,
+>   teste de conexão); 80, a IA propõe a leitura do lance recusado e o python-chess decide se
+>   é legal; 81, a limpeza de comentários; e o modo agente sobre o `--json` desta fase.
 
 ---
 
