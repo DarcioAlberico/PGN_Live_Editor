@@ -534,17 +534,24 @@ def scan_text(text: str, patterns: Iterable[HeaderPattern]) -> PatternScan:
 
 #: `12`: o numero sozinho na linha.
 _SUGGEST_NUMBER_RE = re.compile(r"^\d{1,4}\.?$")
-#: `Game # 9`, `PARTIDA 17`, `Jogo 3.`: a palavra que nomeia a partida e o numero dela.
-_SUGGEST_TITLE_RE = re.compile(r"^(?P<word>[^\W\d_]+)(?P<gap>\s*#?\s*)(?P<number>\d{1,4})\.?$")
+#: A marca de numero entre a palavra e o numero: `#`, `N.º`, `Nº`, `N°` (o grau que o OCR
+#: troca pelo ordinal), `No.`, `Nr.`, `Núm.`.
+_SUGGEST_NUMBER_MARK = r"(?:#|(?i:n\s*\.?\s*[º°o]\.?|nr\.?|n[úu]m\.?|n\.))"
+#: `Game # 9`, `PARTIDA 17`, `Jogo 3.`, `Partida N.º 61`: a palavra que nomeia a partida e o
+#: numero dela. A marca impressa fica no padrao, como texto fixo.
+_SUGGEST_TITLE_RE = re.compile(
+    rf"^(?P<word>[^\W\d_]+)(?P<gap>\s*(?:{_SUGGEST_NUMBER_MARK}\s*)?)(?P<number>\d{{1,4}})\.?$"
+)
 #: Um lado da linha de jogadores: comeca por letra, sem digito nem parentese.
 _SUGGEST_SIDE = r"[^\W\d_][^()\d]*?"
 _SUGGEST_ELO = r"(?:\s*\((?P<{side}>\d{{3,4}})\))?"
 #: A rodada antes dos jogadores: `(23) `, `[23] `, `23. `, `23 `. A pontuacao impressa fica no padrao.
 _SUGGEST_ROUND_LEAD = r"(?:(?:(?P<open>[(\[])\s*)?(?P<round>\d{1,4})\s*(?P<close>(?(open)[)\]]|\.?))\s+)?"
-#: `Kasparov,G – Karpov,A`, `A.Shirov (2740) – V.Anand (2770) C42`, `(23) Ferraz, G. - Quintela, A.`.
-#: O traco tem espaco dos dois lados: sem ele, `Znosko-Borovsky` seria dois jogadores.
+#: `Kasparov,G – Karpov,A`, `A.Shirov (2740) – V.Anand (2770) C42`, `(23) Ferraz, G. - Quintela, A.`,
+#: `E. GELLER x V. SMYSLOV`. O separador e o traco ou o `x`, com espaco dos dois lados: sem
+#: ele, `Znosko-Borovsky` seria dois jogadores, e `Alex` teria um `x` no meio.
 _SUGGEST_PLAYERS_RE = re.compile(
-    rf"^{_SUGGEST_ROUND_LEAD}(?P<white>{_SUGGEST_SIDE}){_SUGGEST_ELO.format(side='welo')}\s+[{_DASHES}]\s+"
+    rf"^{_SUGGEST_ROUND_LEAD}(?P<white>{_SUGGEST_SIDE}){_SUGGEST_ELO.format(side='welo')}\s+(?P<sep>[{_DASHES}xX])\s+"
     rf"(?P<black>{_SUGGEST_SIDE}){_SUGGEST_ELO.format(side='belo')}(?:\s+(?P<eco>[A-E]\d\d))?\.?$"
 )
 #: `Moscow 1985`, `Vilnius, 1912`, `World Championship, Moscow 1985 (16)`.
@@ -690,14 +697,17 @@ def _suggest_line(line: str, used: set[str], *, first: bool) -> tuple[str, bool]
         return text, False
     title = _SUGGEST_TITLE_RE.match(line)
     if title is not None:
-        return f"{title['word']}{title['gap']}{_slot('Round', used)}", False
-    players = _SUGGEST_PLAYERS_RE.match(line)
+        dot = "." if line.endswith(".") else ""
+        return f"{title['word']}{title['gap']}{_slot('Round', used)}{dot}", False
+    # `Peão Dama — Defesa Nimzovitch` tem traco com espaco dos dois lados, mas e a abertura.
+    players = None if _SUGGEST_OPENING_WORD_RE.search(line) else _SUGGEST_PLAYERS_RE.match(line)
     if players is not None:
         lead = f"{players['open'] or ''}{_slot('Round', used)}{players['close']}"
         text = f"{lead} " if players["round"] else ""
         text += _slot("White", used)
         text += f" ({_slot('WhiteElo', used)})" if players["welo"] else ""
-        text += f" {_dash_of(line)} " + _slot("Black", used)
+        # O separador impresso: o traco que a pagina usou, ou o `x`.
+        text += f" {players['sep']} " + _slot("Black", used)
         text += f" ({_slot('BlackElo', used)})" if players["belo"] else ""
         text += f" {_slot('ECO', used)}" if players["eco"] else ""
         return text, False
@@ -711,15 +721,14 @@ def _suggest_line(line: str, used: set[str], *, first: bool) -> tuple[str, bool]
         return f"{annotator['lead']} {_slot('Annotator', used)}", not first
     if first:
         return _literal_text(line), False
-    if _SUGGEST_WORDS_RE.match(line) and "Opening" not in used:
+    words = _SUGGEST_WORDS_RE.match(line) is not None
+    tournament = _SUGGEST_EVENT_WORD_RE.search(line) and not _SUGGEST_OPENING_WORD_RE.search(line)
+    if words and tournament and "Event" not in used:
+        # `Torneio dos Candidatos`: a palavra de torneio diz que e o evento, sem ano ao lado.
+        return "{Event}", False
+    if words and "Opening" not in used:
         return "{Opening}", True
     return "{_}", False
-
-
-def _dash_of(line: str) -> str:
-    """O traco que a linha impressa usou, para a sugestao se parecer com ela."""
-    found = re.search(rf"\s([{_DASHES}])\s", line)
-    return found[1] if found else "–"
 
 
 def _literal_text(line: str) -> str:

@@ -258,6 +258,67 @@ class SuggestionTests(unittest.TestCase):
             suggested("PARTIDA 7", "A.Varandas - P.Negreiros", "Vilnius, 1912"),
         )
 
+    def test_the_number_mark_of_the_title_stays_as_printed(self):
+        for printed, expected in (
+            ("Partida N.º 61", "Partida N.º {Round}"),
+            ("Partida Nº 61", "Partida Nº {Round}"),
+            ("Partida N° 61", "Partida N° {Round}"),
+            ("Partida n.º 61.", "Partida n.º {Round}."),
+            ("Jogo 3.", "Jogo {Round}."),
+            ("Game No. 12", "Game No. {Round}"),
+            ("Partie Nr. 3", "Partie Nr. {Round}"),
+            ("Partida Núm. 4", "Partida Núm. {Round}"),
+        ):
+            with self.subTest(printed=printed):
+                self.assertEqual([(expected, False), ("{White} – {Black}", False)], suggested(printed, "A – B"))
+                self.assertEqual({"Round": printed.rstrip(".").split()[-1]}, PatternLine(expected).read(printed))
+
+    def test_the_x_between_the_players_is_the_separator(self):
+        for printed, expected in (
+            ("E. GELLER x V. SMYSLOV", "{White} x {Black}"),
+            ("Geller X Smyslov", "{White} X {Black}"),
+            ("Alex Smith", "{Opening}"),
+        ):
+            with self.subTest(printed=printed):
+                self.assertEqual(expected, suggested("1", printed)[1][0])
+
+    def test_an_opening_with_a_spaced_dash_is_not_the_players(self):
+        self.assertEqual(
+            [("{White} – {Black}", False), ("{Opening}", True)], suggested("A – B", "Peão Dama — Defesa Nimzovitch")
+        )
+
+    def test_words_with_a_tournament_word_are_the_event(self):
+        self.assertEqual(
+            [("{White} – {Black}", False), ("{Event}", False)], suggested("A – B", "Torneio dos Candidatos")
+        )
+
+    def test_the_numbered_book_block_with_x_between_the_players(self):
+        printed = ["Partida N.º 61", "Peão Dama — Defesa Nimzovitch", "E. GELLER x V. SMYSLOV"]
+        printed += ["Torneio dos Candidatos", "Amsterdã, 1956"]
+        self.assertEqual(
+            [
+                ("Partida N.º {Round}", False),
+                ("{Opening}", True),
+                ("{White} x {Black}", False),
+                ("{Event}", False),
+                ("{Site}, {Date}", False),
+            ],
+            suggested(*printed),
+        )
+        lines = tuple(PatternLine(text, optional) for text, optional in suggested(*printed))
+        self.assertEqual(
+            {
+                "Event": "Torneio dos Candidatos",
+                "Site": "Amsterdã",
+                "Date": "1956.??.??",
+                "Round": "61",
+                "White": "E. GELLER",
+                "Black": "V. SMYSLOV",
+                "Opening": "Peão Dama — Defesa Nimzovitch",
+            },
+            HeaderPattern(lines).match_at(printed, 0).headers,
+        )
+
     def test_the_round_before_the_players_keeps_its_printed_marks(self):
         for printed, expected in (
             ("(23) Ferraz, G. - Quintela, A.", "({Round}) {White} - {Black}"),
