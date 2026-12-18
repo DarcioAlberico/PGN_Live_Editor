@@ -21,6 +21,14 @@ import _isolation  # noqa: F401
 import chess.pgn
 
 from pgn_live_editor import cli
+from pgn_live_editor.core.issues import (
+    ACTION_ACCEPT,
+    ACTION_IGNORE,
+    MOVE_NUMBER_MISMATCH,
+    SUSPECT_BLUNDER,
+    Candidate,
+    Issue,
+)
 from pgn_live_editor.services import engine_service
 from pgn_live_editor.services.engine_service import EngineUnavailable, ScanReport
 from pgn_live_editor.services.project_service import Project, load_project, save_project
@@ -120,6 +128,44 @@ class VerifyTests(TempDirTest):
         )
         self.assertIn("Qd7", problem["candidatos"])
         self.assertEqual(payload["alertas"]["error"], sum(p["severidade"] == "error" for p in payload["problemas"]))
+
+    def test_json_carries_what_an_agent_needs_to_act_on_the_finding(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+
+        payload = json.loads(run("verificar", str(source), "--json")[1])
+
+        first, cascade = payload["problemas"][:2]
+        self.assertEqual(cli.JSON_VERSION, payload["versao"])
+        # Os offsets contam os caracteres do arquivo como lido, `\r` incluido.
+        self.assertEqual("Qz7", source.read_bytes().decode("utf-8")[first["inicio"] : first["fim"]])
+        self.assertEqual("Qz7", first["trecho"])
+        self.assertEqual(f"{first['inicio']}:{first['fim']}:UNRECOGNIZED_MOVE", first["id"])
+        self.assertEqual(["aceitar", "ignorar", "comentar"], first["acoes"])
+        suggestion = first["sugestoes"][0]
+        self.assertEqual(("Qd7", "Qd7", "levenshtein"), (suggestion["lance"], suggestion["texto"], suggestion["fonte"]))
+        self.assertTrue(0 < suggestion["confianca"] <= 1)
+        self.assertEqual("rnbqkbnr/ppp1pppp/8/3p4/2PP4/8/PP2PPPP/RNBQKBNR b KQkq - 0 2", first["fen"])
+        self.assertIn("dxc4", first["legais"])
+        self.assertFalse(first["cascata"])
+        self.assertEqual(
+            ("e3", True, None, None), (cascade["trecho"], cascade["cascata"], cascade["fen"], cascade["legais"])
+        )
+
+    def test_the_excerpt_is_the_text_as_written_even_when_the_reading_normalizes_it(self):
+        source = self.write("mate.pgn", '[Event "A"]\n\n1. e4 e5 2. Nf3 Qz7++ 1-0\n')
+
+        problem = json.loads(run("verificar", str(source), "--idioma", "en", "--json")[1])["problemas"][0]
+
+        self.assertEqual(("Qz7#", "Qz7++"), (problem["texto"], problem["trecho"]))
+
+    def test_with_json_a_usage_error_also_comes_out_as_an_object(self):
+        code, out, err = run("verificar", str(self.dir / "nao-existe.txt"), "--json")
+
+        payload = json.loads(out)
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertEqual((cli.JSON_VERSION, "verificar", False), (payload["versao"], payload["comando"], payload["ok"]))
+        self.assertIn("Arquivo não encontrado", payload["erro"])
+        self.assertIn("Arquivo não encontrado", err)
 
     def test_a_clean_game_exits_zero(self):
         code, out, _err = run("verificar", str(self.write("limpa.pgn", CLEAN_GAME)))
@@ -293,6 +339,27 @@ class _FakeSession:
 
     def evaluate(self, _board):
         return 0
+
+
+class FindingTests(unittest.TestCase):
+    def test_a_suggestion_says_the_text_that_accepting_writes(self):
+        candidate = Candidate("Nf3", 0.5, "ocr", "lance que faltava", replacement="Nf3 e5")
+        issue = Issue("warning", MOVE_NUMBER_MISMATCH, "m", 10, 12, "e5", [candidate], [ACTION_ACCEPT])
+
+        entry = cli.Finding(1, 1, 1, issue).as_dict()
+
+        self.assertEqual([{"lance": "Nf3", "texto": "Nf3 e5", "confianca": 0.5, "fonte": "ocr"}], entry["sugestoes"])
+        self.assertEqual(["aceitar"], entry["acoes"])
+
+    def test_engine_findings_offer_no_action(self):
+        issue = Issue("warning", SUSPECT_BLUNDER, "m", 0, 2, "e5", actions=[ACTION_ACCEPT, ACTION_IGNORE])
+
+        self.assertEqual([], cli.Finding(1, 1, 1, issue).as_dict()["acoes"])
+
+    def test_a_finding_off_a_move_has_no_position(self):
+        entry = cli.Finding(1, 1, 1, Issue("info", "X", "m", 0, 1)).as_dict()
+
+        self.assertEqual((None, None), (entry["fen"], entry["legais"]))
 
 
 class EngineTests(TempDirTest):

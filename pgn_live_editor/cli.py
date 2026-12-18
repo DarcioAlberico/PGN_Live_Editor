@@ -33,8 +33,16 @@ from typing import TYPE_CHECKING, TextIO
 from .core.book_import import BookImportOptions, convert_book_text
 from .core.diagram_merge import apply_diagram_verdicts
 from .core.diagram_review import upsert_record
-from .core.issues import Issue
+from .core.issues import (
+    ACTION_ACCEPT,
+    ACTION_IGNORE,
+    ACTION_LEARN,
+    ACTION_TO_COMMENT,
+    ENGINE_ISSUE_CODES,
+    Issue,
+)
 from .core.notation_detect import detect_notation_locale
+from .core.parser import iter_moves
 from .core.substitutions import Dictionary
 
 if TYPE_CHECKING:
@@ -65,6 +73,16 @@ SUFFIX_BY_FORMAT = {"pgn": ".pgn", "html": ".html", "json": ".json", "texto": ".
 
 SEVERITY_ORDER = ("error", "warning", "info")
 
+#: Versao do contrato do `--json`: sobe so quando um campo some ou muda de sentido.
+JSON_VERSION = 1
+#: O nome de cada acao do alerta como o comando `aplicar` a recebe.
+ACTION_NAMES = {
+    ACTION_ACCEPT: "aceitar",
+    ACTION_TO_COMMENT: "comentar",
+    ACTION_IGNORE: "ignorar",
+    ACTION_LEARN: "aprender",
+}
+
 #: Mesma lista de `services.ai_providers.PROVIDERS`, sem importar o modulo para montar a ajuda.
 PROVIDER_CHOICES = ("ollama", "lmstudio", "claude")
 
@@ -90,6 +108,18 @@ class Document:
     from_project: bool = False
 
 
+def issue_id(issue: Issue) -> str:
+    """O nome do alerta para o `aplicar`: o trecho dele no texto e o codigo."""
+    return f"{issue.raw_start}:{issue.raw_end}:{issue.code}"
+
+
+def legal_sans(fen: str) -> list[str]:
+    import chess
+
+    board = chess.Board(fen)
+    return [board.san(move) for move in board.legal_moves]
+
+
 @dataclass(frozen=True)
 class Finding:
     """Um alerta com o lugar dele no texto analisado."""
@@ -98,18 +128,41 @@ class Finding:
     line: int
     column: int
     issue: Issue
+    #: O texto do documento no trecho do alerta, como esta: o `raw_text` pode vir normalizado.
+    excerpt: str = ""
+    #: A posicao antes do lance do alerta; vazia fora de lance e na cascata, que nao a conhece.
+    fen: str = ""
 
     def as_dict(self) -> dict[str, object]:
         issue = self.issue
+        # Os achados do motor nao sao da analise que o `aplicar` refaz: nenhuma acao vale para eles.
+        actions = [] if issue.code in ENGINE_ISSUE_CODES else issue.actions
         return {
+            "id": issue_id(issue),
             "partida": self.game,
             "linha": self.line,
             "coluna": self.column,
+            "inicio": issue.raw_start,
+            "fim": issue.raw_end,
             "severidade": issue.severity,
             "codigo": issue.code,
             "mensagem": issue.message,
             "texto": issue.raw_text,
+            "trecho": self.excerpt,
+            "cascata": issue.is_cascade,
+            "acoes": [ACTION_NAMES[action] for action in actions if action in ACTION_NAMES],
             "candidatos": [candidate.san for candidate in issue.candidates],
+            "sugestoes": [
+                {
+                    "lance": candidate.san,
+                    "texto": candidate.replacement or candidate.san,
+                    "confianca": round(candidate.confidence, 2),
+                    "fonte": candidate.source,
+                }
+                for candidate in issue.candidates
+            ],
+            "fen": self.fen or None,
+            "legais": legal_sans(self.fen) if self.fen else None,
         }
 
     def as_line(self, source: Path) -> str:
@@ -267,9 +320,21 @@ def locate(text: str, games: Iterable[tuple[SegmentAnalysis, Sequence[Issue]]]) 
     starts = _line_starts(text)
     findings: list[Finding] = []
     for analysis, issues in games:
+        moves = {move.san_start_index: move for move in iter_moves(analysis.ast.moves)}
         for issue in issues:
             line, column = _position(starts, issue.raw_start)
-            findings.append(Finding(game=analysis.segment.index + 1, line=line, column=column, issue=issue))
+            # Na cascata a posicao guardada e a de antes da primeira recusa, nao a deste lance.
+            move = None if issue.is_cascade else moves.get(issue.raw_start)
+            findings.append(
+                Finding(
+                    game=analysis.segment.index + 1,
+                    line=line,
+                    column=column,
+                    issue=issue,
+                    excerpt=text[issue.raw_start : issue.raw_end],
+                    fen=(move.parent_fen or "") if move else "",
+                )
+            )
     return findings
 
 
@@ -285,7 +350,7 @@ def _severity_counts(findings: Sequence[Finding]) -> dict[str, int]:
 
 def _emit(out: TextIO, as_json: bool, payload: dict[str, object], lines: Sequence[str]) -> None:
     if as_json:
-        out.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+        out.write(json.dumps({"versao": JSON_VERSION, **payload}, ensure_ascii=False, indent=2) + "\n")
         return
     for line in lines:
         out.write(line + "\n")
@@ -801,9 +866,8 @@ def main(argv: Sequence[str], out: TextIO | None = None, err: TextIO | None = No
         return int(exc.code or 0)
     try:
         return HANDLERS[args.comando](args, out, err)
-    except CliError as exc:
+    except (CliError, OSError) as exc:
         print(f"erro: {exc}", file=err)
-        return EXIT_USAGE
-    except OSError as exc:
-        print(f"erro: {exc}", file=err)
+        # Com `--json` o erro tambem sai como objeto: quem le a saida nao precisa ler o `stderr`.
+        _emit(out, args.json, {"comando": args.comando, "ok": False, "erro": str(exc)}, [])
         return EXIT_USAGE
