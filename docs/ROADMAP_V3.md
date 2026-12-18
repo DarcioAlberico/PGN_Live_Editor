@@ -96,7 +96,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 79 | Camada de IA: Ollama e LM Studio locais, Claude só com `--provedor`, teste de conexão | 3 commits | ✅ 2026-12-17 (branch `fase-79`) |
 | 80 | Consertar recusas: a IA propõe, a regra de OCR e a reanálise decidem | 3 commits | ✅ 2026-12-18 (branch `fase-80`) |
 | 81 | A frase partida pela coluna estreita volta a ser um comentário só | 2 commits | ✅ 2026-12-18 (branch `fase-81`) |
-| 82 | Padrão de cabeçalho do livro: a pessoa descreve, o conversor lê; `cabecalhos` na CLI e diálogo na janela | 4 commits (etapas 1 e 2) | 🔄 etapa 2 de 3 em 2026-12-18 (branch `fase-82`) |
+| 82 | Padrão de cabeçalho do livro: a pessoa descreve, o conversor lê; `cabecalhos` na CLI, diálogo na janela e sugestão da IA | 6 commits (etapas 1 a 3) | ✅ 3 etapas em 2026-12-18 (branch `fase-82`) |
 
 ---
 
@@ -3340,6 +3340,45 @@ da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
 > O que ficou aberto:
 > - **Editar ou apagar um padrão gravado** sem um exemplo selecionado: hoje se substitui todos.
 > - **Etapa 3:** a IA sugere o padrão a partir da seleção.
+
+> **Etapa 3, a IA sugere o padrão: feita em 2026-12-18.**
+>
+> - **`services/ai_header_pattern.py`:** a pergunta leva as regras do padrão, o exemplo como
+>   lista JSON e até três cabeçalhos do livro que o padrão atual quase leu. A resposta passa
+>   pela regra **linha a linha**:
+>   - a IA só mexe onde a sugestão por regra **chutou** (`SuggestedLine.guess`): a primeira
+>     linha copiada como está, `{Opening}` opcional, `{_}`, número sozinho fora do padrão;
+>   - a linha dela só entra se ler a sua linha impressa. Tag que já tem dono vira `{_}`, e a
+>     da regra tem a vez. O padrão que resulta precisa valer e ler o exemplo;
+>   - com linha recusada, uma segunda pergunta leva a resposta e o motivo. Fica a rodada que
+>     mudou mais linhas. Erro do provedor (sem resposta, tempo esgotado) não pergunta de novo.
+> - **Janela:** o botão **Sugerir com a IA (provedor modelo)** aparece quando há modelo local
+>   gravado no `ia.json`, que nunca guarda a nuvem. Roda num `WorkerHost`; troca só as linhas
+>   que a pessoa não mexeu e diz quais mudou, em quanto tempo, e (na dica) o que recusou.
+>   Fechar o diálogo descarta a resposta, mas não interrompe o servidor.
+> - **CLI:** `cabecalhos LIVRO --exemplo N-M` mostra o padrão sugerido para essas linhas e a
+>   prévia com ele; `--ia` pede a melhora, com `--provedor`/`--modelo` como no `consertar`. A
+>   nuvem avisa no stderr o que sai: as linhas do exemplo e quantos cabeçalhos parecidos.
+>   `--json` traz `sugestao` (linhas, `da_ia`, `notas`, `segundos`, `erro_ia`).
+> - **Medido** em três cabeçalhos inventados, no Ollama da máquina:
+>   - a resposta inteira do gemma4 de 2B (15 a 45 s) não leu o exemplo em nenhum dos três:
+>     `{Round}: {Round}`, `{White},G – {Black},A`. Com a pergunta em linhas numeradas, ele lia
+>     o número da linha como parte do cabeçalho; por isso o exemplo vai como lista JSON;
+>   - o de 4B acertou um em três, levando de 40 a 90 s, e estourou o prazo de 180 s em dois;
+>   - aceita linha a linha, sem limite ao chute, o 2B **piorava** linhas certas da regra, o
+>     que deu a regra do chute. Com ela, o 2B nunca piora a sugestão e às vezes acerta o que a
+>     regra não sabe (`1921` como `{Date}`, `Havana` como `{Site}`), sobretudo na segunda
+>     rodada. Também erra lendo `1921` como `{Round}`: a coluna Lê mostra antes de gravar;
+>   - o Claude não foi medido: a CLI dele não está logada nesta máquina.
+> - **Testes:** 33 em `test_ai_header_pattern.py` (chute, conferência, pergunta, segunda
+>   rodada, perguntador da janela, CLI) e 7 em `test_header_pattern_ui.py` (botão em segundo
+>   plano, linha mexida que fica, falha, cabeçalhos parecidos), com provedor falso.
+>
+> O que ficou aberto:
+> - **A primeira linha que a regra copia como está** (`(23) Capablanca, J.R. - Lasker, Em.`)
+>   só lê aquela partida. A forma `(rodada) Branco - Preto` cabe na regra, sem IA.
+> - **Medir com o Claude e com um modelo local maior** antes de dizer quanto a IA ajuda.
+> - **Editar ou apagar um padrão gravado** sem um exemplo selecionado.
 
 ---
 
