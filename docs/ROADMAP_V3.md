@@ -95,6 +95,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 78 | Linha de comando: converter, verificar, exportar e motor sem janela | 3 commits | ✅ 2026-12-17 (branch `fase-78`) |
 | 79 | Camada de IA: Ollama e LM Studio locais, Claude só com `--provedor`, teste de conexão | 3 commits | ✅ 2026-12-17 (branch `fase-79`) |
 | 80 | Consertar recusas: a IA propõe, a regra de OCR e a reanálise decidem | 3 commits | ✅ 2026-12-18 (branch `fase-80`) |
+| 81 | A frase partida pela coluna estreita volta a ser um comentário só | 2 commits | ✅ 2026-12-18 (branch `fase-81`) |
 
 ---
 
@@ -3198,6 +3199,60 @@ sozinha.
 > - **Painel:** a proposta ainda não aparece no painel de alertas da janela, só na linha de
 >   comando.
 > - **Próximas:** a Fase 81, a limpeza de comentários; e o modo agente.
+
+## Fase 81 — A limpeza dos comentários
+
+A Fase 78 deixou a limpeza de comentários como papel da IA. A medição mostrou outro defeito,
+maior, que não precisa de IA.
+
+**Medição** (os quatro livros da Fase 80):
+
+- **Frase partida em comentários:** no *Meu Sistema*, 10 164 comentários eram o meio de uma
+  frase: `{não havendo portanto} {motivo para pressa.}`. Nos outros três livros quase não
+  acontece; o que há de comentários colados ali é índice, título e marca de página.
+- **A causa:** a coluna do *Meu Sistema* tem uns 45 caracteres, e a página da frente chega a
+  114. `join_wrapped_lines` mede a margem pela linha mais larga do texto, e nenhuma linha da
+  coluna chega perto dela.
+- **Erro de ortografia do OCR:** raro. Das 24 palavras suspeitas sorteadas (palavra rara a
+  uma letra de uma palavra comum do livro), só `coluns` era erro. O gemma4 local deixou as
+  outras 23 em paz e trocou `coluns` por `colunas` (o certo era `coluna`), a 2 s por pergunta.
+- **Juntar as linhas antes da conversão:** perde lances. O parágrafo decide onde abre a
+  variante. O protótipo que juntou a prosa da coluna estreita perdeu 173 lances em 17
+  partidas de diagrama, e o lance citado no meio da prosa (`seria 8.exd4 - quando`) deixava de
+  ser lido.
+
+**Decisões do dono:** juntar a prosa no conversor, sem IA; nenhum lance a menos.
+
+> **Feita em 2026-12-18; 1 commit de código.**
+>
+> - **`core/comment_joins.py`:** depois da conversão, só se juntam comentários colados, com
+>   só espaço entre eles, que já são do mesmo lance. A junta exige duas coisas: o primeiro
+>   comentário não fecha a frase, e o segundo começa com palavra minúscula que não é lance de
+>   peão.
+>   - **Ficam separados:** a marca de página, o comentário do diagrama e o `{[#]}`, que não
+>     recebem prosa; e o índice e o título, que começam com maiúscula.
+>   - **Palavra partida por hífen:** é remontada pelo vocabulário do próprio livro.
+>     - `pos-|sibilidades` perde o hífen, porque `possibilidades` aparece no texto.
+>     - `constituindo-|se` o guarda, porque `se` é pronome.
+>     - `casa-|chave` também o guarda, porque `casa` é palavra do livro.
+> - **Livros:** nenhum lance muda; os nós de cada partida são os mesmos nos quatro.
+>   - *Meu Sistema*: os comentários caem de 16 795 para 7 678, e as frases partidas de 10 164
+>     para 1 099. As que sobram são quase todas título, índice ou marca de página.
+>   - Nos outros três livros entraram 8 juntas: um título em duas linhas, um endereço, uma frase.
+> - **Testes:** 31 novos em `test_comment_joins.py`, com texto inventado; 20 de 20 mutantes
+>   mortos. O teste da alternativa da página 139 do *Meu Sistema* passa a esperar a frase
+>   inteira num comentário.
+>
+> O que ficou aberto:
+> - **O cabeçalho corrido da página dentro da prosa:** `...que podem dispor na} {Meu Sistema
+>   - A. Nimzovitsch}`. A linha do cabeçalho do livro não sai como mobília de página.
+> - **A palavra partida por hífen dentro do parágrafo:** nos livros de coluna larga, a junção
+>   de linha deixa `recon- quistando` e `dark- squared` com o espaço (73 no *Meu Sistema*, 47 no
+>   *Stonewall*). A regra do vocabulário daria conta, mas mudaria a saída dos quatro livros e
+>   fica para uma fase própria.
+> - **Ortografia com IA:** o gemma4 serve para isso, mas há poucos erros a corrigir. Fica fora
+>   até o dono pedir.
+> - **Próxima:** o modo agente.
 
 ---
 
