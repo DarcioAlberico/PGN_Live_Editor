@@ -3412,7 +3412,26 @@ da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
 >   das duas partidas, sem IA. Só `Havana` segue chute (`{Opening}` opcional).
 > - **Testes:** 6 novos em `test_header_patterns.py`. Os testes da IA trocaram de novo as
 >   linhas desconhecidas: `Mestre: Silva` e `Árbitro: Costa` no lugar do ano e do ECO.
-> - **Ainda chute:** a cidade sozinha (`Havana`), que a regra lê como `{Opening}` opcional.
+> - ~~**Ainda chute:** a cidade sozinha (`Havana`)~~: feita logo depois, abaixo.
+
+> **A regra aprende a cidade sozinha: feito em 2026-12-18.**
+>
+> - Pela palavra, `Havana` tanto pode ser cidade quanto o nome da abertura que o livro
+>   imprime abaixo dos jogadores. O que decide é o **vizinho**: a linha só de palavras logo
+>   acima ou abaixo do ano sozinho (lido como `{Date}`; linha em branco não conta) vira
+>   `{Site}`, obrigatória e não mais chute.
+> - A linha precisa ter até quatro palavras (`Rio de Janeiro`, `Wijk aan Zee`), nenhum dígito
+>   e nenhuma palavra de abertura (`Defesa`, `Defence`, `Gambito`, `Ataque`, `Variante`,
+>   `Sistema`...): `Defesa Francesa` antes do ano segue `{Opening}`. Só vale onde a regra ia
+>   chutar: `Notas de Fulano` antes do ano segue comentarista.
+> - Sem o ano ao lado, ou com a data já lida em cima, a linha de palavras segue `{Opening}`
+>   opcional, como chute.
+> - No livro de rascunho da medição, o padrão sugerido agora lê tudo pela regra, sem chute:
+>   `({Round}) {White} - {Black}`, `{Site}`, `{Date}`, `[{ECO}]`.
+> - **Testes:** 5 novos em `test_header_patterns.py`, e o de leitura do livro inteiro passou
+>   a conferir a cidade da segunda partida.
+> - **Ainda chute:** a cidade sem ano ao lado (`Lisboa` sozinha, ou com o ano na mesma linha
+>   do evento). Ali a IA continua sendo quem ajuda.
 
 ---
 
