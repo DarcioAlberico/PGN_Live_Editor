@@ -37,6 +37,7 @@ from .core.header_patterns import (
     HeaderPattern,
     HeaderPatternError,
     PatternLine,
+    document_lines,
     pattern_to_json,
     patterns_from_json,
     scan_text,
@@ -751,7 +752,7 @@ def cmd_cabecalhos(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     patterns = _patterns(args, required=True)
     document = read_document(source, AUTO_LOCALE, err)
     scan = scan_text(document.text, patterns)
-    text_lines = document.text.splitlines()
+    text_lines = document_lines(document.text)
 
     saved = None
     if args.gravar:

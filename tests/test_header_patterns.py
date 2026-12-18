@@ -19,10 +19,13 @@ from pgn_live_editor.core.header_patterns import (
     PatternLine,
     PatternMatch,
     PatternMiss,
+    line_span,
     pattern_from_json,
     pattern_to_json,
     patterns_from_json,
     scan_text,
+    selected_lines,
+    suggest_pattern,
 )
 from pgn_live_editor.services.project_service import (
     Project,
@@ -148,7 +151,7 @@ class BadPatternTests(unittest.TestCase):
             "{Branco Preto}": "não é nome de tag",
             "{White} – {Black": "Chave solta",
             "   ": "vazia",
-            "({_})": "não lê tag nenhuma",
+            "( )": "não lê tag nenhuma",
         }
         for text, message in cases.items():
             with self.subTest(text=text), self.assertRaisesRegex(HeaderPatternError, message):
@@ -207,6 +210,104 @@ class BlockTests(unittest.TestCase):
 
     def test_nothing_at_a_line_the_first_pattern_line_does_not_read(self):
         self.assertIsNone(BOOK_PATTERN.match_at(["Capitulo 3"], 0))
+
+
+class AnyLineTests(unittest.TestCase):
+    """`{_}` sozinho numa linha: a linha impressa que muda de partida para partida."""
+
+    def test_a_lone_ignored_slot_reads_any_line_with_text(self):
+        pattern = HeaderPattern(lines=(PatternLine("{White} – {Black}"), PatternLine("{_}"), PatternLine("{Date}")))
+        match = pattern.match_at(["A – B", "Torneio qualquer", "1990"], 0)
+        assert isinstance(match, PatternMatch)
+        self.assertEqual({"Date": "1990.??.??", "White": "A", "Black": "B"}, match.headers)
+
+    def test_it_cannot_open_the_pattern(self):
+        with self.assertRaisesRegex(HeaderPatternError, "só {_}"):
+            HeaderPattern(lines=(PatternLine("{_}"), PatternLine("{White} – {Black}")))
+
+
+def suggested(*printed: str) -> list[tuple[str, bool]]:
+    return [(line.text, line.optional) for line in suggest_pattern(printed)]
+
+
+class SuggestionTests(unittest.TestCase):
+    def test_round_players_event_and_opening(self):
+        self.assertEqual(
+            [
+                ("{Round}", False),
+                ("{White} – {Black}", False),
+                ("{Event}, {Site} {Date} ({_})", False),
+                ("{Opening} [{ECO}]", True),
+            ],
+            suggested("12", "Ferraz,G – Quintela,A", "Torneio Inventado, Lisboa 1985 (16)", "Defesa Siciliana [B44]"),
+        )
+
+    def test_titled_game_with_elo_and_eco(self):
+        self.assertEqual(
+            [
+                ("Game # {Round}", False),
+                ("{White} ({WhiteElo}) – {Black} ({BlackElo}) {ECO}", False),
+                ("{Event} {Date}", False),
+            ],
+            suggested("Game # 9", "T.Vendrell (2480) – M.Quaresma (2550) C00", "Ptuj zonal 1995"),
+        )
+
+    def test_the_dash_and_the_comma_before_the_year_follow_the_page(self):
+        self.assertEqual(
+            [("PARTIDA {Round}", False), ("{White} - {Black}", False), ("{Event}, {Date}", False)],
+            suggested("PARTIDA 7", "A.Varandas - P.Negreiros", "Vilnius, 1912"),
+        )
+
+    def test_a_place_and_year_is_an_event_not_a_numbered_title(self):
+        self.assertEqual([("{Event} {Date}", False)], suggested("Lisboa 1960"))
+
+    def test_words_under_the_players_are_the_optional_opening_and_the_annotator(self):
+        self.assertEqual(
+            [("{White} – {Black}", False), ("{Opening}", True), ("Notas de {Annotator}", True)],
+            suggested("A – B", "Defesa Francesa", "Notas de Fulano"),
+        )
+
+    def test_unknown_lines_become_any_line_except_the_first(self):
+        self.assertEqual(
+            [("Capítulo X", False), ("{White} – {Black}", False), ("{_}", False)],
+            suggested("Capítulo X", "A – B", "*** 12 ***"),
+        )
+
+    def test_the_header_ends_at_the_first_move_and_furniture_stays_out(self):
+        self.assertEqual(
+            [("{White} – {Black}", False), ("", False), ("", False), ("", False)],
+            suggested("A – B", "{ PDF página 3 }", "1.e4 c5", "Lisboa 1960"),
+        )
+
+    def test_a_tag_already_read_above_is_not_read_twice(self):
+        self.assertEqual(
+            [("{Round}", False), ("{White} – {Black}", False), ("{Event} {Date} ({_})", False)],
+            suggested("3", "A – B", "Lisboa 1960 (3)"),
+        )
+
+    def test_the_suggestion_reads_its_own_example(self):
+        printed = ["Game # 9", "T.Vendrell (2480) – M.Quaresma (2550) C00", "Ptuj zonal 1995", "Ruy Lopez C60"]
+        lines = tuple(PatternLine(line.text, line.optional) for line in suggest_pattern(printed) if line.text)
+        self.assertIsInstance(HeaderPattern(lines=lines).match_at(printed, 0), PatternMatch)
+
+
+class EditorLineTests(unittest.TestCase):
+    TEXT = "um\ndois\x0ctres\nquatro"
+
+    def test_lines_break_only_at_newline(self):
+        """O `\\x0c` do PDF nao conta linha: a linha 2 da previa e a linha 2 do editor."""
+        self.assertEqual((1, ["dois\x0ctres"]), selected_lines(self.TEXT, 4, 6))
+
+    def test_the_selection_takes_the_whole_lines_it_touches(self):
+        self.assertEqual((0, ["um", "dois\x0ctres"]), selected_lines(self.TEXT, 1, 5))
+
+    def test_a_selection_ending_after_a_newline_leaves_the_next_line_out(self):
+        self.assertEqual((0, ["um"]), selected_lines(self.TEXT, 0, 3))
+
+    def test_line_span(self):
+        self.assertEqual((3, 12), line_span(self.TEXT, 1))
+        self.assertEqual((13, 19), line_span(self.TEXT, 2))
+        self.assertEqual((19, 19), line_span(self.TEXT, 9))
 
 
 class ScanTests(unittest.TestCase):

@@ -156,9 +156,20 @@ Sicilian Defence [B44]                 {Opening} [{ECO}]        (opcional)
 - **Cada tag lê o que ela pode ser:** `{Date}` lê uma data ou um ano (`1985` vira
   `1985.??.??`), `{WhiteElo}` e `{BlackElo}` três ou quatro dígitos, `{ECO}` o código,
   `{Round}` um número, `{White}` e `{Black}` texto que começa por letra. Tag desconhecida lê
-  qualquer texto. `{_}` lê um trecho e o descarta.
+  qualquer texto. `{_}` lê um trecho e o descarta; sozinho numa linha, aceita qualquer linha
+  ali (menos na primeira, que é a que abre a partida).
 - **Entre as linhas do padrão** pode haver linha em branco, marcador de página e número de
   página. Linha com lance numerado (`1.e4`) nunca é lida como cabeçalho.
+
+**Na janela:** selecione no editor o cabeçalho de uma partida e use **Estrutura > Ensinar
+padrão de cabeçalho pela seleção...** (Ctrl+Shift+H, também no botão direito). O diálogo
+mostra cada linha impressa ao lado do padrão que ele sugere, e a coluna **Lê** diz o que cada
+linha do padrão lê ali. Corrija o que a sugestão errou: embaixo, a prévia conta os blocos que
+o padrão lê no livro inteiro e lista os que **quase** casaram. Duplo clique leva o editor até
+o bloco. **Gravar no projeto** guarda o padrão (somado aos que o projeto já tem, ou no lugar
+deles), e a conversão de livro (Ctrl+Shift+L) passa a usá-lo. O texto não muda até a conversão.
+
+**Na linha de comando:**
 
 ```powershell
 uv run pgn-live-editor cabecalhos livro.txt --linha "{Round}" --linha "{White} – {Black}" --linha "{Event}, {Site} {Date} ({_})" --opcional "{Opening} [{ECO}]"
@@ -438,6 +449,7 @@ as pendências de uma revisão.
 | `Ctrl+Shift+E` | exportar esta partida |
 | `Ctrl+Shift+P` / `Ctrl+Shift+O` | próxima / anterior partida do livro |
 | `Ctrl+H` | cabeçalhos da partida |
+| `Ctrl+Shift+H` | ensinar o padrão de cabeçalho do livro pela seleção |
 | `Ctrl+Shift+D` | marcar a partida como concluida |
 | `Ctrl+Left` / `Ctrl+Right` | lance anterior / próximo |
 | `Ctrl+F` | inverter tabuleiro |

@@ -99,9 +99,10 @@ _CANONICAL = {
     )
 }
 
-#: O trecho que se le e se joga fora.
+#: O trecho que se le e se joga fora. Sozinho numa linha, e "qualquer linha
+#: aqui": a linha impressa que muda de partida para partida e nao vira tag.
 IGNORE = "_"
-_IGNORED = r".*?"
+_IGNORED = r"\S.*?"
 
 #: Nome de tag que o PGN aceita.
 _TAG_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
@@ -152,6 +153,11 @@ class PatternLine:
         object.__setattr__(self, "regex", regex)
         object.__setattr__(self, "tags", tags)
 
+    @property
+    def anchors(self) -> bool:
+        """A linha le alguma tag ou tem texto fixo: nao casa com qualquer linha."""
+        return any(tag != IGNORE for tag in self.tags) or _has_fixed_word(self.text)
+
     def read(self, line: str) -> dict[str, str] | None:
         """As tags que esta linha do padrao le em `line`, ou None se ela nao casa.
 
@@ -185,6 +191,10 @@ class HeaderPattern:
             raise HeaderPatternError("O padrão não tem nenhuma linha.")
         if self.lines[0].optional:
             raise HeaderPatternError("A primeira linha do padrão não pode ser opcional: é ela que abre a partida.")
+        if not self.lines[0].anchors:
+            raise HeaderPatternError(
+                "A primeira linha do padrão não pode ser só {_}: ela casaria com qualquer linha do livro."
+            )
         seen: set[str] = set()
         for line in self.lines:
             for tag in line.tags:
@@ -345,10 +355,13 @@ def compile_line(text: str) -> tuple[re.Pattern[str], tuple[str, ...]]:
         tags.append(tag)
         position = slot.end()
     parts.append(_literal(text[position:]))
-    reads_a_tag = any(tag != IGNORE for tag in tags)
-    if not reads_a_tag and not re.search(r"\w", _SLOT_RE.sub("", text)):
+    if not tags and not _has_fixed_word(text):
         raise HeaderPatternError(f"A linha '{text}' não lê tag nenhuma nem tem texto fixo para reconhecer.")
     return re.compile(r"\s*".join(["^", "".join(parts), "$"]), re.DOTALL), tuple(tags)
+
+
+def _has_fixed_word(text: str) -> bool:
+    return re.search(r"\w", _SLOT_RE.sub("", text)) is not None
 
 
 def _literal(text: str) -> str:
@@ -448,6 +461,42 @@ def match_patterns(
     return None, misses
 
 
+def document_lines(text: str) -> list[str]:
+    """As linhas do documento, contadas como o editor as conta: so o `\n` quebra.
+
+    `splitlines` tambem quebra no `\x0c` que o extrator de PDF deixa, e a linha 40 da
+    previa deixaria de ser a linha 40 do editor.
+    """
+    # O `\r` do arquivo gravado no Windows sai junto: o editor nao o tem, mas a linha de
+    # comando le o arquivo como ele esta no disco.
+    return [line.removesuffix("\r") for line in text.split("\n")]
+
+
+def selected_lines(text: str, start: int, end: int) -> tuple[int, list[str]]:
+    """As linhas inteiras que a selecao `start:end` toca, e o indice da primeira.
+
+    A selecao que termina logo depois de um `\n` -- a linha inteira marcada com o
+    mouse -- nao leva a linha de baixo.
+    """
+    if end > start and text[end - 1 : end] == "\n":
+        end -= 1
+    first = text.count("\n", 0, start)
+    last = text.count("\n", 0, end)
+    return first, document_lines(text)[first : last + 1]
+
+
+def line_span(text: str, index: int) -> tuple[int, int]:
+    """Onde comeca e onde acaba (sem o `\n`) a linha `index` do documento."""
+    start = 0
+    for _ in range(index):
+        found = text.find("\n", start)
+        if found < 0:
+            return len(text), len(text)
+        start = found + 1
+    end = text.find("\n", start)
+    return start, len(text) if end < 0 else end
+
+
 @dataclass
 class PatternScan:
     """Os blocos que os padroes leem num texto, e os que quase casaram."""
@@ -463,7 +512,7 @@ def scan_text(text: str, patterns: Iterable[HeaderPattern]) -> PatternScan:
     primeira, quando ela e `{Round}`, casa com todo numero solto do livro.
     """
     chosen = list(patterns)
-    lines = text.splitlines()
+    lines = document_lines(text)
     scan = PatternScan()
     index = 0
     while index < len(lines):
@@ -477,3 +526,128 @@ def scan_text(text: str, patterns: Iterable[HeaderPattern]) -> PatternScan:
         else:
             index += 1
     return scan
+
+
+# ----------------------------------------------------------------------
+# A sugestao a partir do exemplo
+# ----------------------------------------------------------------------
+
+#: `12`: o numero sozinho na linha.
+_SUGGEST_NUMBER_RE = re.compile(r"^\d{1,4}\.?$")
+#: `Game # 9`, `PARTIDA 17`, `Jogo 3.`: a palavra que nomeia a partida e o numero dela.
+_SUGGEST_TITLE_RE = re.compile(r"^(?P<word>[^\W\d_]+)(?P<gap>\s*#?\s*)(?P<number>\d{1,4})\.?$")
+#: Um lado da linha de jogadores: comeca por letra, sem digito nem parentese.
+_SUGGEST_SIDE = r"[^\W\d_][^()\d]*?"
+_SUGGEST_ELO = r"(?:\s*\((?P<{side}>\d{{3,4}})\))?"
+#: `Kasparov,G – Karpov,A`, `A.Shirov (2740) – V.Anand (2770) C42`. O traco tem espaco dos
+#: dois lados: sem ele, `Znosko-Borovsky` seria dois jogadores.
+_SUGGEST_PLAYERS_RE = re.compile(
+    rf"^(?P<white>{_SUGGEST_SIDE}){_SUGGEST_ELO.format(side='welo')}\s+[{_DASHES}]\s+"
+    rf"(?P<black>{_SUGGEST_SIDE}){_SUGGEST_ELO.format(side='belo')}(?:\s+(?P<eco>[A-E]\d\d))?\.?$"
+)
+#: `Moscow 1985`, `Vilnius, 1912`, `World Championship, Moscow 1985 (16)`.
+_SUGGEST_EVENT_RE = re.compile(
+    rf"^(?P<head>.*?[^\W\d_].*?)(?P<sep>\s*,\s*|\s+)(?:{_DATE})(?P<round>\s*\(\s*\d{{1,3}}(?:\.\d{{1,3}})?\s*\))?\.?$"
+)
+#: `Sicilian Defence [B44]`, `Defesa Francesa (C00)`, `Ruy Lopez C60`.
+_SUGGEST_OPENING_RE = re.compile(
+    r"^(?P<name>[^\W\d_][^\[\]()\d]*?)\s*(?P<eco>\[[A-E]\d\d\]|\([A-E]\d\d\)|[A-E]\d\d)\.?$"
+)
+#: `Notes by G.Kasparov`, `Notas de Fulano`: o comentarista, depois das palavras que o anunciam.
+_SUGGEST_ANNOTATOR_RE = re.compile(
+    r"^(?P<lead>(?:notes?|annotated|annotations?|comments?)\s+by|notas?\s+(?:de|por)|comentários?\s+(?:de|por)"
+    r"|anotad[ao]s?\s+por)\s+(?P<name>\S.*)$",
+    re.IGNORECASE,
+)
+#: Texto sem digito: o nome da abertura que o livro imprime abaixo do evento.
+_SUGGEST_WORDS_RE = re.compile(r"^[^\W\d_][^\d]*$")
+
+
+@dataclass(frozen=True)
+class SuggestedLine:
+    """O padrao que a sugestao propoe para uma linha impressa do exemplo."""
+
+    printed: str
+    #: O texto da linha do padrao; vazio quando a linha impressa nao entra no padrao
+    #: (linha em branco, enfeite de pagina).
+    text: str
+    optional: bool = False
+
+
+def suggest_pattern(printed_lines: Sequence[str]) -> list[SuggestedLine]:
+    """Um primeiro padrao para o bloco de exemplo, uma linha do padrao por linha impressa.
+
+    E so o ponto de partida do dialogo: a pessoa corrige o que a sugestao errou, e a
+    previa no livro inteiro decide. Cada forma reconhecida vira a linha do padrao com as
+    tags dela; tag ja usada numa linha de cima vira `{_}`, porque o padrao nao le a mesma
+    tag duas vezes. Linha que nao tem forma conhecida vira `{_}` -- "qualquer linha
+    aqui" --, menos a primeira, que fica com o texto impresso: e ela que abre a partida.
+    """
+    used: set[str] = set()
+    suggested: list[SuggestedLine] = []
+    in_moves = False
+    for printed in printed_lines:
+        stripped = printed.strip()
+        first = not any(line.text for line in suggested)
+        # O cabecalho acaba no primeiro lance: dali em diante e a partida.
+        in_moves = in_moves or MOVE_LINE_RE.search(stripped) is not None
+        if in_moves or (is_filler(stripped) and not (first and _SUGGEST_NUMBER_RE.match(stripped))):
+            suggested.append(SuggestedLine(printed, ""))
+            continue
+        text, optional = _suggest_line(stripped, used, first=first)
+        used |= {tag for tag in compile_line(text)[1] if tag != IGNORE}
+        suggested.append(SuggestedLine(printed, text, optional))
+    return suggested
+
+
+def _slot(tag: str, used: set[str]) -> str:
+    return "{_}" if tag in used else "{" + tag + "}"
+
+
+def _suggest_line(line: str, used: set[str], *, first: bool) -> tuple[str, bool]:
+    if _SUGGEST_NUMBER_RE.match(line):
+        return _slot("Round", used) + ("." if line.endswith(".") else ""), False
+    # Antes do titulo: `Moscow 1960` tem a forma de `Partida 17`, e e o ano que decide.
+    event = _SUGGEST_EVENT_RE.match(line)
+    if event is not None:
+        head = event["head"]
+        text = f"{_slot('Event', used)}, {_slot('Site', used)}" if "," in head else _slot("Event", used)
+        text += ", " if "," in event["sep"] else " "
+        text += _slot("Date", used)
+        text += f" ({_slot('Round', used)})" if event["round"] else ""
+        return text, False
+    title = _SUGGEST_TITLE_RE.match(line)
+    if title is not None:
+        return f"{title['word']}{title['gap']}{_slot('Round', used)}", False
+    players = _SUGGEST_PLAYERS_RE.match(line)
+    if players is not None:
+        text = _slot("White", used)
+        text += f" ({_slot('WhiteElo', used)})" if players["welo"] else ""
+        text += f" {_dash_of(line)} " + _slot("Black", used)
+        text += f" ({_slot('BlackElo', used)})" if players["belo"] else ""
+        text += f" {_slot('ECO', used)}" if players["eco"] else ""
+        return text, False
+    opening = _SUGGEST_OPENING_RE.match(line)
+    if opening is not None:
+        eco = opening["eco"]
+        wrapped = f"{eco[0]}{_slot('ECO', used)}{eco[-1]}" if eco[0] in "[(" else _slot("ECO", used)
+        return f"{_slot('Opening', used)} {wrapped}", not first
+    annotator = _SUGGEST_ANNOTATOR_RE.match(line)
+    if annotator is not None:
+        return f"{annotator['lead']} {_slot('Annotator', used)}", not first
+    if first:
+        return _literal_text(line), False
+    if _SUGGEST_WORDS_RE.match(line) and "Opening" not in used:
+        return "{Opening}", True
+    return "{_}", False
+
+
+def _dash_of(line: str) -> str:
+    """O traco que a linha impressa usou, para a sugestao se parecer com ela."""
+    found = re.search(rf"\s([{_DASHES}])\s", line)
+    return found[1] if found else "–"
+
+
+def _literal_text(line: str) -> str:
+    """A linha impressa como texto fixo: as chaves dela nao podem virar tag."""
+    return line.replace("{", "(").replace("}", ")")
