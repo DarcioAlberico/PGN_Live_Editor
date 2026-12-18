@@ -96,6 +96,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 79 | Camada de IA: Ollama e LM Studio locais, Claude só com `--provedor`, teste de conexão | 3 commits | ✅ 2026-12-17 (branch `fase-79`) |
 | 80 | Consertar recusas: a IA propõe, a regra de OCR e a reanálise decidem | 3 commits | ✅ 2026-12-18 (branch `fase-80`) |
 | 81 | A frase partida pela coluna estreita volta a ser um comentário só | 2 commits | ✅ 2026-12-18 (branch `fase-81`) |
+| 82 | Padrão de cabeçalho do livro: a pessoa descreve, o conversor lê; `cabecalhos` na CLI | 2 commits (etapa 1) | 🔄 etapa 1 de 3 em 2026-12-18 (branch `fase-82`) |
 
 ---
 
@@ -3253,6 +3254,62 @@ maior, que não precisa de IA.
 > - **Ortografia com IA:** o gemma4 serve para isso, mas há poucos erros a corrigir. Fica fora
 >   até o dono pedir.
 > - **Próxima:** o modo agente.
+
+## Fase 82 — O padrão de cabeçalho do livro
+
+O conversor reconhece o cabeçalho de quatro livros por regras fixas (`book_games`): `Game # 9`,
+`GAME 3`, `Partida 17` e `FINAL 4`. Cada livro novo imprime o cabeçalho do seu jeito, e ali os
+jogadores e o evento viram comentário:
+
+```
+12
+Kasparov,G – Karpov,A
+World Championship, Moscow 1985 (16)
+Sicilian Defence [B44]
+```
+
+saía `{Kasparov,G - Karpov,A} {World Championship, Moscow 1985 (16)}` e `[White "?"]`.
+
+**Decisão do dono:** em vez de o programa adivinhar, a pessoa ensina o formato de cada livro.
+Três etapas: o núcleo (formato, leitor e CLI), o diálogo na janela que monta o padrão a partir
+da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
+
+> **Etapa 1, o núcleo: feita em 2026-12-18.**
+>
+> - **`core/header_patterns.py`:** uma linha do padrão por linha impressa, com cada tag entre
+>   chaves: `{White} – {Black}`. O texto fora das chaves é literal, com as folgas da página:
+>   espaço casa com espaço, pontuação aceita espaço dos lados, traço casa com traço, letra não
+>   olha maiúscula.
+>   - **Cada tag lê o que ela pode ser:** `{Date}` lê data ou ano (e a temporada `1971/72`
+>     vira `1971`), `{WhiteElo}` três ou quatro dígitos, `{ECO}` o código, `{Round}` um número,
+>     `{White}`/`{Black}` texto que começa por letra. É o tipo da data que deixa
+>     `{Event} {Date}` ler um evento de várias palavras. Tag desconhecida lê qualquer texto;
+>     `{_}` lê e descarta.
+>   - **Linha opcional** pode faltar; entre as linhas cabe o enfeite de página (o mesmo
+>     `FILLER_LINE_RE` de `book_games`, que agora o importa daqui).
+>   - **Linha com lance numerado nunca é cabeçalho.** Sem isso, `{Opening}` opcional lia
+>     `1.e4 c5 2.Nf3` como nome de abertura e a partida perdia os lances.
+>   - **O "quase":** a primeira linha casou e uma obrigatória de baixo não. Só conta com duas
+>     linhas casadas, porque `{Round}` sozinho casa com todo número solto do livro.
+> - **Conversor:** `BookImportOptions.header_patterns`. O padrão vem antes das formas medidas,
+>   que continuam valendo onde ele não lê nada; sem padrão a saída é a de sempre.
+> - **Projeto:** `ProjectState.header_patterns`, cru como os registros de diagrama; padrão que
+>   não dá para ler é avisado na barra de status e os outros seguem. A conversão da janela
+>   (Ctrl+Shift+L e a página do PDF) usa o padrão do projeto.
+> - **CLI:** `cabecalhos ENTRADA` é a prévia, sem converter: os blocos lidos com as tags e os
+>   "quase" com a linha que falhou; sai com 1 se nada foi lido. O padrão vem de
+>   `--padrao-cabecalho` (`.json` com um padrão ou uma lista, ou um `.plez` que tenha um) ou de
+>   `--linha`/`--opcional`. `--gravar PROJETO.plez` o guarda no projeto. `converter` aceita as
+>   mesmas opções e grava o padrão no `--projeto`.
+> - **Testes:** 41 novos em `test_header_patterns.py` e 10 em `test_cli.py`, com nomes
+>   inventados.
+>
+> O que ficou aberto:
+> - **As quatro formas medidas como padrões de fábrica:** a regra fixa tem o que um padrão
+>   ainda não tem (o título que fecha a página no *Meu Sistema*, o subtítulo do `FINAL N`), e
+>   fica como está até o padrão dar conta dos quatro livros com a mesma saída.
+> - **Etapa 2:** o diálogo que monta o padrão a partir da seleção no editor, com a prévia.
+> - **Etapa 3:** a IA sugere o padrão a partir da seleção.
 
 ---
 
