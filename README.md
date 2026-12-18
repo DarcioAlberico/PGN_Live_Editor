@@ -71,6 +71,7 @@ uv run pgn-live-editor verificar livro.plez                       # um alerta po
 uv run pgn-live-editor exportar livro.plez -o livro.html          # PGN, HTML, JSON ou texto
 uv run pgn-live-editor motor partida.pgn --partida 3 --tempo 200  # conferência com o Stockfish
 uv run pgn-live-editor ia testar                                  # a IA local responde?
+uv run pgn-live-editor consertar livro.plez --limite 20           # a IA propõe leituras de recusas
 uv run pgn-live-editor --ajuda
 ```
 
@@ -104,6 +105,36 @@ dados do programa. Esse arquivo também guarda os endereços dos servidores loca
 limite e o teto de tokens da resposta. Ele guarda também o `local_reasoning`: com o padrão
 `none`, o modelo local responde sem raciocinar antes; vazio deixa o servidor decidir. A nuvem nunca vira padrão: um `ia.json` editado à mão
 com `claude` volta para o padrão local.
+
+### Consertar recusas
+
+`consertar` pergunta à IA pela leitura de cada lance recusado. A pergunta vai só para a
+primeira recusa de cada cadeia, porque as seguintes são consequência dela. A IA recebe o
+trecho da linha em volta da recusa, até três lances antes e três depois, com a posição antes
+do trecho. Ela devolve o trecho reescrito. Essa reescrita só vira **proposta** se passar por
+duas regras:
+
+- **Parece erro de leitura.** Ela troca um lance só, em até duas letras (`Ng6` → `Ng5`,
+  `Nd7` → `Nbd7`), ou apaga um lance que aparece de novo no trecho. Lance novo, vários lances
+  trocados ou mudança nos comentários são descartados.
+- **A linha fica legal.** Na partida reanalisada, não sobra lance ilegal do trecho até o fim
+  da linha, e a partida fica com menos erros. Por isso a recusa precisa ter pelo menos dois
+  lances depois dela na mesma linha, que confirmam a correção. Recusa sem esses lances não é
+  perguntada.
+
+```powershell
+uv run pgn-live-editor consertar livro.plez --limite 20                      # só mostra
+uv run pgn-live-editor consertar livro.plez --aplicar -o livro-consertado.plez
+uv run pgn-live-editor consertar livro.plez --provedor claude --partida 12   # nuvem, uma partida
+```
+
+Nada é gravado sem `--aplicar`, que exige um arquivo novo em `-o` e nunca escreve na
+entrada. Com `--provedor claude`, o texto que sai da máquina são esses trechos, um por recusa
+perguntada, e a linha de comando avisa no `stderr` antes de mandar. `--limite` (10 por
+padrão) diz quantas recusas perguntar.
+
+Na medição com 24 recusas dos livros de teste, o Claude Sonnet deu 3 propostas, todas com
+cara de leitura de verdade, e o modelo local não deu nenhuma.
 
 A linha de comando é a do programa instalado pelo `uv` ou pelo `pip`. O `.exe` empacotado não
 tem console, e por isso não mostra o que ela escreve.
