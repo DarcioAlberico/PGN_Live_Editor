@@ -69,6 +69,10 @@ class AiSettings:
     timeout_s: int = 180
     #: Teto da resposta. Modelo que raciocina antes de responder gasta daqui tambem.
     max_tokens: int = 1024
+    #: `reasoning_effort` mandado ao servidor local; vazio nao manda nada. O padrao
+    #: `none` desliga o raciocinio: o gemma4 do Ollama gastava os 1024 tokens pensando
+    #: numa pergunta de lance, e o gemma-4-12b do LM Studio levava 41 s em vez de 11.
+    local_reasoning: str = "none"
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -79,6 +83,7 @@ class AiSettings:
             "claude_model": self.claude_model,
             "timeout_s": self.timeout_s,
             "max_tokens": self.max_tokens,
+            "local_reasoning": self.local_reasoning,
         }
 
     @classmethod
@@ -155,6 +160,7 @@ class LocalServer:
         *,
         timeout_s: int,
         max_tokens: int,
+        reasoning: str = "",
         opener: Opener = urllib.request.urlopen,
     ):
         self.name = name
@@ -162,6 +168,7 @@ class LocalServer:
         self.model = model
         self.timeout_s = timeout_s
         self.max_tokens = max_tokens
+        self.reasoning = reasoning
         self._open = opener
 
     @property
@@ -205,6 +212,8 @@ class LocalServer:
             "max_tokens": self.max_tokens,
             "stream": False,
         }
+        if self.reasoning:
+            body["reasoning_effort"] = self.reasoning
         started = time.perf_counter()
         payload = self._call("/v1/chat/completions", body)
         seconds = time.perf_counter() - started
@@ -304,7 +313,12 @@ def make_provider(name: str, settings: AiSettings, model: str = "") -> Provider:
         raise AiError(f"Provedor desconhecido: {name}. Os que existem: {', '.join(PROVIDERS)}.")
     chosen = model or (settings.model if name == settings.provider else "")
     return LocalServer(
-        name, settings.url_for(name), chosen, timeout_s=settings.timeout_s, max_tokens=settings.max_tokens
+        name,
+        settings.url_for(name),
+        chosen,
+        timeout_s=settings.timeout_s,
+        max_tokens=settings.max_tokens,
+        reasoning=settings.local_reasoning,
     )
 
 

@@ -101,7 +101,8 @@ uv run pgn-live-editor ia testar --provedor claude                 # nuvem, só 
 
 `--salvar` grava o provedor local que passou no teste como padrão, em `ia.json`, na pasta de
 dados do programa. Esse arquivo também guarda os endereços dos servidores locais, o tempo
-limite e o teto de tokens da resposta. A nuvem nunca vira padrão: um `ia.json` editado à mão
+limite e o teto de tokens da resposta. Ele guarda também o `local_reasoning`: com o padrão
+`none`, o modelo local responde sem raciocinar antes; vazio deixa o servidor decidir. A nuvem nunca vira padrão: um `ia.json` editado à mão
 com `claude` volta para o padrão local.
 
 A linha de comando é a do programa instalado pelo `uv` ou pelo `pip`. O `.exe` empacotado não

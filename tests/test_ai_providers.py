@@ -145,6 +145,15 @@ class LocalServerTests(unittest.TestCase):
             body,
         )
 
+    def test_the_reasoning_setting_goes_to_the_server_only_when_set(self):
+        opener = FakeOpener(chat("x"))
+        LocalServer("lmstudio", "http://l:1", "m", timeout_s=1, max_tokens=1, reasoning="none", opener=opener).ask(
+            "s", "p"
+        )
+        server(opener).ask("s", "p")
+        self.assertEqual("none", opener.requests[0][1]["reasoning_effort"])
+        self.assertNotIn("reasoning_effort", opener.requests[1][1])
+
     def test_models_lists_the_ids_and_skips_malformed_entries(self):
         opener = FakeOpener({"data": [{"id": "a"}, {"nome": "b"}, "c", {"id": "d"}]})
         self.assertEqual(["a", "d"], server(opener).models())
@@ -250,6 +259,13 @@ class MakeProviderTests(unittest.TestCase):
         self.assertEqual(("m-ollama", "http://localhost:11434"), (ollama.model, ollama.url))
         self.assertEqual(("", "http://lm:1"), (lmstudio.model, lmstudio.url))
         self.assertEqual("outro", make_provider("ollama", self.settings, "outro").model)
+
+    def test_the_local_reasoning_setting_reaches_the_server(self):
+        default = make_provider("ollama", self.settings)
+        kept = make_provider("lmstudio", AiSettings(local_reasoning=""))
+        assert isinstance(default, LocalServer) and isinstance(kept, LocalServer)
+        self.assertEqual(("none", ""), (default.reasoning, kept.reasoning))
+        self.assertEqual("low", AiSettings.from_dict({"local_reasoning": "low"}).local_reasoning)
 
     def test_claude_uses_its_own_saved_model_unless_one_is_given(self):
         self.assertEqual("haiku", make_provider("claude", self.settings).model)
