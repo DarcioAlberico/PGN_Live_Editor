@@ -48,6 +48,7 @@ import chess
 
 from .book_games import mark_games
 from .candidates import ENGLISH_PIECE_LETTERS, LOCALE_PIECE_MAPS, PAWN_TO_LAST_RANK
+from .comment_joins import join_split_comments
 from .delimiters import comment_spans, in_comment, structural_chars
 from .descriptive import FALLBACK_ORDER, LANGUAGES, parse_descriptive
 from .diagram_lead import move_leads_into_diagrams, restart_games_after_diagrams
@@ -394,6 +395,7 @@ class BookImportReport:
             ("labels", "{n} rótulo(s) de variante"),
             ("brackets", "{n} variante(s) entre colchetes"),
             ("comments", "{n} trecho(s) de prosa viraram comentário"),
+            ("joined_comments", "{n} comentário(s) partido(s) pela coluna juntado(s) ao anterior"),
             ("citations", "{n} lance(s) citado(s) na frase devolvido(s) à prosa"),
             ("index_entries", "{n} linha(s) de índice do livro viraram comentário"),
             ("furniture", "{n} linha(s) de página descartada(s)"),
@@ -1828,6 +1830,7 @@ def convert_book_text(text: str, options: BookImportOptions | None = None) -> Bo
     ]
     report.text = "\n".join(piece for piece in pieces if piece)
     _merge_diagrams(report, options)
+    report.text, report.stats["joined_comments"] = join_split_comments(report.text)
     return report
 
 

@@ -1476,7 +1476,7 @@ class MoveNumberRegressionTests(unittest.TestCase):
         report = convert_book_text(page, BookImportOptions(locale="pt"))
 
         self.assertEqual(
-            "9.b4! ( {Com} 9.Qe2 {também se defenderia,} {pois sobreviria a troca} "
+            "9.b4! ( {Com} 9.Qe2 {também se defenderia, pois sobreviria a troca} "
             "9...fxe5 10.Nxe5 Nxe5 ) 9...Be7 10.Bf4",
             report.text,
         )
