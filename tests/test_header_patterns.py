@@ -315,8 +315,49 @@ class SuggestionTests(unittest.TestCase):
 
     def test_the_year_alone_under_the_first_line_is_the_date(self):
         self.assertEqual(
-            [("({Round}) {White} - {Black}", False), ("{Opening}", True), ("{Date}", False), ("[{ECO}]", True)],
+            [("({Round}) {White} - {Black}", False), ("{Site}", False), ("{Date}", False), ("[{ECO}]", True)],
             suggested("(23) Ferraz, G. - Quintela, A.", "Lisboa", "1921", "[D61]"),
+        )
+
+    def test_the_city_alone_beside_the_year_is_the_site(self):
+        for printed, expected in (
+            (("A – B", "Lisboa", "1921"), [("{White} – {Black}", False), ("{Site}", False), ("{Date}", False)]),
+            (("A – B", "1921", "Rio de Janeiro"), [("{White} – {Black}", False), ("{Date}", False), ("{Site}", False)]),
+            (
+                ("A – B", "Lisboa", "", "1921"),
+                [("{White} – {Black}", False), ("{Site}", False), ("", False), ("{Date}", False)],
+            ),
+        ):
+            with self.subTest(printed=printed):
+                self.assertEqual(expected, suggested(*printed))
+                self.assertFalse(any(line.guess for line in suggest_pattern(printed)))
+
+    def test_without_the_year_beside_it_the_words_stay_the_optional_opening(self):
+        for printed in (("A – B", "Lisboa", "Defesa Francesa"), ("A – B", "Lisboa", "45")):
+            with self.subTest(printed=printed):
+                [_players, words, _rest] = suggest_pattern(printed)
+                self.assertEqual(("{Opening}", True, True), (words.text, words.optional, words.guess))
+
+    def test_an_opening_name_beside_the_year_is_still_the_opening(self):
+        self.assertEqual(
+            [("{White} – {Black}", False), ("{Opening}", True), ("{Date}", False)],
+            suggested("A – B", "Defesa Francesa", "1921"),
+        )
+        self.assertEqual(
+            [("{White} – {Black}", False), ("{Opening}", True), ("{Date}", False)],
+            suggested("A – B", "Gambito da Dama", "1921"),
+        )
+
+    def test_a_line_the_rule_knows_is_not_taken_for_the_city(self):
+        self.assertEqual(
+            [("{White} – {Black}", False), ("Notas de {Annotator}", True), ("{Date}", False)],
+            suggested("A – B", "Notas de Fulano", "1921"),
+        )
+
+    def test_with_the_date_already_read_a_city_beside_a_second_year_stays_a_guess(self):
+        self.assertEqual(
+            [("{Event} {Date}", False), ("{White} – {Black}", False), ("{Opening}", True), ("", False)],
+            suggested("Lisboa 1921", "A – B", "Porto", "1922"),
         )
 
     def test_a_page_number_stays_furniture(self):
@@ -341,8 +382,8 @@ class SuggestionTests(unittest.TestCase):
 
         self.assertIsInstance(match, PatternMatch)
         self.assertEqual(
-            ("24", "1922.??.??", "C00", ["88"]),
-            (match.headers["Round"], match.headers["Date"], match.headers["ECO"], match.filler),
+            ("24", "Porto", "1922.??.??", "C00", ["88"]),
+            (match.headers["Round"], match.headers["Site"], match.headers["Date"], match.headers["ECO"], match.filler),
         )
 
     def test_a_place_and_year_is_an_event_not_a_numbered_title(self):

@@ -91,10 +91,10 @@ class GuessTests(unittest.TestCase):
 
         self.assertEqual([True, True, True, True, False], [line.guess for line in rule])
 
-    def test_the_year_and_the_eco_alone_are_no_longer_guesses(self):
+    def test_the_round_the_city_the_year_and_the_eco_are_no_longer_guesses(self):
         rule = suggest_pattern(["(23) Ferraz, G. - Quintela, A.", "Lisboa", "1921", "[D61]"])
 
-        self.assertEqual([False, True, False, False], [line.guess for line in rule])
+        self.assertEqual([False, False, False, False], [line.guess for line in rule])
 
     def test_the_lines_the_rule_knows_are_not(self):
         self.assertFalse(any(line.guess for line in suggest_pattern(KNOWN)))

@@ -566,6 +566,14 @@ _SUGGEST_ECO_RE = re.compile(r"^(?P<eco>\[[A-E]\d\d\]|\([A-E]\d\d\)|[A-E]\d\d)\.
 #: `1921`: o ano sozinho. Tem a forma de numero de pagina, mas no cabecalho e a data da
 #: partida; a pagina de verdade (`45`) segue enfeite, porque `{Date}` pede quatro digitos.
 _SUGGEST_YEAR_RE = re.compile(r"^(?:1[5-9]|20)\d\d$")
+#: As palavras que dizem que a linha e o nome de uma abertura, e nao uma cidade.
+_SUGGEST_OPENING_WORD_RE = re.compile(
+    r"\b(?:defesa|defen[cs]e|d[ée]fense|defensa|verteidigung|gambit[oe]?|abertura|opening|apertura|"
+    r"ataque|attack|angriff|variante|variation|varia[çc][ãa]o|sistema|system)\b",
+    re.IGNORECASE,
+)
+#: Quantas palavras a cidade sozinha pode ter: `Havana`, `Rio de Janeiro`, `Wijk aan Zee`.
+_SUGGEST_CITY_WORDS = 4
 #: Texto sem digito: o nome da abertura que o livro imprime abaixo do evento.
 _SUGGEST_WORDS_RE = re.compile(r"^[^\W\d_][^\d]*$")
 
@@ -596,7 +604,7 @@ def suggest_pattern(printed_lines: Sequence[str]) -> list[SuggestedLine]:
     used: set[str] = set()
     suggested: list[SuggestedLine] = []
     in_moves = False
-    for printed in printed_lines:
+    for index, printed in enumerate(printed_lines):
         stripped = printed.strip()
         first = not any(line.text for line in suggested)
         # O cabecalho acaba no primeiro lance: dali em diante e a partida.
@@ -608,11 +616,37 @@ def suggest_pattern(printed_lines: Sequence[str]) -> list[SuggestedLine]:
             suggested.append(SuggestedLine(printed, "", guess=not in_moves and stripped.isdigit()))
             continue
         text, optional = _suggest_line(stripped, used, first=first)
+        if text in ("{Opening}", "{" + IGNORE + "}") and _is_city(stripped, used):
+            if _beside_year(printed_lines, index, suggested):
+                text, optional = "{Site}", False
         tags = compile_line(text)[1]
         used |= {tag for tag in tags if tag != IGNORE}
         guess = not tags or text == "{" + IGNORE + "}" or (text, optional) == ("{Opening}", True)
         suggested.append(SuggestedLine(printed, text, optional, guess))
     return suggested
+
+
+def _is_city(line: str, used: set[str]) -> bool:
+    """Palavras sem digito, poucas e sem palavra de abertura, com a cidade ainda por ler."""
+    return (
+        "Site" not in used
+        and _SUGGEST_WORDS_RE.match(line) is not None
+        and len(line.split()) <= _SUGGEST_CITY_WORDS
+        and _SUGGEST_OPENING_WORD_RE.search(line) is None
+    )
+
+
+def _beside_year(printed_lines: Sequence[str], index: int, suggested: Sequence[SuggestedLine]) -> bool:
+    """A linha de cima ou de baixo (sem contar linha em branco) e o ano sozinho, lido como data.
+
+    E o vizinho que diz que `Havana` e a cidade: sozinha, a palavra tanto pode ser cidade
+    quanto o nome da abertura que o livro imprime abaixo dos jogadores.
+    """
+    below = next((line.strip() for line in printed_lines[index + 1 :] if line.strip()), "")
+    above = next((line for line in reversed(suggested) if line.printed.strip()), None)
+    if above is not None and above.text == "{Date}" and _SUGGEST_YEAR_RE.match(above.printed.strip()):
+        return True
+    return _SUGGEST_YEAR_RE.match(below) is not None and not any("{Date}" in line.text for line in suggested)
 
 
 def _slot(tag: str, used: set[str]) -> str:
