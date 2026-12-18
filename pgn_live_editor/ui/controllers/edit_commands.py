@@ -14,6 +14,7 @@ from ...core.text_ops import (
     reanchor_variation,
     set_move_annotations,
 )
+from ...services.ai_header_pattern import local_asker
 from ...services.project_service import header_patterns_of
 from ..book_import_dialog import BookImportDialog
 from ..cleanup_dialog import CleanupDialog
@@ -240,7 +241,10 @@ class EditCommands(Controller):
         existing, problems = header_patterns_of(state)
         if problems:
             self.window.report(" ".join(problems))
-        dialog = HeaderPatternDialog(lines, text, existing, self.window, example_start=first_line)
+        ask_ai, ai_label = local_asker()
+        dialog = HeaderPatternDialog(
+            lines, text, existing, self.window, example_start=first_line, ask_ai=ask_ai, ai_label=ai_label
+        )
         dialog.line_requested.connect(lambda index: self.focus_line(text, index))
         chosen = dialog.patterns_to_save() if dialog.exec() == HeaderPatternDialog.DialogCode.Accepted else []
         if not chosen:

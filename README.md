@@ -169,12 +169,25 @@ o padrão lê no livro inteiro e lista os que **quase** casaram. Duplo clique le
 o bloco. **Gravar no projeto** guarda o padrão (somado aos que o projeto já tem, ou no lugar
 deles), e a conversão de livro (Ctrl+Shift+L) passa a usá-lo. O texto não muda até a conversão.
 
+**Com a IA:** com um modelo local gravado (`ia testar --salvar`), o diálogo ganha
+**Sugerir com a IA**. Ela recebe o exemplo e alguns cabeçalhos do livro que o padrão quase
+leu, e propõe as linhas que a sugestão chutou (a primeira linha copiada como está, `{Opening}`
+opcional, `{_}`, número sozinho fora do padrão). As linhas que a sugestão reconheceu ficam:
+um modelo pequeno trocava `{White} – {Black}` por `{White},G – {Black},A`, que só lê aquele
+jogo. Cada linha da IA só entra se ler a sua linha impressa, e só onde você ainda não mexeu;
+linha recusada vai de volta para ela uma vez, com o motivo. A pergunta roda em segundo plano
+e vai só ao provedor local: pela janela, o texto do livro não sai da máquina. Confira na
+coluna **Lê**: o modelo pequeno (gemma4 de 2B) acerta pouco e pode ler um ano como
+`{Round}`.
+
 **Na linha de comando:**
 
 ```powershell
 uv run pgn-live-editor cabecalhos livro.txt --linha "{Round}" --linha "{White} – {Black}" --linha "{Event}, {Site} {Date} ({_})" --opcional "{Opening} [{ECO}]"
 uv run pgn-live-editor cabecalhos livro.txt --padrao-cabecalho padrao.json --gravar livro.plez
 uv run pgn-live-editor converter livro.txt --padrao-cabecalho padrao.json --projeto livro.plez
+uv run pgn-live-editor cabecalhos livro.txt --exemplo 12-15          # o padrão sugerido pelas linhas 12 a 15
+uv run pgn-live-editor cabecalhos livro.txt --exemplo 12-15 --ia     # a IA local melhora a sugestão
 ```
 
 `cabecalhos` não converte nada. Ele lista cada bloco que o padrão leu, com as tags, e os

@@ -572,6 +572,9 @@ class SuggestedLine:
     #: (linha em branco, enfeite de pagina).
     text: str
     optional: bool = False
+    #: A regra nao reconheceu a forma da linha e chutou: o texto impresso na primeira, `{Opening}`
+    #: opcional, `{_}`, ou fora do padrao um numero sozinho (pagina ou ano?). E onde a IA pode ajudar.
+    guess: bool = False
 
 
 def suggest_pattern(printed_lines: Sequence[str]) -> list[SuggestedLine]:
@@ -592,11 +595,15 @@ def suggest_pattern(printed_lines: Sequence[str]) -> list[SuggestedLine]:
         # O cabecalho acaba no primeiro lance: dali em diante e a partida.
         in_moves = in_moves or MOVE_LINE_RE.search(stripped) is not None
         if in_moves or (is_filler(stripped) and not (first and _SUGGEST_NUMBER_RE.match(stripped))):
-            suggested.append(SuggestedLine(printed, ""))
+            # So o numero sozinho e chute: `1921` pode ser o ano, e nao a pagina. Linha em
+            # branco e marcador de pagina sao enfeite de certeza.
+            suggested.append(SuggestedLine(printed, "", guess=not in_moves and stripped.isdigit()))
             continue
         text, optional = _suggest_line(stripped, used, first=first)
-        used |= {tag for tag in compile_line(text)[1] if tag != IGNORE}
-        suggested.append(SuggestedLine(printed, text, optional))
+        tags = compile_line(text)[1]
+        used |= {tag for tag in tags if tag != IGNORE}
+        guess = not tags or text == "{" + IGNORE + "}" or (text, optional) == ("{Opening}", True)
+        suggested.append(SuggestedLine(printed, text, optional, guess))
     return suggested
 
 

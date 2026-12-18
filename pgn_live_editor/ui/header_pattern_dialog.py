@@ -8,13 +8,18 @@ Ela corrige o padrao ali mesmo, e duas coisas respondem na hora:
 - a **previa no livro inteiro**: quantos blocos o padrao le, e os que quase casaram,
   com a linha que o padrao nao leu. Duplo clique leva o editor ate o bloco.
 
+Com um provedor de IA local configurado, **Sugerir com a IA** pede a ela as linhas que a
+sugestao por regra chutou (`ai_header_pattern`), em segundo plano. Cada linha dela so
+entra se ler a sua linha impressa, e so onde a pessoa ainda nao mexeu.
+
 Nada muda no texto: o dialogo so grava o padrao no projeto. Quem o usa e a conversao
 de livro (Ctrl+Shift+L), que e onde a pessoa ve o resultado antes de aplicar.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import cast
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
@@ -41,10 +46,17 @@ from ..core.header_patterns import (
     HeaderPatternError,
     PatternLine,
     PatternMatch,
+    SuggestedLine,
     document_lines,
     scan_text,
     suggest_pattern,
 )
+from ..services.ai_header_pattern import AiPatternSuggestion, near_miss_headers
+from ..services.worker_host import JobContext, WorkerFailed, WorkerHost
+
+#: Quem pergunta a IA: recebe o exemplo, outros cabecalhos do livro e a sugestao por
+#: regra, e devolve a sugestao ja conferida. Roda fora da thread da janela.
+AskAi = Callable[[Sequence[str], Sequence[Sequence[str]], Sequence[SuggestedLine]], AiPatternSuggestion]
 
 COL_PRINTED, COL_PATTERN, COL_OPTIONAL, COL_READS = range(4)
 
@@ -81,6 +93,8 @@ class HeaderPatternDialog(QDialog):
         parent: QWidget | None = None,
         *,
         example_start: int = 0,
+        ask_ai: AskAi | None = None,
+        ai_label: str = "",
     ):
         super().__init__(parent)
         self.example_lines = list(example_lines)
@@ -92,6 +106,9 @@ class HeaderPatternDialog(QDialog):
         self.existing = list(existing)
         self._pattern: HeaderPattern | None = None
         self._bad_rows: list[int] = []
+        #: A sugestao por regra, linha a linha: a IA so troca a linha que ainda esta igual a ela.
+        self._rule = suggest_pattern(self.example_lines)
+        self._ask_ai = ask_ai
 
         self.setWindowTitle("Padrão de cabeçalho do livro")
         self.resize(960, 680)
@@ -140,6 +157,11 @@ class HeaderPatternDialog(QDialog):
         self.lbl_error.setStyleSheet(f"color: {COLOR_ERROR};")
         layout.addWidget(self.lbl_error)
 
+        self.lbl_ai = QLabel()
+        self.lbl_ai.setWordWrap(True)
+        self.lbl_ai.hide()
+        layout.addWidget(self.lbl_ai)
+
         self.lbl_summary = QLabel()
         self.lbl_summary.setWordWrap(True)
         self.lbl_summary.setStyleSheet("font-weight: bold; padding-top: 6px;")
@@ -157,6 +179,19 @@ class HeaderPatternDialog(QDialog):
         self.ok_button.setText("Gravar no projeto")
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
+        self.btn_ai: QPushButton | None = None
+        self._ai_host: WorkerHost | None = None
+        self._ai_text = f"Sugerir com a IA ({ai_label})" if ai_label else "Sugerir com a IA"
+        if ask_ai is not None:
+            self.btn_ai = QPushButton(self._ai_text)
+            self.btn_ai.setToolTip(
+                "Pergunta ao modelo local as linhas que a sugestão chutou. O texto do livro não sai da máquina."
+            )
+            self.btn_ai.clicked.connect(self.ask_ai_suggestion)
+            self.buttons.addButton(self.btn_ai, QDialogButtonBox.ButtonRole.ActionRole)
+            self._ai_host = WorkerHost(self._run_ai, self)
+            self._ai_host.finished_signal.connect(self._on_ai_finished)
+            self._ai_host.failed_signal.connect(self._on_ai_failed)
         layout.addWidget(self.buttons)
 
         self._timer = QTimer(self)
@@ -170,7 +205,7 @@ class HeaderPatternDialog(QDialog):
     # ------------------------------------------------------------------
 
     def _fill_table(self) -> None:
-        for suggestion in suggest_pattern(self.example_lines):
+        for suggestion in self._rule:
             row = self.table.rowCount()
             self.table.insertRow(row)
             printed = QTableWidgetItem(suggestion.printed.strip())
@@ -318,6 +353,82 @@ class HeaderPatternDialog(QDialog):
         line_index = item.data(Qt.ItemDataRole.UserRole)
         if line_index is not None:
             self.line_requested.emit(int(line_index))
+
+    # ------------------------------------------------------------------
+    # A IA
+    # ------------------------------------------------------------------
+
+    def other_headers(self) -> list[list[str]]:
+        """Os blocos que o padrao atual quase leu, para a pergunta a IA."""
+        if self._pattern is None:
+            return []
+        return near_miss_headers(self.document_text, self._pattern, self.example_start, len(self.example_lines))
+
+    def ask_ai_suggestion(self) -> None:
+        """Pede a sugestao a IA em segundo plano; a resposta chega em `_on_ai_finished`."""
+        if self._ai_host is None or self.btn_ai is None:
+            return
+        self.btn_ai.setEnabled(False)
+        self.btn_ai.setText("Perguntando à IA…")
+        self._show_ai("Perguntando à IA local. Leva de alguns segundos a um minuto ou mais, conforme o modelo.", "")
+        self._ai_host.submit((list(self.example_lines), self.other_headers(), list(self._rule)))
+
+    def _run_ai(self, payload: object, _context: JobContext) -> AiPatternSuggestion:
+        assert self._ask_ai is not None
+        example, others, rule = cast("tuple[list[str], list[list[str]], list[SuggestedLine]]", payload)
+        return self._ask_ai(example, others, rule)
+
+    def _ai_done(self) -> None:
+        if self.btn_ai is not None:
+            self.btn_ai.setEnabled(True)
+            self.btn_ai.setText(self._ai_text)
+
+    def _show_ai(self, text: str, color: str) -> None:
+        self.lbl_ai.setText(text)
+        self.lbl_ai.setStyleSheet(f"color: {color};" if color else "")
+        self.lbl_ai.setVisible(bool(text))
+
+    def _on_ai_finished(self, _request_id: int, result: object) -> None:
+        self._ai_done()
+        if isinstance(result, AiPatternSuggestion):
+            self.apply_ai(result)
+
+    def _on_ai_failed(self, failure: object) -> None:
+        self._ai_done()
+        message = failure.message if isinstance(failure, WorkerFailed) else str(failure)
+        self._show_ai(f"A IA não ajudou: {message} A sugestão da tabela segue a da regra.", COLOR_WARNING)
+
+    def apply_ai(self, result: AiPatternSuggestion) -> list[int]:
+        """Troca as linhas que a IA mudou e que a pessoa nao tocou; devolve as linhas trocadas (de 0)."""
+        changed: list[int] = []
+        kept: list[int] = []
+        for row, (line, from_ai) in enumerate(zip(result.lines, result.from_ai, strict=True)):
+            if not from_ai or row >= self.table.rowCount():
+                continue
+            if self._cell(row, COL_PATTERN).text().strip() != self._rule[row].text:
+                kept.append(row)
+                continue
+            self.set_line(row, line.text, optional=line.optional)
+            self._cell(row, COL_PATTERN).setToolTip("Sugerida pela IA")
+            changed.append(row)
+        self.refresh()
+        seconds = f" em {result.seconds:.0f} s" if result.seconds else ""
+        if changed:
+            shown = ", ".join(str(row + 1) for row in changed)
+            text = f"A IA mudou a linha {shown}{seconds}. Confira na coluna Lê e na prévia antes de gravar."
+        else:
+            text = f"A IA não achou nada melhor que a sugestão da tabela{seconds}."
+        if kept:
+            text += " Ficaram as linhas que você já tinha mudado: " + ", ".join(str(row + 1) for row in kept) + "."
+        self._show_ai(text, "")
+        self.lbl_ai.setToolTip("\n".join(result.notes))
+        return changed
+
+    def done(self, code: int) -> None:
+        if self._ai_host is not None:
+            # A pergunta em curso nao e interrompida no servidor: so a resposta e descartada.
+            self._ai_host.shutdown(timeout_ms=100)
+        super().done(code)
 
     # ------------------------------------------------------------------
     # O resultado

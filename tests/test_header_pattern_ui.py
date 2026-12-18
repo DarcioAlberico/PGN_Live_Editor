@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,8 +22,17 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 from window_driver import convert_book, save_project_as, trigger  # noqa: E402
 
-from pgn_live_editor.core.header_patterns import HeaderPattern, PatternLine, pattern_from_json  # noqa: E402
+from pgn_live_editor.core.header_patterns import (  # noqa: E402
+    HeaderPattern,
+    PatternLine,
+    SuggestedLine,
+    pattern_from_json,
+    suggest_pattern,
+)
+from pgn_live_editor.services.ai_header_pattern import AiPatternSuggestion  # noqa: E402
+from pgn_live_editor.services.ai_providers import AiAnswer, AiError  # noqa: E402
 from pgn_live_editor.services.project_service import load_project  # noqa: E402
+from pgn_live_editor.ui.controllers import edit_commands  # noqa: E402
 from pgn_live_editor.ui.header_pattern_dialog import (  # noqa: E402
     COL_OPTIONAL,
     COL_READS,
@@ -258,6 +268,120 @@ class WindowTests(unittest.TestCase):
 
         cursor = self.window.editor_panel.text_edit.textCursor()
         self.assertEqual("13", cursor.selectedText())
+
+    def test_the_dialog_gets_the_local_ai_when_one_is_saved(self):
+        seen: list[str] = []
+
+        def capture(dialog):
+            seen.append(dialog.btn_ai.text() if dialog.btn_ai is not None else "")
+            return HeaderPatternDialog.DialogCode.Rejected
+
+        self.select_example()
+        fake = mock.Mock(name="ask")
+        with (
+            mock.patch.object(edit_commands, "local_asker", return_value=(fake, "Ollama gemma-falso")),
+            mock.patch.object(HeaderPatternDialog, "exec", new=capture),
+        ):
+            trigger(self.window, ACTION)
+
+        self.assertEqual(["Sugerir com a IA (Ollama gemma-falso)"], seen)
+        fake.assert_not_called()  # so pergunta quando a pessoa pede
+
+
+#: O exemplo que a regra nao conhece: rodada entre parenteses, cidade e ano em linhas.
+AI_EXAMPLE = ["(23) Ferraz, G. - Quintela, A.", "Lisboa", "1921", "[D61]"]
+AI_BOOK = "\n".join(["{ PDF página 3 }", *AI_EXAMPLE, "1.d4 d5 1-0", "", "(24) Quintela, A. - Ferraz, G.", "Lisboa"])
+AI_LINES = ["({Round}) {White} - {Black}", "{Site}", "{Date}", "[{ECO}]"]
+
+
+def ai_result(lines=AI_LINES, *, notes=()) -> AiPatternSuggestion:
+    rule = suggest_pattern(AI_EXAMPLE)
+    suggested = [SuggestedLine(line.printed, text, False) for line, text in zip(rule, lines, strict=True)]
+    pattern = HeaderPattern(lines=tuple(PatternLine(line.text) for line in suggested if line.text))
+    from_ai = tuple(line.text != ruled.text for line, ruled in zip(suggested, rule, strict=True))
+    return AiPatternSuggestion(suggested, pattern, AiAnswer("ollama", "m", "{}", 3.0), from_ai, tuple(notes), 7.0)
+
+
+def wait_until(condition, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        _app.processEvents()
+        if condition():
+            return True
+        time.sleep(0.005)
+    return condition()
+
+
+class AiTests(unittest.TestCase):
+    """O botao Sugerir com a IA: em segundo plano, e so nas linhas que a pessoa nao mexeu."""
+
+    def dialog(self, ask) -> HeaderPatternDialog:
+        dialog = HeaderPatternDialog(AI_EXAMPLE, AI_BOOK, example_start=1, ask_ai=ask, ai_label="Falso m")
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(lambda: dialog.done(0))
+        return dialog
+
+    def test_without_a_provider_there_is_no_button(self):
+        dialog = dialog_for()
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertIsNone(dialog.btn_ai)
+
+    def test_the_button_asks_in_the_background_and_fills_the_table(self):
+        calls: list[tuple[list[str], list[list[str]], list[str]]] = []
+
+        def ask(example, others, rule):
+            calls.append((list(example), [list(block) for block in others], [line.text for line in rule]))
+            return ai_result()
+
+        dialog = self.dialog(ask)
+        dialog.btn_ai.click()
+
+        self.assertTrue(wait_until(lambda: dialog.btn_ai.isEnabled()))
+        self.assertEqual(AI_EXAMPLE, calls[0][0])
+        self.assertEqual(AI_EXAMPLE[0], calls[0][2][0])  # a sugestao por regra vai junto
+        self.assertEqual(AI_LINES, [text for _printed, text, _optional in dialog.rows()])
+        self.assertIn("A IA mudou a linha 1, 2, 3, 4 em 7 s", dialog.lbl_ai.text())
+        self.assertIn("Site=Lisboa", dialog.table.item(1, COL_READS).text())
+        self.assertTrue(dialog.ok_button.isEnabled())
+
+    def test_a_line_the_person_already_changed_is_kept(self):
+        dialog = self.dialog(lambda *_args: ai_result())
+        dialog.set_line(1, "{Event}")
+
+        changed = dialog.apply_ai(ai_result())
+
+        self.assertEqual([0, 2, 3], changed)
+        self.assertEqual("{Event}", dialog.rows()[1][1])
+        self.assertIn("Ficaram as linhas que você já tinha mudado: 2.", dialog.lbl_ai.text())
+
+    def test_nothing_better_is_said_too(self):
+        dialog = self.dialog(lambda *_args: ai_result())
+        rule = [line.text for line in suggest_pattern(AI_EXAMPLE)]
+
+        dialog.apply_ai(ai_result(rule, notes=("Linha 4: «{ECO}» não lê «[D61]»; ficou a da regra.",)))
+
+        self.assertIn("A IA não achou nada melhor", dialog.lbl_ai.text())
+        self.assertIn("«{ECO}» não lê", dialog.lbl_ai.toolTip())
+
+    def test_a_failure_is_shown_and_the_table_stays(self):
+        def ask(*_args):
+            raise AiError("O Ollama não respondeu em 180 s.")
+
+        dialog = self.dialog(ask)
+        before = dialog.rows()
+        dialog.btn_ai.click()
+
+        self.assertTrue(wait_until(lambda: dialog.btn_ai.isEnabled()))
+        self.assertIn("A IA não ajudou: O Ollama não respondeu em 180 s.", dialog.lbl_ai.text())
+        self.assertEqual(before, dialog.rows())
+
+    def test_the_near_misses_of_the_book_go_to_the_ai(self):
+        dialog = self.dialog(lambda *_args: ai_result())
+        dialog.apply_ai(ai_result())
+
+        # Com o padrao da IA, o segundo bloco quase casa (falta o ano): e ele que vai junto.
+        self.assertEqual([["(24) Quintela, A. - Ferraz, G.", "Lisboa"]], dialog.other_headers())
 
 
 if __name__ == "__main__":
