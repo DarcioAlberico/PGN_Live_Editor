@@ -254,7 +254,7 @@ class SuggestionTests(unittest.TestCase):
 
     def test_the_dash_and_the_comma_before_the_year_follow_the_page(self):
         self.assertEqual(
-            [("PARTIDA {Round}", False), ("{White} - {Black}", False), ("{Event}, {Date}", False)],
+            [("PARTIDA {Round}", False), ("{White} - {Black}", False), ("{Site}, {Date}", False)],
             suggested("PARTIDA 7", "A.Varandas - P.Negreiros", "Vilnius, 1912"),
         )
 
@@ -287,7 +287,7 @@ class SuggestionTests(unittest.TestCase):
 
         self.assertIsInstance(match, PatternMatch)
         self.assertEqual(
-            ("24", "Quintela, A.", "Porto"), (match.headers["Round"], match.headers["White"], match.headers["Event"])
+            ("24", "Quintela, A.", "Porto"), (match.headers["Round"], match.headers["White"], match.headers["Site"])
         )
 
     def test_a_broken_round_mark_stays_a_guess(self):
@@ -354,9 +354,9 @@ class SuggestionTests(unittest.TestCase):
             suggested("A – B", "Notas de Fulano", "1921"),
         )
 
-    def test_with_the_date_already_read_a_city_beside_a_second_year_stays_a_guess(self):
+    def test_with_the_site_and_date_already_read_a_city_beside_a_second_year_stays_a_guess(self):
         self.assertEqual(
-            [("{Event} {Date}", False), ("{White} – {Black}", False), ("{Opening}", True), ("", False)],
+            [("{Site} {Date}", False), ("{White} – {Black}", False), ("{Opening}", True), ("", False)],
             suggested("Lisboa 1921", "A – B", "Porto", "1922"),
         )
 
@@ -369,7 +369,7 @@ class SuggestionTests(unittest.TestCase):
     def test_the_year_alone_first_is_still_the_round_and_a_second_date_stays_out(self):
         self.assertEqual([("{Round}", False), ("{White} – {Black}", False)], suggested("1921", "A – B"))
         self.assertEqual(
-            [("{Event} {Date}", False), ("{White} – {Black}", False), ("", False)],
+            [("{Site} {Date}", False), ("{White} – {Black}", False), ("", False)],
             suggested("Lisboa 1921", "A – B", "1922"),
         )
 
@@ -386,8 +386,33 @@ class SuggestionTests(unittest.TestCase):
             (match.headers["Round"], match.headers["Site"], match.headers["Date"], match.headers["ECO"], match.filler),
         )
 
-    def test_a_place_and_year_is_an_event_not_a_numbered_title(self):
-        self.assertEqual([("{Event} {Date}", False)], suggested("Lisboa 1960"))
+    def test_a_city_and_year_on_one_line_is_the_site_and_the_date(self):
+        for printed, expected in (
+            ("Havana 1921", "{Site} {Date}"),
+            ("Vilnius, 1912", "{Site}, {Date}"),
+            ("Rio de Janeiro 1979", "{Site} {Date}"),
+            ("Hastings 1895/96", "{Site} {Date}"),
+            ("Lisboa 1960 (3)", "{Site} {Date} ({Round})"),
+        ):
+            with self.subTest(printed=printed):
+                self.assertEqual([("{White} – {Black}", False), (expected, False)], suggested("A – B", printed))
+                values = PatternLine(expected).read(printed)
+                self.assertNotIn("Event", values)
+                self.assertTrue(values["Site"][0].isupper())
+
+    def test_a_tournament_word_keeps_the_event(self):
+        for printed in ("Ptuj zonal 1995", "Torneio Inventado 1921", "Moscow ch 1985", "Aberto do Porto 1990"):
+            with self.subTest(printed=printed):
+                self.assertEqual([("{White} – {Black}", False), ("{Event} {Date}", False)], suggested("A – B", printed))
+
+    def test_the_event_before_the_comma_and_the_city_after_it_stay(self):
+        self.assertEqual(
+            [("{White} – {Black}", False), ("{Event}, {Site} {Date} ({Round})", False)],
+            suggested("A – B", "World Championship, Moscow 1985 (16)"),
+        )
+
+    def test_a_place_and_year_is_the_site_not_a_numbered_title(self):
+        self.assertEqual([("{Site} {Date}", False)], suggested("Lisboa 1960"))
 
     def test_words_under_the_players_are_the_optional_opening_and_the_annotator(self):
         self.assertEqual(
@@ -409,7 +434,7 @@ class SuggestionTests(unittest.TestCase):
 
     def test_a_tag_already_read_above_is_not_read_twice(self):
         self.assertEqual(
-            [("{Round}", False), ("{White} – {Black}", False), ("{Event} {Date} ({_})", False)],
+            [("{Round}", False), ("{White} – {Black}", False), ("{Site} {Date} ({_})", False)],
             suggested("3", "A – B", "Lisboa 1960 (3)"),
         )
 

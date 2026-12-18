@@ -572,6 +572,15 @@ _SUGGEST_OPENING_WORD_RE = re.compile(
     r"ataque|attack|angriff|variante|variation|varia[çc][ãa]o|sistema|system)\b",
     re.IGNORECASE,
 )
+#: As palavras que dizem que a linha nomeia um torneio, e nao so a cidade: `Ptuj zonal 1995`.
+_SUGGEST_EVENT_WORD_RE = re.compile(
+    r"\b(?:torneio|torneo|tournoi|tournament|turnier|tourney|campeonato|championships?|meisterschaft|"
+    r"championnat|ch\.?|cup|copa|coupe|pokal|taça|open|aberto|abierto|memorial|match|olymp\w*|olimp\w*|"
+    r"zonal|interzonal|candidat\w*|kandidat\w*|festival|congress\w*|congresso|liga|league|bundesliga|team|"
+    r"equipes|equipas|mundial|world|national|nacional|junior|júnior|juniores|women|feminino|rapid|rápido|"
+    r"blitz|simul\w*|masters?|invitational|jubilee|grand\s+prix|gp)\b",
+    re.IGNORECASE,
+)
 #: Quantas palavras a cidade sozinha pode ter: `Havana`, `Rio de Janeiro`, `Wijk aan Zee`.
 _SUGGEST_CITY_WORDS = 4
 #: Texto sem digito: o nome da abertura que o livro imprime abaixo do evento.
@@ -668,7 +677,13 @@ def _suggest_line(line: str, used: set[str], *, first: bool) -> tuple[str, bool]
     event = _SUGGEST_EVENT_RE.match(line)
     if event is not None:
         head = event["head"]
-        text = f"{_slot('Event', used)}, {_slot('Site', used)}" if "," in head else _slot("Event", used)
+        if "," in head:
+            text = f"{_slot('Event', used)}, {_slot('Site', used)}"
+        elif _is_city(head, used) and _SUGGEST_EVENT_WORD_RE.search(head) is None:
+            # `Havana 1921`, `Vilnius, 1912`: a cidade e o ano. Com palavra de torneio, e o evento.
+            text = _slot("Site", used)
+        else:
+            text = _slot("Event", used)
         text += ", " if "," in event["sep"] else " "
         text += _slot("Date", used)
         text += f" ({_slot('Round', used)})" if event["round"] else ""
