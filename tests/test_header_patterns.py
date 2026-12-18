@@ -303,6 +303,48 @@ class SuggestionTests(unittest.TestCase):
             suggested("12", "(23) Ferraz - Quintela"),
         )
 
+    def test_the_eco_alone_keeps_its_printed_marks(self):
+        for printed, expected in (("[D61]", "[{ECO}]"), ("(C00)", "({ECO})"), ("B44", "{ECO}"), ("B44.", "{ECO}.")):
+            with self.subTest(printed=printed):
+                self.assertEqual([("{White} – {Black}", False), (expected, True)], suggested("A – B", printed))
+                self.assertEqual({"ECO": printed.strip("[]().")}, PatternLine(expected).read(printed))
+
+    def test_the_eco_alone_is_not_a_numbered_title(self):
+        # `D61` tem a forma de `Partida 17`: sem a vez do ECO, viraria `D{Round}`.
+        self.assertEqual([("{ECO}", False), ("{White} – {Black}", False)], suggested("D61", "A – B"))
+
+    def test_the_year_alone_under_the_first_line_is_the_date(self):
+        self.assertEqual(
+            [("({Round}) {White} - {Black}", False), ("{Opening}", True), ("{Date}", False), ("[{ECO}]", True)],
+            suggested("(23) Ferraz, G. - Quintela, A.", "Lisboa", "1921", "[D61]"),
+        )
+
+    def test_a_page_number_stays_furniture(self):
+        self.assertEqual(
+            [("{White} – {Black}", False), ("", False), ("", False), ("{Date}", False)],
+            suggested("A – B", "45", "{ PDF página 3 }", "1985"),
+        )
+
+    def test_the_year_alone_first_is_still_the_round_and_a_second_date_stays_out(self):
+        self.assertEqual([("{Round}", False), ("{White} – {Black}", False)], suggested("1921", "A – B"))
+        self.assertEqual(
+            [("{Event} {Date}", False), ("{White} – {Black}", False), ("", False)],
+            suggested("Lisboa 1921", "A – B", "1922"),
+        )
+
+    def test_the_year_line_reads_every_game_even_after_a_page_number(self):
+        printed = ["(23) Ferraz, G. - Quintela, A.", "Lisboa", "1921", "[D61]"]
+        lines = tuple(PatternLine(line.text, line.optional) for line in suggest_pattern(printed) if line.text)
+        pattern = HeaderPattern(lines=lines)
+
+        match = pattern.match_at(["(24) Quintela, A. - Ferraz, G.", "Porto", "88", "1922", "[C00]"], 0)
+
+        self.assertIsInstance(match, PatternMatch)
+        self.assertEqual(
+            ("24", "1922.??.??", "C00", ["88"]),
+            (match.headers["Round"], match.headers["Date"], match.headers["ECO"], match.filler),
+        )
+
     def test_a_place_and_year_is_an_event_not_a_numbered_title(self):
         self.assertEqual([("{Event} {Date}", False)], suggested("Lisboa 1960"))
 

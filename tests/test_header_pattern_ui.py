@@ -288,12 +288,13 @@ class WindowTests(unittest.TestCase):
         fake.assert_not_called()  # so pergunta quando a pessoa pede
 
 
-#: O exemplo que a regra nao conhece: titulo com os jogadores separados por "x", cidade e ano em linhas.
-AI_EXAMPLE = ["Partida 23: Ferraz, G. x Quintela, A.", "Lisboa", "1921", "[D61]"]
+#: O exemplo que a regra nao conhece: titulo com os jogadores separados por "x", a cidade sozinha,
+#: comentarista e arbitro anunciados por palavras que a regra nao sabe.
+AI_EXAMPLE = ["Partida 23: Ferraz, G. x Quintela, A.", "Lisboa", "Mestre: Silva", "Árbitro: Costa"]
 AI_BOOK = "\n".join(
     ["{ PDF página 3 }", *AI_EXAMPLE, "1.d4 d5 1-0", "", "Partida 24: Quintela, A. x Ferraz, G.", "Lisboa"]
 )
-AI_LINES = ["Partida {Round}: {White} x {Black}", "{Site}", "{Date}", "[{ECO}]"]
+AI_LINES = ["Partida {Round}: {White} x {Black}", "{Site}", "Mestre: {Annotator}", "Árbitro: {Arbiter}"]
 
 
 def ai_result(lines=AI_LINES, *, notes=()) -> AiPatternSuggestion:
@@ -361,7 +362,7 @@ class AiTests(unittest.TestCase):
         dialog = self.dialog(lambda *_args: ai_result())
         rule = [line.text for line in suggest_pattern(AI_EXAMPLE)]
 
-        dialog.apply_ai(ai_result(rule, notes=("Linha 4: «{ECO}» não lê «[D61]»; ficou a da regra.",)))
+        dialog.apply_ai(ai_result(rule, notes=("Linha 4: «{ECO}» não lê «Árbitro: Costa»; ficou a da regra.",)))
 
         self.assertIn("A IA não achou nada melhor", dialog.lbl_ai.text())
         self.assertIn("«{ECO}» não lê", dialog.lbl_ai.toolTip())

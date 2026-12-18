@@ -561,6 +561,11 @@ _SUGGEST_ANNOTATOR_RE = re.compile(
     r"|anotad[ao]s?\s+por)\s+(?P<name>\S.*)$",
     re.IGNORECASE,
 )
+#: `[D61]`, `(D61)`, `D61`: o ECO sozinho na linha.
+_SUGGEST_ECO_RE = re.compile(r"^(?P<eco>\[[A-E]\d\d\]|\([A-E]\d\d\)|[A-E]\d\d)\.?$")
+#: `1921`: o ano sozinho. Tem a forma de numero de pagina, mas no cabecalho e a data da
+#: partida; a pagina de verdade (`45`) segue enfeite, porque `{Date}` pede quatro digitos.
+_SUGGEST_YEAR_RE = re.compile(r"^(?:1[5-9]|20)\d\d$")
 #: Texto sem digito: o nome da abertura que o livro imprime abaixo do evento.
 _SUGGEST_WORDS_RE = re.compile(r"^[^\W\d_][^\d]*$")
 
@@ -596,7 +601,8 @@ def suggest_pattern(printed_lines: Sequence[str]) -> list[SuggestedLine]:
         first = not any(line.text for line in suggested)
         # O cabecalho acaba no primeiro lance: dali em diante e a partida.
         in_moves = in_moves or MOVE_LINE_RE.search(stripped) is not None
-        if in_moves or (is_filler(stripped) and not (first and _SUGGEST_NUMBER_RE.match(stripped))):
+        year = not first and "Date" not in used and _SUGGEST_YEAR_RE.match(stripped) is not None
+        if in_moves or (is_filler(stripped) and not year and not (first and _SUGGEST_NUMBER_RE.match(stripped))):
             # So o numero sozinho e chute: `1921` pode ser o ano, e nao a pagina. Linha em
             # branco e marcador de pagina sao enfeite de certeza.
             suggested.append(SuggestedLine(printed, "", guess=not in_moves and stripped.isdigit()))
@@ -614,8 +620,16 @@ def _slot(tag: str, used: set[str]) -> str:
 
 
 def _suggest_line(line: str, used: set[str], *, first: bool) -> tuple[str, bool]:
+    if not first and "Date" not in used and _SUGGEST_YEAR_RE.match(line):
+        return "{Date}", False
     if _SUGGEST_NUMBER_RE.match(line):
         return _slot("Round", used) + ("." if line.endswith(".") else ""), False
+    # Antes do titulo: `D61` tem a forma de `Partida 17`.
+    eco_alone = _SUGGEST_ECO_RE.match(line)
+    if eco_alone is not None:
+        code = eco_alone["eco"]
+        text = f"{code[0]}{_slot('ECO', used)}{code[-1]}" if code[0] in "[(" else _slot("ECO", used)
+        return text + ("." if line.endswith(".") else ""), not first
     # Antes do titulo: `Moscow 1960` tem a forma de `Partida 17`, e e o ano que decide.
     event = _SUGGEST_EVENT_RE.match(line)
     if event is not None:

@@ -2,7 +2,8 @@
 
 Nenhum provedor de verdade: a IA e um falso que devolve as respostas dadas, na ordem.
 Nomes inventados. O exemplo tem a forma que a sugestao por regra nao conhece: a rodada
-num titulo com os jogadores separados por "x", a cidade numa linha, o ano noutra, o ECO sozinho.
+num titulo com os jogadores separados por "x", a cidade sozinha, o comentarista e o arbitro
+anunciados por uma palavra que a regra nao sabe.
 """
 
 from __future__ import annotations
@@ -30,9 +31,11 @@ from pgn_live_editor.services.ai_header_pattern import (
 from pgn_live_editor.services.ai_providers import AiAnswer, AiError
 
 #: O cabecalho de exemplo, e a primeira linha de lances (que nunca entra).
-EXAMPLE = ["Partida 23: Ferraz, G. x Quintela, A.", "Lisboa", "1921", "[D61]", "1.d4 d5 2.c4 e6 1-0"]
+EXAMPLE = ["Partida 23: Ferraz, G. x Quintela, A.", "Lisboa", "Mestre: Silva", "Árbitro: Costa", "1.d4 d5 2.c4 e6 1-0"]
 #: O que a IA certa responde para ele.
-GOOD = ["Partida {Round}: {White} x {Black}", "{Site}", "{Date}", "[{ECO}]", ""]
+GOOD = ["Partida {Round}: {White} x {Black}", "{Site}", "Mestre: {Annotator}", "Árbitro: {Arbiter}", ""]
+#: Uma resposta com a ultima linha errada: `{ECO}` nao le o arbitro.
+WRONG_LAST = ["Partida {Round}: {White} x {Black}", "{Site}", "Mestre: {Annotator}", "{ECO}", ""]
 
 #: Um exemplo que a regra le inteiro: a IA nao tem onde ajudar.
 KNOWN = ["12", "Ferraz,G – Quintela,A", "Torneio Inventado, Lisboa 1985 (16)", "Defesa Siciliana [B44]"]
@@ -44,8 +47,8 @@ BOOK = "\n".join(
         "",
         "Partida 24: Quintela, A. x Ferraz, G.",
         "Lisboa",
-        "1921",
-        "[D63]",
+        "Mestre: Silva",
+        "Árbitro: Neves",
         "1.d4 d5 2.c4 e6 0-1",
         "",
     ]
@@ -88,11 +91,16 @@ class GuessTests(unittest.TestCase):
 
         self.assertEqual([True, True, True, True, False], [line.guess for line in rule])
 
+    def test_the_year_and_the_eco_alone_are_no_longer_guesses(self):
+        rule = suggest_pattern(["(23) Ferraz, G. - Quintela, A.", "Lisboa", "1921", "[D61]"])
+
+        self.assertEqual([False, True, False, False], [line.guess for line in rule])
+
     def test_the_lines_the_rule_knows_are_not(self):
         self.assertFalse(any(line.guess for line in suggest_pattern(KNOWN)))
 
     def test_a_page_marker_is_not_a_guess_but_a_bare_number_is(self):
-        rule = suggest_pattern(["12", "Ferraz,G – Quintela,A", "{ PDF página 4 }", "", "1921"])
+        rule = suggest_pattern(["12", "Ferraz,G – Quintela,A", "{ PDF página 4 }", "", "45"])
 
         self.assertEqual([False, False, False, False, True], [line.guess for line in rule])
 
@@ -107,10 +115,16 @@ class CheckTests(unittest.TestCase):
         self.assertEqual((), result.notes)
         match = result.pattern.match_at(EXAMPLE, 0)
         self.assertEqual(
-            {"Round": "23", "White": "Ferraz, G.", "Black": "Quintela, A.", "Site": "Lisboa", "ECO": "D61"},
-            {tag: value for tag, value in match.headers.items() if tag != "Date"},
+            {
+                "Round": "23",
+                "White": "Ferraz, G.",
+                "Black": "Quintela, A.",
+                "Site": "Lisboa",
+                "Annotator": "Silva",
+                "Arbiter": "Costa",
+            },
+            match.headers,
         )
-        self.assertEqual("1921.??.??", match.headers["Date"])
 
     def test_a_line_the_rule_knows_stays_even_if_the_ai_line_reads_too(self):
         # Medido no modelo local: `{White},G – {Black},A` le o exemplo, e so ele.
@@ -122,33 +136,38 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(0, result.changed)
 
     def test_an_ai_line_that_does_not_read_its_printed_line_leaves_the_rule_one(self):
-        result = checked(["Partida {Round}: {White} x {Black}", "{Event} {Date}", "{Date}", "{ECO}", ""])
+        result = checked(["Partida {Round}: {White} x {Black}", "{Event} {Date}", "Mestre: {Annotator}", "{ECO}", ""])
 
         self.assertEqual("{Opening}", result.lines[1].text)
         self.assertEqual("{_}", result.lines[3].text)
         self.assertEqual((True, False, True, False, False), result.from_ai)
         self.assertEqual(2, len(result.notes))
+        self.assertIn("Linha 4: «{ECO}» não lê «Árbitro: Costa»", result.notes[1])
         self.assertIn("Linha 2: «{Event} {Date}» não lê «Lisboa»", result.notes[0])
 
     def test_a_line_that_is_not_a_pattern_line_leaves_the_rule_one(self):
-        result = checked(["Partida {Round}: {White} x {Black}", "{Site", "{Date}", "[{ECO}]", ""])
+        result = checked(
+            ["Partida {Round}: {White} x {Black}", "{Site", "Mestre: {Annotator}", "Árbitro: {Arbiter}", ""]
+        )
 
         self.assertEqual("{Opening}", result.lines[1].text)
         self.assertIn("Linha 2:", result.notes[0])
 
     def test_a_tag_read_again_below_becomes_ignored(self):
-        result = checked(["Partida {Round}: {White} x {Black}", "{Site}", "{Site}", "[{ECO}]", ""])
+        result = checked(["Partida {Round}: {White} x {Black}", "{Site}", "Mestre: {Site}", "Árbitro: {Arbiter}", ""])
 
-        self.assertEqual("{_}", result.lines[2].text)
-        self.assertEqual({"Round", "White", "Black", "Site", "ECO"}, set(result.pattern.match_at(EXAMPLE, 0).headers))
+        self.assertEqual("Mestre: {_}", result.lines[2].text)
+        self.assertEqual(
+            {"Round", "White", "Black", "Site", "Arbiter"}, set(result.pattern.match_at(EXAMPLE, 0).headers)
+        )
 
     def test_the_rule_tag_keeps_its_place_over_the_ai_one(self):
-        # A linha 1 e da regra e le {Round}; a IA quer {Round} de novo na linha 3.
-        example = ["Partida 7", "Lisboa", "1921"]
-        result = checked(["Partida {Round}", "{Site}", "{Round}"], example)
+        # A linha 1 e da regra e le {White}; a IA quer {White} de novo na linha 3.
+        example = ["Ferraz – Quintela", "Lisboa", "Mestre: Silva"]
+        result = checked(["{White} – {Black}", "{Site}", "Mestre: {White}"], example)
 
-        self.assertEqual("Partida {Round}", result.lines[0].text)
-        self.assertEqual("{_}", result.lines[2].text)
+        self.assertEqual("{White} – {Black}", result.lines[0].text)
+        self.assertEqual("Mestre: {_}", result.lines[2].text)
 
     def test_the_first_line_is_never_optional(self):
         result = checked(GOOD, optional={0, 1})
@@ -157,7 +176,7 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(result.lines[1].optional)
 
     def test_leaving_a_guessed_line_out_is_taken_only_where_the_rule_read_nothing(self):
-        result = checked(["", "{Site}", "{Date}", "", ""])
+        result = checked(["", "{Site}", "Mestre: {Annotator}", "", ""])
 
         self.assertEqual(EXAMPLE[0], result.lines[0].text)  # a primeira linha da regra fica
         self.assertEqual("", result.lines[3].text)  # o `{_}` sai
@@ -175,7 +194,7 @@ class CheckTests(unittest.TestCase):
         # Cada linha le a sua, mas `{Round}` opcional na abertura... a primeira linha da IA
         # sozinha nao ancora: o padrao inteiro nao vale.
         with self.assertRaisesRegex(AiError, "não vale"):
-            checked(["{_}", "{Site}", "{Date}", "[{ECO}]", ""])
+            checked(["{_}", "{Site}", "Mestre: {Annotator}", "Árbitro: {Arbiter}", ""])
 
 
 class PromptTests(unittest.TestCase):
@@ -197,12 +216,21 @@ class PromptTests(unittest.TestCase):
 
     def test_the_near_misses_of_the_book_are_the_other_headers(self):
         pattern = checked(GOOD).pattern
-        book = BOOK.replace("[D63]", "D63")  # o segundo bloco quase casa
+        book = BOOK.replace("Árbitro: Neves", "Juiz: Neves")  # o segundo bloco quase casa
 
         others = near_miss_headers(book, pattern, 1, len(EXAMPLE))
 
         self.assertEqual(
-            [["Partida 24: Quintela, A. x Ferraz, G.", "Lisboa", "1921", "D63", "1.d4 d5 2.c4 e6 0-1"]], others
+            [
+                [
+                    "Partida 24: Quintela, A. x Ferraz, G.",
+                    "Lisboa",
+                    "Mestre: Silva",
+                    "Juiz: Neves",
+                    "1.d4 d5 2.c4 e6 0-1",
+                ]
+            ],
+            others,
         )
 
 
@@ -218,21 +246,19 @@ class AskTests(unittest.TestCase):
         self.assertEqual(2.0, result.seconds)
 
     def test_a_refused_line_gets_a_second_question_with_the_reason(self):
-        provider = FakeProvider(
-            answer(["Partida {Round}: {White} x {Black}", "{Site}", "{Date}", "{ECO}", ""]), answer(GOOD)
-        )
+        provider = FakeProvider(answer(WRONG_LAST), answer(GOOD))
 
         result = ask_header_pattern(provider, EXAMPLE)
 
         self.assertEqual(2, len(provider.prompts))
         second = provider.prompts[1][1]
         self.assertIn("Sua resposta anterior", second)
-        self.assertIn("«{ECO}» não lê «[D61]»", second)
-        self.assertEqual("[{ECO}]", result.lines[3].text)
+        self.assertIn("«{ECO}» não lê «Árbitro: Costa»", second)
+        self.assertEqual("Árbitro: {Arbiter}", result.lines[3].text)
         self.assertEqual(4.0, result.seconds)
 
     def test_the_round_that_changed_more_lines_wins(self):
-        first = answer(["Partida {Round}: {White} x {Black}", "{Site}", "{Date}", "{ECO}", ""])
+        first = answer(WRONG_LAST)
         worse = answer(["{Round}", "{Site}", "{Date}", "{ECO}", ""])
         provider = FakeProvider(first, worse)
 
@@ -241,7 +267,7 @@ class AskTests(unittest.TestCase):
         self.assertEqual("Partida {Round}: {White} x {Black}", result.lines[0].text)
 
     def test_no_second_question_when_asked_for_none(self):
-        provider = FakeProvider(answer(["Partida {Round}: {White} x {Black}", "{Site}", "{Date}", "{ECO}", ""]))
+        provider = FakeProvider(answer(WRONG_LAST))
 
         ask_header_pattern(provider, EXAMPLE, retries=0)
 
@@ -314,7 +340,7 @@ class CliTests(unittest.TestCase):
         suggestion = payload["sugestao"]
         self.assertEqual([2, 5], suggestion["exemplo"])
         self.assertEqual([1, 2, 3, 4], suggestion["da_ia"])
-        self.assertEqual("[{ECO}]", suggestion["linhas"][3]["padrao"])
+        self.assertEqual("Árbitro: {Arbiter}", suggestion["linhas"][3]["padrao"])
         self.assertFalse(suggestion["nuvem"])
         self.assertEqual(["23", "24"], [block["cabecalhos"]["Round"] for block in payload["blocos"]])
         self.assertEqual("", err)
