@@ -3393,8 +3393,26 @@ da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
 > - **Testes:** 4 novos em `test_header_patterns.py`. Os testes da IA trocaram o exemplo de
 >   linha desconhecida por `Partida 23: Ferraz, G. x Quintela, A.` (jogadores separados por
 >   "x"), que a regra continua sem conhecer.
-> - **Ainda chute:** o ECO sozinho (`[D61]`) e o ano sozinho (`1921`, que parece número de
->   página).
+> - ~~**Ainda chute:** o ECO sozinho (`[D61]`) e o ano sozinho (`1921`)~~: feitos logo depois,
+>   abaixo.
+
+> **A regra aprende o ECO sozinho e o ano sozinho: feito em 2026-12-18.**
+>
+> - **ECO sozinho:** `[D61]`, `(C00)`, `B44` e `B44.` viram `[{ECO}]`, `({ECO})`, `{ECO}`,
+>   `{ECO}.`, opcionais como a abertura (menos na primeira linha). O ECO é testado antes do
+>   título: `D61` tem a forma de `Partida 17`, e viraria `D{Round}`. O ponto final impresso
+>   fica no padrão; sem ele, `{ECO}` não lia o próprio `B44.`.
+> - **Ano sozinho:** um número de `1500` a `2099` numa linha que não é a primeira vira
+>   `{Date}`, se a data ainda não foi lida. Antes ficava fora do padrão, como número de
+>   página. A página de verdade segue enfeite: `{Date}` pede quatro dígitos, e a leitura
+>   tenta a linha do padrão antes de pular a linha como enfeite, então `88` entre o evento e
+>   o ano é pulado e `1922` é lido. Na primeira linha, o número sozinho segue `{Round}`; um
+>   segundo ano, com a data já lida, segue fora do padrão.
+> - No livro de rascunho da medição, o padrão sugerido agora lê rodada, jogadores, data e ECO
+>   das duas partidas, sem IA. Só `Havana` segue chute (`{Opening}` opcional).
+> - **Testes:** 6 novos em `test_header_patterns.py`. Os testes da IA trocaram de novo as
+>   linhas desconhecidas: `Mestre: Silva` e `Árbitro: Costa` no lugar do ano e do ECO.
+> - **Ainda chute:** a cidade sozinha (`Havana`), que a regra lê como `{Opening}` opcional.
 
 ---
 
