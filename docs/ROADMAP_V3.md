@@ -96,6 +96,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 79 | Camada de IA: Ollama e LM Studio locais, Claude só com `--provedor`, teste de conexão | 3 commits | ✅ 2026-12-17 (branch `fase-79`) |
 | 80 | Consertar recusas: a IA propõe, a regra de OCR e a reanálise decidem | 3 commits | ✅ 2026-12-18 (branch `fase-80`) |
 | 81 | A frase partida pela coluna estreita volta a ser um comentário só | 2 commits | ✅ 2026-12-18 (branch `fase-81`) |
+| 82 | O modo agente: o Claude Code ou o Codex dirigem o programa pela linha de comando | 5 commits | ✅ 2026-12-18 (branch `fase-82`) |
 
 ---
 
@@ -3253,6 +3254,79 @@ maior, que não precisa de IA.
 > - **Ortografia com IA:** o gemma4 serve para isso, mas há poucos erros a corrigir. Fica fora
 >   até o dono pedir.
 > - **Próxima:** o modo agente.
+
+## Fase 82 — O modo agente
+
+A Fase 78 deixou o modo agente para o fim: saída JSON e comandos estáveis, para o Claude
+Code ou o Codex dirigirem o programa sozinhos.
+
+**Medição** (os quatro livros da Fase 81):
+
+- **5 451 erros.** 65% têm um candidato que a janela aceita num clique. Cerca de 60% são
+  cascata da primeira recusa e somem quando ela é consertada.
+- **Pela linha de comando, o agente só conseguia ler.** Nenhum comando agia sobre um alerta
+  num `.plez`. O `--json` não dizia qual alerta era cascata nem o trecho exato no texto (o
+  `texto` vem normalizado: `Rf5#-` por `Rf5++-`). Também não dizia as ações que o alerta
+  aceita, nem a posição do lance.
+- **O protótipo** aceitou o melhor candidato fora da cascata, em rodadas. O *Hansen* caiu
+  de 351 para 163 erros em cinco rodadas, a 0,6 s cada.
+
+**Decisões do dono:** um comando `aplicar` com as ações da janela mais a troca livre de
+texto; ele grava sempre num arquivo novo (`-o`); o agente aprende pelo README e por uma
+skill pronta.
+
+> **Feita em 2026-12-18; 4 commits de código e documentação.**
+>
+> - **O `--json` diz onde agir:** cada alerta traz:
+>   - `id` (`inicio:fim:codigo`), `inicio`, `fim` e `trecho`, o texto como está no arquivo;
+>   - `cascata`;
+>   - `acoes`, as que o `aplicar` aceita; o achado do motor não oferece nenhuma;
+>   - `sugestoes`, com o texto que o aceitar grava;
+>   - `fen` e `legais`, só fora da cascata: na cascata, a posição guardada é a da primeira
+>     recusa.
+>
+>   Todo objeto leva `versao: 1`, e com `--json` o erro de uso também sai como objeto.
+> - **O `verificar` filtra:** `--partida N` e `--sem-cascata`. No *Stonewall*,
+>   `--so-erros --sem-cascata` leva o `--json` de 3 MB para 960 KB.
+> - **`services/agent_actions.py` e o comando `aplicar`:** fazem os gestos do painel de alertas
+>   (aceitar, comentar, ignorar, aprender) e a troca livre. As ações vêm de uma lista JSON,
+>   num arquivo ou na entrada padrão.
+>   - Cada ação só vale se o alerta ainda existe na análise da entrada e oferece a ação.
+>   - A troca só vale se o trecho esperado estiver lá.
+>   - Duas ações no mesmo trecho: a segunda é recusada.
+>   - Ignorar e aprender gravam no projeto e por isso só valem com `.plez`.
+>   - O resultado vai para um arquivo novo do mesmo tipo e diz os erros antes e depois.
+>   - Sai com 1 se recusou alguma ação; se recusou todas, não grava nada.
+> - **README e skill:** a seção "Modo agente" e `docs/agente/pgn-live-editor/SKILL.md`.
+> - **Livros:** os quatro PGN do `converter` são idênticos aos da Fase 81. Um agente de
+>   mentira, só pela linha de comando, aceitou a primeira sugestão de cada raiz, em três
+>   rodadas, sem nenhuma recusa:
+>
+>   | Livro | Erros: antes → depois |
+>   |---|---|
+>   | *Hansen* | 351 → 184 |
+>   | *Villa* | 1 176 → 851 |
+>   | *Meu Sistema* | 2 235 → 1 769 |
+>   | *Stonewall* | 1 689 → 960 |
+> - **O agente de verdade:** o Claude Code headless (Sonnet), com a skill, numa partida
+>   inventada com três lances lidos errado.
+>   - Na 1ª versão da skill, ele passou o texto pelo `converter`, que pôs `12. {Rte1}` em
+>     comentário sem alerta. Depois comentou o `c6` para o erro sumir.
+>   - A skill ganhou duas regras: comentar é só para prosa, e o `converter` é para o texto
+>     corrido do livro.
+>   - Na 2ª: 9 turnos, 35 s, US$ 0,21. Ele trocou `Bc6` por `Bc5` e `Bh4+` por `Bb4+` (a
+>     sugestão do programa era `Bf4`). Deixou em aberto o `Re1` ambíguo, dizendo por quê.
+> - **Testes:** 22 novos em `test_agent_actions.py` e 14 em `test_cli.py`, com texto
+>   inventado; 30 de 30 mutantes mortos. Suíte 2 736, portões verdes.
+>
+> O que ficou aberto:
+> - **O `converter` cala o lance torto de peça:** `12. Rte1` vira `12. {Rte1}`, sem alerta.
+>   Num livro, o lance some do PGN sem ninguém ver.
+> - **Sugestão ambígua:** para `Rte1`, o programa sugere `Re1` quando as duas torres chegam a
+>   e1. A sugestão não é legal como está escrita, e a análise a marca de novo.
+> - **O `aplicar` não registra a decisão** no registro de reconhecimento nem conta a aceitação
+>   para oferecer o "Aprender", como a janela faz. Livro grande não tem esses registros.
+> - **O Codex** não foi testado: a skill serve de `AGENTS.md`, mas nenhum agente do Codex rodou.
 
 ---
 
