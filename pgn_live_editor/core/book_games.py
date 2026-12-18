@@ -47,9 +47,11 @@ o `_repair_glyphs` do conversor so os troca depois.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from .candidates import looks_like_move
+from .header_patterns import FILLER_LINE_RE, HeaderPattern, match_patterns
 from .pgn_headers import HEADER_LINE_RE, VALID_RESULTS, escape_tag_value, normalize_pgn_date
 
 # ----------------------------------------------------------------------
@@ -116,8 +118,9 @@ _HAS_LETTER_RE = re.compile(r"[^\W\d_]")
 #: Linha que nao interrompe a leitura do cabecalho: o marcador de pagina que o
 #: leitor de PDF escreve (`{ PDF página 17 }`) e o numero de pagina impresso.
 #: Nos dois livros ingleses eles caem entre o titulo e os jogadores -- `GAME 9`
-#: e seguido de `{ PDF página 129 }` e de `128` antes do nome dos jogadores.
-_FILLER_RE = re.compile(r"^(?:\{[^{}]*\}|\d{1,4})$")
+#: e seguido de `{ PDF página 129 }` e de `128` antes do nome dos jogadores. A
+#: mesma linha que o padrao de cabecalho do livro pula (`header_patterns`).
+_FILLER_RE = FILLER_LINE_RE
 
 #: O marcador que o leitor de PDF escreve antes de cada pagina: `{ PDF página 48 }`.
 _PAGE_MARK_RE = re.compile(r"^\{\s*PDF página \d+")
@@ -214,16 +217,31 @@ class GameMarks:
     #: Das abertas, quantas ficaram sem jogadores porque a pagina nao trazia
     #: uma linha de jogadores legivel embaixo do titulo.
     titles_without_headers: int = 0
+    #: Das abertas, quantas o padrao de cabecalho do livro leu.
+    by_pattern: int = 0
 
 
-def mark_games(text: str) -> GameMarks:
-    """Escreve, no texto de um livro, o separador e os cabecalhos de cada partida."""
+def mark_games(text: str, patterns: Sequence[HeaderPattern] = ()) -> GameMarks:
+    """Escreve, no texto de um livro, o separador e os cabecalhos de cada partida.
+
+    Os `patterns` sao o padrao de cabecalho que a pessoa deu para este livro
+    (`header_patterns`). Eles vem antes das formas medidas (`Game # 9`, ...): quem
+    disse como o livro imprime o cabecalho foi quem o leu.
+    """
     lines = text.splitlines()
     out: list[str] = []
     marks = GameMarks(text="")
 
     index = 0
     while index < len(lines):
+        if patterns:
+            match, _misses = match_patterns(patterns, lines, index)
+            if match is not None:
+                out += ["", _CLOSING_SEPARATOR, *match.header_lines(), *match.filler]
+                marks.opened += 1
+                marks.by_pattern += 1
+                index = match.end
+                continue
         opening = _read_opening(lines, index)
         if opening is not None:
             block = ["", f"=== {opening.title} ===", *opening.headers]

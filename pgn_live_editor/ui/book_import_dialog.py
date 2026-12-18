@@ -9,6 +9,8 @@ programa tomou sem certeza, e sao o que vale reler.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from PyQt6.QtGui import QFontDatabase
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -29,6 +31,7 @@ from ..core.book_import import (
     convert_book_text,
 )
 from ..core.diagram_merge import DiagramVerdict
+from ..core.header_patterns import HeaderPattern
 
 OPTION_LABELS: tuple[tuple[str, str], ...] = (
     ("map_symbols", "Converter os símbolos da fonte do livro (² ³ µ +– © ‚) em avaliações"),
@@ -48,9 +51,18 @@ DIAGRAM_CHOICES: tuple[tuple[str, str], ...] = (
 
 
 class BookImportDialog(QDialog):
-    def __init__(self, source_text: str, parent: QWidget | None = None, notation_locale: str = "en"):
+    def __init__(
+        self,
+        source_text: str,
+        parent: QWidget | None = None,
+        notation_locale: str = "en",
+        header_patterns: Sequence[HeaderPattern] = (),
+    ):
         super().__init__(parent)
         self.source_text = source_text
+        #: O padrao de cabecalho do livro, gravado no projeto: entra na conversao
+        #: sem caixa propria, porque quem o deu ja disse que vale para este livro.
+        self.header_patterns = tuple(header_patterns)
         #: O idioma da notacao, com o nome que a caixa do editor lhe da. E ele que
         #: diz se `Cf6` da pagina e lance ou palavra: sem ele o conversor lia so
         #: as letras inglesas e a pagina em portugues saia inteira em comentario.
@@ -117,7 +129,12 @@ class BookImportDialog(QDialog):
 
     def options(self) -> BookImportOptions:
         values = {key: checkbox.isChecked() for key, checkbox in self.checkboxes.items()}
-        return BookImportOptions(locale=self.notation_locale, diagram_marks=self.cmb_diagrams.currentData(), **values)
+        return BookImportOptions(
+            locale=self.notation_locale,
+            diagram_marks=self.cmb_diagrams.currentData(),
+            header_patterns=self.header_patterns,
+            **values,
+        )
 
     def converted_text(self) -> str:
         return self.preview.toPlainText()

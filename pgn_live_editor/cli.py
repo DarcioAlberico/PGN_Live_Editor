@@ -1,4 +1,4 @@
-"""Linha de comando: converter, verificar, exportar, motor, IA e conserto de recusas, sem janela.
+"""Linha de comando: converter, verificar, exportar, motor, IA, recusas e cabecalhos, sem janela.
 
 Uso: ``pgn-live-editor <comando> [opcoes]``. Sem comando o programa abre a janela, como
 sempre; ``pgn-live-editor --ajuda`` lista os comandos.
@@ -33,6 +33,14 @@ from typing import TYPE_CHECKING, TextIO
 from .core.book_import import BookImportOptions, convert_book_text
 from .core.diagram_merge import apply_diagram_verdicts
 from .core.diagram_review import upsert_record
+from .core.header_patterns import (
+    HeaderPattern,
+    HeaderPatternError,
+    PatternLine,
+    pattern_to_json,
+    patterns_from_json,
+    scan_text,
+)
 from .core.issues import Issue
 from .core.notation_detect import detect_notation_locale
 from .core.substitutions import Dictionary
@@ -44,7 +52,7 @@ if TYPE_CHECKING:
     from .services.parse_worker import SegmentAnalysis
 
 #: Os comandos; qualquer outro primeiro argumento abre a janela.
-COMMANDS = ("converter", "verificar", "exportar", "motor", "ia", "consertar")
+COMMANDS = ("converter", "verificar", "exportar", "motor", "ia", "consertar", "cabecalhos")
 #: O que tambem cai aqui em vez de abrir a janela: o pedido de ajuda.
 HELP_FLAGS = ("-h", "--help", "--ajuda", "ajuda")
 
@@ -319,8 +327,10 @@ def cmd_converter(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if document.from_project:
         raise CliError("O projeto já está convertido: use `exportar` para tirar o PGN dele.")
     target = _output_path(args.saida, source, ".pgn")
+    patterns = _patterns(args, required=False)
 
-    report = convert_book_text(document.text, BookImportOptions(locale=document.locale))
+    options = BookImportOptions(locale=document.locale, header_patterns=tuple(patterns))
+    report = convert_book_text(document.text, options)
     project = Project(raw_text="")
     for record in document.records:
         upsert_record(project.state.diagram_records, record)
@@ -340,6 +350,7 @@ def cmd_converter(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         project.meta.locale = project.meta.notation_locale = document.locale
         if source.suffix.lower() == ".pdf":
             project.state.pdf_path = str(source)
+        project.state.header_patterns = [pattern_to_json(pattern) for pattern in patterns]
         saved_project = save_project(project, Path(args.projeto))
 
     findings = locate(converted.text, [(analysis, analysis.ast.issues) for analysis in analyses])
@@ -358,8 +369,11 @@ def cmd_converter(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         "exportacao": book.summary(),
         "partidas_exportadas": book.games,
         "quarentena": len(book.quarantined),
+        "abertas_pelo_padrao": report.stats["header_pattern_games"] if patterns else None,
     }
     lines = [line for line in [document.recognition] if line]
+    if patterns:
+        lines.append(f"{report.stats['header_pattern_games']} partida(s) abertas pelo padrão de cabeçalho")
     lines += [
         f"Idioma da notação: {document.locale}",
         f"{games} partida(s) com lances, {moves} lance(s); "
@@ -687,6 +701,97 @@ def cmd_consertar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_PROBLEMS if asked and len(failures) == len(asked) else EXIT_OK
 
 
+def load_patterns(path: Path) -> list[HeaderPattern]:
+    """Os padroes de cabecalho de um `.json`, ou os gravados num projeto `.plez`."""
+    if not path.is_file():
+        raise CliError(f"Arquivo de padrão não encontrado: {path}")
+    if path.suffix.lower() == ".plez":
+        from .services.project_service import header_patterns_of, load_project
+
+        patterns, problems = header_patterns_of(load_project(path).state)
+        if problems:
+            raise CliError(" ".join(problems))
+        if not patterns:
+            raise CliError(f"O projeto {path.name} não tem padrão de cabeçalho gravado.")
+        return patterns
+    try:
+        return patterns_from_json(json.loads(path.read_text(encoding="utf-8")))
+    except json.JSONDecodeError as exc:
+        raise CliError(f"{path}:{exc.lineno}: não é JSON ({exc.msg}).") from exc
+    except HeaderPatternError as exc:
+        raise CliError(f"{path}: {exc}") from exc
+
+
+def _patterns(args: argparse.Namespace, *, required: bool) -> list[HeaderPattern]:
+    """O padrao do arquivo (`--padrao-cabecalho`) ou o escrito na linha de comando (`--linha`)."""
+    path, lines = args.padrao_cabecalho, args.linhas or []
+    if path and lines:
+        raise CliError("Use --padrao-cabecalho ou --linha/--opcional, não os dois.")
+    if path:
+        return load_patterns(Path(path))
+    if lines:
+        try:
+            return [HeaderPattern(lines=tuple(PatternLine(text, optional=optional) for text, optional in lines))]
+        except HeaderPatternError as exc:
+            raise CliError(str(exc)) from exc
+    if required:
+        raise CliError("Diga o padrão: --padrao-cabecalho ARQUIVO, ou uma --linha por linha do cabeçalho.")
+    return []
+
+
+def _shown_headers(headers: dict[str, str]) -> str:
+    return " | ".join(f"{tag}={value}" for tag, value in headers.items())
+
+
+def cmd_cabecalhos(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    """A previa do padrao de cabecalho: os blocos que ele le no livro, e os que quase casaram."""
+    from .services.project_service import load_project, save_project
+
+    source = Path(args.entrada)
+    patterns = _patterns(args, required=True)
+    document = read_document(source, AUTO_LOCALE, err)
+    scan = scan_text(document.text, patterns)
+    text_lines = document.text.splitlines()
+
+    saved = None
+    if args.gravar:
+        target = Path(args.gravar)
+        if target.suffix.lower() != ".plez" or not target.is_file():
+            raise CliError(f"--gravar pede um projeto .plez que já existe: {target}")
+        project = load_project(target)
+        project.state.header_patterns = [pattern_to_json(pattern) for pattern in patterns]
+        saved = save_project(project, target)
+
+    payload: dict[str, object] = {
+        "comando": "cabecalhos",
+        "entrada": str(source),
+        "padroes": [pattern_to_json(pattern) for pattern in patterns],
+        "blocos": [
+            {"linha": match.start + 1, "linhas": match.end - match.start, "cabecalhos": match.headers}
+            for match in scan.matches
+        ],
+        "quase": [
+            {
+                "linha": miss.start + 1,
+                "linha_que_falhou": miss.failed_line + 1,
+                "linha_do_padrao": miss.pattern_line,
+                "texto": text_lines[miss.failed_line] if miss.failed_line < len(text_lines) else "",
+            }
+            for miss in scan.misses
+        ],
+        "gravado_em": str(saved) if saved else None,
+    }
+    lines = [f"{source}:{match.start + 1}: {_shown_headers(match.headers)}" for match in scan.matches]
+    for miss in scan.misses:
+        shown = text_lines[miss.failed_line].strip() if miss.failed_line < len(text_lines) else ""
+        lines.append(f"{source}:{miss.failed_line + 1}: quase: a linha {miss.pattern_line} do padrão não leu «{shown}»")
+    lines.append(f"{len(scan.matches)} bloco(s) lido(s) pelo padrão, {len(scan.misses)} quase")
+    if saved:
+        lines.append(f"Padrão gravado no projeto {saved}")
+    _emit(out, args.json, payload, lines)
+    return EXIT_OK if scan.matches else EXIT_PROBLEMS
+
+
 # ----------------------------------------------------------------------
 # Argumentos
 # ----------------------------------------------------------------------
@@ -705,6 +810,26 @@ def _json_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", action="store_true", help="um objeto JSON na saída, para outro programa ler")
 
 
+def _pattern_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--padrao-cabecalho", help="o padrão de cabeçalho do livro: um .json, ou um .plez que já tenha um gravado"
+    )
+    parser.add_argument(
+        "--linha",
+        dest="linhas",
+        action="append",
+        type=lambda text: (text, False),
+        help="uma linha do padrão, como '{White} – {Black}'; repita, na ordem da página",
+    )
+    parser.add_argument(
+        "--opcional",
+        dest="linhas",
+        action="append",
+        type=lambda text: (text, True),
+        help="uma linha do padrão que pode faltar na página",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pgn-live-editor",
@@ -718,6 +843,7 @@ def build_parser() -> argparse.ArgumentParser:
     converter.add_argument("-o", "--saida", help="o PGN; padrão: a entrada com .pgn")
     converter.add_argument("--projeto", help="grava também o projeto .plez com o texto convertido")
     converter.add_argument("--titulo", help="título do projeto; padrão: o nome da entrada")
+    _pattern_options(converter)
     _locale_option(converter)
     _json_option(converter)
 
@@ -766,6 +892,17 @@ def build_parser() -> argparse.ArgumentParser:
     consertar.add_argument("-o", "--saida", help="o arquivo consertado; nunca a própria entrada")
     _locale_option(consertar)
     _json_option(consertar)
+
+    cabecalhos = commands.add_parser(
+        "cabecalhos",
+        help="mostra os cabeçalhos que um padrão lê no livro, sem converter nada",
+        epilog="Exemplo: cabecalhos livro.txt --linha '{Round}' --linha '{White} – {Black}' "
+        "--linha '{Event}, {Site} {Date}' --opcional '{Opening} [{ECO}]'",
+    )
+    cabecalhos.add_argument("entrada")
+    _pattern_options(cabecalhos)
+    cabecalhos.add_argument("--gravar", help="grava o padrão neste projeto .plez, para a janela usar na conversão")
+    _json_option(cabecalhos)
     return parser
 
 
@@ -776,6 +913,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace, TextIO, TextIO], int]] = {
     "motor": cmd_motor,
     "ia": cmd_ia,
     "consertar": cmd_consertar,
+    "cabecalhos": cmd_cabecalhos,
 }
 
 

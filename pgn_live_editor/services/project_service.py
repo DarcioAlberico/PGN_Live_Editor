@@ -26,6 +26,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import BinaryIO
 
+from ..core.header_patterns import HeaderPattern, HeaderPatternError, pattern_from_json
 from ..core.recognition_record import RecognitionRecord, records_from_json
 from ..core.substitutions import LAYER_PROJECT, Dictionary
 from .durable_io import DurableWriteError, write_durable_text, write_durable_with
@@ -110,6 +111,11 @@ class ProjectState:
     diagram_records: list[dict[str, object]] = field(default_factory=list)
     # Tipados (R-302a); o JSON cru so existe em `project_to_parts`/`project_from_parts`.
     recognition_records: list[RecognitionRecord] = field(default_factory=list)
+    # O padrao de cabecalho do livro (`core/header_patterns`), no JSON de
+    # `pattern_to_json`: as linhas com que a pagina abre cada partida. Fica cru
+    # aqui, como os registros de diagrama, para que um padrao que esta versao nao
+    # entenda nao derrube a abertura do projeto; `header_patterns_of` o le.
+    header_patterns: list[dict[str, object]] = field(default_factory=list)
 
 
 @dataclass
@@ -446,6 +452,18 @@ def project_from_parts(
         path=path,
         load_warnings=[*(warnings or []), *meta_warnings, *state_warnings, *header_warnings],
     )
+
+
+def header_patterns_of(state: ProjectState) -> tuple[list[HeaderPattern], list[str]]:
+    """Os padroes de cabecalho do projeto que dao para ler, e o problema de cada um que nao da."""
+    patterns: list[HeaderPattern] = []
+    problems: list[str] = []
+    for number, payload in enumerate(state.header_patterns, start=1):
+        try:
+            patterns.append(pattern_from_json(payload))
+        except HeaderPatternError as exc:
+            problems.append(f"Padrão de cabeçalho {number} do projeto: {exc}")
+    return patterns, problems
 
 
 def _parse_headers(payload: object) -> tuple[dict[str, str], list[LoadWarning]]:

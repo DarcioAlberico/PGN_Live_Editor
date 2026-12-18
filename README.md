@@ -72,6 +72,7 @@ uv run pgn-live-editor exportar livro.plez -o livro.html          # PGN, HTML, J
 uv run pgn-live-editor motor partida.pgn --partida 3 --tempo 200  # conferência com o Stockfish
 uv run pgn-live-editor ia testar                                  # a IA local responde?
 uv run pgn-live-editor consertar livro.plez --limite 20           # a IA propõe leituras de recusas
+uv run pgn-live-editor cabecalhos livro.txt --padrao-cabecalho p.json  # o que o padrão de cabeçalho lê
 uv run pgn-live-editor --ajuda
 ```
 
@@ -82,7 +83,8 @@ uv run pgn-live-editor --ajuda
   `fr` e `it` forçam um.
 - **Saída:** um alerta por linha, no formato `arquivo:linha:coluna: severidade CÓDIGO: mensagem`.
   Com `--json` sai um objeto só, para outro programa ler.
-- **Código de saída:** 0 sem problema; 1 quando o `verificar` acha erro ou a IA não responde;
+- **Código de saída:** 0 sem problema; 1 quando o `verificar` acha erro, a IA não responde ou
+  o padrão de cabeçalho não lê bloco nenhum;
   2 para entrada ou opção inválida.
 
 ### IA
@@ -135,6 +137,47 @@ padrão) diz quantas recusas perguntar.
 
 Na medição com 24 recusas dos livros de teste, o Claude Sonnet deu 3 propostas, todas com
 cara de leitura de verdade, e o modelo local não deu nenhuma.
+
+### Padrão de cabeçalho
+
+O conversor reconhece sozinho o cabeçalho de quatro livros (`Game # 9`, `GAME 3`,
+`Partida 17`, `FINAL 4`). Para um livro que imprime o cabeçalho de outro jeito, você
+descreve o padrão: uma linha do padrão por linha impressa, com cada tag entre chaves.
+
+```
+12                                     {Round}
+Kasparov,G – Karpov,A                  {White} – {Black}
+World Championship, Moscow 1985 (16)   {Event}, {Site} {Date} ({_})
+Sicilian Defence [B44]                 {Opening} [{ECO}]        (opcional)
+```
+
+- **Folgas:** qualquer espaço casa com qualquer espaço, a pontuação aceita espaço dos dois
+  lados, qualquer traço (`-`, `–`, `—`) casa com outro, e as letras não olham maiúscula.
+- **Cada tag lê o que ela pode ser:** `{Date}` lê uma data ou um ano (`1985` vira
+  `1985.??.??`), `{WhiteElo}` e `{BlackElo}` três ou quatro dígitos, `{ECO}` o código,
+  `{Round}` um número, `{White}` e `{Black}` texto que começa por letra. Tag desconhecida lê
+  qualquer texto. `{_}` lê um trecho e o descarta.
+- **Entre as linhas do padrão** pode haver linha em branco, marcador de página e número de
+  página. Linha com lance numerado (`1.e4`) nunca é lida como cabeçalho.
+
+```powershell
+uv run pgn-live-editor cabecalhos livro.txt --linha "{Round}" --linha "{White} – {Black}" --linha "{Event}, {Site} {Date} ({_})" --opcional "{Opening} [{ECO}]"
+uv run pgn-live-editor cabecalhos livro.txt --padrao-cabecalho padrao.json --gravar livro.plez
+uv run pgn-live-editor converter livro.txt --padrao-cabecalho padrao.json --projeto livro.plez
+```
+
+`cabecalhos` não converte nada. Ele lista cada bloco que o padrão leu, com as tags, e os
+blocos que **quase** casaram, apontando a linha que o padrão não leu. É por aí que se ajusta
+o padrão. Com `--gravar`, o padrão vai para o projeto, e a conversão da janela
+(Ctrl+Shift+L) passa a usá-lo. O `converter --projeto` também o grava. O `.json` traz um
+padrão ou uma lista deles, para o livro que muda de formato:
+
+```json
+{"nome": "Livro X", "linhas": ["{Round}", "{White} – {Black}", "{Event}, {Site} {Date} ({_})",
+  {"padrao": "{Opening} [{ECO}]", "opcional": true}]}
+```
+
+`--padrao-cabecalho` também aceita um `.plez` que já tenha um padrão gravado.
 
 A linha de comando é a do programa instalado pelo `uv` ou pelo `pip`. O `.exe` empacotado não
 tem console, e por isso não mostra o que ela escreve.

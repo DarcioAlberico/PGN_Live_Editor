@@ -13,6 +13,7 @@ from ...core.text_ops import (
     reanchor_variation,
     set_move_annotations,
 )
+from ...services.project_service import header_patterns_of
 from ..book_import_dialog import BookImportDialog
 from ..cleanup_dialog import CleanupDialog
 from ..comment_editor_dialog import CommentEditorDialog
@@ -214,7 +215,12 @@ class EditCommands(Controller):
             self.window.report("Não há texto para converter.")
             return
 
-        dialog = BookImportDialog(source, self.window, notation_locale=self.editor.notation_locale)
+        patterns, problems = header_patterns_of(self.session.project.state)
+        if problems:
+            self.window.report(" ".join(problems))
+        dialog = BookImportDialog(
+            source, self.window, notation_locale=self.editor.notation_locale, header_patterns=patterns
+        )
         if dialog.exec() != BookImportDialog.DialogCode.Accepted:
             return
 
