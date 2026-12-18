@@ -3433,6 +3433,23 @@ da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
 > - **Ainda chute:** a cidade sem ano ao lado (`Lisboa` sozinha, ou com o ano na mesma linha
 >   do evento). Ali a IA continua sendo quem ajuda.
 
+> **A regra lê a cidade com o ano na mesma linha como `{Site} {Date}`: feito em 2026-12-18.**
+>
+> - Decidido pelo dono: `Havana 1921` é a cidade e o ano, não o evento. Antes a linha virava
+>   `{Event} {Date}`. Agora `Havana 1921`, `Vilnius, 1912`, `Rio de Janeiro 1979`,
+>   `Hastings 1895/96` e `Lisboa 1960 (3)` viram `{Site} {Date}` (com a vírgula e a rodada
+>   impressas).
+> - A parte antes do ano precisa passar pelas guardas da cidade sozinha (até quatro palavras,
+>   sem palavra de abertura) e não ter **palavra de torneio**: `zonal`, `torneio`,
+>   `championship`, `ch`, `open`, `aberto`, `memorial`, `olympiad`, `cup`, `liga`, `masters`,
+>   `blitz`... Com ela, segue `{Event} {Date}` (`Ptuj zonal 1995`, `Aberto do Porto 1990`).
+> - `World Championship, Moscow 1985 (16)` não muda: o evento antes da vírgula e a cidade
+>   depois dela.
+> - **Limite conhecido:** torneio com nome de patrocinador e sem palavra de torneio
+>   (`Hoogovens Wijk aan Zee 1999`) vira `{Site}`. A pessoa corrige no diálogo.
+> - **Testes:** 3 novos em `test_header_patterns.py`; seis expectativas antigas trocaram
+>   `{Event}` por `{Site}`.
+
 ---
 
 ## Ordem e paralelismo
