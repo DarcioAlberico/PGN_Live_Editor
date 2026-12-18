@@ -3450,6 +3450,32 @@ da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
 > - **Testes:** 3 novos em `test_header_patterns.py`; seis expectativas antigas trocaram
 >   `{Event}` por `{Site}`.
 
+> **A regra lê o título com marca de número (`Partida N.º 61`): feito em 2026-12-18.**
+>
+> - Antes, só `Partida 17` e `Game # 9` viravam título; `Partida N.º 61` ficava fora do padrão.
+>   Agora a marca entre a palavra e o número entra como texto fixo: `N.º`, `Nº`, `N°` (o grau
+>   que o OCR troca pelo ordinal), `No.`, `Nr.`, `Núm.`. `Partida N.º 61` vira
+>   `Partida N.º {Round}`.
+> - **Ponto final do título:** `Jogo 3.` virava `Jogo {Round}`, que não lia a própria linha.
+>   Agora vira `Jogo {Round}.`, como o número sozinho já fazia.
+> - **Discutido e deixado de lado:** pôr o título em `{Annotator}`. Essa tag é o nome de quem
+>   comenta a partida, e `{Annotator}` sozinho casaria com qualquer linha do livro. O número da
+>   partida vai para `{Round}`, como nas formas medidas.
+> - **Testes:** 1 novo em `test_header_patterns.py`, com oito formas impressas.
+
+> **A regra lê o `x` entre os jogadores: feito em 2026-12-18.**
+>
+> - `E. GELLER x V. SMYSLOV` vira `{White} x {Black}`. O `x` (ou `X`) precisa de espaço dos dois
+>   lados, como o traço: `Alex Smith` não é dois jogadores.
+> - **Abertura com traço não é jogador:** `Peão Dama — Defesa Nimzovitch` tem traço com espaço
+>   dos lados e virava `{White} — {Black}`, deixando os jogadores de verdade em `{_} x {_}`.
+>   Linha com palavra de abertura (`defesa`, `gambito`, `ataque`...) não é mais a dos jogadores.
+> - **Palavra de torneio sem ano:** `Torneio dos Candidatos` virava `{Opening}` opcional (chute).
+>   Com palavra de torneio e sem palavra de abertura, agora vira `{Event}`.
+> - O bloco inteiro do livro (`Partida N.º 61` / abertura / `GELLER x SMYSLOV` / `Torneio dos
+>   Candidatos` / `Amsterdã, 1956`) sai sugerido sem chute e lê as sete tags.
+> - **Testes:** 4 novos em `test_header_patterns.py`.
+
 ---
 
 ## Ordem e paralelismo
