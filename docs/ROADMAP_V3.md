@@ -3375,10 +3375,26 @@ da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
 >   plano, linha mexida que fica, falha, cabeçalhos parecidos), com provedor falso.
 >
 > O que ficou aberto:
-> - **A primeira linha que a regra copia como está** (`(23) Capablanca, J.R. - Lasker, Em.`)
->   só lê aquela partida. A forma `(rodada) Branco - Preto` cabe na regra, sem IA.
+> - ~~**A primeira linha que a regra copia como está**~~ (`(23) Capablanca, J.R. - Lasker, Em.`)
+>   só lia aquela partida: feito logo depois, abaixo.
 > - **Medir com o Claude e com um modelo local maior** antes de dizer quanto a IA ajuda.
 > - **Editar ou apagar um padrão gravado** sem um exemplo selecionado.
+
+> **A regra aprende `(rodada) Branco - Preto`: feito em 2026-12-18.**
+>
+> - A linha de jogadores aceita a rodada na frente, com a pontuação impressa: `(23)`, `[23]`,
+>   `23.` ou `23` seguido de espaço, e `( 23 )` com espaço dentro. A sugestão fica
+>   `({Round}) {White} - {Black}` (com Elo e ECO, se houver) e deixa de ser chute: a IA não
+>   mexe mais nela.
+> - Marca quebrada (`(23 Ferraz`, `23) Ferraz`) continua chute: a linha é copiada como está.
+>   Rodada já lida numa linha de cima vira `({_})`.
+> - No livro de rascunho da medição da etapa 3, o padrão sugerido passou de 1 bloco lido (o
+>   próprio exemplo) para 2, sem IA.
+> - **Testes:** 4 novos em `test_header_patterns.py`. Os testes da IA trocaram o exemplo de
+>   linha desconhecida por `Partida 23: Ferraz, G. x Quintela, A.` (jogadores separados por
+>   "x"), que a regra continua sem conhecer.
+> - **Ainda chute:** o ECO sozinho (`[D61]`) e o ano sozinho (`1921`, que parece número de
+>   página).
 
 ---
 
