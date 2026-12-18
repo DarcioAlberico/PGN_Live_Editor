@@ -167,6 +167,19 @@ class VerifyTests(TempDirTest):
         self.assertIn("Arquivo não encontrado", payload["erro"])
         self.assertIn("Arquivo não encontrado", err)
 
+    def test_the_chosen_game_and_no_cascade_narrow_the_list(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+
+        _code, second, _err = run("verificar", str(source), "--partida", "2", "--json")
+        code, first, _err = run("verificar", str(source), "--partida", "1", "--json")
+        _code, roots, _err = run("verificar", str(source), "--sem-cascata", "--json")
+
+        self.assertEqual(
+            (1, ["Qz7", "e3"]), (json.loads(second)["partidas"], [p["texto"] for p in json.loads(second)["problemas"]])
+        )
+        self.assertEqual((cli.EXIT_OK, []), (code, json.loads(first)["problemas"]))
+        self.assertEqual(["Qz7"], [p["texto"] for p in json.loads(roots)["problemas"]])
+
     def test_a_clean_game_exits_zero(self):
         code, out, _err = run("verificar", str(self.write("limpa.pgn", CLEAN_GAME)))
 

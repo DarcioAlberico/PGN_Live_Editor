@@ -443,9 +443,13 @@ def cmd_verificar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     source = Path(args.entrada)
     document = read_document(source, args.idioma, err)
     analyses = analyze(document)
+    if args.partida:
+        analyses = _wanted_games(analyses, args.partida)
     findings = locate(document.text, [(analysis, analysis.ast.issues) for analysis in analyses])
     if args.so_erros:
         findings = [finding for finding in findings if finding.issue.severity == "error"]
+    if args.sem_cascata:
+        findings = [finding for finding in findings if not finding.issue.is_cascade]
     games, moves = _game_count(analyses)
     counts = _severity_counts(findings)
     payload: dict[str, object] = {
@@ -789,6 +793,10 @@ def build_parser() -> argparse.ArgumentParser:
     verificar = commands.add_parser("verificar", help="lista os alertas da análise; sai com 1 se houver erro")
     verificar.add_argument("entrada")
     verificar.add_argument("--so-erros", action="store_true", help="só os alertas de severidade erro")
+    verificar.add_argument("--partida", type=int, action="append", help="só esta partida (repita para mais de uma)")
+    verificar.add_argument(
+        "--sem-cascata", action="store_true", help="sem os alertas que só existem por causa de uma recusa antes"
+    )
     _locale_option(verificar)
     _json_option(verificar)
 
