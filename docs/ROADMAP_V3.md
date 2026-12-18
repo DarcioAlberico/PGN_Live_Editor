@@ -94,6 +94,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 77 | O diagrama antes do primeiro lance deixa uma marca só | 2 commits | ✅ 2026-12-16 (branch `fase-77`) |
 | 78 | Linha de comando: converter, verificar, exportar e motor sem janela | 3 commits | ✅ 2026-12-17 (branch `fase-78`) |
 | 79 | Camada de IA: Ollama e LM Studio locais, Claude só com `--provedor`, teste de conexão | 3 commits | ✅ 2026-12-17 (branch `fase-79`) |
+| 80 | Consertar recusas: a IA propõe, a regra de OCR e a reanálise decidem | 3 commits | ✅ 2026-12-18 (branch `fase-80`) |
 
 ---
 
@@ -3124,6 +3125,79 @@ Decisões do dono:
 > - O teste de conexão confere que o modelo segue o formato, não que ele lê xadrez. A
 >   qualidade da leitura é medida na Fase 80, com a legalidade decidida pelo python-chess.
 > - O LM Studio não tem modelo padrão: o modelo vem de `--modelo` ou do `--salvar`.
+
+## Fase 80 — A IA conserta recusas
+
+O plano era que a IA propusesse a leitura do lance recusado e que o python-chess decidisse
+se ela é legal. A medição mudou o desenho.
+
+**Medição** (os quatro livros da Fase 79):
+
+- **As recusas:** dos 5 451 lances recusados, 2 063 são o primeiro de uma cadeia; os outros
+  são consequência dele.
+- **O lance recusado está bem escrito:** em 99% dos casos é SAN bem formado, e o que o
+  recusa é só não ser legal naquela posição. O erro de leitura costuma estar antes: um lance
+  lido errado, um lance repetido, a vez trocada.
+- **Força bruta sem IA:** trocar o lance recusado por cada lance legal da posição, em 100
+  recusas, quase nunca conserta a partida. Qualquer lance legal do lado certo já tira um
+  erro, então a regra "menos erros" sozinha aceitaria lance inventado.
+- **IA local:** o gemma4 do Ollama esgotou os tokens pensando em 23 de 24 perguntas. Com o
+  raciocínio desligado, respondeu as 24, mas só inventava lances.
+- **Claude Sonnet** (24 trechos curtos, com o sim do dono): 8 correções deixavam a linha
+  legal. Só 3 tinham cara de leitura; as outras 5 trocavam vários lances ou inventavam um.
+
+**Decisões do dono:** proposta estrita, só correção que pareça erro de OCR, e nunca aplicada
+sozinha.
+
+> **Feita em 2026-12-18; 2 commits de código.**
+>
+> - **Modelo local sem raciocínio:** `local_reasoning` no `ia.json`, padrão `none`, vai ao
+>   servidor local como `reasoning_effort`. O gemma-4-12b do LM Studio passou de 41 s para
+>   3 s no `ia testar`.
+> - **`services/ai_repair.py`** (sem Qt):
+>   - **O que a IA recebe:** a primeira recusa de cada cadeia, com o trecho da linha em
+>     volta dela (3 lances antes, 3 depois) e a posição antes do trecho. Ela devolve o
+>     trecho reescrito.
+>   - **Quando a reescrita vira proposta:** só se passar pelas duas regras.
+>     - *Parece erro de OCR:* troca um lance só, em até 2 letras, ou apaga um lance que
+>       aparece de novo no trecho.
+>     - *A linha fica legal:* reanalisada a partida, não sobra erro do trecho ao fim da
+>       linha, e a partida fica com menos erros.
+>   - **Recusa que não é perguntada:** a que tem menos de 2 lances depois dela na linha.
+>     Numa variante de um lance só, qualquer lance legal "conserta"; foi assim que o Sonnet
+>     propôs Kf6→Kf7.
+> - **`consertar`:**
+>   - Só mostra as propostas.
+>   - `--aplicar` grava num arquivo novo (`-o`) e nunca na entrada.
+>   - Com `--provedor claude`, avisa quantos trechos vão à nuvem.
+>   - `--limite` (10 por padrão) diz quantas recusas perguntar.
+> - **Medição pelo código final:**
+>
+>   | Provedor | Recusas perguntadas | Propostas | Descartadas pela regra |
+>   |---|---|---|---|
+>   | Claude Sonnet | as 24 da medição | 4 (Nd7→Nbd7, e5 repetido apagado, Ng6→Ng5, Kf6→Kf7) | 2 |
+>   | gemma4 local | 80 (20 por livro) | 0 | 2 |
+>
+>   A proposta Kf6→Kf7 é a da variante de um lance, que a regra dos 2 lances agora nem
+>   pergunta. Nos quatro livros há 1 325 recusas com lances depois para confirmar e 738 sem.
+>   Os PGNs convertidos são idênticos aos da Fase 79.
+> - **Testes:**
+>   - 24 novos em `test_ai_repair.py`, com partida inventada e IA falsa.
+>   - 2 novos em `test_ai_providers.py`.
+>   - 25 de 25 mutantes mortos.
+>
+> O que ficou aberto:
+> - **Rendimento:** a correção de OCR pega pouco; o Sonnet deu proposta em cerca de 1 de
+>   cada 8 recusas. As correções estruturais ficam de fora de propósito: reabrir parênteses
+>   de uma variante, ou inserir um lance perdido. Uma delas, do Sonnet, parecia certa (a
+>   variante 20...Nh8 posta entre parênteses), mas a regra não tem como separar a certa da
+>   inventada.
+> - **Custo:** com o Claude, perguntar todas as 1 325 recusas levaria umas 5 horas (cerca de
+>   14 s por pergunta) e gastaria o limite da assinatura. O `--limite` e o `--partida`
+>   existem para isso.
+> - **Painel:** a proposta ainda não aparece no painel de alertas da janela, só na linha de
+>   comando.
+> - **Próximas:** a Fase 81, a limpeza de comentários; e o modo agente.
 
 ---
 
