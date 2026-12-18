@@ -288,10 +288,12 @@ class WindowTests(unittest.TestCase):
         fake.assert_not_called()  # so pergunta quando a pessoa pede
 
 
-#: O exemplo que a regra nao conhece: rodada entre parenteses, cidade e ano em linhas.
-AI_EXAMPLE = ["(23) Ferraz, G. - Quintela, A.", "Lisboa", "1921", "[D61]"]
-AI_BOOK = "\n".join(["{ PDF página 3 }", *AI_EXAMPLE, "1.d4 d5 1-0", "", "(24) Quintela, A. - Ferraz, G.", "Lisboa"])
-AI_LINES = ["({Round}) {White} - {Black}", "{Site}", "{Date}", "[{ECO}]"]
+#: O exemplo que a regra nao conhece: titulo com os jogadores separados por "x", cidade e ano em linhas.
+AI_EXAMPLE = ["Partida 23: Ferraz, G. x Quintela, A.", "Lisboa", "1921", "[D61]"]
+AI_BOOK = "\n".join(
+    ["{ PDF página 3 }", *AI_EXAMPLE, "1.d4 d5 1-0", "", "Partida 24: Quintela, A. x Ferraz, G.", "Lisboa"]
+)
+AI_LINES = ["Partida {Round}: {White} x {Black}", "{Site}", "{Date}", "[{ECO}]"]
 
 
 def ai_result(lines=AI_LINES, *, notes=()) -> AiPatternSuggestion:
@@ -381,7 +383,7 @@ class AiTests(unittest.TestCase):
         dialog.apply_ai(ai_result())
 
         # Com o padrao da IA, o segundo bloco quase casa (falta o ano): e ele que vai junto.
-        self.assertEqual([["(24) Quintela, A. - Ferraz, G.", "Lisboa"]], dialog.other_headers())
+        self.assertEqual([["Partida 24: Quintela, A. x Ferraz, G.", "Lisboa"]], dialog.other_headers())
 
 
 if __name__ == "__main__":

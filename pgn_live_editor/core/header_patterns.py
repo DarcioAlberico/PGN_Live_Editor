@@ -539,10 +539,12 @@ _SUGGEST_TITLE_RE = re.compile(r"^(?P<word>[^\W\d_]+)(?P<gap>\s*#?\s*)(?P<number
 #: Um lado da linha de jogadores: comeca por letra, sem digito nem parentese.
 _SUGGEST_SIDE = r"[^\W\d_][^()\d]*?"
 _SUGGEST_ELO = r"(?:\s*\((?P<{side}>\d{{3,4}})\))?"
-#: `Kasparov,G – Karpov,A`, `A.Shirov (2740) – V.Anand (2770) C42`. O traco tem espaco dos
-#: dois lados: sem ele, `Znosko-Borovsky` seria dois jogadores.
+#: A rodada antes dos jogadores: `(23) `, `[23] `, `23. `, `23 `. A pontuacao impressa fica no padrao.
+_SUGGEST_ROUND_LEAD = r"(?:(?:(?P<open>[(\[])\s*)?(?P<round>\d{1,4})\s*(?P<close>(?(open)[)\]]|\.?))\s+)?"
+#: `Kasparov,G – Karpov,A`, `A.Shirov (2740) – V.Anand (2770) C42`, `(23) Ferraz, G. - Quintela, A.`.
+#: O traco tem espaco dos dois lados: sem ele, `Znosko-Borovsky` seria dois jogadores.
 _SUGGEST_PLAYERS_RE = re.compile(
-    rf"^(?P<white>{_SUGGEST_SIDE}){_SUGGEST_ELO.format(side='welo')}\s+[{_DASHES}]\s+"
+    rf"^{_SUGGEST_ROUND_LEAD}(?P<white>{_SUGGEST_SIDE}){_SUGGEST_ELO.format(side='welo')}\s+[{_DASHES}]\s+"
     rf"(?P<black>{_SUGGEST_SIDE}){_SUGGEST_ELO.format(side='belo')}(?:\s+(?P<eco>[A-E]\d\d))?\.?$"
 )
 #: `Moscow 1985`, `Vilnius, 1912`, `World Championship, Moscow 1985 (16)`.
@@ -628,7 +630,9 @@ def _suggest_line(line: str, used: set[str], *, first: bool) -> tuple[str, bool]
         return f"{title['word']}{title['gap']}{_slot('Round', used)}", False
     players = _SUGGEST_PLAYERS_RE.match(line)
     if players is not None:
-        text = _slot("White", used)
+        lead = f"{players['open'] or ''}{_slot('Round', used)}{players['close']}"
+        text = f"{lead} " if players["round"] else ""
+        text += _slot("White", used)
         text += f" ({_slot('WhiteElo', used)})" if players["welo"] else ""
         text += f" {_dash_of(line)} " + _slot("Black", used)
         text += f" ({_slot('BlackElo', used)})" if players["belo"] else ""

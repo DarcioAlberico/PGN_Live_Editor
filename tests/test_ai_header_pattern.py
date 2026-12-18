@@ -2,7 +2,7 @@
 
 Nenhum provedor de verdade: a IA e um falso que devolve as respostas dadas, na ordem.
 Nomes inventados. O exemplo tem a forma que a sugestao por regra nao conhece: a rodada
-entre parenteses antes dos jogadores, a cidade numa linha, o ano noutra, o ECO sozinho.
+num titulo com os jogadores separados por "x", a cidade numa linha, o ano noutra, o ECO sozinho.
 """
 
 from __future__ import annotations
@@ -30,9 +30,9 @@ from pgn_live_editor.services.ai_header_pattern import (
 from pgn_live_editor.services.ai_providers import AiAnswer, AiError
 
 #: O cabecalho de exemplo, e a primeira linha de lances (que nunca entra).
-EXAMPLE = ["(23) Ferraz, G. - Quintela, A.", "Lisboa", "1921", "[D61]", "1.d4 d5 2.c4 e6 1-0"]
+EXAMPLE = ["Partida 23: Ferraz, G. x Quintela, A.", "Lisboa", "1921", "[D61]", "1.d4 d5 2.c4 e6 1-0"]
 #: O que a IA certa responde para ele.
-GOOD = ["({Round}) {White} - {Black}", "{Site}", "{Date}", "[{ECO}]", ""]
+GOOD = ["Partida {Round}: {White} x {Black}", "{Site}", "{Date}", "[{ECO}]", ""]
 
 #: Um exemplo que a regra le inteiro: a IA nao tem onde ajudar.
 KNOWN = ["12", "Ferraz,G – Quintela,A", "Torneio Inventado, Lisboa 1985 (16)", "Defesa Siciliana [B44]"]
@@ -42,7 +42,7 @@ BOOK = "\n".join(
         "{ PDF página 3 }",
         *EXAMPLE,
         "",
-        "(24) Quintela, A. - Ferraz, G.",
+        "Partida 24: Quintela, A. x Ferraz, G.",
         "Lisboa",
         "1921",
         "[D63]",
@@ -122,7 +122,7 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(0, result.changed)
 
     def test_an_ai_line_that_does_not_read_its_printed_line_leaves_the_rule_one(self):
-        result = checked(["({Round}) {White} - {Black}", "{Event} {Date}", "{Date}", "{ECO}", ""])
+        result = checked(["Partida {Round}: {White} x {Black}", "{Event} {Date}", "{Date}", "{ECO}", ""])
 
         self.assertEqual("{Opening}", result.lines[1].text)
         self.assertEqual("{_}", result.lines[3].text)
@@ -131,13 +131,13 @@ class CheckTests(unittest.TestCase):
         self.assertIn("Linha 2: «{Event} {Date}» não lê «Lisboa»", result.notes[0])
 
     def test_a_line_that_is_not_a_pattern_line_leaves_the_rule_one(self):
-        result = checked(["({Round}) {White} - {Black}", "{Site", "{Date}", "[{ECO}]", ""])
+        result = checked(["Partida {Round}: {White} x {Black}", "{Site", "{Date}", "[{ECO}]", ""])
 
         self.assertEqual("{Opening}", result.lines[1].text)
         self.assertIn("Linha 2:", result.notes[0])
 
     def test_a_tag_read_again_below_becomes_ignored(self):
-        result = checked(["({Round}) {White} - {Black}", "{Site}", "{Site}", "[{ECO}]", ""])
+        result = checked(["Partida {Round}: {White} x {Black}", "{Site}", "{Site}", "[{ECO}]", ""])
 
         self.assertEqual("{_}", result.lines[2].text)
         self.assertEqual({"Round", "White", "Black", "Site", "ECO"}, set(result.pattern.match_at(EXAMPLE, 0).headers))
@@ -201,7 +201,9 @@ class PromptTests(unittest.TestCase):
 
         others = near_miss_headers(book, pattern, 1, len(EXAMPLE))
 
-        self.assertEqual([["(24) Quintela, A. - Ferraz, G.", "Lisboa", "1921", "D63", "1.d4 d5 2.c4 e6 0-1"]], others)
+        self.assertEqual(
+            [["Partida 24: Quintela, A. x Ferraz, G.", "Lisboa", "1921", "D63", "1.d4 d5 2.c4 e6 0-1"]], others
+        )
 
 
 class AskTests(unittest.TestCase):
@@ -216,7 +218,9 @@ class AskTests(unittest.TestCase):
         self.assertEqual(2.0, result.seconds)
 
     def test_a_refused_line_gets_a_second_question_with_the_reason(self):
-        provider = FakeProvider(answer(["({Round}) {White} - {Black}", "{Site}", "{Date}", "{ECO}", ""]), answer(GOOD))
+        provider = FakeProvider(
+            answer(["Partida {Round}: {White} x {Black}", "{Site}", "{Date}", "{ECO}", ""]), answer(GOOD)
+        )
 
         result = ask_header_pattern(provider, EXAMPLE)
 
@@ -228,16 +232,16 @@ class AskTests(unittest.TestCase):
         self.assertEqual(4.0, result.seconds)
 
     def test_the_round_that_changed_more_lines_wins(self):
-        first = answer(["({Round}) {White} - {Black}", "{Site}", "{Date}", "{ECO}", ""])
-        worse = answer(["{White}", "{Site}", "{Date}", "{ECO}", ""])
+        first = answer(["Partida {Round}: {White} x {Black}", "{Site}", "{Date}", "{ECO}", ""])
+        worse = answer(["{Round}", "{Site}", "{Date}", "{ECO}", ""])
         provider = FakeProvider(first, worse)
 
         result = ask_header_pattern(provider, EXAMPLE)
 
-        self.assertEqual("({Round}) {White} - {Black}", result.lines[0].text)
+        self.assertEqual("Partida {Round}: {White} x {Black}", result.lines[0].text)
 
     def test_no_second_question_when_asked_for_none(self):
-        provider = FakeProvider(answer(["({Round}) {White} - {Black}", "{Site}", "{Date}", "{ECO}", ""]))
+        provider = FakeProvider(answer(["Partida {Round}: {White} x {Black}", "{Site}", "{Date}", "{ECO}", ""]))
 
         ask_header_pattern(provider, EXAMPLE, retries=0)
 

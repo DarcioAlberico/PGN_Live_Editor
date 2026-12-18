@@ -258,6 +258,51 @@ class SuggestionTests(unittest.TestCase):
             suggested("PARTIDA 7", "A.Varandas - P.Negreiros", "Vilnius, 1912"),
         )
 
+    def test_the_round_before_the_players_keeps_its_printed_marks(self):
+        for printed, expected in (
+            ("(23) Ferraz, G. - Quintela, A.", "({Round}) {White} - {Black}"),
+            ("[23] Ferraz,G – Quintela,A", "[{Round}] {White} – {Black}"),
+            ("23. Ferraz,G – Quintela,A", "{Round}. {White} – {Black}"),
+            ("23 Ferraz,G – Quintela,A", "{Round} {White} – {Black}"),
+            ("( 23 ) Ferraz - Quintela", "({Round}) {White} - {Black}"),
+            (
+                "(23) T.Vendrell (2480) – M.Quaresma (2550) C00",
+                "({Round}) {White} ({WhiteElo}) – {Black} ({BlackElo}) {ECO}",
+            ),
+        ):
+            with self.subTest(printed=printed):
+                [line] = suggest_pattern([printed])
+                self.assertEqual(expected, line.text)
+                self.assertFalse(line.guess)
+                values = PatternLine(line.text).read(printed)
+                self.assertEqual("23", values["Round"])
+                self.assertIn(values["White"], ("Ferraz, G.", "Ferraz,G", "Ferraz", "T.Vendrell"))
+
+    def test_the_round_before_the_players_reads_every_game_not_only_the_example(self):
+        printed = ["(23) Ferraz, G. - Quintela, A.", "Lisboa 1921"]
+        lines = tuple(PatternLine(line.text, line.optional) for line in suggest_pattern(printed) if line.text)
+        pattern = HeaderPattern(lines=lines)
+
+        match = pattern.match_at(["(24) Quintela, A. - Ferraz, G.", "Porto 1922"], 0)
+
+        self.assertIsInstance(match, PatternMatch)
+        self.assertEqual(
+            ("24", "Quintela, A.", "Porto"), (match.headers["Round"], match.headers["White"], match.headers["Event"])
+        )
+
+    def test_a_broken_round_mark_stays_a_guess(self):
+        for printed in ("(23 Ferraz - Quintela", "23) Ferraz - Quintela"):
+            with self.subTest(printed=printed):
+                [line] = suggest_pattern([printed])
+                self.assertEqual(printed, line.text)
+                self.assertTrue(line.guess)
+
+    def test_a_round_already_read_above_is_ignored_before_the_players(self):
+        self.assertEqual(
+            [("{Round}", False), ("({_}) {White} - {Black}", False)],
+            suggested("12", "(23) Ferraz - Quintela"),
+        )
+
     def test_a_place_and_year_is_an_event_not_a_numbered_title(self):
         self.assertEqual([("{Event} {Date}", False)], suggested("Lisboa 1960"))
 
