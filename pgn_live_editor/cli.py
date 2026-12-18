@@ -1,4 +1,4 @@
-"""Linha de comando: converter, verificar, exportar, motor, IA e conserto de recusas, sem janela.
+"""Linha de comando: converter, verificar, exportar, motor, IA, conserto de recusas e acoes, sem janela.
 
 Uso: ``pgn-live-editor <comando> [opcoes]``. Sem comando o programa abre a janela, como
 sempre; ``pgn-live-editor --ajuda`` lista os comandos.
@@ -12,6 +12,9 @@ A saida em texto e uma linha por achado, no formato dos compiladores
 (``arquivo:linha:coluna: severidade CODIGO: mensagem``); com ``--json`` sai um objeto so,
 para outro programa ler. Codigo de saida: 0 sem problema, 1 quando ha erro de leitura no
 texto (``verificar``) ou nada a gravar, 2 para entrada ou opcao invalida.
+
+O ``aplicar`` faz, pela lista de acoes que um agente (Claude Code, Codex) escreve, os gestos
+do painel de alertas: aceitar, comentar, ignorar, aprender, e a troca livre de um trecho.
 
 A IA e local por padrao; a nuvem (Claude) so entra com ``--provedor claude`` escrito na
 linha de comando, e a linha de comando avisa em ``stderr`` antes de mandar algo para la.
@@ -46,13 +49,14 @@ from .core.parser import iter_moves
 from .core.substitutions import Dictionary
 
 if TYPE_CHECKING:
+    from .services.agent_actions import Plan
     from .services.ai_providers import AiSettings, Provider
     from .services.ai_repair import Proposal, Rejection
     from .services.engine_service import EngineSettings
     from .services.parse_worker import SegmentAnalysis
 
 #: Os comandos; qualquer outro primeiro argumento abre a janela.
-COMMANDS = ("converter", "verificar", "exportar", "motor", "ia", "consertar")
+COMMANDS = ("converter", "verificar", "exportar", "motor", "ia", "consertar", "aplicar")
 #: O que tambem cai aqui em vez de abrir a janela: o pedido de ajuda.
 HELP_FLAGS = ("-h", "--help", "--ajuda", "ajuda")
 
@@ -756,6 +760,85 @@ def cmd_consertar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_PROBLEMS if asked and len(failures) == len(asked) else EXIT_OK
 
 
+def _read_actions(spec: str) -> list[object]:
+    """A lista de acoes do arquivo, ou da entrada padrao com `-`; aceita tambem `{"acoes": [...]}`."""
+    data = sys.stdin.buffer.read() if spec == "-" else Path(spec).read_bytes()
+    try:
+        loaded = json.loads(data.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CliError(f"As ações não são JSON: {exc}") from exc
+    if isinstance(loaded, dict):
+        loaded = loaded.get("acoes")
+    if not isinstance(loaded, list):
+        raise CliError('As ações são uma lista JSON (ou um objeto com a lista em "acoes").')
+    return loaded
+
+
+def _error_count(document: Document) -> int:
+    return sum(issue.severity == "error" for analysis in analyze(document) for issue in analysis.ast.issues)
+
+
+def _write_applied(source: Path, target: Path, text: str, plan: Plan) -> None:
+    """O projeto com o texto, os ignorados e o dicionario novos; ou so o texto."""
+    from .services.dictionary_service import DictionaryService
+    from .services.durable_io import write_durable_text
+    from .services.project_service import load_project, save_project
+
+    if source.suffix.lower() != ".plez":
+        write_durable_text(target, text)
+        return
+    project = load_project(source)
+    project.raw_text = text
+    ignored = project.state.ignored_issue_tokens
+    ignored.extend(token for token in plan.ignored if token not in ignored)
+    service = DictionaryService(locale=project.meta.dictionary_locale)
+    service.set_project(project.dictionary)
+    for pattern, san in plan.learned:
+        service.learn(pattern, san)
+    project.dictionary = service.project
+    save_project(project, target)
+
+
+def cmd_aplicar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    """Os gestos do painel de alertas pedidos numa lista JSON; grava num arquivo novo."""
+    from .services.agent_actions import plan_actions
+
+    source = Path(args.entrada)
+    target = _output_path(args.saida, source, source.suffix)
+    if (source.suffix.lower() == ".plez") != (target.suffix.lower() == ".plez"):
+        raise CliError("Projeto grava projeto, texto grava texto: a saída do .plez é .plez, e só dele.")
+    actions = _read_actions(args.acoes)
+    document = read_document(source, args.idioma, err)
+    analyses = analyze(document)
+    issues = {issue_id(issue): issue for analysis in analyses for issue in analysis.ast.issues}
+    errors_before = sum(issue.severity == "error" for issue in issues.values())
+    plan = plan_actions(document.text, issues, actions, in_project=document.from_project)
+    errors_after = errors_before
+    if plan.done:
+        _write_applied(source, target, plan.apply(document.text), plan)
+        errors_after = _error_count(read_document(target, args.idioma, err))
+    payload: dict[str, object] = {
+        "comando": "aplicar",
+        "entrada": str(source),
+        "saida": str(target) if plan.done else None,
+        "pedidas": len(actions),
+        "aplicadas": [
+            {"n": item.number, "acao": item.kind, "alvo": item.target, "mudanca": item.change} for item in plan.done
+        ],
+        "recusadas": [
+            {"n": item.number, "acao": item.kind, "alvo": item.target, "motivo": item.reason} for item in plan.refused
+        ],
+        "erros_antes": errors_before,
+        "erros_depois": errors_after,
+    }
+    lines = [f"{source}: ação {item.number} ({item.kind or '?'}) recusada: {item.reason}" for item in plan.refused]
+    lines.append(f"{len(plan.done)} de {len(actions)} ação(ões) aplicada(s); erros: {errors_before} -> {errors_after}")
+    if plan.done:
+        lines.append(f"Gravado em {target}")
+    _emit(out, args.json, payload, lines)
+    return EXIT_PROBLEMS if plan.refused else EXIT_OK
+
+
 # ----------------------------------------------------------------------
 # Argumentos
 # ----------------------------------------------------------------------
@@ -839,6 +922,15 @@ def build_parser() -> argparse.ArgumentParser:
     consertar.add_argument("-o", "--saida", help="o arquivo consertado; nunca a própria entrada")
     _locale_option(consertar)
     _json_option(consertar)
+
+    aplicar = commands.add_parser("aplicar", help="faz as ações de uma lista JSON nos alertas (para agentes)")
+    aplicar.add_argument("entrada")
+    aplicar.add_argument("-o", "--saida", required=True, help="o arquivo novo; nunca a própria entrada")
+    aplicar.add_argument(
+        "--acoes", default="-", help="o arquivo com a lista JSON de ações; '-' lê da entrada padrão (padrão)"
+    )
+    _locale_option(aplicar)
+    _json_option(aplicar)
     return parser
 
 
@@ -849,6 +941,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace, TextIO, TextIO], int]] = {
     "motor": cmd_motor,
     "ia": cmd_ia,
     "consertar": cmd_consertar,
+    "aplicar": cmd_aplicar,
 }
 
 

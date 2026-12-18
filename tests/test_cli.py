@@ -354,6 +354,122 @@ class _FakeSession:
         return 0
 
 
+class ApplyTests(TempDirTest):
+    def first_error(self, source: Path) -> dict:
+        return json.loads(run("verificar", str(source), "--json")[1])["problemas"][0]
+
+    def actions(self, *actions: object) -> Path:
+        return self.write("acoes.json", json.dumps(list(actions)))
+
+    def test_accepting_the_suggestion_fixes_the_text_in_a_new_file(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+        target = self.dir / "consertado.pgn"
+        actions = self.actions({"acao": "aceitar", "id": self.first_error(source)["id"]})
+
+        code, out, _err = run("aplicar", str(source), "-o", str(target), "--acoes", str(actions), "--json")
+
+        payload = json.loads(out)
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertEqual((2, 0, str(target)), (payload["erros_antes"], payload["erros_depois"], payload["saida"]))
+        self.assertEqual(
+            [{"n": 1, "acao": "aceitar", "alvo": actions_id(actions), "mudanca": "Qz7 -> Qd7"}], payload["aplicadas"]
+        )
+        self.assertIn("2. c4 Qd7 3. e3", target.read_text(encoding="utf-8"))
+        self.assertIn("Qz7", source.read_text(encoding="utf-8"), "a entrada fica como estava")
+
+    def test_the_actions_come_from_standard_input_too(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+        target = self.dir / "consertado.pgn"
+        listing = json.dumps({"acoes": [{"acao": "comentar", "id": self.first_error(source)["id"]}]})
+
+        with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(listing.encode("utf-8")))):
+            code, out, _err = run("aplicar", str(source), "-o", str(target))
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertIn("{Qz7}", target.read_text(encoding="utf-8"))
+        self.assertEqual(f"Gravado em {target}", out.splitlines()[-1])
+
+    def test_ignore_and_learn_are_kept_in_the_new_project(self):
+        # `Cf3` em portugues e lido como `Nf3` (AUTO_CORRECTED): e o alerta que oferece aprender.
+        source = self.project("livro.plez", '[Event "A"]\n\n1. e4 e5 2. Cf3 Zz9 1-0\n', "pt")
+        target = self.dir / "novo.plez"
+        problems = json.loads(run("verificar", str(source), "--json")[1])["problemas"]
+        by_text = {problem["texto"]: problem for problem in problems}
+        actions = self.actions(
+            {"acao": "ignorar", "id": by_text["Zz9"]["id"]},
+            {"acao": "aprender", "id": by_text["Cf3"]["id"]},
+        )
+
+        code, out, _err = run("aplicar", str(source), "-o", str(target), "--acoes", str(actions), "--json")
+
+        payload = json.loads(out)
+        project = load_project(target)
+        self.assertEqual((cli.EXIT_OK, []), (code, payload["recusadas"]))
+        self.assertIn("Zz9", project.state.ignored_issue_tokens)
+        self.assertEqual([("Cf3", "Nf3")], [(entry.pattern, entry.replacement) for entry in project.dictionary.entries])
+        self.assertEqual(0, payload["erros_depois"])
+        self.assertEqual([], load_project(source).state.ignored_issue_tokens, "a entrada fica como estava")
+
+    def test_when_every_action_is_refused_nothing_is_written(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+        target = self.dir / "consertado.pgn"
+        actions = self.actions({"acao": "aceitar", "id": "0:1:NADA"}, {"acao": "ignorar", "id": "0:1:NADA"})
+
+        code, out, _err = run("aplicar", str(source), "-o", str(target), "--acoes", str(actions), "--json")
+
+        payload = json.loads(out)
+        self.assertEqual(cli.EXIT_PROBLEMS, code)
+        self.assertEqual(
+            (None, [], [1, 2]), (payload["saida"], payload["aplicadas"], [r["n"] for r in payload["recusadas"]])
+        )
+        self.assertEqual((2, 2), (payload["erros_antes"], payload["erros_depois"]))
+        self.assertFalse(target.exists())
+
+    def test_a_refused_action_is_one_line_in_the_text_output(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+        actions = self.actions({"acao": "aceitar", "id": self.first_error(source)["id"]}, {"acao": "voar"})
+
+        code, out, _err = run("aplicar", str(source), "-o", str(self.dir / "x.pgn"), "--acoes", str(actions))
+
+        self.assertEqual(cli.EXIT_PROBLEMS, code)
+        self.assertTrue(out.splitlines()[0].startswith(f"{source}: ação 2 (voar) recusada: ação desconhecida"))
+        self.assertEqual("1 de 2 ação(ões) aplicada(s); erros: 2 -> 0", out.splitlines()[1])
+
+    def test_usage_errors(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+        project = self.project("p.plez", TWO_GAMES, "en")
+        good = str(self.actions([]))
+        cases = (
+            (["aplicar", str(source), "-o", str(source), "--acoes", good], "próprio arquivo de entrada"),
+            (["aplicar", str(project), "-o", str(self.dir / "p.pgn"), "--acoes", good], "Projeto grava projeto"),
+            (["aplicar", str(source), "-o", str(self.dir / "t.plez"), "--acoes", good], "Projeto grava projeto"),
+            (
+                ["aplicar", str(source), "-o", str(self.dir / "t.pgn"), "--acoes", str(self.write("r.json", "{"))],
+                "não são JSON",
+            ),
+            (
+                ["aplicar", str(source), "-o", str(self.dir / "t.pgn"), "--acoes", str(self.write("o.json", "{}"))],
+                "lista JSON",
+            ),
+        )
+        for argv, message in cases:
+            with self.subTest(message=message):
+                code, _out, err = run(*argv)
+
+                self.assertEqual(cli.EXIT_USAGE, code)
+                self.assertIn(message, err)
+
+    def test_the_output_is_required(self):
+        with mock.patch.object(sys, "stderr", io.StringIO()):
+            code, _out, _err = run("aplicar", str(self.write("duas.pgn", TWO_GAMES)))
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+
+
+def actions_id(path: Path) -> str:
+    return json.loads(path.read_text(encoding="utf-8"))[0]["id"]
+
+
 class FindingTests(unittest.TestCase):
     def test_a_suggestion_says_the_text_that_accepting_writes(self):
         candidate = Candidate("Nf3", 0.5, "ocr", "lance que faltava", replacement="Nf3 e5")
