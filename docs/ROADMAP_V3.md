@@ -96,7 +96,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 79 | Camada de IA: Ollama e LM Studio locais, Claude só com `--provedor`, teste de conexão | 3 commits | ✅ 2026-12-17 (branch `fase-79`) |
 | 80 | Consertar recusas: a IA propõe, a regra de OCR e a reanálise decidem | 3 commits | ✅ 2026-12-18 (branch `fase-80`) |
 | 81 | A frase partida pela coluna estreita volta a ser um comentário só | 2 commits | ✅ 2026-12-18 (branch `fase-81`) |
-| 82 | Padrão de cabeçalho do livro: a pessoa descreve, o conversor lê; `cabecalhos` na CLI | 2 commits (etapa 1) | 🔄 etapa 1 de 3 em 2026-12-18 (branch `fase-82`) |
+| 82 | Padrão de cabeçalho do livro: a pessoa descreve, o conversor lê; `cabecalhos` na CLI e diálogo na janela | 4 commits (etapas 1 e 2) | 🔄 etapa 2 de 3 em 2026-12-18 (branch `fase-82`) |
 
 ---
 
@@ -3309,6 +3309,36 @@ da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
 >   ainda não tem (o título que fecha a página no *Meu Sistema*, o subtítulo do `FINAL N`), e
 >   fica como está até o padrão dar conta dos quatro livros com a mesma saída.
 > - **Etapa 2:** o diálogo que monta o padrão a partir da seleção no editor, com a prévia.
+> - **Etapa 3:** a IA sugere o padrão a partir da seleção.
+
+> **Etapa 2, o diálogo: feita em 2026-12-18.**
+>
+> - **Estrutura > Ensinar padrão de cabeçalho pela seleção...** (Ctrl+Shift+H, também no
+>   botão direito). A seleção vale pelas linhas inteiras que toca; sem seleção, a barra de
+>   status pede uma.
+> - **`ui/header_pattern_dialog.py`:** uma linha da tabela por linha impressa, com o padrão
+>   sugerido ao lado, a marca de opcional e a coluna **Lê** (as tags que a linha do padrão lê
+>   ali, "não lê esta linha" ou o erro). Embaixo, a prévia no livro inteiro: os blocos lidos e
+>   os "quase", e se o padrão lê o próprio exemplo; duplo clique seleciona a linha no editor.
+>   - Linha do padrão vazia fica fora dele. Linha que não dá para ler bloqueia a gravação, mas
+>     não a prévia, que segue com o resto.
+>   - Com padrões já no projeto, a pessoa escolhe somar ou substituir, e a prévia conta com
+>     o que a conversão vai usar.
+>   - Gravar só muda o projeto (`header_patterns`, com o asterisco no título); o texto muda
+>     na conversão de livro, com a prévia dela.
+> - **`suggest_pattern`** (core): rodada sozinha, título numerado (`Game # 9`, `PARTIDA 7`),
+>   jogadores com Elo e ECO, evento com data (e a rodada entre parênteses), abertura com ECO,
+>   comentarista (`Notas de ...`). Tag já lida em cima vira `{_}`. O ano decide entre evento
+>   e título: `Lisboa 1960` é evento, não a partida 1960. O cabeçalho acaba no primeiro lance.
+>   Linha sem forma conhecida vira `{_}`, que agora vale sozinho numa linha ("qualquer linha
+>   aqui"), menos na primeira.
+> - **As linhas do editor:** a prévia conta linha como o editor, só no `\n`. O `splitlines`
+>   também quebrava no `\x0c` do PDF, e a linha 40 da prévia deixaria de ser a 40 do editor.
+> - **Testes:** 15 novos em `test_header_patterns.py` (sugestão, `{_}` sozinho, linhas do
+>   editor) e 18 em `test_header_pattern_ui.py` (diálogo e fluxo na janela, até a conversão).
+>
+> O que ficou aberto:
+> - **Editar ou apagar um padrão gravado** sem um exemplo selecionado: hoje se substitui todos.
 > - **Etapa 3:** a IA sugere o padrão a partir da seleção.
 
 ---
