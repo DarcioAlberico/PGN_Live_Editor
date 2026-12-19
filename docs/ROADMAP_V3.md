@@ -3523,6 +3523,19 @@ da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
 >   os testes não mudaram.
 > - **Em aberto:** `suggest_pattern` levanta `HeaderPatternError` quando a primeira linha do
 >   exemplo só tem símbolos (`***`); `cabecalhos --exemplo` acaba em traceback. Já era assim antes.
+>   Corrigido em 2026-12-19, no bloco abaixo.
+>
+> **O exemplo que começa por símbolos: corrigido em 2026-12-19.**
+>
+> - A linha só de símbolos (`***`, `———`) antes da primeira linha do padrão é enfeite e fica fora
+>   dele, como a linha em branco; quem abre a partida é a linha de baixo. Antes ela virava texto
+>   fixo, que o padrão recusa, e a recusa derrubava o comando e a janela, que usam a mesma função.
+> - Exemplo só de símbolos: `cabecalhos --exemplo` diz numa frase que a sugestão não vale.
+> - Em 150 000 blocos inventados, com muitos símbolos, nenhum levanta erro (antes, 49 977), e a
+>   sugestão dos outros é igual à de antes.
+> - **Em aberto:** na janela, quando a seleção começa por uma linha fora do padrão (`***` ou linha
+>   em branco), o padrão é gravado e lê o livro, mas o diálogo diz que ele não lê o exemplo e o
+>   bloco selecionado não vira cabeçalho. Com a linha em branco já era assim antes.
 
 ## Fase 83 — O modo agente
 
