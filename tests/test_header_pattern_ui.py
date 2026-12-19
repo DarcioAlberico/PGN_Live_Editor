@@ -233,6 +233,20 @@ class WindowTests(unittest.TestCase):
 
         self.assertEqual([EXAMPLE], seen)
 
+    def test_a_selection_that_starts_with_symbols_opens_the_dialog(self):
+        seen: list[list[tuple[str, str, bool]]] = []
+
+        def capture(dialog):
+            seen.append(dialog.rows())
+            return HeaderPatternDialog.DialogCode.Rejected
+
+        self.window.editor_panel.load_document_text("***\nFerraz,G – Quintela,A\n1.e4 e5 1-0")
+        self.select(0, len("***\nFerraz"))
+        with mock.patch.object(HeaderPatternDialog, "exec", new=capture):
+            trigger(self.window, ACTION)
+
+        self.assertEqual([[("***", "", False), ("Ferraz,G – Quintela,A", "{White} – {Black}", False)]], seen)
+
     def test_cancel_leaves_the_project_alone(self):
         self.select_example()
         with mock.patch.object(HeaderPatternDialog, "exec", return_value=HeaderPatternDialog.DialogCode.Rejected):

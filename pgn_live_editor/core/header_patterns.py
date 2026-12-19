@@ -613,7 +613,7 @@ class SuggestedLine:
 
     printed: str
     #: O texto da linha do padrao; vazio quando a linha impressa nao entra no padrao
-    #: (linha em branco, enfeite de pagina).
+    #: (linha em branco, enfeite de pagina, simbolos antes da primeira linha).
     text: str
     optional: bool = False
     #: A regra nao reconheceu a forma da linha e chutou: o texto impresso na primeira, `{Opening}`
@@ -629,6 +629,7 @@ def suggest_pattern(printed_lines: Sequence[str]) -> list[SuggestedLine]:
     tags dela; tag ja usada numa linha de cima vira `{_}`, porque o padrao nao le a mesma
     tag duas vezes. Linha que nao tem forma conhecida vira `{_}` -- "qualquer linha
     aqui" --, menos a primeira, que fica com o texto impresso: e ela que abre a partida.
+    Linha so de simbolos (`***`) antes dela e enfeite e fica fora do padrao.
     """
     used: set[str] = set()
     suggested: list[SuggestedLine] = []
@@ -651,6 +652,9 @@ def suggest_pattern(printed_lines: Sequence[str]) -> list[SuggestedLine]:
 
 def _left_out(line: str, used: set[str], *, first: bool) -> bool:
     """Enfeite de pagina que fica fora do padrao: nem o ano sozinho, nem o numero que abre o bloco."""
+    if first and not _has_fixed_word(_literal_text(line)):
+        # `***`, `———`: sem letra nem digito nao ha texto fixo que abra a partida; quem abre e a linha de baixo.
+        return True
     year = not first and "Date" not in used and _SUGGEST_YEAR_RE.match(line) is not None
     return is_filler(line) and not year and not (first and _SUGGEST_NUMBER_RE.match(line))
 

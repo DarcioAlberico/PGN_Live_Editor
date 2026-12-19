@@ -451,6 +451,19 @@ class SuggestionTests(unittest.TestCase):
             suggested("A – B", "45", "{ PDF página 3 }", "1985"),
         )
 
+    def test_symbols_above_the_first_line_stay_out_and_the_next_line_opens_the_game(self):
+        for ornament in ("***", "* * *", "———", "**{*}**", "♔"):
+            with self.subTest(ornament=ornament):
+                self.assertEqual(
+                    [("", False), ("{White} – {Black}", False), ("{Site} {Date}", False)],
+                    suggested(ornament, "A – B", "Lisboa 1921"),
+                )
+                self.assertFalse(suggest_pattern([ornament])[0].guess)
+
+    def test_symbols_below_the_first_line_are_any_line_and_a_letter_among_them_is_fixed_text(self):
+        self.assertEqual([("{White} – {Black}", False), ("{_}", False)], suggested("A – B", "***"))
+        self.assertEqual([("**(x)**", False), ("{White} – {Black}", False)], suggested("**{x}**", "A – B"))
+
     def test_the_year_alone_first_is_still_the_round_and_a_second_date_stays_out(self):
         self.assertEqual([("{Round}", False), ("{White} – {Black}", False)], suggested("1921", "A – B"))
         self.assertEqual(

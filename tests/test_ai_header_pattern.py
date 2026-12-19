@@ -330,6 +330,22 @@ class CliTests(unittest.TestCase):
         self.assertIn("{Opening} (opcional)", out)
         self.assertIn(f"{self.source}:2: Opening=Lisboa", out)
 
+    def test_an_example_that_starts_with_symbols_is_read_from_the_next_line(self):
+        self.source.write_text("***\nFerraz,G – Quintela,A\n1.e4 e5 1-0\n", encoding="utf-8")
+
+        code, out, _err = run("cabecalhos", str(self.source), "--exemplo", "1-2")
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertIn(f"{self.source}:2: White=Ferraz,G | Black=Quintela,A", out)
+
+    def test_an_example_of_symbols_only_is_an_error_in_one_sentence(self):
+        self.source.write_text("***\n———\nFerraz,G – Quintela,A\n", encoding="utf-8")
+
+        code, _out, err = run("cabecalhos", str(self.source), "--exemplo", "1-2")
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertIn("A sugestão para --exemplo 1-2 não vale: O padrão não tem nenhuma linha.", err)
+
     def test_with_ia_the_ai_lines_come_in_and_the_whole_book_is_read(self):
         provider = FakeProvider(answer(GOOD[:4]))
         with mock.patch("pgn_live_editor.services.ai_providers.make_provider", return_value=provider):
