@@ -98,6 +98,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 81 | A frase partida pela coluna estreita volta a ser um comentário só | 2 commits | ✅ 2026-12-18 (branch `fase-81`) |
 | 82 | Padrão de cabeçalho do livro: a pessoa descreve, o conversor lê; `cabecalhos` na CLI, diálogo na janela e sugestão da IA | 6 commits (etapas 1 a 3) | ✅ 3 etapas em 2026-12-18 (branch `fase-82`) |
 | 83 | O modo agente: o Claude Code ou o Codex dirigem o programa pela linha de comando | 5 commits | ✅ 2026-12-18 (branch `fase-82`) |
+| 84 | O item da fila de revisão abre o livro dele, na página dele | 3 commits | ✅ 2026-12-19 (branch `fase-84`) |
 
 ---
 
@@ -3618,6 +3619,36 @@ skill pronta.
 > - **O `aplicar` não registra a decisão** no registro de reconhecimento nem conta a aceitação
 >   para oferecer o "Aprender", como a janela faz. Livro grande não tem esses registros.
 > - **O Codex** não foi testado: a skill serve de `AGENTS.md`, mas nenhum agente do Codex rodou.
+
+## Fase 84 — O item da fila de revisão abre o livro dele
+
+O CRAP do programa inteiro apontou `ReviewController.focus_record` como a pior função da
+interface entre as que a pessoa usa na revisão: nota 92, com 6% de cobertura. Nenhum teste
+escolhia uma linha da fila.
+
+**Medição:** ao escrever os testes apareceu o defeito. Com `outro.pdf` aberto, escolher um item da
+página 2 de `livro.pdf` mostrava a página 2 do `outro.pdf`, sem aviso.
+
+**Decisão do dono:** abrir o livro certo, em vez de só avisar. Abrir o livro também o torna o PDF
+do projeto, e o OCR já lido do outro sai da memória.
+
+> **Feita em 2026-12-19; 2 commits de código e testes.**
+>
+> - **O livro certo:** o caminho do item é comparado com o do PDF aberto. Dois livros com o mesmo
+>   nome em pastas diferentes não se confundem. Se o arquivo do item não existe mais, vale o nome:
+>   o livro mudou de pasta.
+> - **Quando não troca:** livro que sumiu só avisa e deixa aberto o que estava. Com um intervalo
+>   sendo lido por OCR, avisa e espera, porque trocar de PDF cancelaria a leitura.
+> - **Nota:** `focus_record` virou quatro funções; CRAP 92 → 5 no máximo, 100% de cobertura.
+> - **Testes:** 16 em `test_review_focus.py`; 24 de 25 defeitos plantados reprovam, e o que sobra
+>   não muda o comportamento. Suíte 2 904, portões verdes.
+>
+> O que ficou aberto:
+> - **A coluna "Origem" mostra a última página vista, não a de onde o trecho veio.** A cada
+>   reanálise, `_with_provenance` carimba todos os itens com o livro e a página abertos no momento.
+>   Depois de uma reanálise com outro livro aberto, o item passa a apontar para esse outro livro, e
+>   o clique vai para lá.
+> - **PDF corrompido** ainda fecha o que estava aberto, com aviso: é o `PdfPanel.open_pdf`.
 
 ---
 
