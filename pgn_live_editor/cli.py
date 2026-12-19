@@ -57,6 +57,7 @@ from .core.issues import (
 )
 from .core.notation_detect import detect_notation_locale
 from .core.parser import iter_moves
+from .core.pgn_headers import tags_on_one_line
 from .core.substitutions import Dictionary
 
 if TYPE_CHECKING:
@@ -894,10 +895,6 @@ def _patterns(args: argparse.Namespace, *, required: bool) -> list[HeaderPattern
     return []
 
 
-def _shown_headers(headers: dict[str, str]) -> str:
-    return " | ".join(f"{tag}={value}" for tag, value in headers.items())
-
-
 def _example_range(value: str, total: int) -> tuple[int, int]:
     """`N-M` (ou `N`), contado de 1 e com as duas pontas: o indice da primeira linha e o fim, contados de 0."""
     first, _, last = value.partition("-")
@@ -1027,7 +1024,7 @@ def cmd_cabecalhos(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         "gravado_em": str(saved) if saved else None,
     }
     lines = _suggestion_lines(suggestion) if suggestion else []
-    lines += [f"{source}:{match.start + 1}: {_shown_headers(match.headers)}" for match in scan.matches]
+    lines += [f"{source}:{match.start + 1}: {tags_on_one_line(match.headers, ' | ')}" for match in scan.matches]
     for miss in scan.misses:
         shown = text_lines[miss.failed_line].strip() if miss.failed_line < len(text_lines) else ""
         lines.append(f"{source}:{miss.failed_line + 1}: quase: a linha {miss.pattern_line} do padrão não leu «{shown}»")

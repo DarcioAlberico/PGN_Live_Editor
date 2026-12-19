@@ -275,10 +275,7 @@ def insert_or_replace_headers(raw_text: str) -> str:
 
 def render_header_block(headers: dict[str, str]) -> str:
     """O bloco de cabecalhos como ele fica no texto bruto, com a linha em branco."""
-    if not headers:
-        return ""
-    lines = [f'[{tag} "{escape_tag_value(value)}"]' for tag, value in headers.items()]
-    return "\n".join(lines) + "\n\n"
+    return "".join(f"{line}\n" for line in tag_block(headers))
 
 
 def merge_headers(existing: dict[str, str], updates: dict[str, str | None]) -> dict[str, str]:
@@ -337,6 +334,17 @@ def escape_tag_value(value: str) -> str:
     a linha deixa de ser cabecalho para o leitor e o bloco acaba ali.
     """
     return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def tag_block(headers: dict[str, str]) -> list[str]:
+    """As linhas `[Tag "valor"]`, com a linha em branco que fecha o bloco; sem tag, nada."""
+    lines = [f'[{tag} "{escape_tag_value(value)}"]' for tag, value in headers.items()]
+    return lines + [""] if lines else []
+
+
+def tags_on_one_line(headers: dict[str, str], separator: str) -> str:
+    """`White=Fulano | Black=Beltrano`: os cabecalhos para a pessoa ler, e nao para o arquivo."""
+    return separator.join(f"{tag}={value}" for tag, value in headers.items())
 
 
 def unescape_tag_value(value: str) -> str:

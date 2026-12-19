@@ -31,6 +31,7 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 
 from ..core.header_patterns import (
     IGNORE,
@@ -298,12 +299,9 @@ def local_asker() -> tuple[Callable[..., AiPatternSuggestion] | None, str]:
     if provider.cloud or not provider.model:
         return None, ""
 
-    def ask(
-        example: Sequence[str], others: Sequence[Sequence[str]], rule: Sequence[SuggestedLine]
-    ) -> AiPatternSuggestion:
-        return ask_header_pattern(provider, example, others, rule)
-
-    return ask, f"{PROVIDER_LABELS.get(provider.name, provider.name)} {provider.model}"
+    return partial(
+        ask_header_pattern, provider
+    ), f"{PROVIDER_LABELS.get(provider.name, provider.name)} {provider.model}"
 
 
 def near_miss_headers(text: str, pattern: HeaderPattern, example_start: int, size: int) -> list[list[str]]:

@@ -51,6 +51,7 @@ from ..core.header_patterns import (
     scan_text,
     suggest_pattern,
 )
+from ..core.pgn_headers import tags_on_one_line
 from ..services.ai_header_pattern import AiPatternSuggestion, near_miss_headers
 from ..services.worker_host import JobContext, WorkerFailed, WorkerHost
 
@@ -74,9 +75,8 @@ COLOR_ERROR = "#f07a7a"
 COLOR_WARNING = "#f0c05a"
 COLOR_MUTED = "#8a8f98"
 
-
-def shown_headers(headers: dict[str, str]) -> str:
-    return " · ".join(f"{tag}={value}" for tag, value in headers.items())
+#: Entre uma tag e outra, na coluna Lê e na previa.
+TAG_SEPARATOR = " · "
 
 
 class HeaderPatternDialog(QDialog):
@@ -295,7 +295,7 @@ class HeaderPatternDialog(QDialog):
             if values is None:
                 self._paint(reads, "não lê esta linha", COLOR_WARNING)
             else:
-                self._paint(reads, shown_headers(values) or "lê (sem tag)", "")
+                self._paint(reads, tags_on_one_line(values, TAG_SEPARATOR) or "lê (sem tag)", "")
         return lines, bad_rows
 
     @staticmethod
@@ -326,7 +326,8 @@ class HeaderPatternDialog(QDialog):
             + ("O exemplo selecionado é lido." if reads_example else "O padrão não lê o exemplo selecionado.")
         )
         entries: list[tuple[int, str, str]] = [
-            (match.start, f"linha {match.start + 1}: {shown_headers(match.headers)}", "") for match in scan.matches
+            (match.start, f"linha {match.start + 1}: {tags_on_one_line(match.headers, TAG_SEPARATOR)}", "")
+            for match in scan.matches
         ]
         for miss in scan.misses:
             shown = self.document_lines[miss.failed_line].strip() if miss.failed_line < len(self.document_lines) else ""

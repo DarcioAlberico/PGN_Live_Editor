@@ -42,7 +42,7 @@ import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
-from .pgn_headers import SEVEN_TAG_ROSTER, escape_tag_value, normalize_pgn_date, normalize_pgn_result
+from .pgn_headers import SEVEN_TAG_ROSTER, normalize_pgn_date, normalize_pgn_result, tag_block
 
 
 class HeaderPatternError(ValueError):
@@ -255,8 +255,7 @@ class PatternMatch:
 
     def header_lines(self) -> list[str]:
         """O bloco `[Tag "valor"]`, com a linha em branco que o fecha."""
-        lines = [f'[{tag} "{escape_tag_value(value)}"]' for tag, value in self.headers.items()]
-        return lines + [""] if lines else []
+        return tag_block(self.headers)
 
 
 @dataclass(frozen=True)
@@ -711,56 +710,32 @@ def _slot(tag: str, used: set[str]) -> str:
     return "{_}" if tag in used else "{" + tag + "}"
 
 
-def _dot(line: str) -> str:
-    """O ponto final impresso, que o padrao repete para ler a propria linha."""
-    return "." if line.endswith(".") else ""
-
-
 def _wrapped(code: str, slot: str) -> str:
     """O ECO com os colchetes ou parenteses que a pagina imprimiu em volta: `[D61]` vira `[{ECO}]`."""
     return f"{code[0]}{slot}{code[-1]}" if code[0] in "[(" else slot
 
 
-#: O que uma forma conhecida devolve: o texto da linha do padrao e se ela e opcional, ou
-#: None quando a linha impressa nao tem essa forma.
-_Reading = tuple[str, bool] | None
+#: Escreve a linha do padrao com o que a expressao leu na linha impressa e as tags ja usadas.
+_Writer = Callable[[re.Match[str], set[str]], str]
 
 
-def _read_year(line: str, used: set[str], first: bool) -> _Reading:
-    """`1921`: o ano sozinho, abaixo da primeira linha e com a data ainda por ler."""
-    if not first and "Date" not in used and _SUGGEST_YEAR_RE.match(line):
-        return "{Date}", False
-    return None
+def _slot_after(printed: str, tag: str) -> _Writer:
+    """A linha que e um texto impresso e uma tag: `printed` usa os grupos da expressao, como `{word}{gap}`."""
+    return lambda match, used: printed.format(**match.groupdict()) + _slot(tag, used)
 
 
-def _read_number(line: str, used: set[str], first: bool) -> _Reading:
-    """`12`, `12.`: o numero sozinho e a rodada."""
-    if _SUGGEST_NUMBER_RE.match(line):
-        return _slot("Round", used) + _dot(line), False
-    return None
+def _write_eco(match: re.Match[str], used: set[str]) -> str:
+    """`[D61]`, `(C00)`, `B44`: o ECO sozinho."""
+    return _wrapped(match["eco"], _slot("ECO", used))
 
 
-def _read_eco(line: str, used: set[str], first: bool) -> _Reading:
-    """`[D61]`, `(C00)`, `B44`: o ECO sozinho. Antes do titulo: `D61` tem a forma de `Partida 17`."""
-    eco_alone = _SUGGEST_ECO_RE.match(line)
-    if eco_alone is None:
-        return None
-    return _wrapped(eco_alone["eco"], _slot("ECO", used)) + _dot(line), not first
-
-
-def _read_event(line: str, used: set[str], first: bool) -> _Reading:
-    """`World Championship, Moscow 1985 (16)`, `Havana 1921`: o lugar com o ano.
-
-    Antes do titulo: `Moscow 1960` tem a forma de `Partida 17`, e e o ano que decide.
-    """
-    event = _SUGGEST_EVENT_RE.match(line)
-    if event is None:
-        return None
-    text = _event_head(event["head"], used)
-    text += ", " if "," in event["sep"] else " "
+def _write_event(match: re.Match[str], used: set[str]) -> str:
+    """`World Championship, Moscow 1985 (16)`, `Havana 1921`: o lugar com o ano."""
+    text = _event_head(match["head"], used)
+    text += ", " if "," in match["sep"] else " "
     text += _slot("Date", used)
-    text += f" ({_slot('Round', used)})" if event["round"] else ""
-    return text, False
+    text += f" ({_slot('Round', used)})" if match["round"] else ""
+    return text
 
 
 def _event_head(head: str, used: set[str]) -> str:
@@ -773,67 +748,78 @@ def _event_head(head: str, used: set[str]) -> str:
     return _slot("Event", used)
 
 
-def _read_title(line: str, used: set[str], first: bool) -> _Reading:
-    """`Game # 9`, `Partida N.º 61`, `Jogo 3.`: a palavra, a marca impressa e a rodada."""
-    title = _SUGGEST_TITLE_RE.match(line)
-    if title is None:
-        return None
-    return f"{title['word']}{title['gap']}{_slot('Round', used)}{_dot(line)}", False
-
-
-def _read_players(line: str, used: set[str], first: bool) -> _Reading:
+def _write_players(match: re.Match[str], used: set[str]) -> str:
     """`Kasparov,G – Karpov,A`, `E. GELLER x V. SMYSLOV`, com a rodada, o Elo e o ECO impressos."""
-    # `Peão Dama — Defesa Nimzovitch` tem traco com espaco dos dois lados, mas e a abertura.
-    players = None if _SUGGEST_OPENING_WORD_RE.search(line) else _SUGGEST_PLAYERS_RE.match(line)
-    if players is None:
-        return None
-    lead = f"{players['open'] or ''}{_slot('Round', used)}{players['close']}"
-    text = f"{lead} " if players["round"] else ""
+    lead = f"{match['open'] or ''}{_slot('Round', used)}{match['close']}"
+    text = f"{lead} " if match["round"] else ""
     text += _slot("White", used)
-    text += f" ({_slot('WhiteElo', used)})" if players["welo"] else ""
+    text += f" ({_slot('WhiteElo', used)})" if match["welo"] else ""
     # O separador impresso: o traco que a pagina usou, ou o `x`.
-    text += f" {players['sep']} " + _slot("Black", used)
-    text += f" ({_slot('BlackElo', used)})" if players["belo"] else ""
-    text += f" {_slot('ECO', used)}" if players["eco"] else ""
-    return text, False
+    text += f" {match['sep']} " + _slot("Black", used)
+    text += f" ({_slot('BlackElo', used)})" if match["belo"] else ""
+    text += f" {_slot('ECO', used)}" if match["eco"] else ""
+    return text
 
 
-def _read_opening(line: str, used: set[str], first: bool) -> _Reading:
+def _write_opening(match: re.Match[str], used: set[str]) -> str:
     """`Sicilian Defence [B44]`: o nome da abertura com o ECO."""
-    opening = _SUGGEST_OPENING_RE.match(line)
-    if opening is None:
-        return None
-    return f"{_slot('Opening', used)} {_wrapped(opening['eco'], _slot('ECO', used))}", not first
+    return f"{_slot('Opening', used)} {_wrapped(match['eco'], _slot('ECO', used))}"
 
 
-def _read_annotator(line: str, used: set[str], first: bool) -> _Reading:
-    """`Notas de Fulano`: as palavras que anunciam o comentarista, e ele."""
-    annotator = _SUGGEST_ANNOTATOR_RE.match(line)
-    if annotator is None:
-        return None
-    return f"{annotator['lead']} {_slot('Annotator', used)}", not first
+def _always(line: str, used: set[str], first: bool) -> bool:
+    return True
+
+
+def _date_missing(line: str, used: set[str], first: bool) -> bool:
+    """O ano sozinho so e a data abaixo da primeira linha, e com a data ainda por ler."""
+    return not first and "Date" not in used
+
+
+def _not_an_opening(line: str, used: set[str], first: bool) -> bool:
+    """`Peão Dama — Defesa Nimzovitch` tem traco com espaco dos dois lados, mas e a abertura."""
+    return _SUGGEST_OPENING_WORD_RE.search(line) is None
+
+
+@dataclass(frozen=True)
+class _Form:
+    """Uma forma conhecida de linha impressa: a expressao que a le e quem escreve a linha do padrao."""
+
+    regex: re.Pattern[str]
+    write: _Writer
+    #: A linha pode faltar na pagina; a que abre o bloco nunca e opcional.
+    optional: bool = False
+    #: O ponto final impresso fica no padrao, que sem ele nao leria a propria linha.
+    keeps_dot: bool = False
+    #: O que a expressao sozinha nao decide: a linha, as tags ja usadas, e se ela abre o bloco.
+    fits: Callable[[str, set[str], bool], bool] = _always
 
 
 #: As formas conhecidas, na ordem em que sao tentadas. A ordem decide quem le a linha que
-#: tem duas formas: o ano e o ECO vem antes do titulo (`D61` e `Moscow 1960` tem a forma
-#: de `Partida 17`), e o titulo antes dos jogadores.
-_READERS: tuple[Callable[[str, set[str], bool], _Reading], ...] = (
-    _read_year,
-    _read_number,
-    _read_eco,
-    _read_event,
-    _read_title,
-    _read_players,
-    _read_opening,
-    _read_annotator,
+#: tem duas formas: o ano, o ECO e o evento vem antes do titulo (`D61` e `Moscow 1960` tem a
+#: forma de `Partida 17`), e o titulo antes dos jogadores.
+_FORMS = (
+    # `1921`
+    _Form(_SUGGEST_YEAR_RE, _slot_after("", "Date"), fits=_date_missing),
+    # `12`, `12.`
+    _Form(_SUGGEST_NUMBER_RE, _slot_after("", "Round"), keeps_dot=True),
+    _Form(_SUGGEST_ECO_RE, _write_eco, optional=True, keeps_dot=True),
+    _Form(_SUGGEST_EVENT_RE, _write_event),
+    # `Game # 9`, `Partida N.º 61`, `Jogo 3.`
+    _Form(_SUGGEST_TITLE_RE, _slot_after("{word}{gap}", "Round"), keeps_dot=True),
+    _Form(_SUGGEST_PLAYERS_RE, _write_players, fits=_not_an_opening),
+    _Form(_SUGGEST_OPENING_RE, _write_opening, optional=True),
+    # `Notas de Fulano`
+    _Form(_SUGGEST_ANNOTATOR_RE, _slot_after("{lead} ", "Annotator"), optional=True),
 )
 
 
 def _suggest_line(line: str, used: set[str], *, first: bool) -> tuple[str, bool]:
-    for reader in _READERS:
-        reading = reader(line, used, first)
-        if reading is not None:
-            return reading
+    """O texto da linha do padrao e se ela e opcional: a primeira forma que le a linha, ou o chute."""
+    for form in _FORMS:
+        match = form.regex.match(line) if form.fits(line, used, first) else None
+        if match is not None:
+            dot = "." if form.keeps_dot and line.endswith(".") else ""
+            return form.write(match, used) + dot, form.optional and not first
     return _guess_line(line, used, first=first)
 
 

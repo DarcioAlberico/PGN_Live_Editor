@@ -52,7 +52,7 @@ from dataclasses import dataclass, field
 
 from .candidates import looks_like_move
 from .header_patterns import FILLER_LINE_RE, HeaderPattern, match_patterns
-from .pgn_headers import HEADER_LINE_RE, VALID_RESULTS, escape_tag_value, normalize_pgn_date
+from .pgn_headers import HEADER_LINE_RE, VALID_RESULTS, normalize_pgn_date, tag_block
 
 # ----------------------------------------------------------------------
 # Regra 1 -- o titulo que abre a partida
@@ -530,5 +530,4 @@ def _header_lines(headers: dict[str, str]) -> list[str]:
     cabecalho de qualquer modo -- mas um `.pgn` sem a linha em branco nao e o que
     o padrao escreve, e este texto e o que o usuario le e edita.
     """
-    lines = [f'[{tag} "{escape_tag_value(headers[tag])}"]' for tag in _HEADER_ORDER if headers.get(tag)]
-    return lines + [""] if lines else []
+    return tag_block({tag: headers[tag] for tag in _HEADER_ORDER if headers.get(tag)})
