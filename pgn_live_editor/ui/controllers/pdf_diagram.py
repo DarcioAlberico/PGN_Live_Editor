@@ -17,6 +17,7 @@ from ...core.diagram_text import DiagramPlace, diagram_block, place_in_text, syn
 from ...core.revision import SpanRef
 from ...core.text_ops import OperationResult
 from ...services import ocr_warm_up
+from ...services.project_service import header_patterns_of
 from ..book_import_dialog import BookImportDialog
 from ..diagram_queue_dialog import DiagramQueueDialog
 from ..position_editor import PositionEditorDialog
@@ -143,7 +144,12 @@ class PdfDiagramController(Controller):
 
     def convert_from_pdf(self, text: str):
         """A pagina do PDF ja convertida, com a previa antes de entrar."""
-        dialog = BookImportDialog(text, self.window, notation_locale=self.editor.notation_locale)
+        patterns, problems = header_patterns_of(self.session.project.state)
+        if problems:
+            self.window.report(" ".join(problems))
+        dialog = BookImportDialog(
+            text, self.window, notation_locale=self.editor.notation_locale, header_patterns=patterns
+        )
         if dialog.exec() != BookImportDialog.DialogCode.Accepted:
             return
 

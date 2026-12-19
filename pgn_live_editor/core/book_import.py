@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -54,6 +54,7 @@ from .descriptive import FALLBACK_ORDER, LANGUAGES, parse_descriptive
 from .diagram_lead import move_leads_into_diagrams, restart_games_after_diagrams
 from .diagram_merge import DiagramVerdict, merge_confirmed_diagrams
 from .fen_tools import DIAGRAM_MARK
+from .header_patterns import HeaderPattern
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols, suffix_nag_pattern
 from .normalizer import LiveTextNormalizer, comment_span_end
 from .notation_detect import SIGNALS
@@ -372,6 +373,10 @@ class BookImportOptions:
     #: `8.0-0-0` seguido de `8.f4!?` e uma alternativa, nao uma continuacao.
     #: E heuristica -- por isso cada uso vira uma nota no relatorio.
     regressions_to_variations: bool = True
+    #: O padrao de cabecalho deste livro (`header_patterns`): as linhas com que a
+    #: pagina abre cada partida, como a pessoa as descreveu. Vem antes das formas
+    #: medidas de `book_games`; vazio, o conversor le so elas, como sempre leu.
+    header_patterns: tuple[HeaderPattern, ...] = ()
 
 
 @dataclass
@@ -1823,7 +1828,7 @@ def convert_book_text(text: str, options: BookImportOptions | None = None) -> Bo
     report = BookImportReport(text=text)
     text, report.stats["diagram_leads"] = move_leads_into_diagrams(text)
     text, report.stats["diagram_restarts"] = restart_games_after_diagrams(text)
-    marked = _mark_games(text, report) if options.exercises_to_games else text
+    marked = _mark_games(text, report, options.header_patterns) if options.exercises_to_games else text
     pieces = [
         region.text if region.verbatim else _convert_region(region.text, options, report)
         for region in _split_regions(marked)
@@ -1854,7 +1859,7 @@ def _merge_diagrams(report: BookImportReport, options: BookImportOptions) -> Non
     report.stats["merged_diagrams"] += len(merge.merged)
 
 
-def _mark_games(text: str, report: BookImportReport) -> str:
+def _mark_games(text: str, report: BookImportReport, patterns: Sequence[HeaderPattern] = ()) -> str:
     """Onde comeca e onde acaba cada partida, escrito no texto antes de tudo (veja `book_games`).
 
     Vem antes de `_split_regions`, e nao depois, porque e `_split_regions` que
@@ -1864,9 +1869,12 @@ def _mark_games(text: str, report: BookImportReport) -> str:
     (R-806). Os glifos do livro tambem ainda sao os da pagina aqui, e e por isso
     que `book_games` le o travessao e o `½` em vez de esperar `_repair_glyphs`.
     """
-    marks = mark_games(text)
+    marks = mark_games(text, patterns)
     report.stats["games"] += marks.opened
     report.stats["results"] += marks.closed
+    report.stats["header_pattern_games"] += marks.by_pattern
+    if patterns:
+        report.notes.append(f"{marks.by_pattern} partida(s) abertas pelo padrão de cabeçalho do livro.")
     if marks.titles_without_headers:
         report.notes.append(
             f"{marks.titles_without_headers} partida(s) abertas pelo título não traziam "

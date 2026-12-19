@@ -80,7 +80,7 @@ class TempDirTest(unittest.TestCase):
 
 class DispatchTests(unittest.TestCase):
     def test_commands_and_help_go_to_the_command_line(self):
-        for argv in (["converter", "x"], ["verificar"], ["exportar"], ["motor"], ["--ajuda"], ["-h"], ["ajuda"]):
+        for argv in (["converter", "x"], ["verificar"], ["exportar"], ["motor"], ["cabecalhos"], ["--ajuda"], ["-h"]):
             self.assertTrue(cli.is_cli_call(argv), argv)
 
     def test_anything_else_opens_the_window(self):
@@ -290,6 +290,132 @@ class ConvertTests(TempDirTest):
         self.assertEqual(cli.EXIT_USAGE, code)
         self.assertIn("Nenhuma partida", err)
         self.assertFalse((self.dir / "prosa.pgn").exists())
+
+
+#: Um livro de cabecalho que as formas medidas nao leem: rodada sozinha, jogadores, evento.
+PATTERN_BOOK = (
+    "12\nFerraz,G – Quintela,A\nTorneio Inventado, Lisboa 1985\n1.e4 c5 2.Nf3 e6 1-0\n\n"
+    "13\nQuintela,A – Ferraz,G\nTorneio Inventado, Lisboa 1985\n1.d4 d5 2.c4 e6 0-1\n\n"
+    "14\nFerraz,G – Quintela,A\nLisboa 1986\n1.c4 e5 1-0\n"
+)
+PATTERN_LINES = ("--linha", "{Round}", "--linha", "{White} – {Black}", "--linha", "{Event}, {Site} {Date}")
+
+
+def headers_of(pgn_path: Path) -> list[dict[str, str]]:
+    games = []
+    with pgn_path.open(encoding="utf-8") as handle:
+        while (game := chess.pgn.read_game(handle)) is not None:
+            games.append(dict(game.headers))
+    return games
+
+
+class HeaderPatternTests(TempDirTest):
+    """O padrao de cabecalho (Fase 82): a previa `cabecalhos` e o `converter --linha`."""
+
+    def test_the_preview_lists_each_block_and_the_near_miss(self):
+        source = self.write("livro.txt", PATTERN_BOOK)
+
+        code, out, _err = run("cabecalhos", str(source), *PATTERN_LINES)
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertIn(f"{source}:1: Event=Torneio Inventado | Site=Lisboa | Date=1985.??.?? | Round=12", out)
+        self.assertIn(f"{source}:6: ", out)
+        self.assertIn(f"{source}:13: quase: a linha 3 do padrão não leu «Lisboa 1986»", out)
+        self.assertIn("2 bloco(s) lido(s) pelo padrão, 1 quase", out)
+
+    def test_the_preview_as_json(self):
+        source = self.write("livro.txt", PATTERN_BOOK)
+
+        _code, out, _err = run("cabecalhos", str(source), *PATTERN_LINES, "--json")
+
+        payload = json.loads(out)
+        self.assertEqual([1, 6], [block["linha"] for block in payload["blocos"]])
+        self.assertEqual("Quintela,A", payload["blocos"][1]["cabecalhos"]["White"])
+        self.assertEqual(
+            [{"linha": 11, "linha_que_falhou": 13, "linha_do_padrao": 3, "texto": "Lisboa 1986"}], payload["quase"]
+        )
+
+    def test_no_block_read_exits_with_one(self):
+        source = self.write("livro.txt", BOOK_TEXT)
+
+        code, _out, _err = run("cabecalhos", str(source), *PATTERN_LINES)
+
+        self.assertEqual(cli.EXIT_PROBLEMS, code)
+
+    def test_the_pattern_is_required(self):
+        code, _out, err = run("cabecalhos", str(self.write("livro.txt", PATTERN_BOOK)))
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertIn("Diga o padrão", err)
+
+    def test_a_bad_pattern_is_a_usage_error_that_says_why(self):
+        code, _out, err = run("cabecalhos", str(self.write("livro.txt", PATTERN_BOOK)), "--linha", "{Branco Preto}")
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertIn("não é nome de tag", err)
+
+    def test_the_converter_writes_the_headers_the_pattern_read(self):
+        source = self.write("livro.txt", PATTERN_BOOK)
+
+        code, out, _err = run("converter", str(source), "--idioma", "en", *PATTERN_LINES, "--opcional", "{Opening}")
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertIn("2 partida(s) abertas pelo padrão de cabeçalho", out)
+        games = headers_of(self.dir / "livro.pgn")
+        self.assertEqual(["Ferraz,G", "Quintela,A", "?"], [game["White"] for game in games])
+        self.assertEqual(("Lisboa", "1985.??.??", "13"), (games[1]["Site"], games[1]["Date"], games[1]["Round"]))
+
+    def test_the_pattern_file_and_the_project_keep_it(self):
+        source = self.write("livro.txt", PATTERN_BOOK)
+        pattern = self.write(
+            "padrao.json",
+            json.dumps(
+                [
+                    {"linhas": ["{Round}", "{White} – {Black}", "{Event}, {Site} {Date}"]},
+                    {"nome": "sem evento", "linhas": ["{Round}", "{White} – {Black}", "{Site} {Date}"]},
+                ]
+            ),
+        )
+        project_path = self.dir / "livro.plez"
+
+        code, out, _err = run(
+            "converter", str(source), "--padrao-cabecalho", str(pattern), "--projeto", str(project_path), "--json"
+        )
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertEqual(3, json.loads(out)["abertas_pelo_padrao"])
+        self.assertEqual("Lisboa", headers_of(self.dir / "livro.pgn")[2]["Site"])
+        # O projeto gravado serve de padrao para o livro seguinte.
+        code, out, _err = run("cabecalhos", str(source), "--padrao-cabecalho", str(project_path))
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertIn("3 bloco(s) lido(s) pelo padrão, 0 quase", out)
+
+    def test_the_preview_records_the_pattern_in_an_existing_project(self):
+        source = self.write("livro.txt", PATTERN_BOOK)
+        project_path = self.project("livro.plez", PATTERN_BOOK, "en")
+
+        code, out, _err = run("cabecalhos", str(source), *PATTERN_LINES, "--gravar", str(project_path))
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertIn(f"Padrão gravado no projeto {project_path}", out)
+        self.assertEqual(3, len(load_project(project_path).state.header_patterns[0]["linhas"]))
+
+    def test_file_and_lines_together_are_refused(self):
+        source = self.write("livro.txt", PATTERN_BOOK)
+
+        code, _out, err = run("cabecalhos", str(source), "--padrao-cabecalho", "x.json", *PATTERN_LINES)
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertIn("não os dois", err)
+
+    def test_a_pattern_file_that_is_not_json_names_the_line(self):
+        source = self.write("livro.txt", PATTERN_BOOK)
+        pattern = self.write("padrao.json", '{"linhas": [\n  "{Round}",\n  quebrado\n]}')
+
+        code, _out, err = run("cabecalhos", str(source), "--padrao-cabecalho", str(pattern))
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertIn(f"{pattern}:3: não é JSON", err)
 
 
 class ExportTests(TempDirTest):

@@ -72,6 +72,7 @@ uv run pgn-live-editor exportar livro.plez -o livro.html          # PGN, HTML, J
 uv run pgn-live-editor motor partida.pgn --partida 3 --tempo 200  # conferência com o Stockfish
 uv run pgn-live-editor ia testar                                  # a IA local responde?
 uv run pgn-live-editor consertar livro.plez --limite 20           # a IA propõe leituras de recusas
+uv run pgn-live-editor cabecalhos livro.txt --padrao-cabecalho p.json  # o que o padrão de cabeçalho lê
 uv run pgn-live-editor aplicar livro.plez -o livro-2.plez --acoes acoes.json  # ações de um agente
 uv run pgn-live-editor --ajuda
 ```
@@ -84,7 +85,8 @@ uv run pgn-live-editor --ajuda
 - **Saída:** um alerta por linha, no formato `arquivo:linha:coluna: severidade CÓDIGO: mensagem`.
   Com `--json` sai um objeto só, para outro programa ler.
 - **Código de saída:** 0 sem problema; 1 quando o `verificar` acha erro, a IA não responde ou
-  o `aplicar` recusa uma ação; 2 para entrada ou opção inválida.
+  o padrão de cabeçalho não lê bloco nenhum ou o `aplicar` recusa uma ação; 2 para entrada ou
+  opção inválida.
 
 ### IA
 
@@ -136,6 +138,72 @@ padrão) diz quantas recusas perguntar.
 
 Na medição com 24 recusas dos livros de teste, o Claude Sonnet deu 3 propostas, todas com
 cara de leitura de verdade, e o modelo local não deu nenhuma.
+
+### Padrão de cabeçalho
+
+O conversor reconhece sozinho o cabeçalho de quatro livros (`Game # 9`, `GAME 3`,
+`Partida 17`, `FINAL 4`). Para um livro que imprime o cabeçalho de outro jeito, você
+descreve o padrão: uma linha do padrão por linha impressa, com cada tag entre chaves.
+
+```
+12                                     {Round}
+Kasparov,G – Karpov,A                  {White} – {Black}
+World Championship, Moscow 1985 (16)   {Event}, {Site} {Date} ({_})
+Sicilian Defence [B44]                 {Opening} [{ECO}]        (opcional)
+```
+
+- **Folgas:** qualquer espaço casa com qualquer espaço, a pontuação aceita espaço dos dois
+  lados, qualquer traço (`-`, `–`, `—`) casa com outro, e as letras não olham maiúscula.
+- **Cada tag lê o que ela pode ser:** `{Date}` lê uma data ou um ano (`1985` vira
+  `1985.??.??`), `{WhiteElo}` e `{BlackElo}` três ou quatro dígitos, `{ECO}` o código,
+  `{Round}` um número, `{White}` e `{Black}` texto que começa por letra. Tag desconhecida lê
+  qualquer texto. `{_}` lê um trecho e o descarta; sozinho numa linha, aceita qualquer linha
+  ali (menos na primeira, que é a que abre a partida).
+- **Entre as linhas do padrão** pode haver linha em branco, marcador de página e número de
+  página. Linha com lance numerado (`1.e4`) nunca é lida como cabeçalho.
+
+**Na janela:** selecione no editor o cabeçalho de uma partida e use **Estrutura > Ensinar
+padrão de cabeçalho pela seleção...** (Ctrl+Shift+H, também no botão direito). O diálogo
+mostra cada linha impressa ao lado do padrão que ele sugere, e a coluna **Lê** diz o que cada
+linha do padrão lê ali. Corrija o que a sugestão errou: embaixo, a prévia conta os blocos que
+o padrão lê no livro inteiro e lista os que **quase** casaram. Duplo clique leva o editor até
+o bloco. **Gravar no projeto** guarda o padrão (somado aos que o projeto já tem, ou no lugar
+deles) e troca as linhas selecionadas pelas tags que ele lê; um Ctrl+Z desfaz a troca. No resto
+do livro, a conversão de livro (Ctrl+Shift+L) passa a usá-lo.
+
+**Com a IA:** com um modelo local gravado (`ia testar --salvar`), o diálogo ganha
+**Sugerir com a IA**. Ela recebe o exemplo e alguns cabeçalhos do livro que o padrão quase
+leu, e propõe as linhas que a sugestão chutou (a primeira linha copiada como está, `{Opening}`
+opcional, `{_}`, número sozinho fora do padrão). As linhas que a sugestão reconheceu ficam:
+um modelo pequeno trocava `{White} – {Black}` por `{White},G – {Black},A`, que só lê aquele
+jogo. Cada linha da IA só entra se ler a sua linha impressa, e só onde você ainda não mexeu;
+linha recusada vai de volta para ela uma vez, com o motivo. A pergunta roda em segundo plano
+e vai só ao provedor local: pela janela, o texto do livro não sai da máquina. Confira na
+coluna **Lê**: o modelo pequeno (gemma4 de 2B) acerta pouco e pode ler um ano como
+`{Round}`.
+
+**Na linha de comando:**
+
+```powershell
+uv run pgn-live-editor cabecalhos livro.txt --linha "{Round}" --linha "{White} – {Black}" --linha "{Event}, {Site} {Date} ({_})" --opcional "{Opening} [{ECO}]"
+uv run pgn-live-editor cabecalhos livro.txt --padrao-cabecalho padrao.json --gravar livro.plez
+uv run pgn-live-editor converter livro.txt --padrao-cabecalho padrao.json --projeto livro.plez
+uv run pgn-live-editor cabecalhos livro.txt --exemplo 12-15          # o padrão sugerido pelas linhas 12 a 15
+uv run pgn-live-editor cabecalhos livro.txt --exemplo 12-15 --ia     # a IA local melhora a sugestão
+```
+
+`cabecalhos` não converte nada. Ele lista cada bloco que o padrão leu, com as tags, e os
+blocos que **quase** casaram, apontando a linha que o padrão não leu. É por aí que se ajusta
+o padrão. Com `--gravar`, o padrão vai para o projeto, e a conversão da janela
+(Ctrl+Shift+L) passa a usá-lo. O `converter --projeto` também o grava. O `.json` traz um
+padrão ou uma lista deles, para o livro que muda de formato:
+
+```json
+{"nome": "Livro X", "linhas": ["{Round}", "{White} – {Black}", "{Event}, {Site} {Date} ({_})",
+  {"padrao": "{Opening} [{ECO}]", "opcional": true}]}
+```
+
+`--padrao-cabecalho` também aceita um `.plez` que já tenha um padrão gravado.
 
 ### Modo agente
 
@@ -464,6 +532,7 @@ as pendências de uma revisão.
 | `Ctrl+Shift+E` | exportar esta partida |
 | `Ctrl+Shift+P` / `Ctrl+Shift+O` | próxima / anterior partida do livro |
 | `Ctrl+H` | cabeçalhos da partida |
+| `Ctrl+Shift+H` | ensinar o padrão de cabeçalho do livro pela seleção |
 | `Ctrl+Shift+D` | marcar a partida como concluida |
 | `Ctrl+Left` / `Ctrl+Right` | lance anterior / próximo |
 | `Ctrl+F` | inverter tabuleiro |

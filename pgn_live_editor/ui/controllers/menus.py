@@ -140,6 +140,11 @@ class Menus(Controller):
             add(structure_menu, label, shortcut, lambda _checked=False, op=op: edits.apply(op))
         structure_menu.addSeparator()
         add(structure_menu, "Converter texto de livro...", "Ctrl+Shift+L", edits.convert_book_text)
+        # Tambem no botao direito: o padrao parte do cabecalho que se marcou ali.
+        teach_pattern = add(
+            structure_menu, "Ensinar padrão de cabeçalho pela seleção...", "Ctrl+Shift+H", edits.teach_header_pattern
+        )
+        editor.text_edit.context_actions.append(teach_pattern)
         add(structure_menu, "Limpar texto colado...", "Ctrl+Shift+V", edits.clean_paste)
         add(structure_menu, "Conferir delimitadores", "Ctrl+Shift+B", edits.check_balance)
         # Ctrl+F e o atalho de busca que todo mundo tenta primeiro; Ctrl+Shift+F continua.

@@ -96,7 +96,8 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 79 | Camada de IA: Ollama e LM Studio locais, Claude só com `--provedor`, teste de conexão | 3 commits | ✅ 2026-12-17 (branch `fase-79`) |
 | 80 | Consertar recusas: a IA propõe, a regra de OCR e a reanálise decidem | 3 commits | ✅ 2026-12-18 (branch `fase-80`) |
 | 81 | A frase partida pela coluna estreita volta a ser um comentário só | 2 commits | ✅ 2026-12-18 (branch `fase-81`) |
-| 82 | O modo agente: o Claude Code ou o Codex dirigem o programa pela linha de comando | 5 commits | ✅ 2026-12-18 (branch `fase-82`) |
+| 82 | Padrão de cabeçalho do livro: a pessoa descreve, o conversor lê; `cabecalhos` na CLI, diálogo na janela e sugestão da IA | 6 commits (etapas 1 a 3) | ✅ 3 etapas em 2026-12-18 (branch `fase-82`) |
+| 83 | O modo agente: o Claude Code ou o Codex dirigem o programa pela linha de comando | 5 commits | ✅ 2026-12-18 (branch `fase-82`) |
 
 ---
 
@@ -3255,7 +3256,244 @@ maior, que não precisa de IA.
 >   até o dono pedir.
 > - **Próxima:** o modo agente.
 
-## Fase 82 — O modo agente
+## Fase 82 — O padrão de cabeçalho do livro
+
+O conversor reconhece o cabeçalho de quatro livros por regras fixas (`book_games`): `Game # 9`,
+`GAME 3`, `Partida 17` e `FINAL 4`. Cada livro novo imprime o cabeçalho do seu jeito, e ali os
+jogadores e o evento viram comentário:
+
+```
+12
+Kasparov,G – Karpov,A
+World Championship, Moscow 1985 (16)
+Sicilian Defence [B44]
+```
+
+saía `{Kasparov,G - Karpov,A} {World Championship, Moscow 1985 (16)}` e `[White "?"]`.
+
+**Decisão do dono:** em vez de o programa adivinhar, a pessoa ensina o formato de cada livro.
+Três etapas: o núcleo (formato, leitor e CLI), o diálogo na janela que monta o padrão a partir
+da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
+
+> **Etapa 1, o núcleo: feita em 2026-12-18.**
+>
+> - **`core/header_patterns.py`:** uma linha do padrão por linha impressa, com cada tag entre
+>   chaves: `{White} – {Black}`. O texto fora das chaves é literal, com as folgas da página:
+>   espaço casa com espaço, pontuação aceita espaço dos lados, traço casa com traço, letra não
+>   olha maiúscula.
+>   - **Cada tag lê o que ela pode ser:** `{Date}` lê data ou ano (e a temporada `1971/72`
+>     vira `1971`), `{WhiteElo}` três ou quatro dígitos, `{ECO}` o código, `{Round}` um número,
+>     `{White}`/`{Black}` texto que começa por letra. É o tipo da data que deixa
+>     `{Event} {Date}` ler um evento de várias palavras. Tag desconhecida lê qualquer texto;
+>     `{_}` lê e descarta.
+>   - **Linha opcional** pode faltar; entre as linhas cabe o enfeite de página (o mesmo
+>     `FILLER_LINE_RE` de `book_games`, que agora o importa daqui).
+>   - **Linha com lance numerado nunca é cabeçalho.** Sem isso, `{Opening}` opcional lia
+>     `1.e4 c5 2.Nf3` como nome de abertura e a partida perdia os lances.
+>   - **O "quase":** a primeira linha casou e uma obrigatória de baixo não. Só conta com duas
+>     linhas casadas, porque `{Round}` sozinho casa com todo número solto do livro.
+> - **Conversor:** `BookImportOptions.header_patterns`. O padrão vem antes das formas medidas,
+>   que continuam valendo onde ele não lê nada; sem padrão a saída é a de sempre.
+> - **Projeto:** `ProjectState.header_patterns`, cru como os registros de diagrama; padrão que
+>   não dá para ler é avisado na barra de status e os outros seguem. A conversão da janela
+>   (Ctrl+Shift+L e a página do PDF) usa o padrão do projeto.
+> - **CLI:** `cabecalhos ENTRADA` é a prévia, sem converter: os blocos lidos com as tags e os
+>   "quase" com a linha que falhou; sai com 1 se nada foi lido. O padrão vem de
+>   `--padrao-cabecalho` (`.json` com um padrão ou uma lista, ou um `.plez` que tenha um) ou de
+>   `--linha`/`--opcional`. `--gravar PROJETO.plez` o guarda no projeto. `converter` aceita as
+>   mesmas opções e grava o padrão no `--projeto`.
+> - **Testes:** 41 novos em `test_header_patterns.py` e 10 em `test_cli.py`, com nomes
+>   inventados.
+>
+> O que ficou aberto:
+> - **As quatro formas medidas como padrões de fábrica:** a regra fixa tem o que um padrão
+>   ainda não tem (o título que fecha a página no *Meu Sistema*, o subtítulo do `FINAL N`), e
+>   fica como está até o padrão dar conta dos quatro livros com a mesma saída.
+> - **Etapa 2:** o diálogo que monta o padrão a partir da seleção no editor, com a prévia.
+> - **Etapa 3:** a IA sugere o padrão a partir da seleção.
+
+> **Etapa 2, o diálogo: feita em 2026-12-18.**
+>
+> - **Estrutura > Ensinar padrão de cabeçalho pela seleção...** (Ctrl+Shift+H, também no
+>   botão direito). A seleção vale pelas linhas inteiras que toca; sem seleção, a barra de
+>   status pede uma.
+> - **`ui/header_pattern_dialog.py`:** uma linha da tabela por linha impressa, com o padrão
+>   sugerido ao lado, a marca de opcional e a coluna **Lê** (as tags que a linha do padrão lê
+>   ali, "não lê esta linha" ou o erro). Embaixo, a prévia no livro inteiro: os blocos lidos e
+>   os "quase", e se o padrão lê o próprio exemplo; duplo clique seleciona a linha no editor.
+>   - Linha do padrão vazia fica fora dele. Linha que não dá para ler bloqueia a gravação, mas
+>     não a prévia, que segue com o resto.
+>   - Com padrões já no projeto, a pessoa escolhe somar ou substituir, e a prévia conta com
+>     o que a conversão vai usar.
+>   - Gravar só muda o projeto (`header_patterns`, com o asterisco no título); o texto muda
+>     na conversão de livro, com a prévia dela.
+> - **`suggest_pattern`** (core): rodada sozinha, título numerado (`Game # 9`, `PARTIDA 7`),
+>   jogadores com Elo e ECO, evento com data (e a rodada entre parênteses), abertura com ECO,
+>   comentarista (`Notas de ...`). Tag já lida em cima vira `{_}`. O ano decide entre evento
+>   e título: `Lisboa 1960` é evento, não a partida 1960. O cabeçalho acaba no primeiro lance.
+>   Linha sem forma conhecida vira `{_}`, que agora vale sozinho numa linha ("qualquer linha
+>   aqui"), menos na primeira.
+> - **As linhas do editor:** a prévia conta linha como o editor, só no `\n`. O `splitlines`
+>   também quebrava no `\x0c` do PDF, e a linha 40 da prévia deixaria de ser a 40 do editor.
+> - **Testes:** 15 novos em `test_header_patterns.py` (sugestão, `{_}` sozinho, linhas do
+>   editor) e 18 em `test_header_pattern_ui.py` (diálogo e fluxo na janela, até a conversão).
+>
+> O que ficou aberto:
+> - **Editar ou apagar um padrão gravado** sem um exemplo selecionado: hoje se substitui todos.
+> - **Etapa 3:** a IA sugere o padrão a partir da seleção.
+
+> **Etapa 3, a IA sugere o padrão: feita em 2026-12-18.**
+>
+> - **`services/ai_header_pattern.py`:** a pergunta leva as regras do padrão, o exemplo como
+>   lista JSON e até três cabeçalhos do livro que o padrão atual quase leu. A resposta passa
+>   pela regra **linha a linha**:
+>   - a IA só mexe onde a sugestão por regra **chutou** (`SuggestedLine.guess`): a primeira
+>     linha copiada como está, `{Opening}` opcional, `{_}`, número sozinho fora do padrão;
+>   - a linha dela só entra se ler a sua linha impressa. Tag que já tem dono vira `{_}`, e a
+>     da regra tem a vez. O padrão que resulta precisa valer e ler o exemplo;
+>   - com linha recusada, uma segunda pergunta leva a resposta e o motivo. Fica a rodada que
+>     mudou mais linhas. Erro do provedor (sem resposta, tempo esgotado) não pergunta de novo.
+> - **Janela:** o botão **Sugerir com a IA (provedor modelo)** aparece quando há modelo local
+>   gravado no `ia.json`, que nunca guarda a nuvem. Roda num `WorkerHost`; troca só as linhas
+>   que a pessoa não mexeu e diz quais mudou, em quanto tempo, e (na dica) o que recusou.
+>   Fechar o diálogo descarta a resposta, mas não interrompe o servidor.
+> - **CLI:** `cabecalhos LIVRO --exemplo N-M` mostra o padrão sugerido para essas linhas e a
+>   prévia com ele; `--ia` pede a melhora, com `--provedor`/`--modelo` como no `consertar`. A
+>   nuvem avisa no stderr o que sai: as linhas do exemplo e quantos cabeçalhos parecidos.
+>   `--json` traz `sugestao` (linhas, `da_ia`, `notas`, `segundos`, `erro_ia`).
+> - **Medido** em três cabeçalhos inventados, no Ollama da máquina:
+>   - a resposta inteira do gemma4 de 2B (15 a 45 s) não leu o exemplo em nenhum dos três:
+>     `{Round}: {Round}`, `{White},G – {Black},A`. Com a pergunta em linhas numeradas, ele lia
+>     o número da linha como parte do cabeçalho; por isso o exemplo vai como lista JSON;
+>   - o de 4B acertou um em três, levando de 40 a 90 s, e estourou o prazo de 180 s em dois;
+>   - aceita linha a linha, sem limite ao chute, o 2B **piorava** linhas certas da regra, o
+>     que deu a regra do chute. Com ela, o 2B nunca piora a sugestão e às vezes acerta o que a
+>     regra não sabe (`1921` como `{Date}`, `Havana` como `{Site}`), sobretudo na segunda
+>     rodada. Também erra lendo `1921` como `{Round}`: a coluna Lê mostra antes de gravar;
+>   - o Claude não foi medido: a CLI dele não está logada nesta máquina.
+> - **Testes:** 33 em `test_ai_header_pattern.py` (chute, conferência, pergunta, segunda
+>   rodada, perguntador da janela, CLI) e 7 em `test_header_pattern_ui.py` (botão em segundo
+>   plano, linha mexida que fica, falha, cabeçalhos parecidos), com provedor falso.
+>
+> O que ficou aberto:
+> - ~~**A primeira linha que a regra copia como está**~~ (`(23) Capablanca, J.R. - Lasker, Em.`)
+>   só lia aquela partida: feito logo depois, abaixo.
+> - **Medir com o Claude e com um modelo local maior** antes de dizer quanto a IA ajuda.
+> - **Editar ou apagar um padrão gravado** sem um exemplo selecionado.
+
+> **A regra aprende `(rodada) Branco - Preto`: feito em 2026-12-18.**
+>
+> - A linha de jogadores aceita a rodada na frente, com a pontuação impressa: `(23)`, `[23]`,
+>   `23.` ou `23` seguido de espaço, e `( 23 )` com espaço dentro. A sugestão fica
+>   `({Round}) {White} - {Black}` (com Elo e ECO, se houver) e deixa de ser chute: a IA não
+>   mexe mais nela.
+> - Marca quebrada (`(23 Ferraz`, `23) Ferraz`) continua chute: a linha é copiada como está.
+>   Rodada já lida numa linha de cima vira `({_})`.
+> - No livro de rascunho da medição da etapa 3, o padrão sugerido passou de 1 bloco lido (o
+>   próprio exemplo) para 2, sem IA.
+> - **Testes:** 4 novos em `test_header_patterns.py`. Os testes da IA trocaram o exemplo de
+>   linha desconhecida por `Partida 23: Ferraz, G. x Quintela, A.` (jogadores separados por
+>   "x"), que a regra continua sem conhecer.
+> - ~~**Ainda chute:** o ECO sozinho (`[D61]`) e o ano sozinho (`1921`)~~: feitos logo depois,
+>   abaixo.
+
+> **A regra aprende o ECO sozinho e o ano sozinho: feito em 2026-12-18.**
+>
+> - **ECO sozinho:** `[D61]`, `(C00)`, `B44` e `B44.` viram `[{ECO}]`, `({ECO})`, `{ECO}`,
+>   `{ECO}.`, opcionais como a abertura (menos na primeira linha). O ECO é testado antes do
+>   título: `D61` tem a forma de `Partida 17`, e viraria `D{Round}`. O ponto final impresso
+>   fica no padrão; sem ele, `{ECO}` não lia o próprio `B44.`.
+> - **Ano sozinho:** um número de `1500` a `2099` numa linha que não é a primeira vira
+>   `{Date}`, se a data ainda não foi lida. Antes ficava fora do padrão, como número de
+>   página. A página de verdade segue enfeite: `{Date}` pede quatro dígitos, e a leitura
+>   tenta a linha do padrão antes de pular a linha como enfeite, então `88` entre o evento e
+>   o ano é pulado e `1922` é lido. Na primeira linha, o número sozinho segue `{Round}`; um
+>   segundo ano, com a data já lida, segue fora do padrão.
+> - No livro de rascunho da medição, o padrão sugerido agora lê rodada, jogadores, data e ECO
+>   das duas partidas, sem IA. Só `Havana` segue chute (`{Opening}` opcional).
+> - **Testes:** 6 novos em `test_header_patterns.py`. Os testes da IA trocaram de novo as
+>   linhas desconhecidas: `Mestre: Silva` e `Árbitro: Costa` no lugar do ano e do ECO.
+> - ~~**Ainda chute:** a cidade sozinha (`Havana`)~~: feita logo depois, abaixo.
+
+> **A regra aprende a cidade sozinha: feito em 2026-12-18.**
+>
+> - Pela palavra, `Havana` tanto pode ser cidade quanto o nome da abertura que o livro
+>   imprime abaixo dos jogadores. O que decide é o **vizinho**: a linha só de palavras logo
+>   acima ou abaixo do ano sozinho (lido como `{Date}`; linha em branco não conta) vira
+>   `{Site}`, obrigatória e não mais chute.
+> - A linha precisa ter até quatro palavras (`Rio de Janeiro`, `Wijk aan Zee`), nenhum dígito
+>   e nenhuma palavra de abertura (`Defesa`, `Defence`, `Gambito`, `Ataque`, `Variante`,
+>   `Sistema`...): `Defesa Francesa` antes do ano segue `{Opening}`. Só vale onde a regra ia
+>   chutar: `Notas de Fulano` antes do ano segue comentarista.
+> - Sem o ano ao lado, ou com a data já lida em cima, a linha de palavras segue `{Opening}`
+>   opcional, como chute.
+> - No livro de rascunho da medição, o padrão sugerido agora lê tudo pela regra, sem chute:
+>   `({Round}) {White} - {Black}`, `{Site}`, `{Date}`, `[{ECO}]`.
+> - **Testes:** 5 novos em `test_header_patterns.py`, e o de leitura do livro inteiro passou
+>   a conferir a cidade da segunda partida.
+> - **Ainda chute:** a cidade sem ano ao lado (`Lisboa` sozinha, ou com o ano na mesma linha
+>   do evento). Ali a IA continua sendo quem ajuda.
+
+> **A regra lê a cidade com o ano na mesma linha como `{Site} {Date}`: feito em 2026-12-18.**
+>
+> - Decidido pelo dono: `Havana 1921` é a cidade e o ano, não o evento. Antes a linha virava
+>   `{Event} {Date}`. Agora `Havana 1921`, `Vilnius, 1912`, `Rio de Janeiro 1979`,
+>   `Hastings 1895/96` e `Lisboa 1960 (3)` viram `{Site} {Date}` (com a vírgula e a rodada
+>   impressas).
+> - A parte antes do ano precisa passar pelas guardas da cidade sozinha (até quatro palavras,
+>   sem palavra de abertura) e não ter **palavra de torneio**: `zonal`, `torneio`,
+>   `championship`, `ch`, `open`, `aberto`, `memorial`, `olympiad`, `cup`, `liga`, `masters`,
+>   `blitz`... Com ela, segue `{Event} {Date}` (`Ptuj zonal 1995`, `Aberto do Porto 1990`).
+> - `World Championship, Moscow 1985 (16)` não muda: o evento antes da vírgula e a cidade
+>   depois dela.
+> - **Limite conhecido:** torneio com nome de patrocinador e sem palavra de torneio
+>   (`Hoogovens Wijk aan Zee 1999`) vira `{Site}`. A pessoa corrige no diálogo.
+> - **Testes:** 3 novos em `test_header_patterns.py`; seis expectativas antigas trocaram
+>   `{Event}` por `{Site}`.
+
+> **A regra lê o título com marca de número (`Partida N.º 61`): feito em 2026-12-18.**
+>
+> - Antes, só `Partida 17` e `Game # 9` viravam título; `Partida N.º 61` ficava fora do padrão.
+>   Agora a marca entre a palavra e o número entra como texto fixo: `N.º`, `Nº`, `N°` (o grau
+>   que o OCR troca pelo ordinal), `No.`, `Nr.`, `Núm.`. `Partida N.º 61` vira
+>   `Partida N.º {Round}`.
+> - **Ponto final do título:** `Jogo 3.` virava `Jogo {Round}`, que não lia a própria linha.
+>   Agora vira `Jogo {Round}.`, como o número sozinho já fazia.
+> - **Discutido e deixado de lado:** pôr o título em `{Annotator}`. Essa tag é o nome de quem
+>   comenta a partida, e `{Annotator}` sozinho casaria com qualquer linha do livro. O número da
+>   partida vai para `{Round}`, como nas formas medidas.
+> - **Testes:** 1 novo em `test_header_patterns.py`, com oito formas impressas.
+
+> **A regra lê o `x` entre os jogadores: feito em 2026-12-18.**
+>
+> - `E. GELLER x V. SMYSLOV` vira `{White} x {Black}`. O `x` (ou `X`) precisa de espaço dos dois
+>   lados, como o traço: `Alex Smith` não é dois jogadores.
+> - **Abertura com traço não é jogador:** `Peão Dama — Defesa Nimzovitch` tem traço com espaço
+>   dos lados e virava `{White} — {Black}`, deixando os jogadores de verdade em `{_} x {_}`.
+>   Linha com palavra de abertura (`defesa`, `gambito`, `ataque`...) não é mais a dos jogadores.
+> - **Palavra de torneio sem ano:** `Torneio dos Candidatos` virava `{Opening}` opcional (chute).
+>   Com palavra de torneio e sem palavra de abertura, agora vira `{Event}`.
+> - O bloco inteiro do livro (`Partida N.º 61` / abertura / `GELLER x SMYSLOV` / `Torneio dos
+>   Candidatos` / `Amsterdã, 1956`) sai sugerido sem chute e lê as sete tags.
+> - **Testes:** 4 novos em `test_header_patterns.py`.
+
+> **Gravar aplica o padrão ao bloco selecionado: feito em 2026-12-18.**
+>
+> - Antes, "Gravar no projeto" só guardava o padrão; as tags só apareciam depois do Ctrl+Shift+L.
+>   A pessoa gravou, exportou e viu o bloco como comentário (`{Partida N.o 61 Peão Dama ...}`),
+>   sem `[White]` nem `[Round]`.
+> - **Decidido pelo dono:** gravar e aplicar no mesmo gesto. As linhas selecionadas viram o
+>   bloco `[Tag "valor"]` que o padrão lê, num Ctrl+Z só (`header_patterns.apply_to_block`). O
+>   enfeite entre as linhas e o que vem depois do cabeçalho na seleção ficam. Sem o `=== ===`
+>   da conversão: o bloco de tags sozinho já abre a partida no editor.
+> - **Só o bloco:** o resto do livro continua esperando o Ctrl+Shift+L. No livro em notação
+>   descritiva da Partida N.º 61, converter o documento inteiro põe `4. ... BXC+` dentro de um
+>   comentário, enquanto o editor lê esses lances direto. Por isso Gravar não converte o resto.
+> - Padrão que não lê o bloco a partir da primeira linha, ou texto que mudou com o diálogo
+>   aberto: o padrão é gravado e o texto fica como estava, com aviso na barra de status.
+> - **Testes:** 2 em `test_header_patterns.py`, 2 em `test_header_pattern_ui.py` (com o Ctrl+Z).
+
+## Fase 83 — O modo agente
 
 A Fase 78 deixou o modo agente para o fim: saída JSON e comandos estáveis, para o Claude
 Code ou o Codex dirigirem o programa sozinhos.

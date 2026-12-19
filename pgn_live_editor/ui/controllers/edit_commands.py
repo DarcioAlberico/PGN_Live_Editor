@@ -5,6 +5,7 @@ from __future__ import annotations
 from PyQt6.QtWidgets import QMessageBox
 
 from ...core.diagram_merge import DiagramVerdict, apply_diagram_verdicts
+from ...core.header_patterns import apply_to_block, line_span, pattern_to_json, selected_lines
 from ...core.text_ops import (
     OperationResult,
     insert_comment,
@@ -13,9 +14,12 @@ from ...core.text_ops import (
     reanchor_variation,
     set_move_annotations,
 )
+from ...services.ai_header_pattern import local_asker
+from ...services.project_service import header_patterns_of
 from ..book_import_dialog import BookImportDialog
 from ..cleanup_dialog import CleanupDialog
 from ..comment_editor_dialog import CommentEditorDialog
+from ..header_pattern_dialog import HeaderPatternDialog
 from ..legal_move_dialog import LegalMoveDialog
 from ..search_dialog import SearchDialog
 from .base import Controller
@@ -214,11 +218,67 @@ class EditCommands(Controller):
             self.window.report("Não há texto para converter.")
             return
 
-        dialog = BookImportDialog(source, self.window, notation_locale=self.editor.notation_locale)
+        patterns, problems = header_patterns_of(self.session.project.state)
+        if problems:
+            self.window.report(" ".join(problems))
+        dialog = BookImportDialog(
+            source, self.window, notation_locale=self.editor.notation_locale, header_patterns=patterns
+        )
         if dialog.exec() != BookImportDialog.DialogCode.Accepted:
             return
 
         self.apply_book_conversion(dialog.options(), dialog.converted_text(), dialog.diagram_verdicts())
+
+    def teach_header_pattern(self):
+        """O padrao de cabecalho do livro, ensinado pelo bloco selecionado (Fase 82)."""
+        cursor = self.editor.text_edit.textCursor()
+        if not cursor.hasSelection():
+            self.window.report("Selecione no editor as linhas do cabeçalho de uma partida, e repita o comando.")
+            return
+        text = self.editor.document_text()
+        first_line, lines = selected_lines(text, cursor.selectionStart(), cursor.selectionEnd())
+        state = self.session.project.state
+        existing, problems = header_patterns_of(state)
+        if problems:
+            self.window.report(" ".join(problems))
+        ask_ai, ai_label = local_asker()
+        dialog = HeaderPatternDialog(
+            lines, text, existing, self.window, example_start=first_line, ask_ai=ask_ai, ai_label=ai_label
+        )
+        dialog.line_requested.connect(lambda index: self.focus_line(text, index))
+        chosen = dialog.patterns_to_save() if dialog.exec() == HeaderPatternDialog.DialogCode.Accepted else []
+        if not chosen:
+            return
+        state.header_patterns = [pattern_to_json(pattern) for pattern in chosen]
+        self.session.mark_dirty()
+        saved = f"Padrão de cabeçalho gravado no projeto ({len(state.header_patterns)} no total)."
+        applied = self.apply_pattern_to_selection(text, first_line, lines, chosen)
+        self.window.report(f"{saved} {applied} A conversão de livro (Ctrl+Shift+L) passa a usá-lo no resto.")
+
+    def apply_pattern_to_selection(self, text: str, first_line: int, lines: list[str], patterns) -> str:
+        """O bloco que ensinou o padrao vira o cabecalho que ele le, num Ctrl+Z so.
+
+        Gravar e aplicar no mesmo gesto: antes o padrao so ia para o projeto, e a pessoa
+        esperava ver as tags no PGN sem passar pela conversao de livro. So o bloco
+        selecionado muda; o resto do livro espera o Ctrl+Shift+L, que converte os lances
+        tambem.
+        """
+        if self.editor.document_text() != text:
+            return "O texto mudou enquanto o diálogo estava aberto; o bloco ficou como estava."
+        applied = apply_to_block(patterns, lines)
+        if applied is None:
+            return "O padrão não lê o bloco selecionado; o bloco ficou como estava."
+        new_lines, tags = applied
+        start = line_span(text, first_line)[0]
+        end = line_span(text, first_line + len(lines) - 1)[1]
+        self.editor.replace_span(start, end, "\n".join(new_lines))
+        return f"O bloco selecionado virou cabeçalho ({tags} tags); Ctrl+Z desfaz."
+
+    def focus_line(self, text: str, line_index: int) -> None:
+        """Seleciona no editor a linha `line_index` de `text` (o texto de quando o dialogo abriu)."""
+        start, end = line_span(text, line_index)
+        if self.editor.document_text() == text:
+            self.editor.focus_span(start, end)
 
     def apply_book_conversion(self, options, converted: str, verdicts: tuple[DiagramVerdict, ...]) -> None:
         """A previa aprovada entra no texto, e os lances julgam o registro de cada diagrama.
