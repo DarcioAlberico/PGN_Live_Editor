@@ -3476,6 +3476,22 @@ da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
 >   Candidatos` / `Amsterdã, 1956`) sai sugerido sem chute e lê as sete tags.
 > - **Testes:** 4 novos em `test_header_patterns.py`.
 
+> **Gravar aplica o padrão ao bloco selecionado: feito em 2026-12-18.**
+>
+> - Antes, "Gravar no projeto" só guardava o padrão; as tags só apareciam depois do Ctrl+Shift+L.
+>   A pessoa gravou, exportou e viu o bloco como comentário (`{Partida N.o 61 Peão Dama ...}`),
+>   sem `[White]` nem `[Round]`.
+> - **Decidido pelo dono:** gravar e aplicar no mesmo gesto. As linhas selecionadas viram o
+>   bloco `[Tag "valor"]` que o padrão lê, num Ctrl+Z só (`header_patterns.apply_to_block`). O
+>   enfeite entre as linhas e o que vem depois do cabeçalho na seleção ficam. Sem o `=== ===`
+>   da conversão: o bloco de tags sozinho já abre a partida no editor.
+> - **Só o bloco:** o resto do livro continua esperando o Ctrl+Shift+L. No livro em notação
+>   descritiva da Partida N.º 61, converter o documento inteiro põe `4. ... BXC+` dentro de um
+>   comentário, enquanto o editor lê esses lances direto. Por isso Gravar não converte o resto.
+> - Padrão que não lê o bloco a partir da primeira linha, ou texto que mudou com o diálogo
+>   aberto: o padrão é gravado e o texto fica como estava, com aviso na barra de status.
+> - **Testes:** 2 em `test_header_patterns.py`, 2 em `test_header_pattern_ui.py` (com o Ctrl+Z).
+
 ---
 
 ## Ordem e paralelismo
