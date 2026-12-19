@@ -257,6 +257,41 @@ class WindowTests(unittest.TestCase):
         self.assertIn('[Round "13"]', text)
         self.assertIn('[Opening "Defesa Siciliana"]', text)
 
+    def test_saving_turns_the_selected_block_into_its_header(self):
+        self.select_example()
+        with mock.patch.object(HeaderPatternDialog, "exec", return_value=HeaderPatternDialog.DialogCode.Accepted):
+            trigger(self.window, ACTION)
+
+        text = self.window.editor_panel.document_text()
+        header = [
+            '[Event "Torneio Inventado"]',
+            '[Site "Lisboa"]',
+            '[Date "1985.??.??"]',
+            '[Round "12"]',
+            '[White "Ferraz,G"]',
+            '[Black "Quintela,A"]',
+            '[Opening "Defesa Siciliana"]',
+            '[ECO "B44"]',
+            "",
+        ]
+        self.assertEqual(BOOK.replace("\n".join(EXAMPLE), "\n".join(header)), text)
+        self.assertTrue(any("virou cabeçalho (8 tags)" in message for message in self.messages))
+
+        self.window.editor_panel.text_edit.undo()
+        self.assertEqual(BOOK, self.window.editor_panel.document_text())
+
+    def test_a_pattern_that_does_not_read_the_block_leaves_the_text(self):
+        self.select_example()
+        other = [HeaderPattern((PatternLine("Jogo {Round}"), PatternLine("{White} – {Black}")))]
+        with (
+            mock.patch.object(HeaderPatternDialog, "exec", return_value=HeaderPatternDialog.DialogCode.Accepted),
+            mock.patch.object(HeaderPatternDialog, "patterns_to_save", return_value=other),
+        ):
+            trigger(self.window, ACTION)
+
+        self.assertEqual(BOOK, self.window.editor_panel.document_text())
+        self.assertTrue(any("não lê o bloco selecionado" in message for message in self.messages))
+
     def test_double_click_in_the_preview_selects_the_line_in_the_editor(self):
         def double_click(dialog):
             dialog._on_preview_double_clicked(dialog.list_preview.item(1))

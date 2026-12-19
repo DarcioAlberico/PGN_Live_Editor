@@ -19,6 +19,7 @@ from pgn_live_editor.core.header_patterns import (
     PatternLine,
     PatternMatch,
     PatternMiss,
+    apply_to_block,
     line_span,
     pattern_from_json,
     pattern_to_json,
@@ -210,6 +211,29 @@ class BlockTests(unittest.TestCase):
 
     def test_nothing_at_a_line_the_first_pattern_line_does_not_read(self):
         self.assertIsNone(BOOK_PATTERN.match_at(["Capitulo 3"], 0))
+
+    def test_the_block_becomes_its_header_and_keeps_the_furniture_and_what_follows(self):
+        lines = ["12", "A – B", "", "{ PDF página 44 }", "Aberto, Porto 1990 (3)", "1.e4"]
+        new_lines, tags = apply_to_block([BOOK_PATTERN], lines)
+        self.assertEqual(
+            [
+                '[Event "Aberto"]',
+                '[Site "Porto"]',
+                '[Date "1990.??.??"]',
+                '[Round "12"]',
+                '[White "A"]',
+                '[Black "B"]',
+                "",
+                "",
+                "{ PDF página 44 }",
+                "1.e4",
+            ],
+            new_lines,
+        )
+        self.assertEqual(6, tags)
+
+    def test_a_block_the_patterns_do_not_read_from_its_first_line_stays(self):
+        self.assertIsNone(apply_to_block([BOOK_PATTERN], ["Capitulo 3", "12", "A – B", "Lisboa 1960"]))
 
 
 class AnyLineTests(unittest.TestCase):

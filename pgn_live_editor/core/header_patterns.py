@@ -461,6 +461,20 @@ def match_patterns(
     return None, misses
 
 
+def apply_to_block(patterns: Sequence[HeaderPattern], lines: Sequence[str]) -> tuple[list[str], int] | None:
+    """O bloco selecionado com o cabecalho que o padrao le no lugar das linhas impressas.
+
+    Devolve as linhas novas e quantas tags entraram, ou None quando nenhum padrao le o
+    bloco a partir da primeira linha. O enfeite que estava entre as linhas do cabecalho
+    e o que vinha depois dele na selecao ficam, como na conversao de livro. Sem o separador
+    `=== ===` da conversao: o bloco `[Tag "valor"]` sozinho ja abre a partida no editor.
+    """
+    match, _misses = match_patterns(patterns, lines, 0)
+    if match is None:
+        return None
+    return [*match.header_lines(), *match.filler, *lines[match.end :]], len(match.headers)
+
+
 def document_lines(text: str) -> list[str]:
     """As linhas do documento, contadas como o editor as conta: so o `\n` quebra.
 
