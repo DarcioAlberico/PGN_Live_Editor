@@ -3507,6 +3507,22 @@ da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
 >   `_suggested`; `_beside_year` virou `_year_above` ou `_year_below`.
 > - Sem mudança de comportamento: os testes da sugestão não mudaram. A maior complexidade do
 >   módulo agora é 9; o portão mede 0 funções com CRAP ≥ 10 em `core/`.
+>
+> **O portão de duplicação volta a passar: feito em 2026-12-18.**
+>
+> - Depois do conserto do CRAP, o CI do `master` seguiu vermelho no portão de duplicação
+>   (R-909): 13 pares fora da allowlist, todos com uma função do padrão de cabeçalho. Sete
+>   eram os leitores `_read_*` entre si, com o mesmo "casou? senão `None`" copiado em cada um.
+> - Os leitores viraram a tabela `_FORMS`: a expressão, quem escreve a linha do padrão, se ela é
+>   opcional, se guarda o ponto final e o que a expressão sozinha não decide. `_suggest_line`
+>   casa a expressão num lugar só. A ordem das formas é a de antes.
+> - O bloco `[Tag "valor"]` (`tag_block`) e as tags numa linha só (`tags_on_one_line`) moram em
+>   `core/pgn_headers.py`, usados pelo conversor, pelo padrão, pela CLI e pelo diálogo.
+> - Dois pares ficaram na allowlist, por coincidência de forma entre assuntos sem relação.
+> - Sem mudança de comportamento: em 195 303 blocos inventados a sugestão é igual à de antes, e
+>   os testes não mudaram.
+> - **Em aberto:** `suggest_pattern` levanta `HeaderPatternError` quando a primeira linha do
+>   exemplo só tem símbolos (`***`); `cabecalhos --exemplo` acaba em traceback. Já era assim antes.
 
 ## Fase 83 — O modo agente
 
