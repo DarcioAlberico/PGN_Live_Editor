@@ -39,7 +39,7 @@ linha de comando le; o formato e o de `pattern_from_json`.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 from .pgn_headers import SEVEN_TAG_ROSTER, escape_tag_value, normalize_pgn_date, normalize_pgn_result
@@ -639,21 +639,41 @@ def suggest_pattern(printed_lines: Sequence[str]) -> list[SuggestedLine]:
         first = not any(line.text for line in suggested)
         # O cabecalho acaba no primeiro lance: dali em diante e a partida.
         in_moves = in_moves or MOVE_LINE_RE.search(stripped) is not None
-        year = not first and "Date" not in used and _SUGGEST_YEAR_RE.match(stripped) is not None
-        if in_moves or (is_filler(stripped) and not year and not (first and _SUGGEST_NUMBER_RE.match(stripped))):
+        if in_moves or _left_out(stripped, used, first=first):
             # So o numero sozinho e chute: `1921` pode ser o ano, e nao a pagina. Linha em
             # branco e marcador de pagina sao enfeite de certeza.
             suggested.append(SuggestedLine(printed, "", guess=not in_moves and stripped.isdigit()))
             continue
-        text, optional = _suggest_line(stripped, used, first=first)
-        if text in ("{Opening}", "{" + IGNORE + "}") and _is_city(stripped, used):
-            if _beside_year(printed_lines, index, suggested):
-                text, optional = "{Site}", False
-        tags = compile_line(text)[1]
-        used |= {tag for tag in tags if tag != IGNORE}
-        guess = not tags or text == "{" + IGNORE + "}" or (text, optional) == ("{Opening}", True)
-        suggested.append(SuggestedLine(printed, text, optional, guess))
+        line = _suggested(printed_lines, index, used, suggested, first=first)
+        used |= _tags_read(line.text)
+        suggested.append(line)
     return suggested
+
+
+def _left_out(line: str, used: set[str], *, first: bool) -> bool:
+    """Enfeite de pagina que fica fora do padrao: nem o ano sozinho, nem o numero que abre o bloco."""
+    year = not first and "Date" not in used and _SUGGEST_YEAR_RE.match(line) is not None
+    return is_filler(line) and not year and not (first and _SUGGEST_NUMBER_RE.match(line))
+
+
+def _suggested(
+    printed_lines: Sequence[str], index: int, used: set[str], suggested: Sequence[SuggestedLine], *, first: bool
+) -> SuggestedLine:
+    """A linha do padrao para `printed_lines[index]`, com a cidade que o ano ao lado revela."""
+    printed = printed_lines[index]
+    stripped = printed.strip()
+    text, optional = _suggest_line(stripped, used, first=first)
+    unknown = text in ("{Opening}", "{" + IGNORE + "}")
+    if unknown and _is_city(stripped, used) and _beside_year(printed_lines, index, suggested):
+        text, optional = "{Site}", False
+    tags = compile_line(text)[1]
+    guess = not tags or text == "{" + IGNORE + "}" or (text, optional) == ("{Opening}", True)
+    return SuggestedLine(printed, text, optional, guess)
+
+
+def _tags_read(text: str) -> set[str]:
+    """As tags que a linha do padrao le, sem o `{_}` que descarta."""
+    return set(compile_line(text)[1]) - {IGNORE}
 
 
 def _is_city(line: str, used: set[str]) -> bool:
@@ -672,10 +692,18 @@ def _beside_year(printed_lines: Sequence[str], index: int, suggested: Sequence[S
     E o vizinho que diz que `Havana` e a cidade: sozinha, a palavra tanto pode ser cidade
     quanto o nome da abertura que o livro imprime abaixo dos jogadores.
     """
-    below = next((line.strip() for line in printed_lines[index + 1 :] if line.strip()), "")
+    return _year_above(suggested) or _year_below(printed_lines, index, suggested)
+
+
+def _year_above(suggested: Sequence[SuggestedLine]) -> bool:
+    """A linha de cima, sem contar linha em branco, e o ano sozinho que virou `{Date}`."""
     above = next((line for line in reversed(suggested) if line.printed.strip()), None)
-    if above is not None and above.text == "{Date}" and _SUGGEST_YEAR_RE.match(above.printed.strip()):
-        return True
+    return above is not None and above.text == "{Date}" and _SUGGEST_YEAR_RE.match(above.printed.strip()) is not None
+
+
+def _year_below(printed_lines: Sequence[str], index: int, suggested: Sequence[SuggestedLine]) -> bool:
+    """A linha de baixo, sem contar linha em branco, e o ano sozinho, e a data ainda nao foi lida."""
+    below = next((line.strip() for line in printed_lines[index + 1 :] if line.strip()), "")
     return _SUGGEST_YEAR_RE.match(below) is not None and not any("{Date}" in line.text for line in suggested)
 
 
@@ -683,56 +711,134 @@ def _slot(tag: str, used: set[str]) -> str:
     return "{_}" if tag in used else "{" + tag + "}"
 
 
-def _suggest_line(line: str, used: set[str], *, first: bool) -> tuple[str, bool]:
+def _dot(line: str) -> str:
+    """O ponto final impresso, que o padrao repete para ler a propria linha."""
+    return "." if line.endswith(".") else ""
+
+
+def _wrapped(code: str, slot: str) -> str:
+    """O ECO com os colchetes ou parenteses que a pagina imprimiu em volta: `[D61]` vira `[{ECO}]`."""
+    return f"{code[0]}{slot}{code[-1]}" if code[0] in "[(" else slot
+
+
+#: O que uma forma conhecida devolve: o texto da linha do padrao e se ela e opcional, ou
+#: None quando a linha impressa nao tem essa forma.
+_Reading = tuple[str, bool] | None
+
+
+def _read_year(line: str, used: set[str], first: bool) -> _Reading:
+    """`1921`: o ano sozinho, abaixo da primeira linha e com a data ainda por ler."""
     if not first and "Date" not in used and _SUGGEST_YEAR_RE.match(line):
         return "{Date}", False
+    return None
+
+
+def _read_number(line: str, used: set[str], first: bool) -> _Reading:
+    """`12`, `12.`: o numero sozinho e a rodada."""
     if _SUGGEST_NUMBER_RE.match(line):
-        return _slot("Round", used) + ("." if line.endswith(".") else ""), False
-    # Antes do titulo: `D61` tem a forma de `Partida 17`.
+        return _slot("Round", used) + _dot(line), False
+    return None
+
+
+def _read_eco(line: str, used: set[str], first: bool) -> _Reading:
+    """`[D61]`, `(C00)`, `B44`: o ECO sozinho. Antes do titulo: `D61` tem a forma de `Partida 17`."""
     eco_alone = _SUGGEST_ECO_RE.match(line)
-    if eco_alone is not None:
-        code = eco_alone["eco"]
-        text = f"{code[0]}{_slot('ECO', used)}{code[-1]}" if code[0] in "[(" else _slot("ECO", used)
-        return text + ("." if line.endswith(".") else ""), not first
-    # Antes do titulo: `Moscow 1960` tem a forma de `Partida 17`, e e o ano que decide.
+    if eco_alone is None:
+        return None
+    return _wrapped(eco_alone["eco"], _slot("ECO", used)) + _dot(line), not first
+
+
+def _read_event(line: str, used: set[str], first: bool) -> _Reading:
+    """`World Championship, Moscow 1985 (16)`, `Havana 1921`: o lugar com o ano.
+
+    Antes do titulo: `Moscow 1960` tem a forma de `Partida 17`, e e o ano que decide.
+    """
     event = _SUGGEST_EVENT_RE.match(line)
-    if event is not None:
-        head = event["head"]
-        if "," in head:
-            text = f"{_slot('Event', used)}, {_slot('Site', used)}"
-        elif _is_city(head, used) and _SUGGEST_EVENT_WORD_RE.search(head) is None:
-            # `Havana 1921`, `Vilnius, 1912`: a cidade e o ano. Com palavra de torneio, e o evento.
-            text = _slot("Site", used)
-        else:
-            text = _slot("Event", used)
-        text += ", " if "," in event["sep"] else " "
-        text += _slot("Date", used)
-        text += f" ({_slot('Round', used)})" if event["round"] else ""
-        return text, False
+    if event is None:
+        return None
+    text = _event_head(event["head"], used)
+    text += ", " if "," in event["sep"] else " "
+    text += _slot("Date", used)
+    text += f" ({_slot('Round', used)})" if event["round"] else ""
+    return text, False
+
+
+def _event_head(head: str, used: set[str]) -> str:
+    """O que vem antes do ano: o evento e a cidade, a cidade sozinha, ou o evento."""
+    if "," in head:
+        return f"{_slot('Event', used)}, {_slot('Site', used)}"
+    if _is_city(head, used) and _SUGGEST_EVENT_WORD_RE.search(head) is None:
+        # `Havana 1921`, `Vilnius, 1912`: a cidade e o ano. Com palavra de torneio, e o evento.
+        return _slot("Site", used)
+    return _slot("Event", used)
+
+
+def _read_title(line: str, used: set[str], first: bool) -> _Reading:
+    """`Game # 9`, `Partida N.º 61`, `Jogo 3.`: a palavra, a marca impressa e a rodada."""
     title = _SUGGEST_TITLE_RE.match(line)
-    if title is not None:
-        dot = "." if line.endswith(".") else ""
-        return f"{title['word']}{title['gap']}{_slot('Round', used)}{dot}", False
+    if title is None:
+        return None
+    return f"{title['word']}{title['gap']}{_slot('Round', used)}{_dot(line)}", False
+
+
+def _read_players(line: str, used: set[str], first: bool) -> _Reading:
+    """`Kasparov,G – Karpov,A`, `E. GELLER x V. SMYSLOV`, com a rodada, o Elo e o ECO impressos."""
     # `Peão Dama — Defesa Nimzovitch` tem traco com espaco dos dois lados, mas e a abertura.
     players = None if _SUGGEST_OPENING_WORD_RE.search(line) else _SUGGEST_PLAYERS_RE.match(line)
-    if players is not None:
-        lead = f"{players['open'] or ''}{_slot('Round', used)}{players['close']}"
-        text = f"{lead} " if players["round"] else ""
-        text += _slot("White", used)
-        text += f" ({_slot('WhiteElo', used)})" if players["welo"] else ""
-        # O separador impresso: o traco que a pagina usou, ou o `x`.
-        text += f" {players['sep']} " + _slot("Black", used)
-        text += f" ({_slot('BlackElo', used)})" if players["belo"] else ""
-        text += f" {_slot('ECO', used)}" if players["eco"] else ""
-        return text, False
+    if players is None:
+        return None
+    lead = f"{players['open'] or ''}{_slot('Round', used)}{players['close']}"
+    text = f"{lead} " if players["round"] else ""
+    text += _slot("White", used)
+    text += f" ({_slot('WhiteElo', used)})" if players["welo"] else ""
+    # O separador impresso: o traco que a pagina usou, ou o `x`.
+    text += f" {players['sep']} " + _slot("Black", used)
+    text += f" ({_slot('BlackElo', used)})" if players["belo"] else ""
+    text += f" {_slot('ECO', used)}" if players["eco"] else ""
+    return text, False
+
+
+def _read_opening(line: str, used: set[str], first: bool) -> _Reading:
+    """`Sicilian Defence [B44]`: o nome da abertura com o ECO."""
     opening = _SUGGEST_OPENING_RE.match(line)
-    if opening is not None:
-        eco = opening["eco"]
-        wrapped = f"{eco[0]}{_slot('ECO', used)}{eco[-1]}" if eco[0] in "[(" else _slot("ECO", used)
-        return f"{_slot('Opening', used)} {wrapped}", not first
+    if opening is None:
+        return None
+    return f"{_slot('Opening', used)} {_wrapped(opening['eco'], _slot('ECO', used))}", not first
+
+
+def _read_annotator(line: str, used: set[str], first: bool) -> _Reading:
+    """`Notas de Fulano`: as palavras que anunciam o comentarista, e ele."""
     annotator = _SUGGEST_ANNOTATOR_RE.match(line)
-    if annotator is not None:
-        return f"{annotator['lead']} {_slot('Annotator', used)}", not first
+    if annotator is None:
+        return None
+    return f"{annotator['lead']} {_slot('Annotator', used)}", not first
+
+
+#: As formas conhecidas, na ordem em que sao tentadas. A ordem decide quem le a linha que
+#: tem duas formas: o ano e o ECO vem antes do titulo (`D61` e `Moscow 1960` tem a forma
+#: de `Partida 17`), e o titulo antes dos jogadores.
+_READERS: tuple[Callable[[str, set[str], bool], _Reading], ...] = (
+    _read_year,
+    _read_number,
+    _read_eco,
+    _read_event,
+    _read_title,
+    _read_players,
+    _read_opening,
+    _read_annotator,
+)
+
+
+def _suggest_line(line: str, used: set[str], *, first: bool) -> tuple[str, bool]:
+    for reader in _READERS:
+        reading = reader(line, used, first)
+        if reading is not None:
+            return reading
+    return _guess_line(line, used, first=first)
+
+
+def _guess_line(line: str, used: set[str], *, first: bool) -> tuple[str, bool]:
+    """A linha que nenhuma forma leu: a primeira fica como esta, e as outras sao chute."""
     if first:
         return _literal_text(line), False
     words = _SUGGEST_WORDS_RE.match(line) is not None
