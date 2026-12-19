@@ -460,18 +460,25 @@ def match_patterns(
     return None, misses
 
 
-def apply_to_block(patterns: Sequence[HeaderPattern], lines: Sequence[str]) -> tuple[list[str], int] | None:
+def apply_to_block(
+    patterns: Sequence[HeaderPattern], lines: Sequence[str], start: int = 0
+) -> tuple[list[str], int] | None:
     """O bloco selecionado com o cabecalho que o padrao le no lugar das linhas impressas.
 
     Devolve as linhas novas e quantas tags entraram, ou None quando nenhum padrao le o
-    bloco a partir da primeira linha. O enfeite que estava entre as linhas do cabecalho
-    e o que vinha depois dele na selecao ficam, como na conversao de livro. Sem o separador
-    `=== ===` da conversao: o bloco `[Tag "valor"]` sozinho ja abre a partida no editor.
+    bloco. `start` e a linha do bloco onde o padrao comeca: as de cima (`***`, linha em
+    branco) a pessoa deixou fora dele, e elas ficam no texto. Como na conversao de livro,
+    vale o primeiro cabecalho de cima para baixo: outro padrao do projeto pode ler desde
+    uma delas. Tambem como la, o enfeite que estava entre as linhas do cabecalho e o que
+    vinha depois dele na selecao ficam. Sem o separador `=== ===` da conversao: o bloco
+    `[Tag "valor"]` sozinho ja abre a partida no editor.
     """
-    match, _misses = match_patterns(patterns, lines, 0)
-    if match is None:
-        return None
-    return [*match.header_lines(), *match.filler, *lines[match.end :]], len(match.headers)
+    for index in range(start + 1):
+        match, _misses = match_patterns(patterns, lines, index)
+        if match is not None:
+            new_lines = [*lines[:index], *match.header_lines(), *match.filler, *lines[match.end :]]
+            return new_lines, len(match.headers)
+    return None
 
 
 def document_lines(text: str) -> list[str]:

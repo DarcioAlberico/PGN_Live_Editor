@@ -142,6 +142,22 @@ class DialogTests(unittest.TestCase):
         self.assertEqual("fora do padrão", self.dialog.table.item(3, COL_READS).text())
         self.assertEqual(3, len(self.dialog.pattern().lines))
 
+    def test_the_example_is_read_from_the_line_where_the_pattern_starts(self):
+        dialog = HeaderPatternDialog(BOOK.split("\n")[1:6], BOOK, example_start=1)  # com a linha em branco de cima
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(1, dialog.pattern_row())
+        self.assertIn("O exemplo selecionado é lido.", dialog.lbl_summary.text())
+
+        # A linha que a pessoa esvazia tambem sai do padrao: o exemplo passa a comecar na de baixo.
+        dialog.set_line(1, "")
+        dialog.refresh()
+        self.assertEqual(2, dialog.pattern_row())
+        self.assertIn("O exemplo selecionado é lido.", dialog.lbl_summary.text())
+
+        dialog.set_line(2, "Jogo {Round}")
+        dialog.refresh()
+        self.assertIn("O padrão não lê o exemplo selecionado.", dialog.lbl_summary.text())
+
     def test_the_name_goes_into_the_pattern(self):
         self.dialog.txt_name.setText("Livro X")
         self.dialog.refresh()
@@ -293,6 +309,25 @@ class WindowTests(unittest.TestCase):
 
         self.window.editor_panel.text_edit.undo()
         self.assertEqual(BOOK, self.window.editor_panel.document_text())
+
+    def test_the_lines_left_out_above_the_pattern_stay_and_the_block_becomes_the_header(self):
+        for lead in ("***\n", "\n", "\n***\n\n", "{ PDF página 3 }\n"):
+            with self.subTest(lead=lead):
+                before = "1.d4 d5 1-0\n\n" + lead
+                text = before + "Ferraz,G – Quintela,A\nLisboa 1985\n1.e4 e5 1-0"
+                self.window.editor_panel.load_document_text(text)
+                self.select(len("1.d4 d5 1-0\n\n"), text.index("1985"))
+                with mock.patch.object(
+                    HeaderPatternDialog, "exec", return_value=HeaderPatternDialog.DialogCode.Accepted
+                ):
+                    trigger(self.window, ACTION)
+
+                header = '[Site "Lisboa"]\n[Date "1985.??.??"]\n[White "Ferraz,G"]\n[Black "Quintela,A"]\n\n'
+                self.assertEqual(before + header + "1.e4 e5 1-0", self.window.editor_panel.document_text())
+                self.assertIn("virou cabeçalho (4 tags)", self.messages[-1])
+
+                self.window.editor_panel.text_edit.undo()
+                self.assertEqual(text, self.window.editor_panel.document_text())
 
     def test_a_pattern_that_does_not_read_the_block_leaves_the_text(self):
         self.select_example()
