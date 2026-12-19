@@ -3536,6 +3536,15 @@ da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
 > - **Em aberto:** na janela, quando a seleção começa por uma linha fora do padrão (`***` ou linha
 >   em branco), o padrão é gravado e lê o livro, mas o diálogo diz que ele não lê o exemplo e o
 >   bloco selecionado não vira cabeçalho. Com a linha em branco já era assim antes.
+>   Corrigido em 2026-12-19, no bloco abaixo.
+
+> **A seleção que começa fora do padrão: corrigida em 2026-12-19.**
+>
+> - O diálogo confere o exemplo, e a janela troca o bloco, a partir da linha onde o padrão
+>   começa, e não mais da primeira linha selecionada. As linhas de cima (`***`, linha em branco,
+>   marcador de página, ou a que a pessoa esvaziou na tabela) ficam no texto, acima do cabeçalho.
+> - Como na conversão de livro, vale o primeiro cabeçalho de cima para baixo: um padrão já
+>   gravado no projeto que lê desde uma linha de cima continua valendo.
 
 ## Fase 83 — O modo agente
 
