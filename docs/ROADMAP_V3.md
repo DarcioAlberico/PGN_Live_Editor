@@ -3493,6 +3493,21 @@ da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
 >   aberto: o padrão é gravado e o texto fica como estava, com aviso na barra de status.
 > - **Testes:** 2 em `test_header_patterns.py`, 2 em `test_header_pattern_ui.py` (com o Ctrl+Z).
 
+> **A sugestão do padrão volta para baixo do portão do CRAP: feito em 2026-12-18.**
+>
+> - O CI do `master` ficou vermelho desde o push das regras da sugestão: o portão do CRAP em
+>   `core/` (R-908) pegou `_suggest_line` (complexidade 34), `suggest_pattern` (19) e
+>   `_beside_year` (10), todas com 100% de cobertura.
+> - `_suggest_line` virou uma lista de leitores, um por forma (`_read_year`, `_read_number`,
+>   `_read_eco`, `_read_event`, `_read_title`, `_read_players`, `_read_opening`,
+>   `_read_annotator`), tentados na mesma ordem de antes, e o chute da linha que ninguém leu
+>   (`_guess_line`). A ordem continua decidindo a linha de duas formas: `D61` e `Moscow 1960`
+>   antes do título.
+> - `suggest_pattern` passou o enfeite e a montagem de cada linha para `_left_out` e
+>   `_suggested`; `_beside_year` virou `_year_above` ou `_year_below`.
+> - Sem mudança de comportamento: os testes da sugestão não mudaram. A maior complexidade do
+>   módulo agora é 9; o portão mede 0 funções com CRAP ≥ 10 em `core/`.
+
 ## Fase 83 — O modo agente
 
 A Fase 78 deixou o modo agente para o fim: saída JSON e comandos estáveis, para o Claude
