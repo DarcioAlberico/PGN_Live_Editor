@@ -98,14 +98,16 @@ class HeaderPatternDialog(QDialog):
     ):
         super().__init__(parent)
         self.example_lines = list(example_lines)
-        #: A linha do documento onde o exemplo comeca: e ali que a previa confere se o
-        #: padrao le o proprio exemplo.
+        #: A linha do documento onde o exemplo comeca. O padrao pode comecar mais abaixo
+        #: (`pattern_row`), e e la que a previa confere se ele le o proprio exemplo.
         self.example_start = example_start
         self.document_text = document_text
         self.document_lines = document_lines(document_text)
         self.existing = list(existing)
         self._pattern: HeaderPattern | None = None
         self._bad_rows: list[int] = []
+        #: A linha da tabela onde o padrao comeca (`pattern_row`).
+        self._pattern_row = 0
         #: A sugestao por regra, linha a linha: a IA so troca a linha que ainda esta igual a ela.
         self._rule = suggest_pattern(self.example_lines)
         self._ask_ai = ask_ai
@@ -258,9 +260,10 @@ class HeaderPatternDialog(QDialog):
             lines, bad_rows = self._read_rows()
         finally:
             self.table.blockSignals(False)
+        self._pattern_row = next(iter(lines), 0)
         try:
             name = self.txt_name.text().strip()
-            self._pattern = HeaderPattern(lines=tuple(lines), name=name) if lines else None
+            self._pattern = HeaderPattern(lines=tuple(lines.values()), name=name) if lines else None
             error = "" if lines else "O padrão não tem nenhuma linha: escreva o padrão de ao menos uma."
         except HeaderPatternError as exc:
             self._pattern, error = None, str(exc)
@@ -275,9 +278,9 @@ class HeaderPatternDialog(QDialog):
         self.ok_button.setEnabled(self._pattern is not None and not bad_rows)
         self._show_preview()
 
-    def _read_rows(self) -> tuple[list[PatternLine], list[int]]:
-        """A coluna Le, linha a linha; devolve as linhas do padrao que dao para ler, e as que nao."""
-        lines: list[PatternLine] = []
+    def _read_rows(self) -> tuple[dict[int, PatternLine], list[int]]:
+        """A coluna Le, linha a linha; devolve as linhas do padrao que dao para ler (por linha da tabela), e as que nao."""
+        lines: dict[int, PatternLine] = {}
         bad_rows: list[int] = []
         for row, (printed, text, optional) in enumerate(self.rows()):
             reads = self._cell(row, COL_READS)
@@ -290,7 +293,7 @@ class HeaderPatternDialog(QDialog):
                 self._paint(reads, str(exc), COLOR_ERROR)
                 bad_rows.append(row)
                 continue
-            lines.append(line)
+            lines[row] = line
             values = line.read(printed)
             if values is None:
                 self._paint(reads, "não lê esta linha", COLOR_WARNING)
@@ -319,7 +322,8 @@ class HeaderPatternDialog(QDialog):
             self.lbl_summary.setText("Sem padrão válido, sem prévia.")
             return
         scan = scan_text(self.document_text, patterns)
-        example = self._pattern.match_at(self.document_lines, self.example_start) if self._pattern else None
+        example_line = self.example_start + self._pattern_row
+        example = self._pattern.match_at(self.document_lines, example_line) if self._pattern else None
         reads_example = isinstance(example, PatternMatch)
         self.lbl_summary.setText(
             f"No livro inteiro: {len(scan.matches)} bloco(s) lido(s), {len(scan.misses)} quase. "
@@ -437,6 +441,10 @@ class HeaderPatternDialog(QDialog):
 
     def pattern(self) -> HeaderPattern | None:
         return self._pattern
+
+    def pattern_row(self) -> int:
+        """A linha do exemplo (contada de 0) onde o padrao comeca: as de cima ficaram fora dele."""
+        return self._pattern_row
 
     def patterns_to_save(self) -> list[HeaderPattern]:
         """O que o projeto guarda: os de antes e este, ou so este. Nada com linha por corrigir."""

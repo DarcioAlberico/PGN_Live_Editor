@@ -252,20 +252,23 @@ class EditCommands(Controller):
         state.header_patterns = [pattern_to_json(pattern) for pattern in chosen]
         self.session.mark_dirty()
         saved = f"Padrão de cabeçalho gravado no projeto ({len(state.header_patterns)} no total)."
-        applied = self.apply_pattern_to_selection(text, first_line, lines, chosen)
+        applied = self.apply_pattern_to_selection(text, first_line, lines, chosen, dialog.pattern_row())
         self.window.report(f"{saved} {applied} A conversão de livro (Ctrl+Shift+L) passa a usá-lo no resto.")
 
-    def apply_pattern_to_selection(self, text: str, first_line: int, lines: list[str], patterns) -> str:
+    def apply_pattern_to_selection(
+        self, text: str, first_line: int, lines: list[str], patterns, pattern_row: int
+    ) -> str:
         """O bloco que ensinou o padrao vira o cabecalho que ele le, num Ctrl+Z so.
 
         Gravar e aplicar no mesmo gesto: antes o padrao so ia para o projeto, e a pessoa
         esperava ver as tags no PGN sem passar pela conversao de livro. So o bloco
         selecionado muda; o resto do livro espera o Ctrl+Shift+L, que converte os lances
-        tambem.
+        tambem. As linhas do bloco acima de `pattern_row` a pessoa deixou fora do padrao,
+        e elas ficam como estao.
         """
         if self.editor.document_text() != text:
             return "O texto mudou enquanto o diálogo estava aberto; o bloco ficou como estava."
-        applied = apply_to_block(patterns, lines)
+        applied = apply_to_block(patterns, lines, pattern_row)
         if applied is None:
             return "O padrão não lê o bloco selecionado; o bloco ficou como estava."
         new_lines, tags = applied

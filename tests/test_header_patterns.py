@@ -235,6 +235,23 @@ class BlockTests(unittest.TestCase):
     def test_a_block_the_patterns_do_not_read_from_its_first_line_stays(self):
         self.assertIsNone(apply_to_block([BOOK_PATTERN], ["Capitulo 3", "12", "A – B", "Lisboa 1960"]))
 
+    def test_the_lines_above_the_start_of_the_pattern_stay_where_they_are(self):
+        players = HeaderPattern(lines=(PatternLine("{White} – {Black}"),))
+        header = ['[White "A"]', '[Black "B"]', ""]
+        self.assertEqual(
+            (["", "***", *header, "1.e4"], 2), apply_to_block([players], ["", "***", "A – B", "1.e4"], start=2)
+        )
+        # Abaixo de `start` nao se procura: o padrao que nao le a linha dele nao le o bloco.
+        self.assertIsNone(apply_to_block([players], ["***", "Capitulo 3", "A – B"], start=1))
+
+    def test_another_pattern_may_read_from_a_line_above_the_start(self):
+        players = HeaderPattern(lines=(PatternLine("{White} – {Black}"),))
+        numbered = HeaderPattern(lines=(PatternLine("Jogo {Round}"), PatternLine("{White} – {Black}")))
+        self.assertEqual(
+            (['[Round "3"]', '[White "A"]', '[Black "B"]', "", "1.e4"], 3),
+            apply_to_block([numbered, players], ["Jogo 3", "A – B", "1.e4"], start=1),
+        )
+
 
 class AnyLineTests(unittest.TestCase):
     """`{_}` sozinho numa linha: a linha impressa que muda de partida para partida."""
