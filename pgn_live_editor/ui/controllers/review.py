@@ -21,6 +21,7 @@ from ...core.text_ops import OperationResult, TextEdit
 from ...services.dictionary_service import DictionaryService
 from ..dictionary_dialog import DictionaryDialog
 from .base import Controller
+from .pdf_diagram import same_pdf
 
 # O inventario e auxiliar para auditoria e cria um dicionario por token.
 # Faze-lo automaticamente num livro de milhoes de caracteres trava a interface
@@ -97,21 +98,39 @@ class ReviewController(Controller):
         self.panel.table.setFocus()
 
     def focus_record(self, record: RecognitionRecord):
-        start, end = record.source.start, record.source.end
-        if start >= 0 and end > start:
-            self.editor.focus_span(start, end)
-        page = record.source.page
-        pdf_path = record.source.pdf_path or self.state.pdf_path
+        source = record.source
+        if 0 <= source.start < source.end:
+            self.editor.focus_span(source.start, source.end)
+        if source.page is not None:
+            self._show_page(source.pdf_path or self.state.pdf_path, max(0, source.page - 1))
+
+    def _show_page(self, book: str, page: int) -> None:
+        """A pagina do livro do item; com outro PDF aberto, abre o livro certo."""
         pdf = self.window.pdf_panel
-        if page is not None:
-            if not pdf.has_document() and pdf_path:
-                problem = pdf.open_pdf(Path(pdf_path), max(0, page - 1))
-                if problem:
-                    self.window.report(problem)
-            elif pdf.has_document():
-                pdf.go_to_page(max(0, page - 1))
-            if pdf.has_document():
-                pdf.setVisible(True)
+        if book and not self._is_open(Path(book)):
+            problem = self._open_book(Path(book), page)
+            if problem:
+                self.window.report(problem)
+        elif pdf.has_document():
+            pdf.go_to_page(page)
+            pdf.setVisible(True)
+
+    def _is_open(self, book: Path) -> bool:
+        current = self.window.pdf_panel.path
+        if current is None:
+            return False
+        if book.is_file():
+            return book.resolve() == current.resolve()
+        return same_pdf(book, current)  # o livro mudou de pasta: vale o nome
+
+    def _open_book(self, book: Path, page: int) -> str:
+        """Abre o livro e devolve o problema, ou vazio. Livro que sumiu nao fecha o PDF aberto."""
+        pdf = self.window.pdf_panel
+        if not book.is_file():
+            return f"O item é de {book.name}, que não foi encontrado."
+        if pdf.is_reading_range:
+            return f"O item é de {book.name}; termine ou cancele a leitura do intervalo para abri-lo."
+        return pdf.open_pdf(book, page)
 
     def _store(self, records: list[RecognitionRecord], changed: int) -> None:
         self.state.recognition_records = records

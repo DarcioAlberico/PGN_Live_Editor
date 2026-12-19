@@ -47,6 +47,7 @@ class ReviewFocusTests(unittest.TestCase):
         self.addCleanup(self._temp.cleanup)
         self.tmp = Path(self._temp.name)
         self.book = write_pdf(self.tmp / "livro.pdf", [["Pagina um"], ["Pagina dois"], ["Pagina tres"]])
+        self.other = write_pdf(self.tmp / "outro.pdf", [["Outro um"], ["Outro dois"]])
         with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
             self.window = MainWindow()
         self.addCleanup(self.window.deleteLater)
@@ -121,6 +122,78 @@ class ReviewFocusTests(unittest.TestCase):
         self.choose(record(page=2, pdf_path=self.book))
 
         self.assertEqual([], opened)
+
+    def test_another_open_book_gives_way_to_the_book_of_the_record(self):
+        """Antes a pagina 2 era a do livro aberto, qualquer que fosse, sem aviso."""
+        self.pdf.open_pdf(self.other)
+        self.pdf.setVisible(False)
+
+        self.choose(record(page=2, pdf_path=self.book))
+
+        self.assertEqual(self.book, self.pdf.path)
+        self.assertEqual(1, self.pdf.current_page())
+        self.assertIn("Pagina dois", self.pdf.txt_page.toPlainText())
+        self.assertFalse(self.pdf.isHidden())
+        self.assertEqual("Nf3", self.selected_text())
+
+    def test_two_books_with_the_same_file_name_are_not_confused(self):
+        folder = self.tmp / "outra-pasta"
+        folder.mkdir()
+        self.pdf.open_pdf(write_pdf(folder / self.book.name, [["Alheia um"], ["Alheia dois"]]))
+
+        self.choose(record(page=2, pdf_path=self.book))
+
+        self.assertEqual(self.book, self.pdf.path)
+        self.assertIn("Pagina dois", self.pdf.txt_page.toPlainText())
+
+    def test_a_book_that_moved_is_the_open_one_with_its_name(self):
+        """O projeto guarda o caminho antigo; o livro aberto na pasta nova e o mesmo."""
+        messages = status_messages(self.window)
+        self.pdf.open_pdf(self.book)
+
+        self.choose(record(page=3, pdf_path=self.tmp / "pasta-antiga" / self.book.name))
+
+        self.assertEqual(self.book, self.pdf.path)
+        self.assertEqual(2, self.pdf.current_page())
+        self.assertEqual([], messages)
+
+    def test_a_book_that_is_gone_does_not_close_the_open_one_nor_turn_its_page(self):
+        self.pdf.open_pdf(self.other)
+        messages = status_messages(self.window)
+
+        self.choose(record(page=2, pdf_path=self.tmp / "sumiu.pdf"))
+
+        self.assertEqual(self.other, self.pdf.path)
+        self.assertEqual(0, self.pdf.current_page())
+        self.assertTrue(any("sumiu.pdf" in message for message in messages), messages)
+        self.assertEqual("Nf3", self.selected_text())
+
+    def test_a_book_that_is_not_a_pdf_is_reported(self):
+        broken = self.tmp / "quebrado.pdf"
+        broken.write_bytes(b"isto nao e um PDF")
+        messages = status_messages(self.window)
+
+        self.choose(record(page=2, pdf_path=broken))
+
+        self.assertTrue(any("quebrado.pdf" in message for message in messages), messages)
+        self.assertEqual("Nf3", self.selected_text())
+
+    def test_a_range_being_read_is_not_thrown_away_by_a_click(self):
+        """Trocar de PDF cancela a leitura do intervalo; o clique na fila avisa e espera."""
+        self.pdf.open_pdf(write_pdf(self.tmp / "escaneado.pdf", [[""], [""]]))
+        messages = status_messages(self.window)
+        with (
+            mock.patch.object(self.pdf, "_text_ocr_available", True),
+            mock.patch.object(self.pdf._range_ocr, "submit"),
+        ):
+            self.pdf.read_range_with_ocr(0, 1)
+            self.assertTrue(self.pdf.is_reading_range)
+
+            self.choose(record(page=2, pdf_path=self.book))
+
+        self.assertTrue(self.pdf.is_reading_range)
+        self.assertEqual("escaneado.pdf", self.pdf.path.name)
+        self.assertTrue(any("livro.pdf" in message for message in messages), messages)
 
     def test_page_zero_goes_to_the_first_page(self):
         self.pdf.open_pdf(self.book, 2)
