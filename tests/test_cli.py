@@ -21,6 +21,14 @@ import _isolation  # noqa: F401
 import chess.pgn
 
 from pgn_live_editor import cli
+from pgn_live_editor.core.issues import (
+    ACTION_ACCEPT,
+    ACTION_IGNORE,
+    MOVE_NUMBER_MISMATCH,
+    SUSPECT_BLUNDER,
+    Candidate,
+    Issue,
+)
 from pgn_live_editor.services import engine_service
 from pgn_live_editor.services.engine_service import EngineUnavailable, ScanReport
 from pgn_live_editor.services.project_service import Project, load_project, save_project
@@ -120,6 +128,57 @@ class VerifyTests(TempDirTest):
         )
         self.assertIn("Qd7", problem["candidatos"])
         self.assertEqual(payload["alertas"]["error"], sum(p["severidade"] == "error" for p in payload["problemas"]))
+
+    def test_json_carries_what_an_agent_needs_to_act_on_the_finding(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+
+        payload = json.loads(run("verificar", str(source), "--json")[1])
+
+        first, cascade = payload["problemas"][:2]
+        self.assertEqual(cli.JSON_VERSION, payload["versao"])
+        # Os offsets contam os caracteres do arquivo como lido, `\r` incluido.
+        self.assertEqual("Qz7", source.read_bytes().decode("utf-8")[first["inicio"] : first["fim"]])
+        self.assertEqual("Qz7", first["trecho"])
+        self.assertEqual(f"{first['inicio']}:{first['fim']}:UNRECOGNIZED_MOVE", first["id"])
+        self.assertEqual(["aceitar", "ignorar", "comentar"], first["acoes"])
+        suggestion = first["sugestoes"][0]
+        self.assertEqual(("Qd7", "Qd7", "levenshtein"), (suggestion["lance"], suggestion["texto"], suggestion["fonte"]))
+        self.assertTrue(0 < suggestion["confianca"] <= 1)
+        self.assertEqual("rnbqkbnr/ppp1pppp/8/3p4/2PP4/8/PP2PPPP/RNBQKBNR b KQkq - 0 2", first["fen"])
+        self.assertIn("dxc4", first["legais"])
+        self.assertFalse(first["cascata"])
+        self.assertEqual(
+            ("e3", True, None, None), (cascade["trecho"], cascade["cascata"], cascade["fen"], cascade["legais"])
+        )
+
+    def test_the_excerpt_is_the_text_as_written_even_when_the_reading_normalizes_it(self):
+        source = self.write("mate.pgn", '[Event "A"]\n\n1. e4 e5 2. Nf3 Qz7++ 1-0\n')
+
+        problem = json.loads(run("verificar", str(source), "--idioma", "en", "--json")[1])["problemas"][0]
+
+        self.assertEqual(("Qz7#", "Qz7++"), (problem["texto"], problem["trecho"]))
+
+    def test_with_json_a_usage_error_also_comes_out_as_an_object(self):
+        code, out, err = run("verificar", str(self.dir / "nao-existe.txt"), "--json")
+
+        payload = json.loads(out)
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertEqual((cli.JSON_VERSION, "verificar", False), (payload["versao"], payload["comando"], payload["ok"]))
+        self.assertIn("Arquivo não encontrado", payload["erro"])
+        self.assertIn("Arquivo não encontrado", err)
+
+    def test_the_chosen_game_and_no_cascade_narrow_the_list(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+
+        _code, second, _err = run("verificar", str(source), "--partida", "2", "--json")
+        code, first, _err = run("verificar", str(source), "--partida", "1", "--json")
+        _code, roots, _err = run("verificar", str(source), "--sem-cascata", "--json")
+
+        self.assertEqual(
+            (1, ["Qz7", "e3"]), (json.loads(second)["partidas"], [p["texto"] for p in json.loads(second)["problemas"]])
+        )
+        self.assertEqual((cli.EXIT_OK, []), (code, json.loads(first)["problemas"]))
+        self.assertEqual(["Qz7"], [p["texto"] for p in json.loads(roots)["problemas"]])
 
     def test_a_clean_game_exits_zero(self):
         code, out, _err = run("verificar", str(self.write("limpa.pgn", CLEAN_GAME)))
@@ -419,6 +478,143 @@ class _FakeSession:
 
     def evaluate(self, _board):
         return 0
+
+
+class ApplyTests(TempDirTest):
+    def first_error(self, source: Path) -> dict:
+        return json.loads(run("verificar", str(source), "--json")[1])["problemas"][0]
+
+    def actions(self, *actions: object) -> Path:
+        return self.write("acoes.json", json.dumps(list(actions)))
+
+    def test_accepting_the_suggestion_fixes_the_text_in_a_new_file(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+        target = self.dir / "consertado.pgn"
+        actions = self.actions({"acao": "aceitar", "id": self.first_error(source)["id"]})
+
+        code, out, _err = run("aplicar", str(source), "-o", str(target), "--acoes", str(actions), "--json")
+
+        payload = json.loads(out)
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertEqual((2, 0, str(target)), (payload["erros_antes"], payload["erros_depois"], payload["saida"]))
+        self.assertEqual(
+            [{"n": 1, "acao": "aceitar", "alvo": actions_id(actions), "mudanca": "Qz7 -> Qd7"}], payload["aplicadas"]
+        )
+        self.assertIn("2. c4 Qd7 3. e3", target.read_text(encoding="utf-8"))
+        self.assertIn("Qz7", source.read_text(encoding="utf-8"), "a entrada fica como estava")
+
+    def test_the_actions_come_from_standard_input_too(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+        target = self.dir / "consertado.pgn"
+        listing = json.dumps({"acoes": [{"acao": "comentar", "id": self.first_error(source)["id"]}]})
+
+        with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(listing.encode("utf-8")))):
+            code, out, _err = run("aplicar", str(source), "-o", str(target))
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertIn("{Qz7}", target.read_text(encoding="utf-8"))
+        self.assertEqual(f"Gravado em {target}", out.splitlines()[-1])
+
+    def test_ignore_and_learn_are_kept_in_the_new_project(self):
+        # `Cf3` em portugues e lido como `Nf3` (AUTO_CORRECTED): e o alerta que oferece aprender.
+        source = self.project("livro.plez", '[Event "A"]\n\n1. e4 e5 2. Cf3 Zz9 1-0\n', "pt")
+        target = self.dir / "novo.plez"
+        problems = json.loads(run("verificar", str(source), "--json")[1])["problemas"]
+        by_text = {problem["texto"]: problem for problem in problems}
+        actions = self.actions(
+            {"acao": "ignorar", "id": by_text["Zz9"]["id"]},
+            {"acao": "aprender", "id": by_text["Cf3"]["id"]},
+        )
+
+        code, out, _err = run("aplicar", str(source), "-o", str(target), "--acoes", str(actions), "--json")
+
+        payload = json.loads(out)
+        project = load_project(target)
+        self.assertEqual((cli.EXIT_OK, []), (code, payload["recusadas"]))
+        self.assertIn("Zz9", project.state.ignored_issue_tokens)
+        self.assertEqual([("Cf3", "Nf3")], [(entry.pattern, entry.replacement) for entry in project.dictionary.entries])
+        self.assertEqual(0, payload["erros_depois"])
+        self.assertEqual([], load_project(source).state.ignored_issue_tokens, "a entrada fica como estava")
+
+    def test_when_every_action_is_refused_nothing_is_written(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+        target = self.dir / "consertado.pgn"
+        actions = self.actions({"acao": "aceitar", "id": "0:1:NADA"}, {"acao": "ignorar", "id": "0:1:NADA"})
+
+        code, out, _err = run("aplicar", str(source), "-o", str(target), "--acoes", str(actions), "--json")
+
+        payload = json.loads(out)
+        self.assertEqual(cli.EXIT_PROBLEMS, code)
+        self.assertEqual(
+            (None, [], [1, 2]), (payload["saida"], payload["aplicadas"], [r["n"] for r in payload["recusadas"]])
+        )
+        self.assertEqual((2, 2), (payload["erros_antes"], payload["erros_depois"]))
+        self.assertFalse(target.exists())
+
+    def test_a_refused_action_is_one_line_in_the_text_output(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+        actions = self.actions({"acao": "aceitar", "id": self.first_error(source)["id"]}, {"acao": "voar"})
+
+        code, out, _err = run("aplicar", str(source), "-o", str(self.dir / "x.pgn"), "--acoes", str(actions))
+
+        self.assertEqual(cli.EXIT_PROBLEMS, code)
+        self.assertTrue(out.splitlines()[0].startswith(f"{source}: ação 2 (voar) recusada: ação desconhecida"))
+        self.assertEqual("1 de 2 ação(ões) aplicada(s); erros: 2 -> 0", out.splitlines()[1])
+
+    def test_usage_errors(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+        project = self.project("p.plez", TWO_GAMES, "en")
+        good = str(self.actions([]))
+        cases = (
+            (["aplicar", str(source), "-o", str(source), "--acoes", good], "próprio arquivo de entrada"),
+            (["aplicar", str(project), "-o", str(self.dir / "p.pgn"), "--acoes", good], "Projeto grava projeto"),
+            (["aplicar", str(source), "-o", str(self.dir / "t.plez"), "--acoes", good], "Projeto grava projeto"),
+            (
+                ["aplicar", str(source), "-o", str(self.dir / "t.pgn"), "--acoes", str(self.write("r.json", "{"))],
+                "não são JSON",
+            ),
+            (
+                ["aplicar", str(source), "-o", str(self.dir / "t.pgn"), "--acoes", str(self.write("o.json", "{}"))],
+                "lista JSON",
+            ),
+        )
+        for argv, message in cases:
+            with self.subTest(message=message):
+                code, _out, err = run(*argv)
+
+                self.assertEqual(cli.EXIT_USAGE, code)
+                self.assertIn(message, err)
+
+    def test_the_output_is_required(self):
+        with mock.patch.object(sys, "stderr", io.StringIO()):
+            code, _out, _err = run("aplicar", str(self.write("duas.pgn", TWO_GAMES)))
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+
+
+def actions_id(path: Path) -> str:
+    return json.loads(path.read_text(encoding="utf-8"))[0]["id"]
+
+
+class FindingTests(unittest.TestCase):
+    def test_a_suggestion_says_the_text_that_accepting_writes(self):
+        candidate = Candidate("Nf3", 0.5, "ocr", "lance que faltava", replacement="Nf3 e5")
+        issue = Issue("warning", MOVE_NUMBER_MISMATCH, "m", 10, 12, "e5", [candidate], [ACTION_ACCEPT])
+
+        entry = cli.Finding(1, 1, 1, issue).as_dict()
+
+        self.assertEqual([{"lance": "Nf3", "texto": "Nf3 e5", "confianca": 0.5, "fonte": "ocr"}], entry["sugestoes"])
+        self.assertEqual(["aceitar"], entry["acoes"])
+
+    def test_engine_findings_offer_no_action(self):
+        issue = Issue("warning", SUSPECT_BLUNDER, "m", 0, 2, "e5", actions=[ACTION_ACCEPT, ACTION_IGNORE])
+
+        self.assertEqual([], cli.Finding(1, 1, 1, issue).as_dict()["acoes"])
+
+    def test_a_finding_off_a_move_has_no_position(self):
+        entry = cli.Finding(1, 1, 1, Issue("info", "X", "m", 0, 1)).as_dict()
+
+        self.assertEqual((None, None), (entry["fen"], entry["legais"]))
 
 
 class EngineTests(TempDirTest):

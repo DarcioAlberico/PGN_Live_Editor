@@ -73,6 +73,7 @@ uv run pgn-live-editor motor partida.pgn --partida 3 --tempo 200  # conferência
 uv run pgn-live-editor ia testar                                  # a IA local responde?
 uv run pgn-live-editor consertar livro.plez --limite 20           # a IA propõe leituras de recusas
 uv run pgn-live-editor cabecalhos livro.txt --padrao-cabecalho p.json  # o que o padrão de cabeçalho lê
+uv run pgn-live-editor aplicar livro.plez -o livro-2.plez --acoes acoes.json  # ações de um agente
 uv run pgn-live-editor --ajuda
 ```
 
@@ -84,8 +85,8 @@ uv run pgn-live-editor --ajuda
 - **Saída:** um alerta por linha, no formato `arquivo:linha:coluna: severidade CÓDIGO: mensagem`.
   Com `--json` sai um objeto só, para outro programa ler.
 - **Código de saída:** 0 sem problema; 1 quando o `verificar` acha erro, a IA não responde ou
-  o padrão de cabeçalho não lê bloco nenhum;
-  2 para entrada ou opção inválida.
+  o padrão de cabeçalho não lê bloco nenhum ou o `aplicar` recusa uma ação; 2 para entrada ou
+  opção inválida.
 
 ### IA
 
@@ -167,7 +168,8 @@ mostra cada linha impressa ao lado do padrão que ele sugere, e a coluna **Lê**
 linha do padrão lê ali. Corrija o que a sugestão errou: embaixo, a prévia conta os blocos que
 o padrão lê no livro inteiro e lista os que **quase** casaram. Duplo clique leva o editor até
 o bloco. **Gravar no projeto** guarda o padrão (somado aos que o projeto já tem, ou no lugar
-deles), e a conversão de livro (Ctrl+Shift+L) passa a usá-lo. O texto não muda até a conversão.
+deles) e troca as linhas selecionadas pelas tags que ele lê; um Ctrl+Z desfaz a troca. No resto
+do livro, a conversão de livro (Ctrl+Shift+L) passa a usá-lo.
 
 **Com a IA:** com um modelo local gravado (`ia testar --salvar`), o diálogo ganha
 **Sugerir com a IA**. Ela recebe o exemplo e alguns cabeçalhos do livro que o padrão quase
@@ -202,6 +204,74 @@ padrão ou uma lista deles, para o livro que muda de formato:
 ```
 
 `--padrao-cabecalho` também aceita um `.plez` que já tenha um padrão gravado.
+
+### Modo agente
+
+O Claude Code, o Codex ou outro agente dirigem o programa pela linha de comando. Eles leem os
+alertas com `verificar --json`, decidem o que fazer e mandam as decisões ao `aplicar`, que
+faz os mesmos gestos do painel de alertas da janela.
+
+```powershell
+uv run pgn-live-editor verificar livro.plez --json --so-erros --sem-cascata --partida 12
+uv run pgn-live-editor aplicar livro.plez -o livro-2.plez --acoes acoes.json --json
+```
+
+Cada alerta do `--json` traz:
+
+- `id` (`inicio:fim:codigo`): o nome do alerta para o `aplicar`;
+- `inicio` e `fim`: a posição no texto, em caracteres contados de 0, com o `\r` das quebras
+  de linha do arquivo;
+- `trecho`: o texto como está no arquivo (o `texto` pode vir normalizado: `Qz7#` por `Qz7++`);
+- `cascata`: verdadeiro quando o alerta só existe por causa de uma recusa antes dele. Ele
+  some quando essa recusa é consertada;
+- `acoes`: o que o `aplicar` aceita para esse alerta;
+- `sugestoes`: os lances que a análise propõe, cada um com o texto que o aceitar grava, a
+  confiança e a fonte;
+- `fen` e `legais`: a posição antes do lance e os lances legais nela. Vêm vazios na cascata,
+  que não conhece a posição.
+
+Todo objeto do `--json` leva `versao: 1`. A versão sobe se um campo sumir ou mudar de
+sentido. Com `--json`, o erro de uso também sai como objeto, com `ok: false` e `erro`.
+`--partida` (repetível) e `--sem-cascata` encurtam a lista: no livro maior, o `--json`
+inteiro tem 3 MB.
+
+As ações do `aplicar` são uma lista JSON, num arquivo (`--acoes`) ou na entrada padrão:
+
+```json
+[
+  {"acao": "aceitar", "id": "1234:1237:UNRECOGNIZED_MOVE"},
+  {"acao": "aceitar", "id": "2040:2043:UNRECOGNIZED_MOVE", "lance": "Nbd7"},
+  {"acao": "comentar", "id": "3100:3112:UNRECOGNIZED_MOVE"},
+  {"acao": "ignorar", "id": "4200:4203:UNRECOGNIZED_MOVE"},
+  {"acao": "aprender", "id": "5010:5013:AUTO_CORRECTED"},
+  {"acao": "trocar", "inicio": 6000, "fim": 6003, "trecho": "Ng6", "texto": "Ng5"}
+]
+```
+
+- `aceitar` grava a primeira sugestão, ou o `lance` pedido entre as sugestões. Para qualquer
+  outro texto, use `trocar`.
+- `comentar` envolve o trecho em chaves.
+- `ignorar` e `aprender` gravam no projeto e por isso só valem com `.plez`.
+- `trocar` põe `texto` no lugar do trecho de `inicio` a `fim`, se lá estiver o `trecho`
+  esperado.
+
+Uma ação só vale se o alerta ainda existe na análise da entrada e oferece essa ação. Se duas
+ações mexem no mesmo trecho, a segunda é recusada. Cada recusa volta com o número da ação e o
+motivo. O resultado vai sempre para um arquivo novo do mesmo tipo (`-o`), nunca para a
+entrada. Assim o agente trabalha em rodadas, de arquivo em arquivo, e confere cada uma com o
+`verificar`. O `aplicar` sai com 1 se recusou alguma ação; se recusou todas, não grava nada.
+
+Nos quatro livros de teste, um agente que só aceita a primeira sugestão de cada recusa fora da
+cascata levou o Hansen de 351 para 184 erros em três rodadas, e o Stonewall de 1 689 para 960.
+Aceitar sem olhar não garante que a leitura está certa: quem decide é o agente.
+
+**Privacidade.** O `verificar --json` traz trechos do livro. Com um agente na nuvem (Claude
+Code, Codex), esses trechos saem da máquina, como qualquer arquivo que ele leia. Com um
+modelo local, ficam nela.
+
+A skill pronta para o Claude Code está em `docs/agente/pgn-live-editor/SKILL.md`. Copie a pasta
+`pgn-live-editor` para `~/.claude/skills/`, ou para `.claude/skills/` na pasta dos livros. No
+Codex, o mesmo texto serve de `AGENTS.md` na pasta dos livros.
 
 A linha de comando é a do programa instalado pelo `uv` ou pelo `pip`. O `.exe` empacotado não
 tem console, e por isso não mostra o que ela escreve.

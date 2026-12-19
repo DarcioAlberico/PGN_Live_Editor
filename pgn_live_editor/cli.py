@@ -1,4 +1,4 @@
-"""Linha de comando: converter, verificar, exportar, motor, IA, recusas e cabecalhos, sem janela.
+"""Linha de comando: converter, verificar, exportar, motor, IA, recusas, cabecalhos e acoes, sem janela.
 
 Uso: ``pgn-live-editor <comando> [opcoes]``. Sem comando o programa abre a janela, como
 sempre; ``pgn-live-editor --ajuda`` lista os comandos.
@@ -12,6 +12,9 @@ A saida em texto e uma linha por achado, no formato dos compiladores
 (``arquivo:linha:coluna: severidade CODIGO: mensagem``); com ``--json`` sai um objeto so,
 para outro programa ler. Codigo de saida: 0 sem problema, 1 quando ha erro de leitura no
 texto (``verificar``) ou nada a gravar, 2 para entrada ou opcao invalida.
+
+O ``aplicar`` faz, pela lista de acoes que um agente (Claude Code, Codex) escreve, os gestos
+do painel de alertas: aceitar, comentar, ignorar, aprender, e a troca livre de um trecho.
 
 A IA e local por padrao; a nuvem (Claude) so entra com ``--provedor claude`` escrito na
 linha de comando, e a linha de comando avisa em ``stderr`` antes de mandar algo para la.
@@ -44,18 +47,27 @@ from .core.header_patterns import (
     scan_text,
     suggest_pattern,
 )
-from .core.issues import Issue
+from .core.issues import (
+    ACTION_ACCEPT,
+    ACTION_IGNORE,
+    ACTION_LEARN,
+    ACTION_TO_COMMENT,
+    ENGINE_ISSUE_CODES,
+    Issue,
+)
 from .core.notation_detect import detect_notation_locale
+from .core.parser import iter_moves
 from .core.substitutions import Dictionary
 
 if TYPE_CHECKING:
+    from .services.agent_actions import Plan
     from .services.ai_providers import AiSettings, Provider
     from .services.ai_repair import Proposal, Rejection
     from .services.engine_service import EngineSettings
     from .services.parse_worker import SegmentAnalysis
 
 #: Os comandos; qualquer outro primeiro argumento abre a janela.
-COMMANDS = ("converter", "verificar", "exportar", "motor", "ia", "consertar", "cabecalhos")
+COMMANDS = ("converter", "verificar", "exportar", "motor", "ia", "consertar", "cabecalhos", "aplicar")
 #: O que tambem cai aqui em vez de abrir a janela: o pedido de ajuda.
 HELP_FLAGS = ("-h", "--help", "--ajuda", "ajuda")
 
@@ -75,6 +87,16 @@ FORMATS = ("pgn", "html", "json", "texto")
 SUFFIX_BY_FORMAT = {"pgn": ".pgn", "html": ".html", "json": ".json", "texto": ".txt"}
 
 SEVERITY_ORDER = ("error", "warning", "info")
+
+#: Versao do contrato do `--json`: sobe so quando um campo some ou muda de sentido.
+JSON_VERSION = 1
+#: O nome de cada acao do alerta como o comando `aplicar` a recebe.
+ACTION_NAMES = {
+    ACTION_ACCEPT: "aceitar",
+    ACTION_TO_COMMENT: "comentar",
+    ACTION_IGNORE: "ignorar",
+    ACTION_LEARN: "aprender",
+}
 
 #: Mesma lista de `services.ai_providers.PROVIDERS`, sem importar o modulo para montar a ajuda.
 PROVIDER_CHOICES = ("ollama", "lmstudio", "claude")
@@ -101,6 +123,18 @@ class Document:
     from_project: bool = False
 
 
+def issue_id(issue: Issue) -> str:
+    """O nome do alerta para o `aplicar`: o trecho dele no texto e o codigo."""
+    return f"{issue.raw_start}:{issue.raw_end}:{issue.code}"
+
+
+def legal_sans(fen: str) -> list[str]:
+    import chess
+
+    board = chess.Board(fen)
+    return [board.san(move) for move in board.legal_moves]
+
+
 @dataclass(frozen=True)
 class Finding:
     """Um alerta com o lugar dele no texto analisado."""
@@ -109,18 +143,41 @@ class Finding:
     line: int
     column: int
     issue: Issue
+    #: O texto do documento no trecho do alerta, como esta: o `raw_text` pode vir normalizado.
+    excerpt: str = ""
+    #: A posicao antes do lance do alerta; vazia fora de lance e na cascata, que nao a conhece.
+    fen: str = ""
 
     def as_dict(self) -> dict[str, object]:
         issue = self.issue
+        # Os achados do motor nao sao da analise que o `aplicar` refaz: nenhuma acao vale para eles.
+        actions = [] if issue.code in ENGINE_ISSUE_CODES else issue.actions
         return {
+            "id": issue_id(issue),
             "partida": self.game,
             "linha": self.line,
             "coluna": self.column,
+            "inicio": issue.raw_start,
+            "fim": issue.raw_end,
             "severidade": issue.severity,
             "codigo": issue.code,
             "mensagem": issue.message,
             "texto": issue.raw_text,
+            "trecho": self.excerpt,
+            "cascata": issue.is_cascade,
+            "acoes": [ACTION_NAMES[action] for action in actions if action in ACTION_NAMES],
             "candidatos": [candidate.san for candidate in issue.candidates],
+            "sugestoes": [
+                {
+                    "lance": candidate.san,
+                    "texto": candidate.replacement or candidate.san,
+                    "confianca": round(candidate.confidence, 2),
+                    "fonte": candidate.source,
+                }
+                for candidate in issue.candidates
+            ],
+            "fen": self.fen or None,
+            "legais": legal_sans(self.fen) if self.fen else None,
         }
 
     def as_line(self, source: Path) -> str:
@@ -278,9 +335,21 @@ def locate(text: str, games: Iterable[tuple[SegmentAnalysis, Sequence[Issue]]]) 
     starts = _line_starts(text)
     findings: list[Finding] = []
     for analysis, issues in games:
+        moves = {move.san_start_index: move for move in iter_moves(analysis.ast.moves)}
         for issue in issues:
             line, column = _position(starts, issue.raw_start)
-            findings.append(Finding(game=analysis.segment.index + 1, line=line, column=column, issue=issue))
+            # Na cascata a posicao guardada e a de antes da primeira recusa, nao a deste lance.
+            move = None if issue.is_cascade else moves.get(issue.raw_start)
+            findings.append(
+                Finding(
+                    game=analysis.segment.index + 1,
+                    line=line,
+                    column=column,
+                    issue=issue,
+                    excerpt=text[issue.raw_start : issue.raw_end],
+                    fen=(move.parent_fen or "") if move else "",
+                )
+            )
     return findings
 
 
@@ -296,7 +365,7 @@ def _severity_counts(findings: Sequence[Finding]) -> dict[str, int]:
 
 def _emit(out: TextIO, as_json: bool, payload: dict[str, object], lines: Sequence[str]) -> None:
     if as_json:
-        out.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+        out.write(json.dumps({"versao": JSON_VERSION, **payload}, ensure_ascii=False, indent=2) + "\n")
         return
     for line in lines:
         out.write(line + "\n")
@@ -395,9 +464,13 @@ def cmd_verificar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     source = Path(args.entrada)
     document = read_document(source, args.idioma, err)
     analyses = analyze(document)
+    if args.partida:
+        analyses = _wanted_games(analyses, args.partida)
     findings = locate(document.text, [(analysis, analysis.ast.issues) for analysis in analyses])
     if args.so_erros:
         findings = [finding for finding in findings if finding.issue.severity == "error"]
+    if args.sem_cascata:
+        findings = [finding for finding in findings if not finding.issue.is_cascade]
     games, moves = _game_count(analyses)
     counts = _severity_counts(findings)
     payload: dict[str, object] = {
@@ -704,6 +777,85 @@ def cmd_consertar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_PROBLEMS if asked and len(failures) == len(asked) else EXIT_OK
 
 
+def _read_actions(spec: str) -> list[object]:
+    """A lista de acoes do arquivo, ou da entrada padrao com `-`; aceita tambem `{"acoes": [...]}`."""
+    data = sys.stdin.buffer.read() if spec == "-" else Path(spec).read_bytes()
+    try:
+        loaded = json.loads(data.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CliError(f"As ações não são JSON: {exc}") from exc
+    if isinstance(loaded, dict):
+        loaded = loaded.get("acoes")
+    if not isinstance(loaded, list):
+        raise CliError('As ações são uma lista JSON (ou um objeto com a lista em "acoes").')
+    return loaded
+
+
+def _error_count(document: Document) -> int:
+    return sum(issue.severity == "error" for analysis in analyze(document) for issue in analysis.ast.issues)
+
+
+def _write_applied(source: Path, target: Path, text: str, plan: Plan) -> None:
+    """O projeto com o texto, os ignorados e o dicionario novos; ou so o texto."""
+    from .services.dictionary_service import DictionaryService
+    from .services.durable_io import write_durable_text
+    from .services.project_service import load_project, save_project
+
+    if source.suffix.lower() != ".plez":
+        write_durable_text(target, text)
+        return
+    project = load_project(source)
+    project.raw_text = text
+    ignored = project.state.ignored_issue_tokens
+    ignored.extend(token for token in plan.ignored if token not in ignored)
+    service = DictionaryService(locale=project.meta.dictionary_locale)
+    service.set_project(project.dictionary)
+    for pattern, san in plan.learned:
+        service.learn(pattern, san)
+    project.dictionary = service.project
+    save_project(project, target)
+
+
+def cmd_aplicar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    """Os gestos do painel de alertas pedidos numa lista JSON; grava num arquivo novo."""
+    from .services.agent_actions import plan_actions
+
+    source = Path(args.entrada)
+    target = _output_path(args.saida, source, source.suffix)
+    if (source.suffix.lower() == ".plez") != (target.suffix.lower() == ".plez"):
+        raise CliError("Projeto grava projeto, texto grava texto: a saída do .plez é .plez, e só dele.")
+    actions = _read_actions(args.acoes)
+    document = read_document(source, args.idioma, err)
+    analyses = analyze(document)
+    issues = {issue_id(issue): issue for analysis in analyses for issue in analysis.ast.issues}
+    errors_before = sum(issue.severity == "error" for issue in issues.values())
+    plan = plan_actions(document.text, issues, actions, in_project=document.from_project)
+    errors_after = errors_before
+    if plan.done:
+        _write_applied(source, target, plan.apply(document.text), plan)
+        errors_after = _error_count(read_document(target, args.idioma, err))
+    payload: dict[str, object] = {
+        "comando": "aplicar",
+        "entrada": str(source),
+        "saida": str(target) if plan.done else None,
+        "pedidas": len(actions),
+        "aplicadas": [
+            {"n": item.number, "acao": item.kind, "alvo": item.target, "mudanca": item.change} for item in plan.done
+        ],
+        "recusadas": [
+            {"n": item.number, "acao": item.kind, "alvo": item.target, "motivo": item.reason} for item in plan.refused
+        ],
+        "erros_antes": errors_before,
+        "erros_depois": errors_after,
+    }
+    lines = [f"{source}: ação {item.number} ({item.kind or '?'}) recusada: {item.reason}" for item in plan.refused]
+    lines.append(f"{len(plan.done)} de {len(actions)} ação(ões) aplicada(s); erros: {errors_before} -> {errors_after}")
+    if plan.done:
+        lines.append(f"Gravado em {target}")
+    _emit(out, args.json, payload, lines)
+    return EXIT_PROBLEMS if plan.refused else EXIT_OK
+
+
 def load_patterns(path: Path) -> list[HeaderPattern]:
     """Os padroes de cabecalho de um `.json`, ou os gravados num projeto `.plez`."""
     if not path.is_file():
@@ -944,6 +1096,10 @@ def build_parser() -> argparse.ArgumentParser:
     verificar = commands.add_parser("verificar", help="lista os alertas da análise; sai com 1 se houver erro")
     verificar.add_argument("entrada")
     verificar.add_argument("--so-erros", action="store_true", help="só os alertas de severidade erro")
+    verificar.add_argument("--partida", type=int, action="append", help="só esta partida (repita para mais de uma)")
+    verificar.add_argument(
+        "--sem-cascata", action="store_true", help="sem os alertas que só existem por causa de uma recusa antes"
+    )
     _locale_option(verificar)
     _json_option(verificar)
 
@@ -1005,6 +1161,15 @@ def build_parser() -> argparse.ArgumentParser:
     cabecalhos.add_argument("--modelo", help="o modelo do provedor; padrão: o gravado para ele")
     cabecalhos.add_argument("--gravar", help="grava o padrão neste projeto .plez, para a janela usar na conversão")
     _json_option(cabecalhos)
+
+    aplicar = commands.add_parser("aplicar", help="faz as ações de uma lista JSON nos alertas (para agentes)")
+    aplicar.add_argument("entrada")
+    aplicar.add_argument("-o", "--saida", required=True, help="o arquivo novo; nunca a própria entrada")
+    aplicar.add_argument(
+        "--acoes", default="-", help="o arquivo com a lista JSON de ações; '-' lê da entrada padrão (padrão)"
+    )
+    _locale_option(aplicar)
+    _json_option(aplicar)
     return parser
 
 
@@ -1016,6 +1181,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace, TextIO, TextIO], int]] = {
     "ia": cmd_ia,
     "consertar": cmd_consertar,
     "cabecalhos": cmd_cabecalhos,
+    "aplicar": cmd_aplicar,
 }
 
 
@@ -1041,9 +1207,8 @@ def main(argv: Sequence[str], out: TextIO | None = None, err: TextIO | None = No
         return int(exc.code or 0)
     try:
         return HANDLERS[args.comando](args, out, err)
-    except CliError as exc:
+    except (CliError, OSError) as exc:
         print(f"erro: {exc}", file=err)
-        return EXIT_USAGE
-    except OSError as exc:
-        print(f"erro: {exc}", file=err)
+        # Com `--json` o erro tambem sai como objeto: quem le a saida nao precisa ler o `stderr`.
+        _emit(out, args.json, {"comando": args.comando, "ok": False, "erro": str(exc)}, [])
         return EXIT_USAGE
