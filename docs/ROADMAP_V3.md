@@ -99,6 +99,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 82 | Padrão de cabeçalho do livro: a pessoa descreve, o conversor lê; `cabecalhos` na CLI, diálogo na janela e sugestão da IA | 6 commits (etapas 1 a 3) | ✅ 3 etapas em 2026-12-18 (branch `fase-82`) |
 | 83 | O modo agente: o Claude Code ou o Codex dirigem o programa pela linha de comando | 5 commits | ✅ 2026-12-18 (branch `fase-82`) |
 | 84 | O item da fila de revisão abre o livro dele, na página dele | 3 commits | ✅ 2026-12-19 (branch `fase-84`) |
+| 85 | A coluna "Origem" da fila mostra de que página o trecho veio | 2 commits | ✅ 2026-12-20 (branch `fase-85`) |
 
 ---
 
@@ -3649,6 +3650,42 @@ do projeto, e o OCR já lido do outro sai da memória.
 >   Depois de uma reanálise com outro livro aberto, o item passa a apontar para esse outro livro, e
 >   o clique vai para lá.
 > - **PDF corrompido** ainda fecha o que estava aberto, com aviso: é o `PdfPanel.open_pdf`.
+
+---
+
+## Fase 85 — A coluna "Origem" mostra de que página o trecho veio
+
+A Fase 84 deixou aberto: a cada reanálise, todos os itens da fila recebiam o livro e a página
+abertos no momento.
+
+**Medição:** no projeto real do Balogh, os 6 054 itens pendentes diziam a mesma página, e nenhum
+era dela. A página certa já está no texto: o leitor de PDF escreve `{ PDF página N }` antes de cada
+uma. Nos quatro livros de teste, a marca acima do trecho deu a página certa em 8 389 de 8 390
+palavras no texto reconhecido e em 8 223 de 8 322 no convertido; as erradas ficam a uma ou duas
+páginas.
+
+**Decisão do dono:** texto sem marca (digitado, colado ou mandado página a página pelo painel)
+mostra "texto". Não se adivinha a página.
+
+> **Feita em 2026-12-20; 1 commit de código e testes.**
+>
+> - **A página** vem da marca acima do trecho (`core/record_origin.py`). Os 6 054 itens do Balogh
+>   ficam em 366 páginas, todos na página da marca.
+> - **O livro** fica com a página, e não com o trecho: um lance corrigido com outro PDF aberto
+>   continua no livro dele. Só página nova no texto recebe o livro aberto. Com a mesma página de
+>   dois livros no texto, cada uma fica com o seu: passa para a que divide mais trechos.
+> - **Livro que mudou de pasta:** ao abrir no endereço novo, as páginas dele passam para lá.
+> - **PDF inteiro:** ao substituir o texto, as páginas do livro antigo são esquecidas; num projeto
+>   novo, o livro é conhecido desde a primeira análise.
+> - **Custo:** perto de 0,2 s a mais por análise no maior projeto (74 621 trechos).
+> - **Testes:** 30 de 31 defeitos plantados reprovam, e o que sobra não muda o comportamento.
+>   Suíte 2 941, portões verdes.
+>
+> O que ficou aberto:
+> - **A marca não diz o livro.** Um texto com marcas aberto junto do PDF errado fica ligado a esse
+>   PDF, e abrir o certo depois não corrige. O mesmo acontece com Ctrl+Z depois de substituir o
+>   texto pelo de outro livro.
+> - Texto com mais de 500 mil caracteres continua sem fila.
 
 ---
 
