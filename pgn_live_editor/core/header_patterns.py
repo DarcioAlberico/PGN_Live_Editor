@@ -120,6 +120,8 @@ MOVE_LINE_RE = re.compile(r"(?<![\w.])\d{1,3}\s*\.{1,3}\s*(?:[KQRBNDTCALSF]?[a-h
 #: escreve (`{ PDF página 17 }`) e o numero de pagina impresso. A mesma de
 #: `book_games`, que a importa daqui.
 FILLER_LINE_RE = re.compile(r"^(?:\{[^{}]*\}|\d{1,4})$")
+#: O marcador que o leitor de PDF escreve antes de cada pagina: `{ PDF página 48 }`.
+PAGE_MARK_RE = re.compile(r"\{\s*PDF página (\d+)")
 #: Quantas linhas de enfeite se pulam entre duas linhas do padrao.
 FILLER_LIMIT = 4
 

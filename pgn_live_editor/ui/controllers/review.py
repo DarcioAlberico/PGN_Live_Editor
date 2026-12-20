@@ -14,6 +14,7 @@ from ...core.recognition_record import (
     build_recognition_records,
     reconcile_with_orphans,
 )
+from ...core.record_origin import trace_origins
 from ...core.review_queue import accept_identical, apply_batch_action, reject_rule
 from ...core.revision import SpanRef
 from ...core.substitutions import LAYER_PROJECT, SCOPE_TOKEN
@@ -64,20 +65,32 @@ class ReviewController(Controller):
         self.panel.set_records(self.state.recognition_records)
 
     def _with_provenance(self, records: list[RecognitionRecord], analysis) -> list[RecognitionRecord]:
-        """Attach stable book/PDF provenance without putting it in token IDs."""
-        pdf_path = self.state.pdf_path or None
-        page = self.state.pdf_page + 1 if pdf_path else None
+        """A partida, a pagina e o livro de cada registro; o PDF aberto so vale para pagina nova."""
+        opened = self.state.pdf_path or None
+        origins = trace_origins(records, self.state.recognition_records, opened)
+        address = self._addresses({origin.pdf_path for origin in origins}, opened)
         enriched = []
-        for record in records:
-            segment = analysis.segment_at(record.source.start) if record.source.start >= 0 else None
-            enriched.append(
-                record.with_provenance(
-                    game=segment.index if segment is not None else record.game,
-                    page=page if pdf_path else record.source.page,
-                    pdf_path=pdf_path or record.source.pdf_path,
-                )
-            )
+        for record, (page, book) in zip(records, origins, strict=True):
+            segment = analysis.segment_at(record.source.start)
+            game = segment.index if segment is not None else None
+            enriched.append(record.with_provenance(game=game, page=page, pdf_path=address[book]))
         return enriched
+
+    @staticmethod
+    def _addresses(books: set[str | None], opened: str | None) -> dict[str | None, str | None]:
+        """Onde esta cada livro: o que mudou de pasta fica no endereco em que foi aberto."""
+        address = dict(zip(books, books, strict=True))
+        for book in books:
+            if book and opened and not Path(book).is_file() and same_pdf(book, Path(opened)):
+                address[book] = opened
+        return address
+
+    def forget_origins(self) -> None:
+        """O texto do editor vai dar lugar ao de outro livro: a pagina de mesmo numero nao herda o antigo."""
+        self.state.recognition_records = [
+            record.with_provenance(game=record.game, page=None, pdf_path=None)
+            for record in self.state.recognition_records
+        ]
 
     def _decide(self, issue, action: ReviewAction, decision: str = "") -> None:
         """Persist a human decision for the exact token, when it is known."""

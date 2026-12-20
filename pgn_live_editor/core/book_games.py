@@ -51,7 +51,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from .candidates import looks_like_move
-from .header_patterns import FILLER_LINE_RE, HeaderPattern, match_patterns
+from .header_patterns import FILLER_LINE_RE, PAGE_MARK_RE, HeaderPattern, match_patterns
 from .pgn_headers import HEADER_LINE_RE, VALID_RESULTS, normalize_pgn_date, tag_block
 
 # ----------------------------------------------------------------------
@@ -121,9 +121,6 @@ _HAS_LETTER_RE = re.compile(r"[^\W\d_]")
 #: e seguido de `{ PDF página 129 }` e de `128` antes do nome dos jogadores. A
 #: mesma linha que o padrao de cabecalho do livro pula (`header_patterns`).
 _FILLER_RE = FILLER_LINE_RE
-
-#: O marcador que o leitor de PDF escreve antes de cada pagina: `{ PDF página 48 }`.
-_PAGE_MARK_RE = re.compile(r"^\{\s*PDF página \d+")
 
 #: O primeiro lance numerado de um trecho: `33.Bxd5`, `29...Qd1`, `1.0-0`.
 _NUMBERED_MOVE_RE = re.compile(r"(?<![\w.])(\d{1,3})\s*\.{1,3}\s*(?:[KQRBN]?[a-h]|O-O|0-0)")
@@ -288,7 +285,7 @@ def _closes_its_page(lines: list[str], index: int) -> int | None:
     trailing = 0
     for cursor in range(index, len(lines)):
         line = lines[cursor].strip()
-        if _PAGE_MARK_RE.match(line):
+        if PAGE_MARK_RE.match(line):
             return cursor if _continues_a_game(lines, cursor + 1) else None
         if not line:
             continue
@@ -329,7 +326,7 @@ def _game_begun_on_this_page(out: list[str]) -> tuple[int, bool] | None:
             if first_move is not None and _notes_after_the_result(out[cursor + 1 : first_move]):
                 return first_move, False
             return cursor, True
-        if _PAGE_MARK_RE.match(line):
+        if PAGE_MARK_RE.match(line):
             break
         if first_move is None and _FIRST_MOVE_LINE_RE.match(line):
             first_move = cursor

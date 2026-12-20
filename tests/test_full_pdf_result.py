@@ -86,6 +86,7 @@ class FullPdfResultTests(unittest.TestCase):
 
         self.assertIn("1. e4 e5 2. Nf3 Nc6", self.window.editor_panel.document_text())
         self.assertEqual(1, len(self.window.project.state.diagram_records))
+        self.assertEqual("", self.window.project.state.pdf_path)
         self.assertTrue(self.window.is_dirty(), "o resultado ainda nao foi salvo")
 
     def test_giving_up_on_saving_asks_for_the_destination_again(self):
@@ -96,6 +97,19 @@ class FullPdfResultTests(unittest.TestCase):
         self.assertEqual("1. d4 {o que eu estava editando}", self.window.editor_panel.document_text())
 
     def test_the_result_belongs_to_the_pdf_that_was_read(self):
+        book_a, _book_b = self.recognize_a_then_open_b()
+
+        self.deliver("replace")
+
+        self.assertEqual(str(book_a), self.window.project.state.pdf_path)
+        self.assertEqual(book_a, self.window.pdf_panel.path)
+
+    def origins(self) -> set[tuple[int | None, str | None]]:
+        self.window.editor_panel.reparse_now()
+        records = self.window.project.state.recognition_records
+        return {(record.source.page, record.source.pdf_path) for record in records}
+
+    def recognize_a_then_open_b(self) -> tuple[Path, Path]:
         tmp = Path(tempfile.mkdtemp())
         book_a = write_pdf(tmp / "a.pdf", [["1.e4 e5"]])
         book_b = write_pdf(tmp / "b.pdf", [["1.d4 d5"]])
@@ -103,11 +117,28 @@ class FullPdfResultTests(unittest.TestCase):
         with mock.patch.object(self.window.full_pdf_recognition, "request"):
             trigger(self.window, "Reconhecer PDF inteiro")
         self.window.pdf_panel.open_pdf(book_b)
+        return book_a, book_b
+
+    def test_the_text_that_replaces_another_book_does_not_keep_the_book_of_the_old_text(self):
+        """As marcas dos dois livros sao iguais (`PDF página 3`): so a entrega sabe que o livro mudou."""
+        book_a, book_b = self.recognize_a_then_open_b()
+        self.window.editor_panel.replace_all_text("{ PDF página 3 }\n1. e4 e5 2. Nf3 Nc6 3. Bb5")
+        self.assertEqual({(3, str(book_b))}, self.origins())
 
         self.deliver("replace")
 
-        self.assertEqual(str(book_a), self.window.project.state.pdf_path)
+        self.assertEqual({(3, str(book_a))}, self.origins())
+
+    def test_the_new_project_knows_the_book_from_the_first_analysis(self):
+        """Sem isso a pagina ficava sem livro ate a analise seguinte, e levava o que estivesse aberto."""
+        book_a, book_b = self.recognize_a_then_open_b()
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Discard):
+            self.deliver("new")
         self.assertEqual(book_a, self.window.pdf_panel.path)
+
+        self.window.pdf_panel.open_pdf(book_b)
+
+        self.assertEqual({(3, str(book_a))}, self.origins())
 
     def test_an_empty_editor_takes_the_result_without_asking(self):
         self.window.editor_panel.load_document_text("")

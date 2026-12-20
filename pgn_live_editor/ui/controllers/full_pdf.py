@@ -86,13 +86,7 @@ class FullPdfController(Controller):
             # somem por um Cancelar.
             if choice != "new" or self.session.confirm_discard():
                 break
-        if choice == "new":
-            project = self.session.blank_project(title=pdf_path.stem if pdf_path else "")
-            self.session.switch_to(project, text=text)
-        else:
-            self.editor.replace_all_text(text)
-        if pdf_path is not None and self.pdf.path != pdf_path:
-            self.pdf.open_pdf(pdf_path)
+        self._place_text(choice, text, pdf_path)
         state = self.session.project.state
         for record in records:
             upsert_record(state.diagram_records, record)
@@ -100,6 +94,19 @@ class FullPdfController(Controller):
             state.pdf_path = str(pdf_path)
         self.session.mark_dirty()
         self.window.report(summary)
+
+    def _place_text(self, choice: str, text: str, pdf_path: Path | None) -> None:
+        """O texto num projeto novo ou no lugar do atual, com o PDF dele aberto ao lado."""
+        if choice == "new":
+            project = self.session.blank_project(title=pdf_path.stem if pdf_path else "")
+            # Antes do texto: a primeira analise ja precisa saber de que livro ele e.
+            project.state.pdf_path = str(pdf_path) if pdf_path else ""
+            self.session.switch_to(project, text=text)
+        else:
+            self.window.review.forget_origins()
+            self.editor.replace_all_text(text)
+        if pdf_path is not None and self.pdf.path != pdf_path:
+            self.pdf.open_pdf(pdf_path)
 
     def _ask_destination(self, page_count: int, diagram_count: int) -> str:
         """'replace' (desfazivel), 'new' (projeto novo) ou 'cancel'."""
