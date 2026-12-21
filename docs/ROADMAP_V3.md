@@ -100,6 +100,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 83 | O modo agente: o Claude Code ou o Codex dirigem o programa pela linha de comando | 5 commits | ✅ 2026-12-18 (branch `fase-82`) |
 | 84 | O item da fila de revisão abre o livro dele, na página dele | 3 commits | ✅ 2026-12-19 (branch `fase-84`) |
 | 85 | A coluna "Origem" da fila mostra de que página o trecho veio | 2 commits | ✅ 2026-12-20 (branch `fase-85`) |
+| 86 | A mutação noturna volta a medir direito e passa | 3 commits | ✅ 2026-12-21 (branch `fase-86`) |
 
 ---
 
@@ -3686,6 +3687,43 @@ mostra "texto". Não se adivinha a página.
 >   PDF, e abrir o certo depois não corrige. O mesmo acontece com Ctrl+Z depois de substituir o
 >   texto pelo de outro livro.
 > - Texto com mais de 500 mil caracteres continua sem fila.
+
+---
+
+## Fase 86 — A mutação noturna volta a medir direito
+
+O workflow `Mutacao` reprovava todo dia desde 2026-12-07, a primeira execução agendada: `parser`
+entre 57 e 78 %, `candidates` em 78 % a partir de 10/12. O mínimo é 80 %.
+
+**Medição:** quatro causas, três delas da própria medição.
+
+- **A lista de testes envelheceu.** Ela era a palavra final e não mudou desde 5/12; 19 arquivos
+  de teste importavam o `parser` e estavam fora dela.
+- **Bytecode do mutante anterior.** O Python confere o `.pyc` pela data em segundos e pelo tamanho.
+  Dois mutantes do mesmo tamanho no mesmo segundo rodavam com o código do primeiro: o mesmo
+  commit dava 95 % num dia e 100 % no outro em `notation_detect`.
+- **Mutante que não muda nada:** `return False` → `return None`.
+- **Regras sem teste** de verdade.
+
+> **Feita em 2026-12-21; 2 commits de código e testes.**
+>
+> - **`--importers`:** o mutante que escapa da lista enfrenta também os outros testes que importam
+>   o módulo, achados na hora. O relatório conta quantos morreram só ali. A lista vira atalho.
+> - **`write_mutant`** apaga o bytecode do módulo a cada mutante.
+> - **Booleano devolvido** só é invertido, nunca trocado por `None`.
+> - **Seis testes novos:** prosa entre o lance reimpresso e a continuação (sem a regra, o resto da
+>   partida virava comentário), o `)` que sobra depois de um `(` ignorado, o aviso de quem joga no
+>   diagrama sem número, o lugar do aviso de roque deduzido, o prefixo de OCR mais longo e o
+>   dicionário trocado no meio do trabalho.
+> - **Placar:** `parser` 92,5 %, `candidates` 90 %, `tokenizer` 91,2 %, `game_splitter` e
+>   `notation_detect` 95 %, `normalizer` 87,5 %, `descriptive` 82,5 %. Os sete que escapam no
+>   `descriptive` não mudam resultado nenhum.
+>   Fora da amostra e antes dos testes novos, 85,5 % dos 138 mutantes de `candidates` e 84,2 % de
+>   120 do `parser`.
+> - **A ferramenta:** 16 defeitos plantados nela, todos pegos. Suíte 2 956, portões verdes.
+>
+> O que ficou aberto: a amostra é de 40 mutantes por módulo e muda quando o módulo muda, então o
+> placar ainda anda alguns pontos de uma versão para outra.
 
 ---
 
