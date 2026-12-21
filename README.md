@@ -603,7 +603,9 @@ não é portão.
 A **mutação** também é portão, mas no workflow `Mutacao`, de madrugada: são 7
 módulos × 40 mutantes, e cada mutante roda um subconjunto da suíte, então por
 push custaria mais do que mede. O `mutator` reprova abaixo de 80 % com
-`--min-score 0.8 --fail`; sem o `--fail` ele só relata, como sempre fez.
+`--min-score 0.8 --fail`; sem o `--fail` ele só relata, como sempre fez. Com
+`--importers`, o mutante que escapa da lista de `--tests` ainda enfrenta os
+outros testes que importam o módulo.
 
 Os orçamentos de desempenho ficam no `quality`, que é `continue-on-error`: não
 bloqueiam, e o CI publica os relatórios como artefato. As metas estão na SPEC

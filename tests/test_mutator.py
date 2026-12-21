@@ -16,8 +16,13 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import os
+import py_compile
+import tempfile
 import unittest
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from unittest import mock
 
 import _isolation  # noqa: F401
 
@@ -99,6 +104,12 @@ class CandidateTests(unittest.TestCase):
     def test_a_return_of_a_value_is_a_candidate(self):
         self.assertIn("ret", self._kinds("def f():\n    return 7\n"))
 
+    def test_a_returned_boolean_is_mutated_once_and_never_to_none(self):
+        """`return False` -> `return None` da no mesmo num `if`: era um mutante que teste nenhum mata."""
+        for source in ("def f():\n    return False\n", "def f():\n    return True\n"):
+            with self.subTest(source=source):
+                self.assertEqual(["boolc"], self._kinds(source))
+
     def test_a_bare_return_is_not_a_candidate(self):
         self.assertNotIn("ret", self._kinds("def f():\n    return\n"))
 
@@ -129,6 +140,94 @@ class ApplyTests(unittest.TestCase):
         self.assertIn("x <= 1", mutated)
         self.assertIn("return 2", mutated)
         self.assertIn("return 3", mutated)
+
+
+class ScratchCase(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+
+
+class WriteMutantTests(ScratchCase):
+    def test_a_mutant_never_runs_with_the_bytecode_of_the_one_before(self):
+        """Mesmo tamanho e mesmo segundo: o Python reaproveitava o `.pyc`, e o placar mudava de um dia para o outro."""
+        module = self.work / "regra.py"
+        module.write_text("LIMITE = 1\n", encoding="utf-8")
+        os.utime(module, (1_700_000_000, 1_700_000_000))
+        py_compile.compile(str(module))
+
+        mutator.write_mutant(module, "LIMITE = 2\n")
+        os.utime(module, (1_700_000_000, 1_700_000_000))
+
+        namespace: dict[str, object] = {}
+        exec(SourceFileLoader("regra", str(module)).get_code("regra"), namespace)
+        self.assertEqual(2, namespace["LIMITE"])
+
+    def test_the_first_mutant_has_no_bytecode_to_remove(self):
+        module = self.work / "regra.py"
+
+        mutator.write_mutant(module, "LIMITE = 2\n")
+
+        self.assertEqual("LIMITE = 2\n", module.read_text(encoding="utf-8"))
+
+
+class ImportersTests(ScratchCase):
+    """A lista de testes do workflow envelhecia: o teste novo do modulo ficava fora dela e a regra contava como solta."""
+
+    def _importers(self, *listed: str, **files: str) -> list[str]:
+        (self.work / "tests").mkdir()
+        for name, source in files.items():
+            (self.work / "tests" / f"{name}.py").write_text(source, encoding="utf-8")
+        return mutator.importers(self.work, "pgn_live_editor/core/parser.py", list(listed))
+
+    def test_every_way_of_importing_the_module_counts(self):
+        found = self._importers(
+            test_a="from pgn_live_editor.core.parser import PGNParser\n",
+            test_b="import pgn_live_editor.core.parser as p\n",
+            test_c="from pgn_live_editor.core import notation, parser\n",
+            test_d="def test():\n    from pgn_live_editor.core.parser import PGNParser\n",
+        )
+
+        self.assertEqual([f"tests/test_{letter}.py" for letter in "abcd"], found)
+
+    def test_another_module_or_a_mention_does_not_count(self):
+        found = self._importers(
+            test_a="from pgn_live_editor.core.parser_rules import X\n",
+            test_b='"""Fala de pgn_live_editor.core.parser."""\n',
+            test_c="from email import parser\n",
+            test_d="from pgn_live_editor.core import notation\n",
+            helper="from pgn_live_editor.core.parser import PGNParser\n",
+        )
+
+        self.assertEqual([], found)
+
+    def test_a_listed_test_is_not_run_twice(self):
+        source = "from pgn_live_editor.core.parser import PGNParser\n"
+
+        self.assertEqual(["tests/test_b.py"], self._importers("tests/test_a.py", test_a=source, test_b=source))
+
+
+class OutcomeTests(unittest.TestCase):
+    def _meet(self, *results: str, others: tuple[str, ...] = ("tests/test_b.py",)) -> tuple[str, list[list[str]]]:
+        with mock.patch.object(mutator, "run_tests", side_effect=results) as run:
+            outcome = mutator.outcome_of(Path("."), ["tests/test_a.py"], list(others), 1.0)
+        return outcome, [call.args[1] for call in run.call_args_list]
+
+    def test_a_mutant_the_list_kills_does_not_pay_for_the_other_tests(self):
+        self.assertEqual(("fail", [["tests/test_a.py"]]), self._meet("fail"))
+
+    def test_a_mutant_that_escapes_the_list_meets_the_other_tests(self):
+        for second, expected in (("fail", "outside"), ("timeout", "timeout"), ("pass", "pass")):
+            with self.subTest(second=second):
+                outcome, runs = self._meet("pass", second)
+
+                self.assertEqual(expected, outcome)
+                self.assertEqual([["tests/test_a.py"], ["tests/test_b.py"]], runs)
+
+    def test_without_other_tests_the_mutant_escapes(self):
+        """O pytest sem arquivo nenhum rodaria a pasta inteira."""
+        self.assertEqual(("pass", [["tests/test_a.py"]]), self._meet("pass", others=()))
 
 
 if __name__ == "__main__":

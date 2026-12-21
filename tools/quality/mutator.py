@@ -10,9 +10,16 @@ Mutante que os testes nao matam e "sobrevivente": uma regra sem teste que a
 segure. Mutante que trava alem de `--timeout` conta como morto (um laco
 infinito e uma falha visivel).
 
+Com `--importers`, o mutante que escapa de `--tests` ainda enfrenta os outros
+testes que importam o modulo, achados na hora. A lista escrita a mao envelhece:
+um teste novo do modulo ficava fora dela, e a regra que ele segura contava como
+solta. O relatorio diz quantos morreram assim; se forem muitos, a lista pede
+revisao (ela so existe para o caso comum ser rapido).
+
 Mutacoes: troca de comparacao (< <=, == !=, in/not in, is/is not), + <-> -,
 * <-> //, and <-> or, remove `not`, inteiro +1, booleano invertido e
-`return x` -> `return None` (pulado quando x ja e None).
+`return x` -> `return None` (pulado quando x ja e None, e quando e booleano:
+`None` no lugar de `False` da no mesmo num `if`, e a inversao ja o cobre).
 
 A amostra e deterministica (`--seed`), para que dois relatorios sejam comparaveis.
 
@@ -29,6 +36,7 @@ from __future__ import annotations
 import argparse
 import ast
 import copy
+import importlib.util
 import random
 import shutil
 import subprocess
@@ -54,6 +62,8 @@ class Score(NamedTuple):
     #: infinito e uma falha visivel), e aparecem a parte porque placar alto feito
     #: de timeout nao e a mesma coisa que placar alto feito de teste.
     timeouts: int
+    #: Mortos so por teste fora de `--tests`: contam como mortos, e dizem que a lista envelheceu.
+    outside: int = 0
 
     @property
     def total(self) -> int:
@@ -74,7 +84,7 @@ def verdict(module: str, score: Score, min_score: float) -> tuple[int, str]:
     ratio = score.killed / score.total
     line = (
         f"{module}: {score.total} mutantes, {score.killed} mortos "
-        f"({score.timeouts} por timeout), {score.survivors} sobreviventes, placar {ratio:.0%}"
+        f"({score.timeouts} por timeout, {score.outside} por teste fora da lista), {score.survivors} sobreviventes, placar {ratio:.0%}"
     )
     if ratio < min_score:
         return 1, f"{line} -- abaixo do minimo de {min_score:.0%}"
@@ -113,8 +123,10 @@ def candidates(tree: ast.AST):
         elif isinstance(node, ast.Constant) and type(node.value) is bool:
             yield ("boolc", node, None)
         elif isinstance(node, ast.Return) and node.value is not None:
-            already_none = isinstance(node.value, ast.Constant) and node.value.value is None
-            if not already_none:
+            pointless = isinstance(node.value, ast.Constant) and (
+                node.value.value is None or type(node.value.value) is bool
+            )
+            if not pointless:
                 yield ("ret", node, None)
 
 
@@ -151,6 +163,51 @@ def copy_project(work: Path) -> None:
     shutil.copy(ROOT / "pyproject.toml", work / "pyproject.toml")
 
 
+def write_mutant(target: Path, source: str) -> None:
+    """Grava o mutante e apaga o bytecode do anterior.
+
+    O Python confere o `.pyc` pela data em segundos e pelo tamanho do fonte. Dois
+    mutantes do mesmo tamanho gravados no mesmo segundo -- modulo pequeno, runner
+    rapido -- rodavam os dois com o codigo do primeiro, e o placar mudava de um
+    dia para o outro sem o projeto mudar.
+    """
+    target.write_text(source, encoding="utf-8")
+    Path(importlib.util.cache_from_source(str(target))).unlink(missing_ok=True)
+
+
+def _imports(source: str, package: str, name: str) -> bool:
+    """Se o codigo importa o modulo `package.name`, no topo ou dentro de uma funcao."""
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import) and any(alias.name == f"{package}.{name}" for alias in node.names):
+            return True
+        if isinstance(node, ast.ImportFrom) and (
+            node.module == f"{package}.{name}"
+            or (node.module == package and any(alias.name == name for alias in node.names))
+        ):
+            return True
+    return False
+
+
+def importers(work: Path, module: str, listed: list[str]) -> list[str]:
+    """Os testes que importam o modulo e nao estao na lista."""
+    *package, name = Path(module).with_suffix("").parts
+    found = [
+        path.relative_to(work).as_posix()
+        for path in sorted((work / "tests").glob("test_*.py"))
+        if _imports(path.read_text(encoding="utf-8"), ".".join(package), name)
+    ]
+    return [test for test in found if test not in listed]
+
+
+def outcome_of(work: Path, tests: list[str], others: list[str], timeout: float) -> str:
+    """`fail`, `timeout`, `outside` (morto so por um teste fora da lista) ou `pass` (sobreviveu)."""
+    outcome = run_tests(work, tests, timeout)
+    if outcome != "pass" or not others:
+        return outcome
+    second = run_tests(work, others, timeout)
+    return "outside" if second == "fail" else second
+
+
 def run_tests(work: Path, tests: list[str], timeout: float) -> str:
     command = [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", *tests]
     try:
@@ -168,6 +225,11 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--timeout", type=float, default=300.0, help="segundos por mutante")
     parser.add_argument("--min-score", type=float, default=0.8, help="placar minimo com --fail (padrao: 0,8)")
+    parser.add_argument(
+        "--importers",
+        action="store_true",
+        help="o mutante que escapa de --tests enfrenta tambem os outros testes que importam o modulo",
+    )
     parser.add_argument("--fail", action="store_true", help="codigo 1 se o placar ficar abaixo de --min-score")
     args = parser.parse_args()
 
@@ -181,29 +243,30 @@ def main() -> int:
         random.Random(args.seed).shuffle(found)
         sample = found[: args.max]
 
-        if run_tests(work, args.tests, args.timeout) != "pass":
+        others = importers(work, args.module, args.tests) if args.importers else []
+        if run_tests(work, [*args.tests, *others], args.timeout) != "pass":
             print("A suite ja falha sem mutacao nenhuma; nada a medir.")
             return 2
 
         order = list(ast.walk(tree))
         lines = original.splitlines()
-        killed = timeouts = 0
+        killed = timeouts = outside = 0
         survivors: list[str] = []
         for kind, node, index in sample:
             mutated_tree = copy.deepcopy(tree)
             twin = list(ast.walk(mutated_tree))[order.index(node)]
             mutated = ast.fix_missing_locations(Apply(twin, kind, index).visit(mutated_tree))
-            target.write_text(ast.unparse(mutated), encoding="utf-8")
-            outcome = run_tests(work, args.tests, args.timeout)
+            write_mutant(target, ast.unparse(mutated))
+            outcome = outcome_of(work, args.tests, others, args.timeout)
             if outcome == "pass":
                 line = getattr(node, "lineno", 0)
                 survivors.append(f"{args.module}:{line} [{kind}] {lines[line - 1].strip()[:100]}")
             else:
                 killed += 1
                 timeouts += outcome == "timeout"
-        target.write_text(original, encoding="utf-8")
+                outside += outcome == "outside"
 
-    code, line = verdict(args.module, Score(killed, len(survivors), timeouts), args.min_score)
+    code, line = verdict(args.module, Score(killed, len(survivors), timeouts, outside), args.min_score)
     print(line)
     for survivor in survivors:
         print("  SOBREVIVEU", survivor)

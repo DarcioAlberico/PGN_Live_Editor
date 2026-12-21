@@ -62,6 +62,11 @@ jobs:
       # R-704: os sete modulos de decisao, cada um com os testes que seguram as
       # regras dele. A medicao exaustiva da Fase 21 deu de 80 a 95 % em todos.
       #
+      # A lista e so o atalho para o caso comum: com `--importers`, o mutante que
+      # escapa dela enfrenta tambem os outros testes que importam o modulo. Antes
+      # a lista era a palavra final, ficou parada enquanto a suite crescia, e
+      # regra com teste contava como solta (Fase 86).
+      #
       # `set -o pipefail` e obrigatorio: sem ele o `tee` devolve 0 e o `|| estado=1`
       # nunca ve a reprovacao do mutator -- o portao ficaria verde sempre, que e
       # exatamente o defeito que este arquivo existe para corrigir. O `-e` que o
@@ -78,7 +83,7 @@ jobs:
           mutar() {
             modulo=$1; shift
             uv run python tools/quality/mutator.py "pgn_live_editor/core/$modulo.py" \
-              --max "$MUTANTES" --min-score 0.8 --fail --tests "$@" | tee -a mutation.txt || estado=1
+              --max "$MUTANTES" --min-score 0.8 --fail --importers --tests "$@" | tee -a mutation.txt || estado=1
           }
           mutar tokenizer tests/test_core.py tests/test_regressions.py tests/test_parser_comments.py \
             tests/test_citations.py tests/test_text_hygiene.py tests/test_silent_losses.py \
