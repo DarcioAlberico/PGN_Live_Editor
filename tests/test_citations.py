@@ -102,6 +102,14 @@ class CitationTests(unittest.TestCase):
         # O texto reimpresso fica: ele costuma ser uma frase do livro.
         self.assertEqual(["White is winning after 3. Bb5"], ast.moves[4].comments_after)
 
+    def test_prose_between_the_reprint_and_the_continuation_does_not_swallow_the_game(self):
+        # Sem passar pela prosa, `a6 4. Ba4 Nf6` virava comentario: a partida acabava no lance 3.
+        for prose in ("and now", "{the plan}"):
+            with self.subTest(prose=prose):
+                ast = parse(f"1. e4 e5 2. Nf3 Nc6 3. Bb5 White is winning after 3. Bb5 {prose} a6 4. Ba4 Nf6 1-0")
+
+                self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6"], [m.san for m in ast.moves])
+
     def test_the_nag_of_the_reprinted_move_is_not_counted_twice(self):
         ast = parse("1. e4 e5 2. Nf3 Nc6 3. Bb5! and now 3. Bb5! a6 4. Ba4 1-0")
 

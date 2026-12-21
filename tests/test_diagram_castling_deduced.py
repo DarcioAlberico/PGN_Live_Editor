@@ -207,6 +207,12 @@ class DeducedCastlingWarningTests(unittest.TestCase):
         self.assertIn("brancas do lado do rei", issue.message)
         self.assertIn("pretas do lado da dama", issue.message)
 
+    def test_the_warning_points_to_where_the_game_starts(self):
+        """O bloco nao esta no movetext: o primeiro lance e o lugar mais perto dele."""
+        issue = parse(CONTINUES).issues[0]
+
+        self.assertEqual("10.", CONTINUES[issue.raw_start : issue.raw_end])
+
     def test_a_position_with_no_deduced_right_is_not_warned(self):
         """Nada a deduzir, nada a avisar -- a mesma regra do diagrama de fonte."""
         ast = parse("10.Rh4 Kd8 *", fen="4k3/8/8/8/8/8/8/4K2R w - - 0 10")

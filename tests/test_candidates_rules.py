@@ -28,7 +28,7 @@ import chess
 
 from pgn_live_editor.core.candidates import CandidateResolver
 from pgn_live_editor.core.issues import Candidate
-from pgn_live_editor.core.substitutions import SCOPE_FREE, Dictionary, Substitution
+from pgn_live_editor.core.substitutions import SCOPE_FREE, SCOPE_PREFIX, Dictionary, Substitution
 
 #: Torre branca em c1 (logo `Rc7` e um lance de torre legal) e rei preto longe.
 ROOK_ON_C1 = "4k3/8/8/8/8/8/8/2R1K3 w - - 0 1"
@@ -220,6 +220,30 @@ class DictionaryTests(unittest.TestCase):
         self.assertAlmostEqual(0.92, candidate.confidence, places=6)
         self.assertEqual("ocr", candidate.source)
         self.assertEqual("ruido de OCR: lDh5 -> Qh5", candidate.rationale)
+
+    def test_the_longest_prefix_wins_whatever_the_order_it_was_taught(self):
+        # `ii` e `i` casam os dois com `iic4`; pelo mais curto sobraria `Nic4`, que nao e lance.
+        dictionary = Dictionary(
+            [
+                Substitution(pattern="i", replacement="N", scope=SCOPE_PREFIX),
+                Substitution(pattern="ii", replacement="B", scope=SCOPE_PREFIX),
+            ]
+        )
+
+        candidate = only(resolve("iic4", moves=("e4", "e5"), dictionary=dictionary))
+
+        self.assertEqual("Bc4", candidate.san)
+        self.assertEqual("ruido de OCR: iic4 -> Bc4", candidate.rationale)
+
+    def test_what_is_taught_during_the_work_counts_at_once(self):
+        """As camadas do dicionario ficam guardadas entre um lance e outro; trocar uma tem de refaze-las."""
+        board = chess.Board("4k3/8/8/8/8/8/8/2B1K3 w - - 0 1")
+        resolver = CandidateResolver(locale="pt")
+        self.assertNotIn("dicionário", [candidate.source for candidate in resolver.resolve("Tg5", board)])
+
+        resolver.dictionary = Dictionary([Substitution(pattern="Tg5", replacement="Bg5")])
+
+        self.assertEqual("dicionário", only(resolver.resolve("Tg5", board)).source)
 
 
 class NearestMoveTests(unittest.TestCase):

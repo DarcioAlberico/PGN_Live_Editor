@@ -23,8 +23,10 @@ from pgn_live_editor.core.issues import (
     CITATION_COLLECTED,
     CITED_MOVE,
     MOVE_NUMBER_MISMATCH,
+    ORPHAN_VARIATION,
     PROSE_WITHOUT_MOVES,
     REPLACED_LOST_MOVE,
+    UNBALANCED_PAREN,
     UNRECOGNIZED_MOVE,
 )
 from pgn_live_editor.core.normalizer import LiveTextNormalizer
@@ -333,6 +335,16 @@ class CascadeFlagTests(unittest.TestCase):
 
 class VariationAnchorTests(unittest.TestCase):
     """De onde a variante parte: o numero e os lances da previa decidem."""
+
+    def test_an_ignored_opening_excuses_one_closing_only(self):
+        # O `(` antes do primeiro lance ja foi avisado, e o `)` dele nao e avisado de novo;
+        # o segundo `)` sobra de verdade.
+        for text, unbalanced in (("(1. e4 e5) 2. Nf3", 0), ("(1. e4 e5) 2. Nf3) Nc6", 1)):
+            with self.subTest(text=text):
+                ast = parse(text)
+
+                self.assertEqual(1, len(codes(ast, ORPHAN_VARIATION)))
+                self.assertEqual(unbalanced, len(codes(ast, UNBALANCED_PAREN)))
 
     def test_a_variation_that_restarts_the_number_hangs_on_the_move_before(self):
         # `(2. Bc4 ...)` e alternativa a `2. Nf3`: ela parte da posicao depois

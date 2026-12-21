@@ -169,6 +169,16 @@ class StartPositionTests(unittest.TestCase):
         self.assertEqual(board.fen(), ast.start_fen)
         self.assertEqual(3, len(ast.moves))
 
+    def test_the_start_without_a_number_says_that_white_was_supposed(self):
+        """A vez das brancas ai e suposicao: o aviso so a diz quando o livro nao imprimiu o numero."""
+        board = chess.Board("1b6/p3k2p/1pn1p1p1/2p5/2P1KP2/1PN3P1/P2B3P/8 w - - 0 33")
+        for moves, supposed in (("33. Nd1 Bd6", False), ("Nd1 Bd6", True)):
+            with self.subTest(moves=moves):
+                ast = parse(font_diagram(board) + f"\n\n{moves}")
+
+                (start,) = [issue.message for issue in ast.issues if issue.code == DIAGRAM_START]
+                self.assertEqual(supposed, "supondo brancas no lance 1" in start, start)
+
     def test_header_fen_wins_and_the_diagram_is_only_checked(self):
         board = chess.Board(ENDGAME_FEN)
         ast = parse(font_diagram(board) + "\n\n42. ... g5", start_fen=ENDGAME_FEN)
