@@ -527,10 +527,6 @@ class AsyncParserTests(unittest.TestCase):
         self.parser.shutdown()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class OtherExportFormatsTests(unittest.TestCase):
     """Fase 6: as saidas que nao sao PGN (SPEC 5.5)."""
 
@@ -717,3 +713,7 @@ class GamesPanelScaleTests(unittest.TestCase):
 
         self.assertEqual(_rows_of(fresh), _rows_of(self.panel))
         self.assertEqual(fresh.lbl_progress.text(), self.panel.lbl_progress.text())
+
+
+if __name__ == "__main__":
+    unittest.main()

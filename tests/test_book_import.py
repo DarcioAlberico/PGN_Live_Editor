@@ -2109,10 +2109,6 @@ class DaggerCheckTests(unittest.TestCase):
         self.assertIn("{See the note† below.}", self.convert("See the note† below.\n"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class GarbledMoveTests(unittest.TestCase):
     """O lance torto de peca (`Rte1`) e lance lido errado, e nao palavra de prosa.
 
@@ -2152,3 +2148,7 @@ class GarbledMoveTests(unittest.TestCase):
     def test_a_portuguese_word_stays_prose(self):
         converted = convert_book_text("8.a4 Cada lance conta. 8...b5", BookImportOptions(locale="pt")).text
         self.assertEqual("8.a4 {Cada lance conta.} 8...b5", converted)
+
+
+if __name__ == "__main__":
+    unittest.main()

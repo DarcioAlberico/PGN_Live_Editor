@@ -633,10 +633,6 @@ class StartFenGesturesTests(unittest.TestCase):
         self.assertEqual("25. e4 Kf6 26. e5+ Kf5", applied)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ReorganizeVariationsTests(unittest.TestCase):
     """SPEC 3.3: o que faltava para reorganizar sem recortar e colar."""
 
@@ -708,3 +704,7 @@ class SmartPasteTests(unittest.TestCase):
 
     def test_empty_text_is_left_alone(self):
         self.assertEqual("", renumber_movetext("", chess.Board()))
+
+
+if __name__ == "__main__":
+    unittest.main()
