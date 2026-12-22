@@ -280,5 +280,45 @@ class NearestMoveTests(unittest.TestCase):
         self.assertEqual([], resolve("qualquer", BLACK_IS_MATED))
 
 
+class DisambiguationTests(unittest.TestCase):
+    """Duas pecas iguais chegam a casa: a sugestao vem com a coluna ou a fila que o SAN pede.
+
+    A Fase 83 deixou anotado que, para `Rte1`, o programa sugeria `Re1` com as duas
+    torres chegando a e1. Nao se reproduziu: a sugestao sai de `board.san`, que ja
+    desambigua. Estes testes fixam isso, e a cravada, que nao conta como segunda peca.
+    """
+
+    def _sans(self, token: str, fen: str) -> list[str]:
+        return [candidate.san for candidate in CandidateResolver(locale="en").resolve(token, chess.Board(fen))]
+
+    def _legal_as_written(self, sans: list[str], fen: str) -> None:
+        board = chess.Board(fen)
+        self.assertTrue(sans)
+        for san in sans:
+            self.assertEqual(san, board.san(board.parse_san(san)))
+
+    def test_two_rooks_reaching_e1(self):
+        fen = "4k3/8/8/8/8/8/6K1/R6R w - - 0 1"
+        sans = self._sans("Rte1+", fen)
+        self._legal_as_written(sans, fen)
+        self.assertNotIn("Re1+", sans)
+
+    def test_the_book_printed_without_the_file(self):
+        fen = "4k3/8/8/8/8/8/6K1/R6R w - - 0 1"
+        sans = self._sans("Re1+", fen)
+        self._legal_as_written(sans, fen)
+        self.assertNotIn("Re1+", sans)
+
+    def test_two_knights_reaching_d2(self):
+        fen = "rnbqkbnr/pppppppp/8/8/8/5N2/PPP1PPPP/RNBQKB1R w KQkq - 0 1"
+        self._legal_as_written(self._sans("Ntd2", fen), fen)
+
+    def test_a_pinned_rook_does_not_count(self):
+        fen = "4k3/8/8/4b3/8/2R5/8/K4R2 w - - 0 1"
+        sans = self._sans("Rtc1", fen)
+        self.assertEqual("Rc1", sans[0])
+        self._legal_as_written(sans, fen)
+
+
 if __name__ == "__main__":
     unittest.main()
