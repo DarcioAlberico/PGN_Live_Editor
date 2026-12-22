@@ -987,12 +987,35 @@ def _guarded_number_tokens(match: re.Match) -> list[_Tok]:
     ]
 
 
+@lru_cache(maxsize=16)
+def _garbled_move_re(locale: str) -> re.Pattern[str]:
+    """A palavra com forma de lance lido errado: `Rte1`, `Qte2`, `Bxx4`, `Re11`, `e44`.
+
+    Letra de peca seguida de minuscula, ou coluna, e depois a fila -- o que
+    nenhuma palavra de prosa tem. A peca sem minuscula fica de fora: `B12` e
+    `C2` sao rotulo e secao do livro, e o rotulo citado na frase nao e lance.
+    O numero grudado (`6.Rte1`) vem no grupo `num`, como no atomo.
+    """
+    pieces = _piece_letters(locale)
+    return re.compile(
+        r"(?P<num>\d{1,3}\.(?:\.\.)?)?"
+        rf"(?:[{pieces}][a-z]{{1,3}}|[a-h][a-z]{{0,3}})[1-9]\d?(?:=?[{pieces}])?[+#]?[!?]*[,;:.]?"
+    )
+
+
 def _classify(text: str, locale: str) -> list[_Tok]:
     tokens: list[_Tok] = []
     for match in _token_re(locale).finditer(text):
         kind = _token_kind(match)
         if not kind:
             continue
+        garbled = _garbled_move_re(locale).fullmatch(match.group(0)) if kind == "prose" else None
+        if garbled:
+            # O lance torto ia para o comentario calado, e o lance sumia do PGN.
+            # Com numero grudado ele e notacao, como o atomo; solto, so entra
+            # na linha se encostar em notacao. La o analisador o marca como nao
+            # reconhecido, com sugestao.
+            kind = "notation" if garbled.group("num") else "san"
         guarded = _guarded_number_tokens(match)
         if guarded:
             tokens += guarded

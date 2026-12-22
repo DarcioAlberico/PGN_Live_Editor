@@ -2111,3 +2111,44 @@ class DaggerCheckTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GarbledMoveTests(unittest.TestCase):
+    """O lance torto de peca (`Rte1`) e lance lido errado, e nao palavra de prosa.
+
+    Ia para um comentario sem alerta nenhum: o lance sumia do PGN, e o alerta
+    caia no lance seguinte, que passava a ocupar a vez dele (Fase 83, o agente
+    de verdade). Na linha ele e o alerta que diz qual lance ler de novo.
+    """
+
+    def test_a_garbled_piece_move_stays_in_the_line(self):
+        text = "5.O-O Be7 6.Rte1 b5 7.Bb3 d6"
+        self.assertEqual(text, convert_book_text(text).text)
+
+    def test_after_a_spaced_move_number_too(self):
+        self.assertEqual("6. Rte1 b5", convert_book_text("6. Rte1 b5").text)
+
+    def test_in_the_black_slot(self):
+        text = "6.Re1 Bxx4 7.Rxe4 Qte2 8.d4"
+        self.assertEqual(text, convert_book_text(text).text)
+
+    def test_a_square_with_a_digit_too_many(self):
+        text = "6.Re11 b5 7.e44 d6"
+        self.assertEqual(text, convert_book_text(text).text)
+
+    def test_the_alert_lands_on_the_garbled_move(self):
+        game = parse(convert_book_text("5.O-O Be7 6.Rte1 b5 7.Bb3 d6").text)
+        unread = [issue.raw_text for issue in game.issues if issue.code == "UNRECOGNIZED_MOVE"]
+        self.assertIn("Rte1", unread)
+
+    def test_alone_in_a_sentence_it_stays_prose(self):
+        converted = convert_book_text("6.Re1 The Rte1 idea comes too late. 6...b5").text
+        self.assertEqual("6.Re1 {The Rte1 idea comes too late.} 6...b5", converted)
+
+    def test_a_label_or_a_section_number_is_not_a_move(self):
+        converted = convert_book_text("8.a4 as in B12 above. 8...b5").text
+        self.assertEqual("8.a4 {as in B12 above.} 8...b5", converted)
+
+    def test_a_portuguese_word_stays_prose(self):
+        converted = convert_book_text("8.a4 Cada lance conta. 8...b5", BookImportOptions(locale="pt")).text
+        self.assertEqual("8.a4 {Cada lance conta.} 8...b5", converted)
