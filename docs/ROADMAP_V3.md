@@ -102,6 +102,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 85 | A coluna "Origem" da fila mostra de que página o trecho veio | 2 commits | ✅ 2026-12-20 (branch `fase-85`) |
 | 86 | A mutação noturna volta a medir direito e passa | 3 commits | ✅ 2026-12-21 (branch `fase-86`) |
 | 87 | O lance torto de peça entra na linha, com alerta | 2 commits | ✅ 2026-12-22 (branch `fase-87`) |
+| 88 | A sugestão com duas peças iguais: não se reproduz, fica fixada em teste | 3 commits | ✅ 2026-12-22 (branch `fase-88`) |
 
 ---
 
@@ -3617,8 +3618,9 @@ skill pronta.
 > O que ficou aberto:
 > - ~~**O `converter` cala o lance torto de peça:** `12. Rte1` vira `12. {Rte1}`, sem alerta.
 >   Num livro, o lance some do PGN sem ninguém ver.~~ (Fase 87.)
-> - **Sugestão ambígua:** para `Rte1`, o programa sugere `Re1` quando as duas torres chegam a
->   e1. A sugestão não é legal como está escrita, e a análise a marca de novo.
+> - ~~**Sugestão ambígua:** para `Rte1`, o programa sugere `Re1` quando as duas torres chegam a
+>   e1. A sugestão não é legal como está escrita, e a análise a marca de novo.~~ (Fase 88: não se
+>   reproduz.)
 > - **O `aplicar` não registra a decisão** no registro de reconhecimento nem conta a aceitação
 >   para oferecer o "Aprender", como a janela faz. Livro grande não tem esses registros.
 > - **O Codex** não foi testado: a skill serve de `AGENTS.md`, mas nenhum agente do Codex rodou.
@@ -3750,6 +3752,27 @@ ia inteiro para o comentário.
 >
 > O que ficou aberto: a letra trocada por outra sem dígito (`Rel` por `Re1`) continua prosa; é
 > erro de glifo, e decidir ali pede o léxico.
+
+## Fase 88 — A sugestão com duas peças iguais
+
+A Fase 83 deixou aberto: para `Rte1`, o programa sugeria `Re1` com as duas torres chegando a e1.
+
+**Medição:** não se reproduz.
+
+- **Posições aleatórias:** 3 200 posições com duas torres ou dois cavalos chegando à mesma casa,
+  com o lance escrito torto (`Rte1`, `Nnf3`, `Re1l`...). Nenhuma sugestão saiu inválida como está
+  escrita, e aceitar cada uma deixa o lance limpo na nova análise.
+- **A torre cravada:** o SAN não pede a coluna, e o programa sugere `Rc1`, que é o certo.
+- **O livro que imprime `Re1+` sem a coluna:** recusado, com `Rae1+` sugerido.
+- A sugestão sai de `board.san`, que já desambigua, e o resolvedor não mudou desde a Fase 83.
+  A partida inventada daquela fase não ficou guardada, então não há como refazer o caso exato.
+
+> **Feita em 2026-12-22; 2 commits de testes, nenhum de código.**
+>
+> - **Quatro testes** em `test_candidates_rules.py` fixam a desambiguação. O defeito plantado (o
+>   SAN sem a coluna) é pego por três; o quarto, o da cravada, não depende dela.
+> - **O bloco `__main__`** voltou ao fim de quatro arquivos de teste. Classes novas tinham
+>   entrado depois dele: o pytest as rodava, mas rodar o arquivo direto as deixava de fora.
 
 ---
 
