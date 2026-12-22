@@ -101,6 +101,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 84 | O item da fila de revisão abre o livro dele, na página dele | 3 commits | ✅ 2026-12-19 (branch `fase-84`) |
 | 85 | A coluna "Origem" da fila mostra de que página o trecho veio | 2 commits | ✅ 2026-12-20 (branch `fase-85`) |
 | 86 | A mutação noturna volta a medir direito e passa | 3 commits | ✅ 2026-12-21 (branch `fase-86`) |
+| 87 | O lance torto de peça entra na linha, com alerta | 2 commits | ✅ 2026-12-22 (branch `fase-87`) |
 
 ---
 
@@ -3614,8 +3615,8 @@ skill pronta.
 >   inventado; 30 de 30 mutantes mortos. Suíte 2 736, portões verdes.
 >
 > O que ficou aberto:
-> - **O `converter` cala o lance torto de peça:** `12. Rte1` vira `12. {Rte1}`, sem alerta.
->   Num livro, o lance some do PGN sem ninguém ver.
+> - ~~**O `converter` cala o lance torto de peça:** `12. Rte1` vira `12. {Rte1}`, sem alerta.
+>   Num livro, o lance some do PGN sem ninguém ver.~~ (Fase 87.)
 > - **Sugestão ambígua:** para `Rte1`, o programa sugere `Re1` quando as duas torres chegam a
 >   e1. A sugestão não é legal como está escrita, e a análise a marca de novo.
 > - **O `aplicar` não registra a decisão** no registro de reconhecimento nem conta a aceitação
@@ -3724,6 +3725,31 @@ entre 57 e 78 %, `candidates` em 78 % a partir de 10/12. O mínimo é 80 %.
 >
 > O que ficou aberto: a amostra é de 40 mutantes por módulo e muda quando o módulo muda, então o
 > placar ainda anda alguns pontos de uma versão para outra.
+
+## Fase 87 — O lance torto de peça entra na linha, com alerta
+
+A Fase 83 deixou aberto: o `converter` punha `12. Rte1` num comentário, sem alerta.
+
+**Medição:** o conversor de livro só via como lance o que tinha forma válida, e `Rte1` era uma
+palavra de prosa. O lance sumia do PGN, e o alerta caía no lance seguinte, que passava a ocupar a
+vez dele: em `6. Rte1 b5 7. Bb3`, o alerta era do `b5`. Sozinho no fim do parágrafo, `6. Rte1 b5`
+ia inteiro para o comentário.
+
+> **Feita em 2026-12-22; 1 commit de código.**
+>
+> - **A forma do lance lido errado:** letra de peça e minúscula, ou coluna, e depois a fila
+>   (`Rte1`, `Qte2`, `Bxx4`, `Re11`, `e44`). Com número grudado, é notação; solta, só entra na
+>   linha se encostar em notação, como qualquer lance solto. Lá o analisador a marca como não
+>   reconhecida, com sugestão.
+> - **O que continua prosa:** peça sem minúscula (`B12`, `C2`, rótulo e seção do livro), a forma
+>   no meio da frase (`The Rte1 idea`) e palavra sem fila (`Cada`).
+> - **Livros:** dos 38 livros de `analise-9-local`, só um muda, o de OCR mais sujo: três lances
+>   lidos errado saem do comentário (`8...Nf61.`, `13...h62.`, `gryf6`). Nenhuma prosa virou
+>   lance. O `converter` na partida da Fase 83 agora diz `'Rte1' não foi reconhecido`.
+> - **Testes:** 8 novos em `test_book_import.py`, 5 falhavam antes. Suíte 2 964, portões verdes.
+>
+> O que ficou aberto: a letra trocada por outra sem dígito (`Rel` por `Re1`) continua prosa; é
+> erro de glifo, e decidir ali pede o léxico.
 
 ---
 
