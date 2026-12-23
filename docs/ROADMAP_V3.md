@@ -103,6 +103,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 86 | A mutação noturna volta a medir direito e passa | 3 commits | ✅ 2026-12-21 (branch `fase-86`) |
 | 87 | O lance torto de peça entra na linha, com alerta | 2 commits | ✅ 2026-12-22 (branch `fase-87`) |
 | 88 | A sugestão com duas peças iguais: não se reproduz, fica fixada em teste | 3 commits | ✅ 2026-12-22 (branch `fase-88`) |
+| 89 | A marca de página diz de que livro ela é | 2 commits | ✅ 2026-12-23 (branch `fase-89`) |
 
 ---
 
@@ -3686,9 +3687,9 @@ mostra "texto". Não se adivinha a página.
 >   Suíte 2 941, portões verdes.
 >
 > O que ficou aberto:
-> - **A marca não diz o livro.** Um texto com marcas aberto junto do PDF errado fica ligado a esse
+> - ~~**A marca não diz o livro.** Um texto com marcas aberto junto do PDF errado fica ligado a esse
 >   PDF, e abrir o certo depois não corrige. O mesmo acontece com Ctrl+Z depois de substituir o
->   texto pelo de outro livro.
+>   texto pelo de outro livro.~~ Feito na Fase 89, para o texto lido a partir dela.
 > - Texto com mais de 500 mil caracteres continua sem fila.
 
 ---
@@ -3773,6 +3774,36 @@ A Fase 83 deixou aberto: para `Rte1`, o programa sugeria `Re1` com as duas torre
 >   SAN sem a coluna) é pego por três; o quarto, o da cravada, não depende dela.
 > - **O bloco `__main__`** voltou ao fim de quatro arquivos de teste. Classes novas tinham
 >   entrado depois dele: o pytest as rodava, mas rodar o arquivo direto as deixava de fora.
+
+---
+
+## Fase 89 — A marca de página diz de que livro ela é
+
+A Fase 85 deixou aberto: `{ PDF página N }` não nomeia o livro. Um texto aberto ao lado do PDF
+errado ficava ligado a ele, e abrir o certo depois não corrigia. O mesmo acontecia com Ctrl+Z
+depois de substituir o texto pelo de outro livro.
+
+> **Feita em 2026-12-23; 1 commit de código e testes.**
+>
+> - **A marca** passa a ser `{ PDF livro.pdf - página N }`, no PDF inteiro, na leitura de intervalo
+>   e na linha de comando. Só o nome do arquivo entra, sem a pasta. O número fica no fim porque é
+>   por ele que o conversor sabe que a marca não é frase do livro.
+> - **O livro** é o que a marca diz, com qualquer PDF aberto. O endereço é o que a página já tinha,
+>   o do PDF aberto ou o de um livro visto na mesma sessão, sempre com o mesmo nome. Sem nenhum
+>   deles, o item guarda só o nome, e escolhê-lo avisa que o livro não foi encontrado em vez de
+>   mostrar a página de outro.
+> - **O conversor** não conta mais a marca na largura da coluna nem os parênteses do nome do
+>   arquivo. Sem isso, um nome comprido mudou a conversão de 2 dos 38 livros, e um nome com `(`
+>   sem fechar mudou a de todos.
+> - **Medição:** 38 livros (20 páginas de cada) com 9 nomes de arquivo, entre eles nomes com lances
+>   e com parênteses abertos: conversão, idioma, alertas e contagem de lances iguais aos da marca
+>   sem nome.
+> - **Testes:** os 12 defeitos plantados reprovam. Suíte 2 981, portões verdes.
+>
+> O que ficou aberto:
+> - Texto lido antes desta fase tem a marca sem nome e segue a regra da Fase 85. Para ele nomear o
+>   livro, é preciso ler o PDF de novo.
+> - Dois livros com o mesmo nome de arquivo, em pastas diferentes, não se distinguem pela marca.
 
 ---
 
