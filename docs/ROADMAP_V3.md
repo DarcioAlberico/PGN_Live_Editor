@@ -104,6 +104,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 87 | O lance torto de peça entra na linha, com alerta | 2 commits | ✅ 2026-12-22 (branch `fase-87`) |
 | 88 | A sugestão com duas peças iguais: não se reproduz, fica fixada em teste | 3 commits | ✅ 2026-12-22 (branch `fase-88`) |
 | 89 | A marca de página diz de que livro ela é | 2 commits | ✅ 2026-12-23 (branch `fase-89`) |
+| 90 | O `aplicar` guarda o que a janela guarda de cada gesto | 2 commits | ✅ 2026-12-23 (branch `fase-90`) |
 
 ---
 
@@ -3622,8 +3623,9 @@ skill pronta.
 > - ~~**Sugestão ambígua:** para `Rte1`, o programa sugere `Re1` quando as duas torres chegam a
 >   e1. A sugestão não é legal como está escrita, e a análise a marca de novo.~~ (Fase 88: não se
 >   reproduz.)
-> - **O `aplicar` não registra a decisão** no registro de reconhecimento nem conta a aceitação
->   para oferecer o "Aprender", como a janela faz. Livro grande não tem esses registros.
+> - ~~**O `aplicar` não registra a decisão** no registro de reconhecimento nem conta a aceitação
+>   para oferecer o "Aprender", como a janela faz. Livro grande não tem esses registros.~~
+>   (Fase 90.)
 > - **O Codex** não foi testado: a skill serve de `AGENTS.md`, mas nenhum agente do Codex rodou.
 
 ## Fase 84 — O item da fila de revisão abre o livro dele
@@ -3804,6 +3806,46 @@ depois de substituir o texto pelo de outro livro.
 > - Texto lido antes desta fase tem a marca sem nome e segue a regra da Fase 85. Para ele nomear o
 >   livro, é preciso ler o PDF de novo.
 > - Dois livros com o mesmo nome de arquivo, em pastas diferentes, não se distinguem pela marca.
+
+---
+
+## Fase 90 — O `aplicar` guarda o que a janela guarda
+
+A Fase 83 deixou aberto: o `aplicar` não registrava a decisão nem contava a aceitação para
+oferecer o "Aprender".
+
+**Medição:** na janela real, sem tela, cada gesto num alerta `Bh5`:
+
+- **Aceitar** soma 1 no contador `Bh5→Bb5`, e a terceira aceitação pergunta se grava no
+  dicionário. O registro de reconhecimento não guarda nada: a nova análise vem antes, e o
+  token já mudou de grafia.
+- **Comentar** não guarda nada além do texto.
+- **Ignorar** marca o registro do token como ignorado e põe o token na lista do projeto.
+
+O `aplicar` só fazia a lista de ignorados. Um livro tratado por um agente nunca chegava à
+terceira aceitação, e a fila de revisão continuava mostrando o token ignorado como pendente.
+
+> **Feita em 2026-12-23; 1 commit de código e testes.**
+>
+> - **Aceitar** conta no projeto, como a janela: só a leitura corrigida, não o lance que faltava
+>   inserido. Na terceira vez, a saída avisa, e o `--json` traz `aprender_sugeridos` (texto,
+>   lance, vezes). Nada entra no dicionário sem uma ação `aprender` (decisão do dono). Se a
+>   mesma lista já pede para aprender a correção, não avisa.
+> - **Ignorar** marca o registro do token, pelo trecho e pela grafia; o de mesma grafia em
+>   outro lugar fica como estava. A janela, ao abrir o projeto, leva a decisão para a análise
+>   nova.
+> - **Texto** (`.txt`, `.pgn`) não tem projeto onde contar, e a saída não avisa nada.
+> - **Ponta a ponta:** três rodadas do `aplicar` de verdade, cada uma aceitando um `Qz7` de
+>   outra partida: o contador vai a 1, 2 e 3, e só a terceira avisa. A janela abre o último
+>   projeto com o contador em 3 e o `Zz9` ignorado na fila.
+> - **Testes:** 10 em `test_agent_actions.py` e 5 em `test_cli.py`. Dos 9 defeitos plantados,
+>   8 reprovam; o que sobra troca o lance pelo texto escrito, que são iguais sempre que a
+>   aceitação conta. Suíte 2 996, portões verdes.
+> - **README e skill** dizem o que o `aplicar` guarda e o que fazer com o aviso.
+>
+> O que ficou aberto: o aviso pede `aprender` num alerta com o mesmo trecho. Se a terceira
+> aceitação foi a última ocorrência no texto, não sobra alerta para pedir, e a correção só
+> entra no dicionário pela janela.
 
 ---
 
