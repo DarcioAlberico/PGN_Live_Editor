@@ -29,6 +29,7 @@ from pgn_live_editor.core.issues import (
     Candidate,
     Issue,
 )
+from pgn_live_editor.core.recognition_record import ReviewAction, build_recognition_records, reconcile_with_orphans
 from pgn_live_editor.services import engine_service
 from pgn_live_editor.services.engine_service import EngineUnavailable, ScanReport
 from pgn_live_editor.services.project_service import Project, load_project, save_project
@@ -535,6 +536,76 @@ class ApplyTests(TempDirTest):
         self.assertEqual([("Cf3", "Nf3")], [(entry.pattern, entry.replacement) for entry in project.dictionary.entries])
         self.assertEqual(0, payload["erros_depois"])
         self.assertEqual([], load_project(source).state.ignored_issue_tokens, "a entrada fica como estava")
+
+    def decided_project(self, counters: dict[str, int]) -> Path:
+        """Um projeto como a janela o grava: com o registro de cada token e o contador de aceitacoes."""
+        project = Project(raw_text=TWO_GAMES)
+        project.meta.notation_locale = "en"
+        project.state.recognition_records = build_recognition_records(TWO_GAMES)
+        project.state.accepted_corrections = dict(counters)
+        return save_project(project, self.dir / "livro.plez")
+
+    def test_accepting_counts_in_the_new_project_and_the_third_time_is_reported(self):
+        """Fase 90: antes o `aplicar` nao contava, e o livro tratado por um agente nunca chegava a 3."""
+        source = self.decided_project({"Qz7→Qd7": 2})
+        target = self.dir / "novo.plez"
+        actions = self.actions({"acao": "aceitar", "id": self.first_error(source)["id"]})
+
+        code, out, _err = run("aplicar", str(source), "-o", str(target), "--acoes", str(actions), "--json")
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertEqual([{"texto": "Qz7", "lance": "Qd7", "vezes": 3}], json.loads(out)["aprender_sugeridos"])
+        self.assertEqual({"Qz7→Qd7": 3}, load_project(target).state.accepted_corrections)
+        self.assertEqual({"Qz7→Qd7": 2}, load_project(source).state.accepted_corrections, "a entrada fica como estava")
+        self.assertEqual(0, len(load_project(target).dictionary), "avisar nao e gravar")
+
+    def test_the_offer_is_one_line_in_the_text_output(self):
+        source = self.decided_project({"Qz7→Qd7": 2})
+        actions = self.actions({"acao": "aceitar", "id": self.first_error(source)["id"]})
+
+        _code, out, _err = run("aplicar", str(source), "-o", str(self.dir / "novo.plez"), "--acoes", str(actions))
+
+        self.assertIn(
+            f"{source}: 'Qz7' -> 'Qd7' já foi aceito 3 vezes neste projeto; para gravar no dicionário, "
+            "mande 'aprender' num alerta com esse trecho",
+            out.splitlines(),
+        )
+
+    def test_before_the_third_time_nothing_is_offered(self):
+        source = self.decided_project({})
+        target = self.dir / "novo.plez"
+        actions = self.actions({"acao": "aceitar", "id": self.first_error(source)["id"]})
+
+        _code, out, _err = run("aplicar", str(source), "-o", str(target), "--acoes", str(actions), "--json")
+
+        self.assertEqual([], json.loads(out)["aprender_sugeridos"])
+        self.assertEqual({"Qz7→Qd7": 1}, load_project(target).state.accepted_corrections)
+
+    def test_a_text_file_has_no_project_to_count_in(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+        actions = self.actions({"acao": "aceitar", "id": self.first_error(source)["id"]})
+
+        _code, out, _err = run("aplicar", str(source), "-o", str(self.dir / "x.pgn"), "--acoes", str(actions), "--json")
+
+        self.assertEqual([], json.loads(out)["aprender_sugeridos"])
+
+    def test_ignoring_marks_the_review_record_and_the_window_keeps_it(self):
+        source = self.decided_project({})
+        target = self.dir / "novo.plez"
+        actions = self.actions({"acao": "ignorar", "id": self.first_error(source)["id"]})
+
+        run("aplicar", str(source), "-o", str(target), "--acoes", str(actions))
+
+        saved = load_project(target)
+        # A janela, ao abrir o projeto, leva as decisoes guardadas para o texto recem-analisado.
+        reopened, orphans = reconcile_with_orphans(
+            build_recognition_records(saved.raw_text), saved.state.recognition_records
+        )
+        self.assertEqual([], orphans)
+        self.assertEqual(
+            {"Qz7": ReviewAction.IGNORED},
+            {record.raw_text: record.action for record in reopened if record.is_human_decision},
+        )
 
     def test_when_every_action_is_refused_nothing_is_written(self):
         source = self.write("duas.pgn", TWO_GAMES)

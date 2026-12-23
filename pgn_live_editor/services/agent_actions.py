@@ -9,15 +9,22 @@ nomeia alerta: diz o trecho e o texto que espera achar nele, e e recusada se ele
 Os gestos sao os da janela (`ui/controllers/review.py`): aceitar grava a sugestao (a
 primeira, ou o lance pedido entre elas), comentar envolve o trecho em chaves, ignorar e
 aprender vao para o projeto -- e por isso so valem quando a entrada e um `.plez`.
+
+No projeto fica tambem o que a janela guarda de cada gesto (`record_decisions`): a
+aceitacao de uma leitura conta para o "Aprender", e o token ignorado fica decidido no
+registro de reconhecimento. A janela pergunta na terceira aceitacao; aqui a linha de
+comando so avisa, e quem decide aprender e o agente ou a pessoa.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from ..core.issues import ACTION_ACCEPT, ACTION_IGNORE, ACTION_LEARN, ACTION_TO_COMMENT, Candidate, Issue
+from ..core.recognition_record import RecognitionRecord, ReviewAction
 from ..core.text_ops import wrap_as_comment
+from .dictionary_service import DictionaryService
 
 ACCEPT = "aceitar"
 COMMENT = "comentar"
@@ -57,6 +64,10 @@ class Done:
     edit: Edit | None = None
     ignored: str = ""
     learned: tuple[str, str] | None = None
+    #: A leitura corrigida e o lance que entrou no lugar, para contar a aceitacao.
+    accepted: tuple[str, str] | None = None
+    #: O trecho do token ignorado, para decidir o registro dele.
+    span: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +97,42 @@ class Plan:
     @property
     def learned(self) -> list[tuple[str, str]]:
         return [item.learned for item in self.done if item.learned]
+
+    @property
+    def accepted(self) -> list[tuple[str, str]]:
+        return [item.accepted for item in self.done if item.accepted]
+
+
+@dataclass(frozen=True)
+class Offer:
+    """Uma correcao aceita vezes bastantes para valer gravar no dicionario."""
+
+    raw_text: str
+    san: str
+    times: int
+
+
+def record_decisions(
+    plan: Plan, records: Sequence[RecognitionRecord], counters: dict[str, int], at: float
+) -> tuple[list[RecognitionRecord], list[Offer]]:
+    """O que a janela guarda dos gestos feitos: `counters` muda no lugar, como na janela.
+
+    Comentar e trocar nao deixam nada, nem na janela: o token muda de grafia, e a nova
+    analise nao o leva para o registro novo.
+    """
+    offers = []
+    for raw_text, san in plan.accepted:
+        times = DictionaryService.register_acceptance(counters, raw_text, san)
+        if DictionaryService.should_offer_to_learn(times) and (raw_text, san) not in plan.learned:
+            offers.append(Offer(raw_text, san, times))
+    ignored = {(*item.span, item.ignored) for item in plan.done if item.span}
+    decided = [
+        record.decide(ReviewAction.IGNORED, at=at)
+        if (record.source.start, record.source.end, record.raw_text) in ignored
+        else record
+        for record in records
+    ]
+    return decided, offers
 
 
 def _typed[T](action: Mapping[str, object], name: str, kind: type[T], label: str) -> T:
@@ -126,7 +173,10 @@ def _on_issue(number: int, kind: str, text: str, issue: Issue, action: Mapping[s
         candidate = _candidate(issue, action)
         written = candidate.replacement or candidate.san
         edit = Edit(issue.raw_start, issue.raw_end, written)
-        return Done(number, kind, target, f"{text[issue.raw_start : issue.raw_end]} -> {written}", edit=edit)
+        # Inserir um lance que faltava nao e correcao de leitura: nada a contar (como na janela).
+        reading = (issue.raw_text, candidate.san) if issue.raw_text and candidate.replacement is None else None
+        shown = f"{text[issue.raw_start : issue.raw_end]} -> {written}"
+        return Done(number, kind, target, shown, edit=edit, accepted=reading)
     if kind == COMMENT:
         result = wrap_as_comment(text, issue.raw_start, issue.raw_end)
         if not result.edits:
@@ -137,7 +187,8 @@ def _on_issue(number: int, kind: str, text: str, issue: Issue, action: Mapping[s
     if not issue.raw_text:
         raise Refusal("o alerta não tem texto a guardar no projeto")
     if kind == IGNORE:
-        return Done(number, kind, target, f"'{issue.raw_text}' passa a ser texto", ignored=issue.raw_text)
+        span = (issue.raw_start, issue.raw_end)
+        return Done(number, kind, target, f"'{issue.raw_text}' passa a ser texto", ignored=issue.raw_text, span=span)
     candidate = _candidate(issue, action)
     learned = (issue.raw_text, candidate.san)
     return Done(number, kind, target, f"dicionário: '{issue.raw_text}' -> '{candidate.san}'", learned=learned)

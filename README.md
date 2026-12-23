@@ -261,6 +261,11 @@ motivo. O resultado vai sempre para um arquivo novo do mesmo tipo (`-o`), nunca 
 entrada. Assim o agente trabalha em rodadas, de arquivo em arquivo, e confere cada uma com o
 `verificar`. O `aplicar` sai com 1 se recusou alguma ação; se recusou todas, não grava nada.
 
+Num `.plez`, o `aplicar` guarda o que a janela guarda: cada aceitação conta para o
+"Aprender", e o trecho ignorado fica decidido na fila de revisão. Na terceira aceitação da
+mesma correção, a saída avisa (`aprender_sugeridos` no `--json`), mas nada entra no
+dicionário sem uma ação `aprender`.
+
 Nos quatro livros de teste, um agente que só aceita a primeira sugestão de cada recusa fora da
 cascata levou o Hansen de 351 para 184 erros em três rodadas, e o Stonewall de 1 689 para 960.
 Aceitar sem olhar não garante que a leitura está certa: quem decide é o agente.

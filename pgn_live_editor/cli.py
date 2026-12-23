@@ -61,7 +61,7 @@ from .core.pgn_headers import tags_on_one_line
 from .core.substitutions import Dictionary
 
 if TYPE_CHECKING:
-    from .services.agent_actions import Plan
+    from .services.agent_actions import Offer, Plan
     from .services.ai_providers import AiSettings, Provider
     from .services.ai_repair import Proposal, Rejection
     from .services.engine_service import EngineSettings
@@ -798,18 +798,28 @@ def _error_count(document: Document) -> int:
     return sum(issue.severity == "error" for analysis in analyze(document) for issue in analysis.ast.issues)
 
 
-def _write_applied(source: Path, target: Path, text: str, plan: Plan) -> None:
-    """O projeto com o texto, os ignorados e o dicionario novos; ou so o texto."""
+def _write_applied(source: Path, target: Path, text: str, plan: Plan) -> list[Offer]:
+    """O projeto com o texto, as decisoes, os ignorados e o dicionario novos; ou so o texto.
+
+    Devolve as correcoes que chegaram a vez de oferecer o "Aprender".
+    """
+    import time
+
+    from .services.agent_actions import record_decisions
     from .services.dictionary_service import DictionaryService
     from .services.durable_io import write_durable_text
     from .services.project_service import load_project, save_project
 
     if source.suffix.lower() != ".plez":
         write_durable_text(target, text)
-        return
+        return []
     project = load_project(source)
     project.raw_text = text
-    ignored = project.state.ignored_issue_tokens
+    state = project.state
+    state.recognition_records, offers = record_decisions(
+        plan, state.recognition_records, state.accepted_corrections, at=time.time()
+    )
+    ignored = state.ignored_issue_tokens
     ignored.extend(token for token in plan.ignored if token not in ignored)
     service = DictionaryService(locale=project.meta.dictionary_locale)
     service.set_project(project.dictionary)
@@ -817,6 +827,7 @@ def _write_applied(source: Path, target: Path, text: str, plan: Plan) -> None:
         service.learn(pattern, san)
     project.dictionary = service.project
     save_project(project, target)
+    return offers
 
 
 def cmd_aplicar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
@@ -834,8 +845,9 @@ def cmd_aplicar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     errors_before = sum(issue.severity == "error" for issue in issues.values())
     plan = plan_actions(document.text, issues, actions, in_project=document.from_project)
     errors_after = errors_before
+    offers: list[Offer] = []
     if plan.done:
-        _write_applied(source, target, plan.apply(document.text), plan)
+        offers = _write_applied(source, target, plan.apply(document.text), plan)
         errors_after = _error_count(read_document(target, args.idioma, err))
     payload: dict[str, object] = {
         "comando": "aplicar",
@@ -850,8 +862,14 @@ def cmd_aplicar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         ],
         "erros_antes": errors_before,
         "erros_depois": errors_after,
+        "aprender_sugeridos": [{"texto": item.raw_text, "lance": item.san, "vezes": item.times} for item in offers],
     }
     lines = [f"{source}: ação {item.number} ({item.kind or '?'}) recusada: {item.reason}" for item in plan.refused]
+    lines.extend(
+        f"{source}: '{item.raw_text}' -> '{item.san}' já foi aceito {item.times} vezes neste projeto; "
+        "para gravar no dicionário, mande 'aprender' num alerta com esse trecho"
+        for item in offers
+    )
     lines.append(f"{len(plan.done)} de {len(actions)} ação(ões) aplicada(s); erros: {errors_before} -> {errors_after}")
     if plan.done:
         lines.append(f"Gravado em {target}")

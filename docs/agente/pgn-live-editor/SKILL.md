@@ -48,6 +48,9 @@ O comando é `pgn-live-editor`, ou `uv run pgn-live-editor` dentro da pasta do p
 5. **Conferir:** leia `aplicadas`, `recusadas` (cada uma com `motivo`) e `erros_antes` ->
    `erros_depois`. Rode o `verificar` de novo no arquivo novo: as cascatas da recusa
    consertada somem, e podem aparecer as raízes que estavam escondidas atrás delas.
+   `aprender_sugeridos` lista a correção já aceita 3 vezes neste projeto. Se é mesmo o
+   scanner trocando sempre as mesmas letras, mande `aprender` num alerta com esse trecho
+   na próxima rodada.
 6. **No fim:** `pgn-live-editor exportar livro.rN.plez -o livro.pgn` e conte à pessoa o que
    mudou e o que ficou em aberto.
 

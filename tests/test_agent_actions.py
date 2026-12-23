@@ -15,7 +15,8 @@ from pgn_live_editor.core.issues import (
     Candidate,
     Issue,
 )
-from pgn_live_editor.services.agent_actions import Edit, plan_actions
+from pgn_live_editor.core.recognition_record import ReviewAction, build_recognition_records
+from pgn_live_editor.services.agent_actions import Edit, Offer, plan_actions, record_decisions
 
 TEXT = "1. e4 e5 2. Nf3 Qz7 3. Bb5 a6\n"
 START = TEXT.index("Qz7")
@@ -110,6 +111,89 @@ class ProjectTests(unittest.TestCase):
         result = plan({"acao": "ignorar", "id": ID}, found=issue(raw=""), in_project=True)
 
         self.assertEqual("o alerta não tem texto a guardar no projeto", result.refused[0].reason)
+
+
+class DecisionTests(unittest.TestCase):
+    """Fase 90: o que a janela guarda de cada gesto, o `aplicar` guarda tambem."""
+
+    def test_accepting_a_reading_counts_it_as_the_window_does(self):
+        counters = {"Qz7→Nc6": 1}
+
+        _records, offers = record_decisions(plan({"acao": "aceitar", "id": ID}), [], counters, at=5.0)
+
+        self.assertEqual(({"Qz7→Nc6": 2}, []), (counters, offers))
+
+    def test_the_third_acceptance_offers_to_learn(self):
+        counters = {"Qz7→Nc6": 2}
+
+        _records, offers = record_decisions(plan({"acao": "aceitar", "id": ID}), [], counters, at=5.0)
+
+        self.assertEqual([Offer("Qz7", "Nc6", 3)], offers)
+
+    def test_past_the_third_it_does_not_offer_again(self):
+        counters = {"Qz7→Nc6": 3}
+
+        _records, offers = record_decisions(plan({"acao": "aceitar", "id": ID}), [], counters, at=5.0)
+
+        self.assertEqual((4, []), (counters["Qz7→Nc6"], offers))
+
+    def test_no_offer_when_the_same_list_already_learns_it(self):
+        counters = {"Qz7→Nc6": 2}
+        both = plan({"acao": "aceitar", "id": ID}, {"acao": "aprender", "id": ID}, in_project=True)
+
+        _records, offers = record_decisions(both, [], counters, at=5.0)
+
+        self.assertEqual((3, []), (counters["Qz7→Nc6"], offers))
+
+    def test_the_move_asked_for_is_the_one_counted(self):
+        counters: dict[str, int] = {}
+
+        record_decisions(plan({"acao": "aceitar", "id": ID, "lance": "Nf6"}), [], counters, at=5.0)
+
+        self.assertEqual({"Qz7→Nf6": 1}, counters)
+
+    def test_inserting_a_missing_move_is_not_a_reading_to_learn(self):
+        inserted = issue([Candidate("Nc6", 0.9, "lost", "r", replacement="Nc6 4. d4")])
+        counters: dict[str, int] = {}
+
+        record_decisions(plan({"acao": "aceitar", "id": ID}, found=inserted), [], counters, at=5.0)
+
+        self.assertEqual({}, counters)
+
+    def test_comment_and_replace_count_nothing(self):
+        counters: dict[str, int] = {}
+        other = plan(
+            {"acao": "comentar", "id": ID}, {"acao": "trocar", "inicio": 0, "fim": 2, "trecho": "1.", "texto": "1."}
+        )
+
+        record_decisions(other, [], counters, at=5.0)
+
+        self.assertEqual({}, counters)
+
+    def test_ignoring_marks_the_record_of_that_token(self):
+        records = build_recognition_records(TEXT)
+
+        decided, _offers = record_decisions(plan({"acao": "ignorar", "id": ID}, in_project=True), records, {}, at=5.0)
+
+        changed = [
+            (old.raw_text, new.action, new.decided_at) for old, new in zip(records, decided, strict=True) if old != new
+        ]
+        self.assertEqual([("Qz7", ReviewAction.IGNORED, 5.0)], changed)
+        self.assertEqual(ReviewAction.PENDING, records[[r.raw_text for r in records].index("Qz7")].action)
+
+    def test_a_record_of_the_same_spelling_elsewhere_is_left_alone(self):
+        records = build_recognition_records(TEXT + "4. Qz7\n")
+
+        decided, _offers = record_decisions(plan({"acao": "ignorar", "id": ID}, in_project=True), records, {}, at=5.0)
+
+        self.assertEqual(
+            [ReviewAction.IGNORED, ReviewAction.PENDING], [r.action for r in decided if r.raw_text == "Qz7"]
+        )
+
+    def test_without_records_ignoring_still_works(self):
+        decided, _offers = record_decisions(plan({"acao": "ignorar", "id": ID}, in_project=True), [], {}, at=5.0)
+
+        self.assertEqual([], decided)
 
 
 class ReplaceTests(unittest.TestCase):
