@@ -73,8 +73,8 @@ class FullPdfController(Controller):
             self._reset_buttons()
 
     def _deliver(self, pages: list[dict[str, object]]) -> None:
-        text, records, summary = full_pdf_document(pages)
         pdf_path = self._source
+        text, records, summary = full_pdf_document(pages, pdf_path)
         while True:
             choice = "replace"
             if self.editor.document_text().strip():

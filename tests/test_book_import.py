@@ -24,6 +24,7 @@ from pgn_live_editor.core.book_import import (
 )
 from pgn_live_editor.core.diagram_text import diagram_block
 from pgn_live_editor.core.game_splitter import split_games
+from pgn_live_editor.core.header_patterns import page_mark
 from pgn_live_editor.core.issues import CITATION_COLLECTED
 from pgn_live_editor.core.move_tree import render_game_movetext
 from pgn_live_editor.core.nag_table import (
@@ -2148,6 +2149,37 @@ class GarbledMoveTests(unittest.TestCase):
     def test_a_portuguese_word_stays_prose(self):
         converted = convert_book_text("8.a4 Cada lance conta. 8...b5", BookImportOptions(locale="pt")).text
         self.assertEqual("8.a4 {Cada lance conta.} 8...b5", converted)
+
+
+class PageMarkWithTheBookNameTests(unittest.TestCase):
+    """O nome do arquivo na marca nao e texto do livro: nao mede a coluna nem vira lance."""
+
+    PAGE = (
+        "The players have now reached a well known position in which White has to\n"
+        "decide where the bishop belongs.\n"
+        "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3 d6 8.c3 O-O\n"
+        "9.h3 Nb8 10.d4 Nbd7\n"
+        "A short line.\n"
+        "Another one.\n"
+    )
+
+    def test_the_name_does_not_change_the_conversion(self):
+        plain = convert_book_text(f"{page_mark(7)}\n{self.PAGE}{page_mark(8)}\n11.c4 c6\n").text
+
+        for name in ("x" * 120, "Volume 2 - 1. d4-d5 (2017)", "1.e4 c5 [Bg5]", "livro (a", "1) livro", "a] b"):
+            with self.subTest(name=name):
+                book = f"C:/livros/{name}.pdf"
+                named = convert_book_text(f"{page_mark(7, book)}\n{self.PAGE}{page_mark(8, book)}\n11.c4 c6\n").text
+
+                self.assertEqual(plain, named.replace(f"{name}.pdf - ", ""))
+
+    def test_the_name_is_not_a_printed_line(self):
+        full = "The players have now reached a well known position in which White has"
+        for length in (10, 40, 150):
+            with self.subTest(length=length):
+                mark = page_mark(7, "x" * length + ".pdf")
+
+                self.assertEqual([mark, f"{full} to decide."], join_wrapped_lines([mark, full, "to decide."]))
 
 
 if __name__ == "__main__":

@@ -9,10 +9,11 @@ from __future__ import annotations
 from ..chess_diagram_ocr.record_fields import as_int, as_sequence
 from ..core.diagram_review import pending_only_for_side
 from ..core.diagram_text import diagram_comment, diagram_header_block, needs_review
+from ..core.header_patterns import page_mark
 from ..core.page_order import page_segments
 
 
-def full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[str, object]], str]:
+def full_pdf_document(pages: list[dict[str, object]], book: object = None) -> tuple[str, list[dict[str, object]], str]:
     """O texto, os registros de diagrama e o resumo do reconhecimento do PDF inteiro.
 
     As paginas chegam do subprocesso pelo `collect_pages`, que entrega de proposito o
@@ -40,7 +41,7 @@ def full_pdf_document(pages: list[dict[str, object]]) -> tuple[str, list[dict[st
     side_only = 0
     for page in pages:
         page_number = as_int(page.get("page"))
-        blocks.append(f"{{ PDF página {page_number} }}")
+        blocks.append(page_mark(page_number, book))
         # O texto cru, e nao o aparado: o `text_offset` do diagrama e um indice nele.
         page_text = str(page.get("text", ""))
         if not page_text.strip():

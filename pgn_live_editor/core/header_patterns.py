@@ -41,6 +41,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from pathlib import PureWindowsPath
 
 from .pgn_headers import SEVEN_TAG_ROSTER, normalize_pgn_date, normalize_pgn_result, tag_block
 
@@ -120,14 +121,32 @@ MOVE_LINE_RE = re.compile(r"(?<![\w.])\d{1,3}\s*\.{1,3}\s*(?:[KQRBNDTCALSF]?[a-h
 #: escreve (`{ PDF página 17 }`) e o numero de pagina impresso. A mesma de
 #: `book_games`, que a importa daqui.
 FILLER_LINE_RE = re.compile(r"^(?:\{[^{}]*\}|\d{1,4})$")
-#: O marcador que o leitor de PDF escreve antes de cada pagina: `{ PDF página 48 }`.
-PAGE_MARK_RE = re.compile(r"\{\s*PDF página (\d+)")
+#: O marcador que o leitor de PDF escreve antes de cada pagina: `{ PDF livro.pdf - página 48 }`,
+#: ou `{ PDF página 48 }` no texto de antes da Fase 89. Quem o escreve e `page_mark`.
+PAGE_MARK_RE = re.compile(r"\{\s*PDF (?:(?P<book>[^{}\n]+?) - (?=página \d+\s*[:}]))?página (?P<page>\d+)")
+_BRACES = str.maketrans("{}", "()")
 #: Quantas linhas de enfeite se pulam entre duas linhas do padrao.
 FILLER_LIMIT = 4
 
 #: A ordem do bloco: as sete do roster primeiro, como o padrao PGN pede; as
 #: outras na ordem em que o padrao as escreveu.
 _ROSTER_ORDER = {tag: index for index, tag in enumerate(SEVEN_TAG_ROSTER)}
+
+
+def page_mark(page: int, book: object = None, note: str = "") -> str:
+    """O marcador da pagina, com o nome do livro -- so o nome: a pasta e da maquina de quem leu.
+
+    O numero fica no fim: e pelo algarismo que `comment_joins` e a retomada do
+    `book_import` sabem que o marcador nao e frase do livro.
+    """
+    name = book_name(book)
+    return f"{{ PDF {f'{name} - ' if name else ''}página {page}{f': {note}' if note else ''} }}"
+
+
+def book_name(book: object) -> str:
+    """O nome do arquivo do livro como o marcador o escreve: chave fecharia o comentario."""
+    # `PureWindowsPath` separa `/` e `\\`: o projeto pode ter vindo de outra maquina.
+    return PureWindowsPath(str(book or "")).name.translate(_BRACES)
 
 
 def canonical_tag(name: str) -> str:

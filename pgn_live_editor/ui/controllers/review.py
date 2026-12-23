@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
+from ...core.header_patterns import book_name
 from ...core.issues import ENGINE_ISSUE_CODES
 from ...core.recognition_record import (
     RecognitionRecord,
@@ -37,6 +38,8 @@ class ReviewController(Controller):
         super().__init__(window, session)
         self.dictionary_service = dictionary_service
         self.panel = window.review_panel
+        # Nome -> endereco dos livros ja vistos: a marca no texto so traz o nome.
+        self._known_books: dict[str, str] = {}
 
     @property
     def state(self):
@@ -76,13 +79,16 @@ class ReviewController(Controller):
             enriched.append(record.with_provenance(game=game, page=page, pdf_path=address[book]))
         return enriched
 
-    @staticmethod
-    def _addresses(books: set[str | None], opened: str | None) -> dict[str | None, str | None]:
-        """Onde esta cada livro: o que mudou de pasta fica no endereco em que foi aberto."""
+    def _addresses(self, books: set[str | None], opened: str | None) -> dict[str | None, str | None]:
+        """Onde esta cada livro: o que mudou de pasta, ou de que so se sabe o nome, fica no
+        endereco em que foi aberto por ultimo."""
+        for book in (*books, opened):
+            if book and Path(book).is_file():
+                self._known_books[book_name(book).lower()] = book
         address = dict(zip(books, books, strict=True))
         for book in books:
-            if book and opened and not Path(book).is_file() and same_pdf(book, Path(opened)):
-                address[book] = opened
+            if book and not Path(book).is_file():
+                address[book] = self._known_books.get(book_name(book).lower(), book)
         return address
 
     def forget_origins(self) -> None:

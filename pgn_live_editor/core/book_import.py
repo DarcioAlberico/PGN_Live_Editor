@@ -54,7 +54,7 @@ from .descriptive import FALLBACK_ORDER, LANGUAGES, parse_descriptive
 from .diagram_lead import move_leads_into_diagrams, restart_games_after_diagrams
 from .diagram_merge import DiagramVerdict, merge_confirmed_diagrams
 from .fen_tools import DIAGRAM_MARK
-from .header_patterns import HeaderPattern
+from .header_patterns import PAGE_MARK_RE, HeaderPattern
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols, suffix_nag_pattern
 from .normalizer import LiveTextNormalizer, comment_span_end
 from .notation_detect import SIGNALS
@@ -516,10 +516,19 @@ def _reaches_margin(line: str, width: int) -> bool:
     mesma quantidade de notacao, e o meio de um paragrafo. O que separa os
     dois nao e o conteudo, e o comprimento.
     """
-    length = len(line)
+    length = _printed_length(line)
     if length >= width - _MARGIN_SLACK:
         return True
     return length >= width - _OPEN_SENTENCE_SLACK and not _SENTENCE_END_RE.search(line)
+
+
+def _printed_length(line: str) -> int:
+    """O comprimento da linha na coluna impressa; o marcador de pagina nao esta no livro.
+
+    Ele traz o nome do arquivo, que passa facil de cem letras: contado, virava a
+    linha mais larga do trecho, e nenhuma linha do livro batia mais na margem.
+    """
+    return 0 if PAGE_MARK_RE.match(line.lstrip()) else len(line)
 
 
 def _is_double_spaced(lines: list[str]) -> bool:
@@ -540,7 +549,7 @@ def _is_double_spaced(lines: list[str]) -> bool:
 def join_wrapped_lines(lines: list[str]) -> list[str]:
     """Remonta os paragrafos quebrados pela largura da coluna impressa."""
     meaningful = [line for line in lines if line.strip()]
-    width = max((len(line) for line in meaningful), default=0)
+    width = max((_printed_length(line) for line in meaningful), default=0)
     if width < _MIN_COLUMN_WIDTH:
         # Trecho pequeno, ou texto digitado a mao: sem margem para consultar,
         # cada linha vale por um paragrafo. Juntar seria adivinhar.
@@ -614,7 +623,8 @@ def _continues_paragraph(paragraph: str, last_physical: str, line: str, width: i
 
 def _unclosed(paragraph: str, opener: str, closer: str) -> bool:
     """O paragrafo abriu o delimitador e nao o fechou -- ou seja, ele continua na linha de baixo."""
-    return paragraph.count(opener) > paragraph.count(closer)
+    printed = PAGE_MARK_RE.sub("", paragraph)  # `(` no nome do arquivo nao e do livro
+    return printed.count(opener) > printed.count(closer)
 
 
 #: O paragrafo parou no meio da frase: ele acaba numa palavra (letra), numa

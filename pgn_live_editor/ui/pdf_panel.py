@@ -44,6 +44,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ..core.header_patterns import page_mark
 from ..services.text_ocr import OCR_DPI, OCR_DPIS, recognize_renders, text_ocr_available
 from ..services.worker_host import JobContext, WorkerFailed, WorkerHost
 
@@ -241,7 +242,7 @@ class PdfPanel(QWidget):
         self.btn_range_ocr = QPushButton("Ler intervalo (OCR)")
         self.btn_range_ocr.setToolTip(
             "Lê as páginas do intervalo 'de'/'até' e manda tudo para o cursor do editor,\n"
-            "com uma marca { PDF página N } antes de cada página. Página com texto usa o\n"
+            "com uma marca { PDF livro.pdf - página N } antes de cada página. Página com texto usa o\n"
             "texto; página escaneada passa pelo OCR. Clique de novo para cancelar."
         )
         self.btn_range_ocr.clicked.connect(self.toggle_range_reading)
@@ -602,9 +603,8 @@ class PdfPanel(QWidget):
             return
         self._finish_range_reading()
 
-    @staticmethod
-    def _range_block(page: int, text: str) -> str:
-        return f"{{ PDF página {page + 1} }}\n{text}"
+    def _range_block(self, page: int, text: str) -> str:
+        return f"{page_mark(page + 1, self.path)}\n{text}"
 
     def _on_range_ocr_finished(self, _request: int, result: tuple[int, str]) -> None:
         page, text = result
@@ -618,7 +618,7 @@ class PdfPanel(QWidget):
         if not self.is_reading_range:
             return  # leitura cancelada
         if error:
-            self._range_blocks.append(f"{{ PDF página {page + 1}: o OCR falhou ({error}) }}")
+            self._range_blocks.append(page_mark(page + 1, self.path, f"o OCR falhou ({error})"))
         else:
             self._ocr_cache[page] = text
             if text.strip():

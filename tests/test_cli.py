@@ -746,7 +746,9 @@ class PdfTests(TempDirTest):
             code, _out, _err = run("converter", str(pdf), "--projeto", str(self.dir / "livro.plez"))
 
         self.assertEqual(cli.EXIT_OK, code)
-        self.assertEqual(str(pdf), load_project(self.dir / "livro.plez").state.pdf_path)
+        project = load_project(self.dir / "livro.plez")
+        self.assertEqual(str(pdf), project.state.pdf_path)
+        self.assertIn("{ PDF livro.pdf - página ", project.raw_text)
         self.assertEqual(9, len(mainline(self.dir / "livro.pgn")))
 
 

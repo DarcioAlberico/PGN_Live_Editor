@@ -302,7 +302,7 @@ class RangeReadingTests(unittest.TestCase):
         self.assertEqual(1, len(self.sent))
         blocks = self.sent[0].split("\n\n")
         self.assertEqual(
-            ["{ PDF página 1 }", "{ PDF página 2 }", "{ PDF página 3 }"],
+            [f"{{ PDF {self.pdf.name} - página {page} }}" for page in (1, 2, 3)],
             [block.splitlines()[0] for block in blocks],
         )
         self.assertIn("2. C3AR C3AD", blocks[1])

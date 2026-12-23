@@ -1,10 +1,14 @@
 """De que pagina de que livro veio cada registro da fila de revisao.
 
-A pagina esta escrita no texto: o leitor de PDF poe `{ PDF página N }` antes de
-cada uma, e o token e da marca que vem acima dele. A marca nao diz o livro.
-Ele fica com a pagina: passa da pagina da analise anterior para a mesma pagina
-da nova, e so a pagina que nao existia antes recebe o livro aberto no momento.
-Assim um lance corrigido com outro PDF aberto continua no livro dele.
+A pagina esta escrita no texto: o leitor de PDF poe `{ PDF livro.pdf - página N }`
+antes de cada uma, e o token e da marca que vem acima dele. A marca diz o nome do
+livro, e nao a pasta: o endereco e o que a pagina ja tinha ou o do PDF aberto, se
+o nome for o mesmo; sem nenhum dos dois, fica so o nome.
+
+A marca de antes da Fase 89 (`{ PDF página N }`) nao diz o livro. Ele fica com a
+pagina: passa da pagina da analise anterior para a mesma pagina da nova, e so a
+pagina que nao existia antes recebe o livro aberto no momento. Assim um lance
+corrigido com outro PDF aberto continua no livro dele.
 """
 
 from __future__ import annotations
@@ -12,7 +16,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import NamedTuple
 
-from .header_patterns import PAGE_MARK_RE
+from .header_patterns import PAGE_MARK_RE, book_name
 from .recognition_record import RecognitionRecord, align_records
 
 
@@ -24,6 +28,7 @@ class Origin(NamedTuple):
 class _Page(NamedTuple):
     mark: int  # indice do registro da marca
     number: int
+    book: str | None  # o nome escrito na marca
 
 
 def trace_origins(
@@ -32,7 +37,14 @@ def trace_origins(
     """A pagina da marca de cada registro, e o livro dela. Sem marca acima, sem pagina e sem livro."""
     pages = _pages(records)
     books = _inherited_books(records, pages, previous)
-    return [Origin(page.number, books.get(page) or opened) if page else Origin() for page in pages]
+    return [Origin(page.number, _book(page, books.get(page), opened)) if page else Origin() for page in pages]
+
+
+def _book(page: _Page, inherited: str | None, opened: str | None) -> str | None:
+    if page.book is None:
+        return inherited or opened
+    named = (book for book in (inherited, opened) if book_name(book).lower() == page.book.lower())
+    return next(named, page.book)
 
 
 def _pages(records: list[RecognitionRecord]) -> list[_Page | None]:
@@ -43,7 +55,7 @@ def _pages(records: list[RecognitionRecord]) -> list[_Page | None]:
         # `search`, e nao `match`: um comentario sem `}` engole a marca seguinte.
         mark = PAGE_MARK_RE.search(record.raw_text)
         if mark:
-            current = _Page(index, int(mark[1]))
+            current = _Page(index, int(mark["page"]), mark["book"])
         pages.append(current)
     return pages
 

@@ -103,6 +103,7 @@ class FullPdfResultTests(unittest.TestCase):
 
         self.assertEqual(str(book_a), self.window.project.state.pdf_path)
         self.assertEqual(book_a, self.window.pdf_panel.path)
+        self.assertTrue(self.window.editor_panel.document_text().startswith("{ PDF a.pdf - página 3 }"))
 
     def origins(self) -> set[tuple[int | None, str | None]]:
         self.window.editor_panel.reparse_now()
@@ -128,6 +129,18 @@ class FullPdfResultTests(unittest.TestCase):
         self.deliver("replace")
 
         self.assertEqual({(3, str(book_a))}, self.origins())
+
+    def test_the_undone_text_goes_back_to_its_own_book(self):
+        """Ctrl+Z depois de substituir: o texto volta, e o livro dele tambem."""
+        book_a, book_b = self.recognize_a_then_open_b()
+        self.window.editor_panel.replace_all_text("{ PDF b.pdf - página 3 }\n1. e4 e5 2. Nf3 Nc6 3. Bb5")
+        self.assertEqual({(3, str(book_b))}, self.origins())
+        self.deliver("replace")
+        self.assertEqual({(3, str(book_a))}, self.origins())
+
+        self.window.editor_panel.text_edit.undo()
+
+        self.assertEqual({(3, str(book_b))}, self.origins())
 
     def test_the_new_project_knows_the_book_from_the_first_analysis(self):
         """Sem isso a pagina ficava sem livro ate a analise seguinte, e levava o que estivesse aberto."""

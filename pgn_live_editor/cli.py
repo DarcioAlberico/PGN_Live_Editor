@@ -214,10 +214,12 @@ def _read_pages(path: Path) -> list[dict[str, object]]:
     return pages
 
 
-def _from_pages(path: Path, pages: list[dict[str, object]], requested_locale: str) -> Document:
+def _from_pages(
+    path: Path, pages: list[dict[str, object]], requested_locale: str, book: Path | None = None
+) -> Document:
     from .services.pdf_document import full_pdf_document
 
-    text, records, summary = full_pdf_document(pages)
+    text, records, summary = full_pdf_document(pages, book)
     return Document(
         source=path, text=text, locale=_pick_locale(requested_locale, text), records=records, recognition=summary
     )
@@ -288,7 +290,7 @@ def read_document(path: Path, requested_locale: str, err: TextIO) -> Document:
         with tempfile.TemporaryDirectory(prefix="pgn-live-editor-pdf-") as scratch:
             pages_path = Path(scratch) / "paginas.jsonl"
             recognize_pdf(path, pages_path, err)
-            return _from_pages(path, _read_pages(pages_path), requested_locale)
+            return _from_pages(path, _read_pages(pages_path), requested_locale, book=path)
     from .services.project_service import import_text_file
 
     text = import_text_file(path)

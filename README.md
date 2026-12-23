@@ -422,7 +422,7 @@ OCR do Windows (extra `text-ocr`), e o texto lido aparece no mesmo lugar -- o re
 fluxo não muda. *Ler texto (OCR)* relê uma página.
 
 Para um capítulo escaneado inteiro, *Ler intervalo (OCR)* lê as páginas de `de` até
-`até` e manda tudo ao cursor, com `{ PDF página N }` antes de cada página (clique de novo
+`até` e manda tudo ao cursor, com `{ PDF livro.pdf - página N }` antes de cada página (clique de novo
 para cancelar). Em livro misto, a página que tem texto usa o texto e só a escaneada passa
 pelo OCR. O *Reconhecer PDF inteiro* faz o mesmo nas páginas sem texto.
 

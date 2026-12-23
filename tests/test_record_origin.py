@@ -14,7 +14,9 @@ from unittest import mock
 import _isolation  # noqa: F401
 from pdf_fixture import write_pdf
 from PyQt6.QtWidgets import QApplication, QMessageBox
+from window_driver import status_messages
 
+from pgn_live_editor.core.header_patterns import page_mark
 from pgn_live_editor.core.recognition_record import RecognitionRecord, build_recognition_records
 from pgn_live_editor.core.record_origin import trace_origins
 from pgn_live_editor.ui.main_window import MainWindow
@@ -140,6 +142,51 @@ class BookOfThePageTests(unittest.TestCase):
         self.assertEqual((3, "b.pdf"), origin(records, "Bb5"))
 
 
+class BookNamedByTheMarkTests(unittest.TestCase):
+    """A marca nova diz o livro (`{ PDF a.pdf - página 2 }`): o PDF aberto nao decide mais."""
+
+    NAMED = "{ PDF a.pdf - página 1 }\n1. e4 e5\n{ PDF a.pdf - página 2 }\n3. Bb5 a6\n"
+
+    def test_the_named_book_wins_over_the_open_one(self):
+        records = traced(self.NAMED, None, "C:/livros/b.pdf")
+
+        self.assertEqual((1, "a.pdf"), origin(records, "e4"))
+        self.assertEqual((2, "a.pdf"), origin(records, "Bb5"))
+
+    def test_the_open_book_gives_the_address_of_the_named_one(self):
+        for opened in ("C:/livros/a.pdf", "C:\\livros\\A.PDF"):
+            with self.subTest(opened=opened):
+                self.assertEqual((2, opened), origin(traced(self.NAMED, None, opened), "Bb5"))
+
+    def test_the_address_already_known_stays(self):
+        first = traced(self.NAMED, None, "C:/livros/a.pdf")
+
+        self.assertEqual((2, "C:/livros/a.pdf"), origin(traced(self.NAMED, first, "C:/b.pdf"), "Bb5"))
+        self.assertEqual((2, "C:/livros/a.pdf"), origin(traced(self.NAMED, first, "C:/outra/a.pdf"), "Bb5"))
+
+    def test_an_inherited_book_does_not_beat_the_name_in_the_mark(self):
+        """O texto de um livro no lugar do de outro, com as mesmas paginas."""
+        other = traced(self.NAMED.replace("a.pdf", "b.pdf"), None, "C:/b.pdf")
+
+        self.assertEqual((2, "a.pdf"), origin(traced(self.NAMED, other, "C:/b.pdf"), "Bb5"))
+
+    def test_the_mark_that_is_written_is_the_one_that_is_read(self):
+        names = ("Meu Sistema.pdf", "x - página 3.pdf", "x - página 3 - página 4.pdf", "{raro} [1.e4; e5].pdf")
+        for name in names:
+            for note in ("", "o OCR falhou (sem memória)"):
+                with self.subTest(name=name, note=note):
+                    opened = f"C:/livros/{name}"
+                    text = page_mark(12, opened, note) + "\n3. Bb5\n"
+
+                    self.assertNotIn("livros", text)
+                    self.assertEqual((12, opened), origin(traced(text, None, opened), "Bb5"))
+
+    def test_the_mark_ends_in_the_page_number(self):
+        """`comment_joins` e a retomada do conversor sabem que ela nao e prosa pelo algarismo do fim."""
+        self.assertEqual("{ PDF a.pdf - página 7 }", page_mark(7, "C:/livros/a.pdf"))
+        self.assertEqual("{ PDF página 7 }", page_mark(7))
+
+
 class OriginInTheWindowTests(unittest.TestCase):
     def setUp(self):
         self._temp = tempfile.TemporaryDirectory()
@@ -248,6 +295,45 @@ class OriginInTheWindowTests(unittest.TestCase):
         self.analyze(BOOK + "5. O-O")
 
         self.assertEqual((2, str(self.book)), self.origin("Bb5"))
+
+    def test_text_opened_beside_the_wrong_book_is_corrected_by_opening_the_right_one(self):
+        self.pdf.open_pdf(self.other)
+        self.analyze("{ PDF livro.pdf - página 2 }\n1. Qz8\n")
+        self.assertEqual((2, "livro.pdf"), self.origin("Qz8"))
+
+        self.pdf.open_pdf(self.book)
+        self.analyze("{ PDF livro.pdf - página 2 }\n1. Qz8 Qz7\n")
+
+        self.assertEqual((2, str(self.book)), self.origin("Qz8"))
+
+    def test_an_item_of_a_book_never_opened_does_not_show_the_page_of_another(self):
+        self.pdf.open_pdf(self.other)
+        self.analyze("{ PDF livro.pdf - página 2 }\n1. Qz8\n")
+        messages = status_messages(self.window)
+
+        self.window.review_panel.table.selectRow(0)
+
+        self.assertEqual((self.other, 0), (self.pdf.path, self.pdf.current_page()))
+        self.assertTrue(any("livro.pdf" in message for message in messages), messages)
+
+    def test_the_range_reading_names_the_book(self):
+        self.pdf.open_pdf(self.book)
+        self.pdf._text_ocr_available = True
+
+        self.pdf.read_range_with_ocr(0, 1)
+
+        text = self.window.editor_panel.document_text()
+        self.assertIn("{ PDF livro.pdf - página 1 }\nPagina um", text)
+        self.assertIn("{ PDF livro.pdf - página 2 }\nPagina dois", text)
+
+    def test_the_range_reading_names_the_book_of_a_page_whose_ocr_failed(self):
+        self.pdf.open_pdf(self.book)
+        self.pdf._range_total = 1
+
+        self.pdf._on_range_page_read(2, "", "sem memória")
+
+        text = self.window.editor_panel.document_text()
+        self.assertIn("{ PDF livro.pdf - página 3: o OCR falhou (sem memória) }", text)
 
 
 if __name__ == "__main__":
