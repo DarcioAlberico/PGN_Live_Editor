@@ -155,10 +155,11 @@ class SessionController(Controller):
             QMessageBox.critical(self.window, "Abrir projeto", f"Não foi possível abrir o projeto.\n\n{exc}")
             return
 
+        # Antes da troca: o aviso sobre o PDF do projeto, que sai dela, fica na tela.
+        self.window.report(f"Projeto aberto: {path.name}", 5000)
         self.switch_to(project, cursor_position=project.state.cursor_position)
         self._remember(path)
         self.update_window_title()
-        self.window.report(f"Projeto aberto: {path.name}", 5000)
         if project.load_warnings:
             self._show_load_warnings(path, project.load_warnings)
 

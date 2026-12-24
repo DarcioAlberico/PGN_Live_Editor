@@ -86,17 +86,20 @@ class FullPdfController(Controller):
             # somem por um Cancelar.
             if choice != "new" or self.session.confirm_discard():
                 break
-        self._place_text(choice, text, pdf_path)
+        problem = self._place_text(choice, text, pdf_path)
         state = self.session.project.state
         for record in records:
             upsert_record(state.diagram_records, record)
         if pdf_path is not None:
             state.pdf_path = str(pdf_path)
         self.session.mark_dirty()
-        self.window.report(summary)
+        self.window.report(f"{problem} {summary}" if problem else summary)
 
-    def _place_text(self, choice: str, text: str, pdf_path: Path | None) -> None:
-        """O texto num projeto novo ou no lugar do atual, com o PDF dele aberto ao lado."""
+    def _place_text(self, choice: str, text: str, pdf_path: Path | None) -> str:
+        """O texto num projeto novo ou no lugar do atual, com o PDF dele aberto ao lado.
+
+        Devolve o problema ao abrir esse PDF, ou vazio.
+        """
         if choice == "new":
             project = self.session.blank_project(title=pdf_path.stem if pdf_path else "")
             # Antes do texto: a primeira analise ja precisa saber de que livro ele e.
@@ -105,8 +108,12 @@ class FullPdfController(Controller):
         else:
             self.window.review.forget_origins()
             self.editor.replace_all_text(text)
-        if pdf_path is not None and self.pdf.path != pdf_path:
-            self.pdf.open_pdf(pdf_path)
+        if pdf_path is None or self.pdf.path == pdf_path:
+            return ""
+        problem = self.pdf.open_pdf(pdf_path)
+        if problem:
+            self.pdf.close_pdf()  # o que ficou aberto nao e o livro deste texto
+        return problem
 
     def _ask_destination(self, page_count: int, diagram_count: int) -> str:
         """'replace' (desfazivel), 'new' (projeto novo) ou 'cancel'."""

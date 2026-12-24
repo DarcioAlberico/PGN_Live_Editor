@@ -108,6 +108,7 @@ class PdfDiagramController(Controller):
         saved_hash = project.state.pdf_sha256
         problem = self.pdf.open_pdf(Path(target), project.state.pdf_page)
         if problem:
+            self.pdf.close_pdf()  # o que ficou aberto e do projeto anterior
             self.window.report(problem)
             return
         if saved_hash:

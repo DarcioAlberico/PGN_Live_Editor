@@ -93,6 +93,15 @@ class PdfPageView(QPdfView):
         super().mouseDoubleClickEvent(event)
 
 
+def _is_readable_pdf(buffer: QBuffer) -> bool:
+    """Prova o arquivo num leitor a parte: `load` no leitor da tela ja joga fora o livro aberto."""
+    probe = QPdfDocument(None)
+    probe.load(buffer)
+    readable = probe.error() == QPdfDocument.Error.None_ and probe.pageCount() > 0
+    probe.close()
+    return readable
+
+
 class PdfPanel(QWidget):
     text_requested_signal = Signal(str)
     #: O mesmo texto, mas passando antes pelo conversor de livro (rotulos de
@@ -301,7 +310,9 @@ class PdfPanel(QWidget):
             self, "Abrir PDF do livro", str(self.dialog_directory()), PDF_FILTER
         )
         if file_path:
-            self.open_pdf(Path(file_path))
+            problem = self.open_pdf(Path(file_path))
+            if problem:
+                self.status_message_signal.emit(problem)
 
     def reorder_columns(self):
         if not self.has_document():
@@ -349,6 +360,10 @@ class PdfPanel(QWidget):
     def open_pdf(self, path: Path, page: int = 0) -> str:
         """Abre o PDF e vai para `page`. Devolve mensagem de erro, ou vazio.
 
+        Com erro, o livro que estava aberto fica como estava: pagina, OCR lido e
+        leitura em andamento. Quem precisa dele fora -- o projeto que mudou --
+        chama `close_pdf`.
+
         O arquivo e lido **para a memoria** e o leitor trabalha sobre isso. Nao
         e detalhe: carregando por caminho, o Qt prende o arquivo enquanto o
         programa estiver aberto -- e nao o solta nem no `close()`. O livro do
@@ -359,17 +374,16 @@ class PdfPanel(QWidget):
         try:
             payload = path.read_bytes()
         except OSError as exc:
-            self.close_pdf()
             return f"Não foi possível ler {path.name}: {exc.strerror or exc}."
 
         buffer = QBuffer(self)
         buffer.setData(QByteArray(payload))
         buffer.open(QBuffer.OpenModeFlag.ReadOnly)
 
-        self.document.load(buffer)
-        if self.document.error() != QPdfDocument.Error.None_ or self.document.pageCount() <= 0:
-            self.close_pdf()
+        if not _is_readable_pdf(buffer):
+            buffer.deleteLater()
             return f"Não foi possível abrir {path.name}: o arquivo não parece um PDF válido."
+        self.document.load(buffer)
 
         # O leitor le do buffer enquanto o documento existir: ele precisa
         # sobreviver a esta funcao. O anterior, se havia, sai agora.

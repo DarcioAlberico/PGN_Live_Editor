@@ -105,6 +105,22 @@ class FullPdfResultTests(unittest.TestCase):
         self.assertEqual(book_a, self.window.pdf_panel.path)
         self.assertTrue(self.window.editor_panel.document_text().startswith("{ PDF a.pdf - página 3 }"))
 
+    def test_the_book_read_that_no_longer_opens_is_reported_with_the_result(self):
+        """O texto e do livro A: o B aberto ao lado diria outra coisa, e o aviso nao pode sumir no resumo."""
+        for choice in ("replace", "new"):
+            with self.subTest(choice):
+                book_a, _book_b = self.recognize_a_then_open_b()
+                book_a.write_bytes(b"isto nao e um PDF")
+
+                with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Discard):
+                    self.deliver(choice)
+
+                self.assertFalse(self.window.pdf_panel.has_document())
+                self.assertEqual(str(book_a), self.window.project.state.pdf_path)
+                shown = self.window.statusBar().currentMessage()
+                self.assertIn("Não foi possível abrir a.pdf", shown)
+                self.assertIn("1 diagrama", shown)
+
     def origins(self) -> set[tuple[int | None, str | None]]:
         self.window.editor_panel.reparse_now()
         records = self.window.project.state.recognition_records
@@ -180,6 +196,7 @@ class PdfChangedWarningTests(unittest.TestCase):
         open_project(window, path)
 
         self.assertTrue(any("alterado" in message for message in messages), messages)
+        self.assertIn("alterado", window.statusBar().currentMessage(), "o aviso fica na tela")
 
 
 if __name__ == "__main__":

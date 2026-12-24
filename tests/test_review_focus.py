@@ -171,10 +171,12 @@ class ReviewFocusTests(unittest.TestCase):
     def test_a_book_that_is_not_a_pdf_is_reported(self):
         broken = self.tmp / "quebrado.pdf"
         broken.write_bytes(b"isto nao e um PDF")
+        self.pdf.open_pdf(self.other)
         messages = status_messages(self.window)
 
         self.choose(record(page=2, pdf_path=broken))
 
+        self.assertEqual((self.other, 0), (self.pdf.path, self.pdf.current_page()))
         self.assertTrue(any("quebrado.pdf" in message for message in messages), messages)
         self.assertEqual("Nf3", self.selected_text())
 

@@ -200,6 +200,21 @@ class PdfInTheWindowTests(unittest.TestCase):
         self.assertFalse(self.window.pdf_panel.has_document())
         self.assertEqual("1.e4", self.window.editor_panel.document_text())
 
+    def test_a_project_whose_pdf_is_broken_does_not_keep_the_book_of_the_previous_one(self):
+        broken = self.tmp / "quebrado.pdf"
+        broken.write_bytes(b"isto nao e um PDF")
+        project = Project(raw_text="1.e4")
+        project.state.pdf_path = str(broken)
+        path = save_project(project, self.tmp / "com-pdf-quebrado")
+        self.window.pdf_panel.open_pdf(self.pdf)
+        self.window.project.dirty = False
+
+        open_project(self.window, path)
+
+        self.assertFalse(self.window.pdf_panel.has_document())
+        self.assertEqual(str(broken), self.window.project.state.pdf_path)
+        self.assertIn("quebrado.pdf", self.window.statusBar().currentMessage())
+
 
 class ColumnsButtonTests(unittest.TestCase):
     """O botao "Ordenar colunas" le os blocos com PyMuPDF, do extra `diagram-ocr` (U-16)."""
