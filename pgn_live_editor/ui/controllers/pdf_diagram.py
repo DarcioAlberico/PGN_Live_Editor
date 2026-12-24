@@ -77,6 +77,8 @@ class PdfDiagramController(Controller):
         self.pdf = window.pdf_panel
         self.ocr = window.diagram_ocr
         self._destination: DiagramDestination | None = None
+        #: O que a pessoa precisa saber do PDF do projeto aberto, ou vazio.
+        self.pdf_notice = ""
         self._warm_up_timer = QTimer(self)
         self._warm_up_timer.setSingleShot(True)
         self._warm_up_timer.setInterval(OCR_WARM_UP_MS)
@@ -97,11 +99,15 @@ class PdfDiagramController(Controller):
 
     def restore_pdf(self, project):
         """O PDF que acompanha o trabalho, na pagina em que se parou."""
+        self.pdf_notice = self._open_project_pdf(project)
+        self.window.report(self.pdf_notice)
+
+    def _open_project_pdf(self, project) -> str:
         target = project.state.pdf_path
         if not target or not Path(target).is_file():
             self.pdf.close_pdf()
             self.pdf.setVisible(False)
-            return
+            return f"O PDF do projeto não foi encontrado: {target}" if target else ""
 
         # Abrir o PDF dispara `on_pdf_opened`, que grava o hash atual no projeto:
         # o do ultimo salvamento tem de ser guardado antes.
@@ -109,13 +115,12 @@ class PdfDiagramController(Controller):
         problem = self.pdf.open_pdf(Path(target), project.state.pdf_page)
         if problem:
             self.pdf.close_pdf()  # o que ficou aberto e do projeto anterior
-            self.window.report(problem)
-            return
+            return problem
         if saved_hash:
             current_hash = file_sha256(target)
             if current_hash and current_hash != saved_hash:
-                self.window.report("Aviso: o PDF associado foi alterado desde o último salvamento.")
-        self.pdf.setVisible(True)
+                return "Aviso: o PDF associado foi alterado desde o último salvamento."
+        return ""
 
     def toggle_panel(self):
         self.pdf.setVisible(not self.pdf.isVisible())

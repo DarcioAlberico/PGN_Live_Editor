@@ -124,7 +124,8 @@ class RecoveryController(Controller):
         self._write_snapshot(self.editor.document_text())
         discard(snapshot)
         self.session.update_window_title()
-        self.window.report("Sessão recuperada. Salve o projeto para consolidar.", 8000)
+        recovered = "Sessão recuperada. Salve o projeto para consolidar."
+        self.window.report(f"{recovered} {self.window.diagrams.pdf_notice}".strip(), 8000)
 
     def show_unexpected_error(self, summary: str) -> None:
         """Aviso nao modal: o programa continua aberto e o trabalho foi guardado."""

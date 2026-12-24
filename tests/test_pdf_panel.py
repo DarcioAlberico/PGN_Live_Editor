@@ -185,7 +185,9 @@ class PdfInTheWindowTests(unittest.TestCase):
         path = save_project(self.window.project, self.tmp / "trabalho")
 
         self.window.pdf_panel.close_pdf()
+        self.window.pdf_panel.setVisible(False)
         open_project(self.window, path)
+        self.assertFalse(self.window.pdf_panel.isHidden(), "o painel volta com o livro")
 
         self.assertTrue(self.window.pdf_panel.has_document())
         self.assertEqual(1, self.window.pdf_panel.current_page())
@@ -199,6 +201,14 @@ class PdfInTheWindowTests(unittest.TestCase):
 
         self.assertFalse(self.window.pdf_panel.has_document())
         self.assertEqual("1.e4", self.window.editor_panel.document_text())
+        self.assertIn("sumiu.pdf", self.window.statusBar().currentMessage())
+
+    def test_a_project_without_a_pdf_has_nothing_to_warn_about(self):
+        path = save_project(Project(raw_text="1.e4"), self.tmp / "sem-pdf")
+
+        open_project(self.window, path)
+
+        self.assertEqual("Projeto aberto: sem-pdf.plez", self.window.statusBar().currentMessage())
 
     def test_a_project_whose_pdf_is_broken_does_not_keep_the_book_of_the_previous_one(self):
         broken = self.tmp / "quebrado.pdf"

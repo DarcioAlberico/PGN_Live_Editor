@@ -423,6 +423,28 @@ class WindowRecoveryTests(unittest.TestCase):
         self.assertEqual(4, reopened.state.diagram_records[0]["page"])
         self.assertFalse(window.recovery.snapshot_path.exists(), "salvo: o snapshot nao e mais preciso")
 
+    def test_recovering_says_that_the_book_of_the_project_did_not_open(self):
+        """ "Sessão recuperada" vinha depois e cobria o aviso do PDF."""
+        from PyQt6.QtTest import QTest
+        from PyQt6.QtWidgets import QMessageBox
+
+        from pgn_live_editor.ui.main_window import MainWindow
+
+        project = rich_project(self.tmp)
+        project.state.pdf_path = str(self.tmp / "sumiu.pdf")
+        origin = save_project(project, self.tmp / "livro.plez")
+        run_instance(WRITE_AND_CRASH, str(origin), "1. e4 e5 {depois do crash}")
+
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            window = MainWindow()
+            self.addCleanup(window.deleteLater)
+            self.addCleanup(window.recovery.clear)
+            QTest.qWait(0)
+
+        shown = window.statusBar().currentMessage()
+        self.assertIn("Sessão recuperada", shown)
+        self.assertIn("sumiu.pdf", shown)
+
     def test_work_outside_the_text_reaches_the_snapshot(self):
         from window_driver import AUTOSAVE_INTERVAL_MS, tick
 
