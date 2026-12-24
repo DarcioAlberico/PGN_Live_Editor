@@ -161,7 +161,8 @@ class DictionaryService:
             return None
 
         self.project = self.project.without(key)
-        return self.learn(entry.pattern, entry.replacement, entry.scope, LAYER_GLOBAL, entry.note)[0]
+        # O idioma vai junto: a regra so troca de camada.
+        return self.learn(entry.pattern, entry.replacement, entry.scope, LAYER_GLOBAL, entry.note, (entry.locale,))[0]
 
     # ------------------------------------------------------------------
     # Aprendizado por repeticao

@@ -227,6 +227,16 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual({"Bh5": "Bb5"}, self.service.user.token_map("pt"))
         self.assertEqual({"Bh5": "Bb5"}, DictionaryService(locale="pt").user.token_map("pt"))
 
+    def test_promoting_a_rule_keeps_its_language(self):
+        """Fase 95: antes a regra promovida ganhava o idioma do servico e parava de valer."""
+        [entry] = self.service.learn("Bz5", "Bb5", locales=("en",))
+
+        promoted = self.service.move_to_global(entry.key)
+
+        self.assertEqual("en", promoted.locale if promoted else None)
+        self.assertEqual({"Bz5": "Bb5"}, self.service.user.token_map("en"))
+        self.assertEqual({}, self.service.user.token_map("pt"))
+
     def test_forgetting_a_project_rule_uncovers_the_embedded_one(self):
         [entry] = self.service.learn("4J", "Q", SCOPE_PREFIX, LAYER_PROJECT)
         self.assertEqual("Q", self.service.merged().prefix_map("pt")["4J"])
