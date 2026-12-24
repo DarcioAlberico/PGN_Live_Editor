@@ -107,6 +107,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 90 | O `aplicar` guarda o que a janela guarda de cada gesto | 2 commits | ✅ 2026-12-23 (branch `fase-90`) |
 | 91 | O PDF que não abre não fecha o livro aberto, e o aviso aparece | 2 commits | ✅ 2026-12-24 (branch `fase-91`) |
 | 92 | Editar, ordenar e apagar um padrão de cabeçalho gravado; os avisos do PDF que ainda sumiam | 4 commits | ✅ 2026-12-24 (branch `fase-92`) |
+| 93 | O `aprender` sem alerta, pelo texto e lance já aceitos | 2 commits | ✅ 2026-12-24 (branch `fase-93`) |
 
 ---
 
@@ -3847,9 +3848,9 @@ terceira aceitação, e a fila de revisão continuava mostrando o token ignorado
 >   aceitação conta. Suíte 2 996, portões verdes.
 > - **README e skill** dizem o que o `aplicar` guarda e o que fazer com o aviso.
 >
-> O que ficou aberto: o aviso pede `aprender` num alerta com o mesmo trecho. Se a terceira
+> O que ficou aberto: ~~o aviso pede `aprender` num alerta com o mesmo trecho. Se a terceira
 > aceitação foi a última ocorrência no texto, não sobra alerta para pedir, e a correção só
-> entra no dicionário pela janela.
+> entra no dicionário pela janela.~~ Feito na Fase 93.
 
 ---
 
@@ -3904,6 +3905,37 @@ projeto. A Fase 91 deixou dois avisos de PDF que a pessoa não via.
 >
 > O que ficou aberto: a janela não desfaz com Ctrl+Z depois de gravar; antes disso, Cancelar
 > descarta tudo.
+
+---
+
+## Fase 93 — O `aprender` sem alerta
+
+A Fase 90 deixou aberto: se a terceira aceitação levou a última ocorrência, o `aplicar` não
+tinha alerta para o `aprender`.
+
+**Medição:** três rodadas do `aplicar` de verdade num livro com um `Qz7` por partida. A terceira
+avisava "já foi aceito 3 vezes" e não deixava nenhum alerta `Qz7`, e o `aprender` só aceitava o
+`id` de um alerta. A janela não precisa de alerta: oferece o par direto, na terceira aceitação.
+
+**Decisão do dono:** o `aprender` sem `id`, com `texto` e `lance`, só para correção já aceita.
+
+> **Feita em 2026-12-24; 1 commit de código e testes.**
+>
+> - **Sem alerta:** `{"acao": "aprender", "texto": "Qz7", "lance": "Qd7"}` vale se o par já foi
+>   aceito no projeto ou antes, na mesma lista. Par nunca aceito é recusado, com o motivo.
+>   Aceitar e ignorar sem `id` continuam recusados.
+> - **O aviso** da terceira aceitação mostra a ação pronta, em JSON.
+> - **Ponta a ponta:** as três rodadas, depois o `aprender` pelo texto; um `Qz7` novo no mesmo
+>   projeto passa a ser correção automática, e não erro.
+> - **Testes:** 9 em `test_agent_actions.py`, 2 em `test_cli.py` e 1 reforçado; os 11 defeitos
+>   plantados reprovam. Suíte 3 034, portões verdes.
+>
+> O que ficou aberto:
+> - **A regra aprendida não vale quando os idiomas diferem.** Ela grava o idioma do dicionário
+>   do projeto, e a análise só aplica as regras do idioma da notação. Num projeto `en` com
+>   dicionário `pt`, o `Qz7 -> Qd7` aprendido não corrige o `Qz7` seguinte, na janela e na
+>   linha de comando. Dos 43 projetos da máquina, 12 têm os dois idiomas diferentes; nenhum
+>   tem regra aprendida ainda.
 
 ---
 
