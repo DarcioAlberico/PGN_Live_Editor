@@ -272,7 +272,7 @@ def _from_project(path: Path, requested_locale: str) -> Document:
         text=project.raw_text,
         locale=locale,
         main_line_locale=project.meta.main_line_locale,
-        dictionary=service.merged(),
+        dictionary=service.for_analysis(),
         ignored_tokens=tuple(project.state.ignored_issue_tokens),
         records=list(project.state.diagram_records),
         from_project=True,
@@ -398,6 +398,7 @@ def cmd_converter(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     """Texto do livro (ou o reconhecimento do PDF) -> PGN, pelo conversor da janela."""
     from .services.export_service import build_book_pgn, write_pgn
     from .services.parse_worker import build_games_for_export
+    from .services.preferences_service import load_preferences
     from .services.project_service import Project, save_project
 
     source = Path(args.entrada)
@@ -426,6 +427,7 @@ def cmd_converter(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         project.meta.title = args.titulo or source.stem
         project.meta.source = source.name
         project.meta.locale = project.meta.notation_locale = document.locale
+        project.meta.dictionary_locale = load_preferences().effective_dictionary_locale
         if source.suffix.lower() == ".pdf":
             project.state.pdf_path = str(source)
         project.state.header_patterns = [pattern_to_json(pattern) for pattern in patterns]

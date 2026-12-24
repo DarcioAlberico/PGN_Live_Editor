@@ -320,6 +320,24 @@ class UnsavedMarkTests(_WindowTest):
         self.assertEqual({"Zf3": "Nf3"}, self.window.project.dictionary.token_map("pt"))
         self.assertTrue(self.is_marked_changed())
 
+    def test_a_rule_written_in_the_dialog_is_used_in_a_book_of_another_notation(self):
+        """Fase 94: o caminho da janela do dicionario, com o livro em `en` e as regras em `pt`."""
+
+        def add_rule(dialog):
+            dialog.txt_pattern.setText("Bh5")
+            dialog.txt_replacement.setText("Bb5")
+            dialog.btn_add.click()
+            dialog.done(0)
+
+        self.window.editor_panel.set_locale("en")
+        self.window.editor_panel.load_document_text("1.e4 e5 2.Nf3 Nc6 3.Bh5")
+        self.assertIn("UNRECOGNIZED_MOVE", [issue.code for issue in self.window.issues_panel.issues])
+
+        _when_modal_opens(add_rule)
+        trigger(self.window, "Dicionário de OCR...")
+
+        self.assertNotIn("UNRECOGNIZED_MOVE", [issue.code for issue in self.window.issues_panel.issues])
+
 
 class PanelVisibilityTests(_WindowTest):
     """Item 5: o que o usuario escondeu fica escondido."""

@@ -38,15 +38,19 @@ class ViewSettings(Controller):
         if dialog.exec() != PreferencesDialog.DialogCode.Accepted:
             return
 
-        previous_locale = self.preferences.effective_notation_locale
+        previous = self.preferences
         self.preferences = dialog.values()
         save_preferences(self.preferences)
         # Mudar o tema nao pode trocar o idioma do livro aberto: a preferencia de
         # idioma so vale para o documento quando foi ela que mudou.
-        self.apply_preferences(apply_notation_locale=self.preferences.effective_notation_locale != previous_locale)
+        self.apply_preferences(
+            apply_notation_locale=self.preferences.effective_notation_locale != previous.effective_notation_locale,
+            apply_dictionary_locale=self.preferences.effective_dictionary_locale
+            != previous.effective_dictionary_locale,
+        )
         self.window.report("Preferências gravadas.")
 
-    def apply_preferences(self, apply_notation_locale: bool = True):
+    def apply_preferences(self, apply_notation_locale: bool = True, apply_dictionary_locale: bool = True):
         """Poe as preferencias em uso agora, sem precisar reabrir o programa."""
         preferences = self.preferences
         application = QApplication.instance()
@@ -61,7 +65,10 @@ class ViewSettings(Controller):
         if apply_notation_locale:
             editor.set_locale(preferences.effective_notation_locale)
             self.session.project.meta.notation_locale = editor.notation_locale
-        self.dictionary_service.set_locale(preferences.effective_dictionary_locale)
+        if apply_dictionary_locale:
+            self.dictionary_service.set_locale(preferences.effective_dictionary_locale)
+            self.session.project.meta.dictionary_locale = self.dictionary_service.locale
+            editor.set_dictionary(self.dictionary_service.for_analysis())
         self.preferences_applied.emit(preferences)
 
     def remember_engine_path(self, path: str) -> None:

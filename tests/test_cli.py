@@ -32,6 +32,7 @@ from pgn_live_editor.core.issues import (
 from pgn_live_editor.core.recognition_record import ReviewAction, build_recognition_records, reconcile_with_orphans
 from pgn_live_editor.services import engine_service
 from pgn_live_editor.services.engine_service import EngineUnavailable, ScanReport
+from pgn_live_editor.services.preferences_service import Preferences
 from pgn_live_editor.services.project_service import Project, load_project, save_project
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -246,6 +247,17 @@ class ConvertTests(TempDirTest):
         )
         self.assertIn("{as brancas jogam}", project.raw_text)
         self.assertEqual((1, 9), (payload["partidas"], payload["lances"]))
+
+    def test_the_project_takes_the_dictionary_language_of_the_preferences(self):
+        """Fase 94: como na janela, onde o projeto novo herda o idioma do dicionario em uso."""
+        source = self.write("livro.txt", BOOK_TEXT)
+        chosen = Preferences(dictionary_locale="es")
+
+        with mock.patch("pgn_live_editor.services.preferences_service.load_preferences", return_value=chosen):
+            run("converter", str(source), "--projeto", str(self.dir / "p.plez"))
+
+        meta = load_project(self.dir / "p.plez").meta
+        self.assertEqual(("en", "es"), (meta.notation_locale, meta.dictionary_locale))
 
     def test_recognized_pages_carry_the_recognition_summary(self):
         page = {"page": 3, "text": BOOK_TEXT, "text_method": "text-layer", "diagrams": [], "ocr_error": ""}
@@ -587,6 +599,19 @@ class ApplyTests(TempDirTest):
         self.assertEqual((cli.EXIT_OK, []), (code, json.loads(out)["recusadas"]))
         dictionary = load_project(target).dictionary
         self.assertEqual([("Qz7", "Qd7")], [(entry.pattern, entry.replacement) for entry in dictionary.entries])
+
+    def test_a_learned_correction_is_used_in_a_book_of_another_notation(self):
+        """Fase 94: notacao `en` e dicionario `pt`; o `Qz7` seguinte continuava erro."""
+        source = self.decided_project({"Qz7→Qd7": 3})
+        target = self.dir / "novo.plez"
+        learn = self.actions({"acao": "aprender", "texto": "Qz7", "lance": "Qd7"})
+
+        out = run("aplicar", str(source), "-o", str(target), "--acoes", str(learn), "--json")[1]
+
+        self.assertEqual("pt", load_project(target).meta.dictionary_locale)
+        self.assertLess(json.loads(out)["erros_depois"], json.loads(out)["erros_antes"])
+        problems = json.loads(run("verificar", str(target), "--json")[1])["problemas"]
+        self.assertNotIn(("Qz7", "UNRECOGNIZED_MOVE"), [(item["texto"], item["codigo"]) for item in problems])
 
     def test_learning_by_text_what_was_never_accepted_is_refused(self):
         source = self.decided_project({"Qz7→Qd7": 1})

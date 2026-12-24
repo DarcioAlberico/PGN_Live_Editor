@@ -34,6 +34,7 @@ from ..core.substitutions import (
     SCOPE_FREE,
     SCOPE_LABEL,
     SCOPES,
+    Substitution,
 )
 from ..services.dictionary_service import DictionaryService
 from .qt_helpers import selected_row_item
@@ -147,15 +148,18 @@ class DictionaryDialog(QDialog):
 
     def refresh(self):
         uses = self.service.preview(self.document_text)
-        merged_keys = {entry.key for entry in self.service.merged()}
+        in_use = self.service.merged().entries
+        merged_keys = {entry.key for entry in in_use}
 
         rows = []
         for layer in (LAYER_BASE, LAYER_GLOBAL, LAYER_PROJECT):
             for entry in sorted(self.service.layer(layer), key=lambda item: (item.scope, item.pattern)):
                 use = uses.get(entry.key)
                 # Uma regra de camada de baixo pode ter sido substituida por
-                # outra de cima: a de baixo continua listada, mas apagada.
-                overridden = entry.key in merged_keys and entry not in self.service.merged().entries
+                # outra de cima: a de baixo continua listada, mas apagada. A de
+                # outro idioma nao foi substituida: so nao vale neste.
+                applies = entry.applies_to(self.service.locale)
+                overridden = applies and entry.key in merged_keys and entry not in in_use
                 rows.append((entry, use.count if use else 0, overridden))
 
         self._rows = rows
@@ -166,7 +170,7 @@ class DictionaryDialog(QDialog):
                 QTableWidgetItem(SCOPE_LABEL.get(entry.scope, entry.scope)),
                 QTableWidgetItem(entry.pattern),
                 QTableWidgetItem(entry.replacement),
-                QTableWidgetItem(str(count) if count else "-"),
+                QTableWidgetItem(self._reach(entry, count)),
             ]
             cells[0].setForeground(QColor(LAYER_COLOR.get(entry.layer, "#cccccc")))
             cells[4].setTextAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -182,6 +186,11 @@ class DictionaryDialog(QDialog):
                 self.table.setItem(row, column, cell)
 
         self._update_buttons()
+
+    def _reach(self, entry: Substitution, count: int) -> str:
+        if not entry.applies_to(self.service.locale):
+            return f"só em {entry.locale}"
+        return str(count) if count else "-"
 
     def _selected_row(self):
         return selected_row_item(self.table, self._rows)
