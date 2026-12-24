@@ -105,6 +105,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 88 | A sugestão com duas peças iguais: não se reproduz, fica fixada em teste | 3 commits | ✅ 2026-12-22 (branch `fase-88`) |
 | 89 | A marca de página diz de que livro ela é | 2 commits | ✅ 2026-12-23 (branch `fase-89`) |
 | 90 | O `aplicar` guarda o que a janela guarda de cada gesto | 2 commits | ✅ 2026-12-23 (branch `fase-90`) |
+| 91 | O PDF que não abre não fecha o livro aberto, e o aviso aparece | 2 commits | ✅ 2026-12-24 (branch `fase-91`) |
 
 ---
 
@@ -3656,7 +3657,8 @@ do projeto, e o OCR já lido do outro sai da memória.
 >   reanálise, `_with_provenance` carimba todos os itens com o livro e a página abertos no momento.
 >   Depois de uma reanálise com outro livro aberto, o item passa a apontar para esse outro livro, e
 >   o clique vai para lá.
-> - **PDF corrompido** ainda fecha o que estava aberto, com aviso: é o `PdfPanel.open_pdf`.
+> - ~~**PDF corrompido** ainda fecha o que estava aberto, com aviso: é o `PdfPanel.open_pdf`.~~
+>   Feito na Fase 91.
 
 ---
 
@@ -3846,6 +3848,35 @@ terceira aceitação, e a fila de revisão continuava mostrando o token ignorado
 > O que ficou aberto: o aviso pede `aprender` num alerta com o mesmo trecho. Se a terceira
 > aceitação foi a última ocorrência no texto, não sobra alerta para pedir, e a correção só
 > entra no dicionário pela janela.
+
+---
+
+## Fase 91 — O PDF que não abre não fecha o livro aberto
+
+A Fase 84 deixou aberto: escolher um PDF corrompido fechava o que estava aberto, "com aviso".
+
+**Medição:** o livro fechava, e com ele iam o OCR já lido e a leitura em andamento. O aviso quase
+nunca aparecia:
+
+- **Abrir o PDF do livro...** jogava fora a mensagem do `open_pdf`: o livro sumia sem explicação.
+- **Abrir projeto:** "Projeto aberto" vinha depois e cobria o aviso. O de PDF alterado desde o
+  último salvamento sumia do mesmo jeito.
+- **PDF inteiro:** o resumo do resultado cobria o aviso.
+
+> **Feita em 2026-12-24; 1 commit de código e testes.**
+>
+> - **O livro aberto fica:** o arquivo novo é provado num leitor à parte antes de entrar no da
+>   tela. Se não abre, página, intervalo, OCR lido e leitura em andamento ficam como estavam.
+> - **Quando fecha mesmo assim:** ao trocar de projeto e ao receber o resultado do PDF inteiro. Ali
+>   o livro aberto é de outro trabalho.
+> - **O aviso aparece** nos três caminhos.
+> - **Custo da prova:** nos 25 maiores PDFs da máquina (até 279 MB), no máximo 0,13 s.
+> - **Testes:** 7 novos e 2 reforçados; os 11 defeitos plantados reprovam. Suíte 3 003, portões
+>   verdes.
+>
+> O que ficou aberto:
+> - Projeto cujo PDF sumiu do disco abre sem dizer nada: o painel só não aparece.
+> - Ao recuperar uma sessão, "Sessão recuperada" ainda cobre o aviso do PDF.
 
 ---
 
