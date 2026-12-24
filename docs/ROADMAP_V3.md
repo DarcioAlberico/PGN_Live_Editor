@@ -106,6 +106,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 89 | A marca de página diz de que livro ela é | 2 commits | ✅ 2026-12-23 (branch `fase-89`) |
 | 90 | O `aplicar` guarda o que a janela guarda de cada gesto | 2 commits | ✅ 2026-12-23 (branch `fase-90`) |
 | 91 | O PDF que não abre não fecha o livro aberto, e o aviso aparece | 2 commits | ✅ 2026-12-24 (branch `fase-91`) |
+| 92 | Editar, ordenar e apagar um padrão de cabeçalho gravado; os avisos do PDF que ainda sumiam | 4 commits | ✅ 2026-12-24 (branch `fase-92`) |
 
 ---
 
@@ -3347,7 +3348,8 @@ da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
 >   editor) e 18 em `test_header_pattern_ui.py` (diálogo e fluxo na janela, até a conversão).
 >
 > O que ficou aberto:
-> - **Editar ou apagar um padrão gravado** sem um exemplo selecionado: hoje se substitui todos.
+> - ~~**Editar ou apagar um padrão gravado** sem um exemplo selecionado: hoje se substitui todos.~~
+>   Feito na Fase 92.
 > - **Etapa 3:** a IA sugere o padrão a partir da seleção.
 
 > **Etapa 3, a IA sugere o padrão: feita em 2026-12-18.**
@@ -3387,7 +3389,7 @@ da seleção, e a sugestão do padrão pela IA, que propõe e a prévia decide.
 > - ~~**A primeira linha que a regra copia como está**~~ (`(23) Capablanca, J.R. - Lasker, Em.`)
 >   só lia aquela partida: feito logo depois, abaixo.
 > - **Medir com o Claude e com um modelo local maior** antes de dizer quanto a IA ajuda.
-> - **Editar ou apagar um padrão gravado** sem um exemplo selecionado.
+> - ~~**Editar ou apagar um padrão gravado** sem um exemplo selecionado.~~ Feito na Fase 92.
 
 > **A regra aprende `(rodada) Branco - Preto`: feito em 2026-12-18.**
 >
@@ -3875,8 +3877,33 @@ nunca aparecia:
 >   verdes.
 >
 > O que ficou aberto:
-> - Projeto cujo PDF sumiu do disco abre sem dizer nada: o painel só não aparece.
-> - Ao recuperar uma sessão, "Sessão recuperada" ainda cobre o aviso do PDF.
+> - ~~Projeto cujo PDF sumiu do disco abre sem dizer nada: o painel só não aparece.~~ Fase 92.
+> - ~~Ao recuperar uma sessão, "Sessão recuperada" ainda cobre o aviso do PDF.~~ Fase 92.
+
+---
+
+## Fase 92 — Mexer num padrão de cabeçalho já gravado
+
+A Fase 82 deixou aberto: sem um exemplo selecionado, só dava para substituir todos os padrões do
+projeto. A Fase 91 deixou dois avisos de PDF que a pessoa não via.
+
+> **Feita em 2026-12-24; 3 commits de código e testes.**
+>
+> - **Avisos do PDF:** projeto cujo PDF sumiu do disco diz o caminho que procurou; ao recuperar
+>   uma sessão, o aviso do PDF vem junto de "Sessão recuperada".
+> - **Padrão com erro que sumia:** somar um padrão novo regravava só os que davam para ler. O
+>   ilegível saía do projeto sem aviso; agora fica, para ser corrigido.
+> - **Estrutura > Padrões de cabeçalho do projeto...** (`ui/saved_patterns_dialog.py`): a lista
+>   dos gravados, as linhas e o nome do escolhido, apagar, subir e descer (o primeiro que lê um
+>   bloco fica com ele), e a prévia no livro inteiro com todos.
+>   - O padrão com erro aparece com o motivo e não impede de mexer nos outros. Erro que a pessoa
+>     acabou de escrever bloqueia a gravação.
+>   - Gravar muda só o projeto, não o texto.
+> - **Testes:** 16 em `test_saved_patterns_dialog.py`, 2 em `test_header_pattern_ui.py`, 1 em
+>   `test_pdf_panel.py`, 1 em `test_recovery.py` e 2 reforçados. Suíte 3 023. Os 18 defeitos plantados reprovam. Portões verdes.
+>
+> O que ficou aberto: a janela não desfaz com Ctrl+Z depois de gravar; antes disso, Cancelar
+> descarta tudo.
 
 ---
 
