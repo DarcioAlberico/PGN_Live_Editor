@@ -26,6 +26,7 @@ from ..core.substitutions import (
     LAYER_PROJECT,
     SCOPE_TOKEN,
     Dictionary,
+    RuleKey,
     Substitution,
     load_base_dictionary,
     merge_layers,
@@ -142,7 +143,7 @@ class DictionaryService:
 
         return entry
 
-    def forget(self, key: tuple[str, str], layer: str) -> None:
+    def forget(self, key: RuleKey, layer: str) -> None:
         if layer == LAYER_GLOBAL:
             self.user = self.user.without(key)
             save_global_dictionary(self.user)
@@ -150,7 +151,7 @@ class DictionaryService:
             self.project = self.project.without(key)
         # A camada embutida nao se apaga: sobrepoe-se com uma entrada de cima.
 
-    def move_to_global(self, key: tuple[str, str]) -> Substitution | None:
+    def move_to_global(self, key: RuleKey) -> Substitution | None:
         """Promove uma regra do projeto para valer em todos os livros."""
         entry = next((item for item in self.project if item.key == key), None)
         if entry is None:
@@ -182,7 +183,7 @@ class DictionaryService:
     # Teste ao vivo
     # ------------------------------------------------------------------
 
-    def preview(self, text: str, dictionary: Dictionary | None = None) -> dict[tuple[str, str], SubstitutionUse]:
+    def preview(self, text: str, dictionary: Dictionary | None = None) -> dict[RuleKey, SubstitutionUse]:
         """Que tokens do texto atual cada substituicao alcanca.
 
         E a resposta a pergunta que a SPEC chama de "teste ao vivo": antes de

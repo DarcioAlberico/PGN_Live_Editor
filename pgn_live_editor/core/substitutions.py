@@ -51,6 +51,9 @@ LAYER_LABEL = {
 
 ANY_LOCALE = "*"
 
+#: O que identifica uma regra: escopo, padrao e idioma.
+RuleKey = tuple[str, str, str]
+
 
 def _whole_token(token: str, pattern: str, replacement: str) -> str | None:
     return replacement if token == pattern else None
@@ -86,9 +89,13 @@ class Substitution:
     note: str = ""
 
     @property
-    def key(self) -> tuple[str, str]:
-        """Duas entradas com a mesma chave sao a mesma regra: a mais especifica vence."""
-        return (self.scope, self.pattern)
+    def key(self) -> RuleKey:
+        """Duas entradas com a mesma chave sao a mesma regra: a mais especifica vence.
+
+        O idioma faz parte dela: `Rc7 -> Kc7` em portugues e `Rc7 -> Rc8` em ingles
+        sao duas regras, e gravar uma nao pode apagar a outra.
+        """
+        return (self.scope, self.pattern, self.locale)
 
     def applies_to(self, locale: str) -> bool:
         return self.locale in (ANY_LOCALE, locale)
@@ -165,7 +172,7 @@ class Dictionary:
         kept = [other for other in self.entries if other.key != entry.key]
         return Dictionary([*kept, entry])
 
-    def without(self, key: tuple[str, str]) -> Dictionary:
+    def without(self, key: RuleKey) -> Dictionary:
         return Dictionary([entry for entry in self.entries if entry.key != key])
 
     def to_list(self) -> list[dict]:
@@ -210,7 +217,7 @@ class Dictionary:
 
 def merge_layers(*layers: Dictionary) -> Dictionary:
     """Junta as camadas na ordem dada; a **ultima** vence em caso de conflito."""
-    resolved: dict[tuple[str, str], Substitution] = {}
+    resolved: dict[RuleKey, Substitution] = {}
     for layer in layers:
         for entry in layer:
             resolved[entry.key] = entry

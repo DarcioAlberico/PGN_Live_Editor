@@ -96,6 +96,25 @@ class LayerTests(unittest.TestCase):
 
         self.assertEqual(2, len(merged))
 
+    def test_the_same_pattern_in_two_locales_are_two_rules(self):
+        king = Substitution(pattern="Rc7", replacement="Kc7", locale="pt")
+        rook = Substitution(pattern="Rc7", replacement="Rc8", locale="en")
+
+        dictionary = Dictionary([king]).with_entry(rook)
+
+        self.assertEqual({"Rc7": "Kc7"}, dictionary.token_map("pt"))
+        self.assertEqual({"Rc7": "Rc8"}, dictionary.token_map("en"))
+        self.assertEqual({"Rc7": "Rc8"}, dictionary.without(king.key).token_map("en"))
+
+    def test_a_rule_of_one_locale_beats_the_lower_layer_only_there(self):
+        base = Dictionary([Substitution(pattern="tD", replacement="N", scope=SCOPE_PREFIX)])
+        project = Dictionary([Substitution(pattern="tD", replacement="Q", scope=SCOPE_PREFIX, locale="pt")])
+
+        merged = merge_layers(base, project)
+
+        self.assertEqual({"tD": "Q"}, merged.prefix_map("pt"))
+        self.assertEqual({"tD": "N"}, merged.prefix_map("en"))
+
     def test_a_rule_of_another_locale_is_not_consulted(self):
         dictionary = Dictionary([Substitution(pattern="Sf3", replacement="Nf3", locale="de")])
 
@@ -230,11 +249,11 @@ class ServiceTests(unittest.TestCase):
 
         uses = self.service.preview("1.e4 e5 2.Nf3 Nc6 3.Bh5 Bh5 B15")
 
-        self.assertEqual(2, uses[(SCOPE_TOKEN, "Bh5")].count)
+        self.assertEqual(2, uses[(SCOPE_TOKEN, "Bh5", "pt")].count)
         # A razao de existir a coluna "Alcance": a regra estreita pega dois
         # tokens, a livre pega o dobro -- e e isso que o dialogo mostra antes
         # de o usuario gravar.
-        self.assertEqual(["e5", "Bh5", "Bh5", "B15"], uses[(SCOPE_FREE, "5")].tokens)
+        self.assertEqual(["e5", "Bh5", "Bh5", "B15"], uses[(SCOPE_FREE, "5", "pt")].tokens)
 
     def test_the_preview_never_counts_a_move_number(self):
         """`1.` e numero de lance, nao lance: dicionario nenhum chega ali."""
@@ -242,14 +261,14 @@ class ServiceTests(unittest.TestCase):
 
         uses = self.service.preview("1.e4 e5 2.Nf3 B15")
 
-        self.assertEqual(["B15"], uses[(SCOPE_FREE, "1")].tokens)
+        self.assertEqual(["B15"], uses[(SCOPE_FREE, "1", "pt")].tokens)
 
     def test_the_preview_of_an_empty_document_is_empty(self):
         self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT)
 
         uses = self.service.preview("   ")
 
-        self.assertEqual(0, uses[(SCOPE_TOKEN, "Bh5")].count)
+        self.assertEqual(0, uses[(SCOPE_TOKEN, "Bh5", "pt")].count)
 
 
 class EmbeddedLayerLoadTests(unittest.TestCase):
