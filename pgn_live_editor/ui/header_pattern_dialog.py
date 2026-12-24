@@ -311,9 +311,7 @@ class HeaderPatternDialog(QDialog):
         """Os padroes da previa: os do projeto que ficam e este, sem as linhas que nao dao para ler."""
         if self._pattern is None:
             return []
-        if self.existing and self.cmb_mode.currentData() == MODE_ADD:
-            return [*self.existing, self._pattern]
-        return [self._pattern]
+        return [self._pattern] if self.replaces_saved() else [*self.existing, self._pattern]
 
     def _show_preview(self) -> None:
         self.list_preview.clear()
@@ -445,6 +443,10 @@ class HeaderPatternDialog(QDialog):
     def pattern_row(self) -> int:
         """A linha do exemplo (contada de 0) onde o padrao comeca: as de cima ficaram fora dele."""
         return self._pattern_row
+
+    def replaces_saved(self) -> bool:
+        """A pessoa pediu para trocar os padroes do projeto por este, em vez de somar."""
+        return self.cmb_mode.currentData() == MODE_REPLACE
 
     def patterns_to_save(self) -> list[HeaderPattern]:
         """O que o projeto guarda: os de antes e este, ou so este. Nada com linha por corrigir."""

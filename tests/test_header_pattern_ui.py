@@ -341,6 +341,37 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(BOOK, self.window.editor_panel.document_text())
         self.assertTrue(any("não lê o bloco selecionado" in message for message in self.messages))
 
+    #: O segundo tem erro: "Branco Preto" nao e nome de tag.
+    SAVED = ({"linhas": ["{White} x {Black}"]}, {"nome": "Torto", "linhas": ["{Branco Preto}"]})
+
+    def teach(self, *, replace: bool = False) -> list[dict[str, object]]:
+        """Ensina o exemplo num projeto que ja guarda `SAVED`; devolve o que ficou no projeto."""
+        self.window.project.state.header_patterns = list(self.SAVED)
+
+        def accept(dialog):
+            if replace:
+                dialog.cmb_mode.setCurrentIndex(dialog.cmb_mode.findData(MODE_REPLACE))
+                dialog.refresh()
+            return HeaderPatternDialog.DialogCode.Accepted
+
+        self.select_example()
+        with mock.patch.object(HeaderPatternDialog, "exec", new=accept):
+            trigger(self.window, ACTION)
+        return self.window.project.state.header_patterns
+
+    def test_adding_a_pattern_keeps_the_saved_one_that_has_an_error(self):
+        """Somar gravava so os que davam para ler: o padrao com erro sumia do projeto sem aviso."""
+        patterns = self.teach()
+
+        self.assertEqual(list(self.SAVED), patterns[:-1])
+        self.assertEqual(3, len(patterns))
+
+    def test_replacing_takes_them_all_out(self):
+        patterns = self.teach(replace=True)
+
+        self.assertEqual(1, len(patterns))
+        self.assertNotIn(patterns[0], self.SAVED)
+
     def test_double_click_in_the_preview_selects_the_line_in_the_editor(self):
         def double_click(dialog):
             dialog._on_preview_double_clicked(dialog.list_preview.item(1))

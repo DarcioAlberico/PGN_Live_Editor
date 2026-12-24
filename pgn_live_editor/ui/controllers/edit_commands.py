@@ -249,7 +249,10 @@ class EditCommands(Controller):
         chosen = dialog.patterns_to_save() if dialog.exec() == HeaderPatternDialog.DialogCode.Accepted else []
         if not chosen:
             return
-        state.header_patterns = [pattern_to_json(pattern) for pattern in chosen]
+        # Somar mexe no que o projeto guarda, e nao no que deu para ler dele: o padrao com
+        # erro continua la, para ser corrigido.
+        kept = [] if dialog.replaces_saved() else state.header_patterns
+        state.header_patterns = [*kept, pattern_to_json(chosen[-1])]
         self.session.mark_dirty()
         saved = f"Padrão de cabeçalho gravado no projeto ({len(state.header_patterns)} no total)."
         applied = self.apply_pattern_to_selection(text, first_line, lines, chosen, dialog.pattern_row())
