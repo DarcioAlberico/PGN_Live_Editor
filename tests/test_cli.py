@@ -537,6 +537,22 @@ class ApplyTests(TempDirTest):
         self.assertEqual(0, payload["erros_depois"])
         self.assertEqual([], load_project(source).state.ignored_issue_tokens, "a entrada fica como estava")
 
+    def test_a_rule_learned_from_the_main_line_is_kept_in_its_language(self):
+        """Fase 95: texto em portugues, partida em ingles; a regra vale na linha onde o lance estava."""
+        # `bb5` e lido como `Bb5` (AUTO_CORRECTED): e o alerta que oferece aprender.
+        project = Project(raw_text='[Event "A"]\n\n1. e4 e5 2. Nf3 Nc6 3. bb5 {As brancas cravam.} a6 *\n')
+        project.meta.notation_locale, project.meta.main_line_locale = "pt", "en"
+        source = save_project(project, self.dir / "misto.plez")
+        target = self.dir / "aprendido.plez"
+        alert = self.first_error(source)
+        actions = self.actions({"acao": "aprender", "id": alert["id"]})
+
+        code, _out, _err = run("aplicar", str(source), "-o", str(target), "--acoes", str(actions))
+
+        self.assertEqual((cli.EXIT_OK, "bb5"), (code, alert["texto"]))
+        rules = [(entry.pattern, entry.replacement, entry.locale) for entry in load_project(target).dictionary]
+        self.assertEqual([("bb5", "Bb5", "en")], rules)
+
     def decided_project(self, counters: dict[str, int]) -> Path:
         """Um projeto como a janela o grava: com o registro de cada token e o contador de aceitacoes."""
         project = Project(raw_text=TWO_GAMES)

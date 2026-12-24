@@ -255,14 +255,14 @@ class ReviewController(Controller):
         candidate = issue.best_candidate
         if not candidate or not issue.raw_text:
             return
-        self._learn(issue.raw_text, candidate.san)
+        self._learn(issue.raw_text, candidate.san, locales=(issue.locale,))
         self.window.report(
             f"Dicionário do projeto: '{issue.raw_text}' -> '{candidate.san}'. Salve o projeto para guardar.",
             6000,
         )
 
-    def _learn(self, pattern: str, replacement: str, layer: str = LAYER_PROJECT):
-        self.dictionary_service.learn(pattern, replacement, SCOPE_TOKEN, layer)
+    def _learn(self, pattern: str, replacement: str, layer: str = LAYER_PROJECT, *, locales: tuple[str, ...] = ()):
+        self.dictionary_service.learn(pattern, replacement, SCOPE_TOKEN, layer, locales=locales)
         self.session.project.dictionary = self.dictionary_service.project
         self.editor.set_dictionary(self.dictionary_service.merged())
         self.session.mark_dirty()
@@ -301,4 +301,4 @@ class ReviewController(Controller):
             QMessageBox.StandardButton.Yes,
         )
         if choice == QMessageBox.StandardButton.Yes:
-            self._learn(issue.raw_text, candidate.san)
+            self._learn(issue.raw_text, candidate.san, locales=(issue.locale,))

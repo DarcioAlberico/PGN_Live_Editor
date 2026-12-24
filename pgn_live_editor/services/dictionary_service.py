@@ -17,6 +17,7 @@ e o scanner fazendo sempre a mesma coisa.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -124,24 +125,26 @@ class DictionaryService:
         scope: str = SCOPE_TOKEN,
         layer: str = LAYER_PROJECT,
         note: str = "",
-    ) -> Substitution:
-        """Grava uma substituicao na camada pedida e devolve a entrada criada."""
-        entry = Substitution(
-            pattern=pattern,
-            replacement=replacement,
-            scope=scope,
-            locale=self.locale,
-            layer=layer,
-            note=note,
-        )
+        locales: Sequence[str] = (),
+    ) -> list[Substitution]:
+        """Grava uma substituicao por idioma em `locales`, na camada pedida, e devolve as entradas.
 
+        A regra aprendida de um alerta vale so no idioma da linha em que ele foi
+        lido: a analise so aplica a regra do idioma em que esta lendo.
+        """
+        entries = [
+            Substitution(pattern=pattern, replacement=replacement, scope=scope, locale=locale, layer=layer, note=note)
+            for locale in dict.fromkeys(locale for locale in locales if locale) or (self.locale,)
+        ]
+        target = self.user if layer == LAYER_GLOBAL else self.project
+        for entry in entries:
+            target = target.with_entry(entry)
         if layer == LAYER_GLOBAL:
-            self.user = self.user.with_entry(entry)
+            self.user = target
             save_global_dictionary(self.user)
         else:
-            self.project = self.project.with_entry(entry)
-
-        return entry
+            self.project = target
+        return entries
 
     def forget(self, key: RuleKey, layer: str) -> None:
         if layer == LAYER_GLOBAL:
@@ -158,7 +161,7 @@ class DictionaryService:
             return None
 
         self.project = self.project.without(key)
-        return self.learn(entry.pattern, entry.replacement, entry.scope, LAYER_GLOBAL, entry.note)
+        return self.learn(entry.pattern, entry.replacement, entry.scope, LAYER_GLOBAL, entry.note)[0]
 
     # ------------------------------------------------------------------
     # Aprendizado por repeticao

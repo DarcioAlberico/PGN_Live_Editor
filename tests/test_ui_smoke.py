@@ -371,6 +371,34 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         self.assertEqual(3, counters["Bh5→Bb5"])
         self.assertEqual({"Bh5": "Bb5"}, self.window.project.dictionary.token_map("pt"))
 
+    def _main_line_issue(self):
+        """Fase 95: texto em portugues, partida em ingles (o fluxo das partidas Smyslov)."""
+        editor = self.window.editor_panel
+        editor.configure_recognition("pt", self.window.dictionary_service.merged(), [], main_line_locale="en")
+        editor.load_document_text("1.e4 e5 2.Nf3 Nc6 3.Bz5 {As brancas cravam.} a6")
+        editor.reparse_now()
+        return next(issue for issue in self.window.issues_panel.issues if issue.raw_text == "Bz5")
+
+    def test_the_offer_learns_in_the_language_of_the_main_line(self):
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            for _ in range(3):
+                self.window.issues_panel.accept_requested_signal.emit(self._main_line_issue())
+
+        self.assertEqual({"Bz5": "Bb5"}, self.window.project.dictionary.token_map("en"))
+        self.assertEqual({}, self.window.project.dictionary.token_map("pt"))
+
+    def test_a_rule_learned_from_the_main_line_is_kept_in_its_language(self):
+        """A regra vale na linha onde o lance estava, e a analise seguinte a usa."""
+        editor = self.window.editor_panel
+
+        self.window.issues_panel.learn_requested_signal.emit(self._main_line_issue())
+        editor.reparse_now()
+
+        self.assertEqual({"Bz5": "Bb5"}, self.window.project.dictionary.token_map("en"))
+        self.assertEqual({}, self.window.project.dictionary.token_map("pt"))
+        codes = [found.code for found in self.window.issues_panel.issues if found.raw_text == "Bz5"]
+        self.assertEqual(["AUTO_CORRECTED"], codes)
+
     def test_declining_the_offer_leaves_the_dictionary_alone(self):
         with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
             for _ in range(3):

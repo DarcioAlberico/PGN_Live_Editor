@@ -46,6 +46,9 @@ class Issue:
     candidates: list[Candidate] = field(default_factory=list)
     actions: list[str] = field(default_factory=list)
     is_cascade: bool = False
+    #: O idioma em que a analise lia o trecho: o da linha principal ou o do texto.
+    #: A regra aprendida deste alerta vale nele, e so nele.
+    locale: str = ""
 
     @property
     def best_candidate(self) -> Candidate | None:

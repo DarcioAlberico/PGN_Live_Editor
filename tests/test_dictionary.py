@@ -33,6 +33,7 @@ from pgn_live_editor.services.dictionary_service import (  # noqa: E402
     LEARN_AFTER_ACCEPTANCES,
     DictionaryService,
 )
+from pgn_live_editor.services.parse_worker import ParseConfig, ParsePipeline  # noqa: E402
 
 
 def parse(text: str, dictionary: Dictionary | None = None, locale: str = "pt"):
@@ -209,8 +210,16 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual({}, DictionaryService(locale="pt").user.token_map("pt"))
         self.assertEqual({"Bh5": "Bb5"}, self.service.merged().token_map("pt"))
 
+    def test_a_rule_is_written_once_per_language_asked_for(self):
+        """Fase 95: o idioma vem de quem aprende -- a linha do alerta --, nao do servico."""
+        entries = self.service.learn("Bz5", "Bb5", locales=("en", "", "en"))
+
+        self.assertEqual(["en"], [entry.locale for entry in entries])
+        self.assertEqual({"Bz5": "Bb5"}, self.service.project.token_map("en"))
+        self.assertEqual({}, self.service.project.token_map("pt"))
+
     def test_promoting_a_rule_moves_it_between_layers(self):
-        entry = self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT)
+        [entry] = self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT)
 
         self.service.move_to_global(entry.key)
 
@@ -219,7 +228,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual({"Bh5": "Bb5"}, DictionaryService(locale="pt").user.token_map("pt"))
 
     def test_forgetting_a_project_rule_uncovers_the_embedded_one(self):
-        entry = self.service.learn("4J", "Q", SCOPE_PREFIX, LAYER_PROJECT)
+        [entry] = self.service.learn("4J", "Q", SCOPE_PREFIX, LAYER_PROJECT)
         self.assertEqual("Q", self.service.merged().prefix_map("pt")["4J"])
 
         self.service.forget(entry.key, LAYER_PROJECT)
@@ -269,6 +278,35 @@ class ServiceTests(unittest.TestCase):
         uses = self.service.preview("   ")
 
         self.assertEqual(0, uses[(SCOPE_TOKEN, "Bh5", "pt")].count)
+
+
+MIXED = '[Event "A"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bz5 {As brancas cravam.} (3. Bc4 Bc5 4. c3 Cz6) a6 *\n'
+
+
+class LineLocaleTests(unittest.TestCase):
+    """Fase 95: texto em portugues, linha principal em ingles (o fluxo das partidas Smyslov)."""
+
+    @staticmethod
+    def issues(dictionary: Dictionary | None = None) -> dict[str, tuple[str, str]]:
+        config = ParseConfig.build(locale="pt", main_line_locale="en", dictionary=dictionary or Dictionary())
+        [game] = ParsePipeline(config).analyze_all(MIXED)
+        return {issue.raw_text: (issue.code, issue.locale) for issue in game.ast.issues}
+
+    def test_each_alert_says_the_language_its_line_was_read_in(self):
+        found = self.issues()
+
+        self.assertEqual(("UNRECOGNIZED_MOVE", "en"), found["Bz5"])
+        self.assertEqual(("UNRECOGNIZED_MOVE", "pt"), found["Cz6"])
+
+    def test_a_rule_in_the_line_language_corrects_the_move(self):
+        rules = Dictionary(
+            [Substitution(pattern="Bz5", replacement="Bb5", locale="en"), Substitution("Cz6", "Nf6", locale="pt")]
+        )
+
+        found = self.issues(rules)
+
+        self.assertEqual(("AUTO_CORRECTED", "en"), found["Bz5"])
+        self.assertEqual(("AUTO_CORRECTED", "pt"), found["Cz6"])
 
 
 class EmbeddedLayerLoadTests(unittest.TestCase):

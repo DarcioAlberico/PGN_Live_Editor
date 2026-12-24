@@ -826,8 +826,8 @@ def _write_applied(source: Path, target: Path, text: str, plan: Plan) -> list[Of
     ignored.extend(token for token in plan.ignored if token not in ignored)
     service = DictionaryService(locale=project.meta.dictionary_locale)
     service.set_project(project.dictionary)
-    for pattern, san in plan.learned:
-        service.learn(pattern, san)
+    for pattern, san, locale in plan.rules:
+        service.learn(pattern, san, locales=(locale,))
     project.dictionary = service.project
     save_project(project, target)
     return offers
