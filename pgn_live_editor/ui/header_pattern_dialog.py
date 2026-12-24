@@ -46,6 +46,7 @@ from ..core.header_patterns import (
     HeaderPatternError,
     PatternLine,
     PatternMatch,
+    PatternScan,
     SuggestedLine,
     document_lines,
     scan_text,
@@ -77,6 +78,54 @@ COLOR_MUTED = "#8a8f98"
 
 #: Entre uma tag e outra, na coluna Lê e na previa.
 TAG_SEPARATOR = " · "
+
+
+def scan_summary(scan: PatternScan) -> str:
+    return f"No livro inteiro: {len(scan.matches)} bloco(s) lido(s), {len(scan.misses)} quase."
+
+
+class PatternPreview(QListWidget):
+    """A previa no livro inteiro; duplo clique num item pede a linha dele ao editor."""
+
+    line_requested = pyqtSignal(int)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setToolTip("Duplo clique leva o editor até a linha")
+        self.itemDoubleClicked.connect(self._on_preview_double_clicked)
+
+    def show_scan(self, lines: Sequence[str], scan: PatternScan) -> None:
+        """Os blocos lidos e os "quase", na ordem do livro, cada um com a linha dele."""
+        self.clear()
+        entries: list[tuple[int, str, str]] = [
+            (match.start, f"linha {match.start + 1}: {tags_on_one_line(match.headers, TAG_SEPARATOR)}", "")
+            for match in scan.matches
+        ]
+        for miss in scan.misses:
+            shown = lines[miss.failed_line].strip() if miss.failed_line < len(lines) else ""
+            entries.append(
+                (
+                    miss.failed_line,
+                    f"linha {miss.failed_line + 1}: quase — a linha {miss.pattern_line} do padrão não leu «{shown}»",
+                    COLOR_WARNING,
+                )
+            )
+        entries.sort(key=lambda entry: entry[0])
+        for line_index, text, color in entries[:PREVIEW_LIMIT]:
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, line_index)
+            if color:
+                item.setForeground(QColor(color))
+            self.addItem(item)
+        if len(entries) > PREVIEW_LIMIT:
+            more = QListWidgetItem(f"… e mais {len(entries) - PREVIEW_LIMIT}")
+            more.setForeground(QColor(COLOR_MUTED))
+            self.addItem(more)
+
+    def _on_preview_double_clicked(self, item: QListWidgetItem) -> None:
+        line_index = item.data(Qt.ItemDataRole.UserRole)
+        if line_index is not None:
+            self.line_requested.emit(int(line_index))
 
 
 class HeaderPatternDialog(QDialog):
@@ -169,9 +218,8 @@ class HeaderPatternDialog(QDialog):
         self.lbl_summary.setStyleSheet("font-weight: bold; padding-top: 6px;")
         layout.addWidget(self.lbl_summary)
 
-        self.list_preview = QListWidget()
-        self.list_preview.setToolTip("Duplo clique leva o editor até a linha")
-        self.list_preview.itemDoubleClicked.connect(self._on_preview_double_clicked)
+        self.list_preview = PatternPreview()
+        self.list_preview.line_requested.connect(self.line_requested)
         layout.addWidget(self.list_preview, 3)
 
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -314,9 +362,9 @@ class HeaderPatternDialog(QDialog):
         return [self._pattern] if self.replaces_saved() else [*self.existing, self._pattern]
 
     def _show_preview(self) -> None:
-        self.list_preview.clear()
         patterns = self.chosen_patterns()
         if not patterns:
+            self.list_preview.clear()
             self.lbl_summary.setText("Sem padrão válido, sem prévia.")
             return
         scan = scan_text(self.document_text, patterns)
@@ -324,38 +372,10 @@ class HeaderPatternDialog(QDialog):
         example = self._pattern.match_at(self.document_lines, example_line) if self._pattern else None
         reads_example = isinstance(example, PatternMatch)
         self.lbl_summary.setText(
-            f"No livro inteiro: {len(scan.matches)} bloco(s) lido(s), {len(scan.misses)} quase. "
+            f"{scan_summary(scan)} "
             + ("O exemplo selecionado é lido." if reads_example else "O padrão não lê o exemplo selecionado.")
         )
-        entries: list[tuple[int, str, str]] = [
-            (match.start, f"linha {match.start + 1}: {tags_on_one_line(match.headers, TAG_SEPARATOR)}", "")
-            for match in scan.matches
-        ]
-        for miss in scan.misses:
-            shown = self.document_lines[miss.failed_line].strip() if miss.failed_line < len(self.document_lines) else ""
-            entries.append(
-                (
-                    miss.failed_line,
-                    f"linha {miss.failed_line + 1}: quase — a linha {miss.pattern_line} do padrão não leu «{shown}»",
-                    COLOR_WARNING,
-                )
-            )
-        entries.sort(key=lambda entry: entry[0])
-        for line_index, text, color in entries[:PREVIEW_LIMIT]:
-            item = QListWidgetItem(text)
-            item.setData(Qt.ItemDataRole.UserRole, line_index)
-            if color:
-                item.setForeground(QColor(color))
-            self.list_preview.addItem(item)
-        if len(entries) > PREVIEW_LIMIT:
-            more = QListWidgetItem(f"… e mais {len(entries) - PREVIEW_LIMIT}")
-            more.setForeground(QColor(COLOR_MUTED))
-            self.list_preview.addItem(more)
-
-    def _on_preview_double_clicked(self, item: QListWidgetItem) -> None:
-        line_index = item.data(Qt.ItemDataRole.UserRole)
-        if line_index is not None:
-            self.line_requested.emit(int(line_index))
+        self.list_preview.show_scan(self.document_lines, scan)
 
     # ------------------------------------------------------------------
     # A IA

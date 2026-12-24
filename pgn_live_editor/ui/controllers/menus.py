@@ -145,6 +145,7 @@ class Menus(Controller):
             structure_menu, "Ensinar padrão de cabeçalho pela seleção...", "Ctrl+Shift+H", edits.teach_header_pattern
         )
         editor.text_edit.context_actions.append(teach_pattern)
+        add(structure_menu, "Padrões de cabeçalho do projeto...", None, edits.manage_header_patterns)
         add(structure_menu, "Limpar texto colado...", "Ctrl+Shift+V", edits.clean_paste)
         add(structure_menu, "Conferir delimitadores", "Ctrl+Shift+B", edits.check_balance)
         # Ctrl+F e o atalho de busca que todo mundo tenta primeiro; Ctrl+Shift+F continua.

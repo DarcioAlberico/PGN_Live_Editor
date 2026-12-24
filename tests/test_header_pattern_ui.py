@@ -167,7 +167,7 @@ class DialogTests(unittest.TestCase):
         requested: list[int] = []
         self.dialog.line_requested.connect(requested.append)
 
-        self.dialog._on_preview_double_clicked(self.dialog.list_preview.item(0))
+        self.dialog.list_preview.itemDoubleClicked.emit(self.dialog.list_preview.item(0))
 
         self.assertEqual([EXAMPLE_START], requested)
 
@@ -374,7 +374,7 @@ class WindowTests(unittest.TestCase):
 
     def test_double_click_in_the_preview_selects_the_line_in_the_editor(self):
         def double_click(dialog):
-            dialog._on_preview_double_clicked(dialog.list_preview.item(1))
+            dialog.list_preview.itemDoubleClicked.emit(dialog.list_preview.item(1))
             return HeaderPatternDialog.DialogCode.Rejected
 
         self.select_example()

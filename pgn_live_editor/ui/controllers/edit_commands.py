@@ -21,6 +21,7 @@ from ..cleanup_dialog import CleanupDialog
 from ..comment_editor_dialog import CommentEditorDialog
 from ..header_pattern_dialog import HeaderPatternDialog
 from ..legal_move_dialog import LegalMoveDialog
+from ..saved_patterns_dialog import SavedPatternsDialog
 from ..search_dialog import SearchDialog
 from .base import Controller
 from .record_undo import DiagramRecordUndo
@@ -250,13 +251,33 @@ class EditCommands(Controller):
         if not chosen:
             return
         # Somar mexe no que o projeto guarda, e nao no que deu para ler dele: o padrao com
-        # erro continua la, para ser corrigido.
+        # erro continua la, para ser corrigido em "Padrões de cabeçalho do projeto...".
         kept = [] if dialog.replaces_saved() else state.header_patterns
         state.header_patterns = [*kept, pattern_to_json(chosen[-1])]
         self.session.mark_dirty()
         saved = f"Padrão de cabeçalho gravado no projeto ({len(state.header_patterns)} no total)."
         applied = self.apply_pattern_to_selection(text, first_line, lines, chosen, dialog.pattern_row())
         self.window.report(f"{saved} {applied} A conversão de livro (Ctrl+Shift+L) passa a usá-lo no resto.")
+
+    def manage_header_patterns(self):
+        """Editar, ordenar e apagar os padroes de cabecalho que o projeto ja guarda."""
+        state = self.session.project.state
+        if not state.header_patterns:
+            self.window.report(
+                "O projeto não tem padrão de cabeçalho. Selecione o cabeçalho de uma partida e use Ctrl+Shift+H."
+            )
+            return
+        text = self.editor.document_text()
+        dialog = SavedPatternsDialog(state.header_patterns, text, self.window)
+        dialog.line_requested.connect(lambda index: self.focus_line(text, index))
+        if dialog.exec() != SavedPatternsDialog.DialogCode.Accepted or dialog.payloads() == state.header_patterns:
+            return
+        state.header_patterns = dialog.payloads()
+        self.session.mark_dirty()
+        self.window.report(
+            f"Padrões de cabeçalho gravados no projeto ({len(state.header_patterns)} no total). "
+            "O texto não mudou: quem os usa é a conversão de livro (Ctrl+Shift+L)."
+        )
 
     def apply_pattern_to_selection(
         self, text: str, first_line: int, lines: list[str], patterns, pattern_row: int

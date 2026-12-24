@@ -171,6 +171,11 @@ o bloco. **Gravar no projeto** guarda o padrão (somado aos que o projeto já te
 deles) e troca as linhas selecionadas pelas tags que ele lê; um Ctrl+Z desfaz a troca. No resto
 do livro, a conversão de livro (Ctrl+Shift+L) passa a usá-lo.
 
+Para mexer num padrão já gravado, sem selecionar nada, use **Estrutura > Padrões de cabeçalho do
+projeto...**: edite as linhas e o nome, apague um deles ou mude a ordem (o primeiro que lê um
+bloco fica com ele). A prévia conta com todos os padrões, e nada muda no projeto até **Gravar no
+projeto**.
+
 **Com a IA:** com um modelo local gravado (`ia testar --salvar`), o diálogo ganha
 **Sugerir com a IA**. Ela recebe o exemplo e alguns cabeçalhos do livro que o padrão quase
 leu, e propõe as linhas que a sugestão chutou (a primeira linha copiada como está, `{Opening}`
