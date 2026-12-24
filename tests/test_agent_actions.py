@@ -196,6 +196,72 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual([], decided)
 
 
+class LearnWithoutAlertTests(unittest.TestCase):
+    """Fase 93: a terceira aceitacao pode levar a ultima ocorrencia, e o "aprender" fica sem alerta."""
+
+    @staticmethod
+    def learn(*actions: object, accepted: tuple[str, ...] = ("Bh5→Bb5",), in_project: bool = True):
+        return plan_actions(TEXT, {ID: issue()}, list(actions), in_project, accepted=accepted)
+
+    def test_a_correction_the_project_accepted_is_learned_by_its_text(self):
+        result = self.learn({"acao": "aprender", "texto": "Bh5", "lance": "Bb5"})
+
+        self.assertEqual(([], [("Bh5", "Bb5")], TEXT), (result.refused, result.learned, result.apply(TEXT)))
+        self.assertEqual(
+            ("aprender", "Bh5", "dicionário: 'Bh5' -> 'Bb5'"),
+            (result.done[0].kind, result.done[0].target, result.done[0].change),
+        )
+
+    def test_a_correction_never_accepted_is_refused(self):
+        result = self.learn({"acao": "aprender", "texto": "Bh5", "lance": "Bc4"})
+
+        self.assertEqual(([], "Bh5"), (result.done, result.refused[0].target))
+        self.assertIn("'Bh5' -> 'Bc4' não foi aceito neste projeto", result.refused[0].reason)
+
+    def test_an_acceptance_earlier_in_the_list_counts(self):
+        result = self.learn({"acao": "aceitar", "id": ID}, {"acao": "aprender", "texto": "Qz7", "lance": "Nc6"})
+
+        self.assertEqual(([], [("Qz7", "Nc6")]), (result.refused, result.learned))
+
+    def test_an_acceptance_later_in_the_list_does_not(self):
+        result = self.learn({"acao": "aprender", "texto": "Qz7", "lance": "Nc6"}, {"acao": "aceitar", "id": ID})
+
+        self.assertEqual(([1], []), ([item.number for item in result.refused], result.learned))
+
+    def test_inserting_a_missing_move_is_no_acceptance_to_learn(self):
+        inserted = issue([Candidate("Nc6", 0.9, "lost", "r", replacement="Nc6 4. d4")])
+        actions = [{"acao": "aceitar", "id": ID}, {"acao": "aprender", "texto": "Qz7", "lance": "Nc6"}]
+
+        result = plan_actions(TEXT, {ID: inserted}, actions, True)
+
+        self.assertEqual([2], [item.number for item in result.refused])
+
+    def test_outside_a_project_it_is_refused(self):
+        result = self.learn({"acao": "aprender", "texto": "Bh5", "lance": "Bb5"}, in_project=False)
+
+        self.assertIn(".plez", result.refused[0].reason)
+
+    def test_only_learning_goes_without_an_alert(self):
+        texts = {"texto": "Bh5", "lance": "Bb5"}
+        result = self.learn({"acao": "aceitar", **texts}, {"acao": "ignorar", **texts})
+
+        self.assertEqual(([], []), (result.done, result.learned))
+        self.assertEqual(2, sum("o alerta None não existe" in item.reason for item in result.refused))
+
+    def test_the_move_is_required(self):
+        result = self.learn({"acao": "aprender", "texto": "Bh5"})
+
+        self.assertEqual("falta o campo 'lance' (texto)", result.refused[0].reason)
+
+    def test_learning_it_in_the_same_list_stops_the_offer(self):
+        counters = {"Qz7→Nc6": 2}
+        both = self.learn({"acao": "aceitar", "id": ID}, {"acao": "aprender", "texto": "Qz7", "lance": "Nc6"})
+
+        _records, offers = record_decisions(both, [], counters, at=5.0)
+
+        self.assertEqual((3, []), (counters["Qz7→Nc6"], offers))
+
+
 class ReplaceTests(unittest.TestCase):
     def test_replace_changes_the_excerpt_it_was_told_about(self):
         start = TEXT.index("Bb5")

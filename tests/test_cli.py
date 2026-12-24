@@ -567,9 +567,38 @@ class ApplyTests(TempDirTest):
 
         self.assertIn(
             f"{source}: 'Qz7' -> 'Qd7' já foi aceito 3 vezes neste projeto; para gravar no dicionário, "
-            "mande 'aprender' num alerta com esse trecho",
+            'mande {"acao": "aprender", "texto": "Qz7", "lance": "Qd7"}',
             out.splitlines(),
         )
+
+    def test_the_offer_is_learned_even_after_its_last_alert_is_gone(self):
+        """Fase 93: a aceitacao levou a ultima ocorrencia, e o "aprender" vai pelo texto e lance."""
+        source = self.decided_project({"Qz7→Qd7": 2})
+        accepted = self.dir / "aceito.plez"
+        actions = self.actions({"acao": "aceitar", "id": self.first_error(source)["id"]})
+        offer = json.loads(run("aplicar", str(source), "-o", str(accepted), "--acoes", str(actions), "--json")[1])
+        problems = json.loads(run("verificar", str(accepted), "--json")[1])["problemas"]
+        self.assertNotIn("Qz7", [problem["texto"] for problem in problems], "nao sobra alerta para o 'aprender'")
+        target = self.dir / "aprendido.plez"
+        learn = self.actions({"acao": "aprender", **offer["aprender_sugeridos"][0]})
+
+        code, out, _err = run("aplicar", str(accepted), "-o", str(target), "--acoes", str(learn), "--json")
+
+        self.assertEqual((cli.EXIT_OK, []), (code, json.loads(out)["recusadas"]))
+        dictionary = load_project(target).dictionary
+        self.assertEqual([("Qz7", "Qd7")], [(entry.pattern, entry.replacement) for entry in dictionary.entries])
+
+    def test_learning_by_text_what_was_never_accepted_is_refused(self):
+        source = self.decided_project({"Qz7→Qd7": 1})
+        target = self.dir / "novo.plez"
+        actions = self.actions({"acao": "aprender", "texto": "Qz7", "lance": "Qe7"})
+
+        code, out, _err = run("aplicar", str(source), "-o", str(target), "--acoes", str(actions), "--json")
+
+        payload = json.loads(out)
+        self.assertEqual((cli.EXIT_PROBLEMS, None), (code, payload["saida"]))
+        self.assertIn("não foi aceito neste projeto", payload["recusadas"][0]["motivo"])
+        self.assertFalse(target.exists())
 
     def test_before_the_third_time_nothing_is_offered(self):
         source = self.decided_project({})

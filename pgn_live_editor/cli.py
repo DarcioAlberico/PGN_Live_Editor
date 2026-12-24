@@ -122,6 +122,8 @@ class Document:
     #: O resumo do reconhecimento do PDF; vazio para as outras entradas.
     recognition: str = ""
     from_project: bool = False
+    #: As correcoes ja aceitas no projeto (`DictionaryService.acceptance_key`), para o "aprender".
+    accepted: tuple[str, ...] = ()
 
 
 def issue_id(issue: Issue) -> str:
@@ -274,6 +276,7 @@ def _from_project(path: Path, requested_locale: str) -> Document:
         ignored_tokens=tuple(project.state.ignored_issue_tokens),
         records=list(project.state.diagram_records),
         from_project=True,
+        accepted=tuple(project.state.accepted_corrections),
     )
 
 
@@ -830,6 +833,11 @@ def _write_applied(source: Path, target: Path, text: str, plan: Plan) -> list[Of
     return offers
 
 
+def _learn_action(offer: Offer) -> str:
+    """A acao pronta para o agente mandar de volta."""
+    return json.dumps({"acao": "aprender", "texto": offer.raw_text, "lance": offer.san}, ensure_ascii=False)
+
+
 def cmd_aplicar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     """Os gestos do painel de alertas pedidos numa lista JSON; grava num arquivo novo."""
     from .services.agent_actions import plan_actions
@@ -843,7 +851,7 @@ def cmd_aplicar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     analyses = analyze(document)
     issues = {issue_id(issue): issue for analysis in analyses for issue in analysis.ast.issues}
     errors_before = sum(issue.severity == "error" for issue in issues.values())
-    plan = plan_actions(document.text, issues, actions, in_project=document.from_project)
+    plan = plan_actions(document.text, issues, actions, in_project=document.from_project, accepted=document.accepted)
     errors_after = errors_before
     offers: list[Offer] = []
     if plan.done:
@@ -867,7 +875,7 @@ def cmd_aplicar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     lines = [f"{source}: ação {item.number} ({item.kind or '?'}) recusada: {item.reason}" for item in plan.refused]
     lines.extend(
         f"{source}: '{item.raw_text}' -> '{item.san}' já foi aceito {item.times} vezes neste projeto; "
-        "para gravar no dicionário, mande 'aprender' num alerta com esse trecho"
+        f"para gravar no dicionário, mande {_learn_action(item)}"
         for item in offers
     )
     lines.append(f"{len(plan.done)} de {len(actions)} ação(ões) aplicada(s); erros: {errors_before} -> {errors_after}")

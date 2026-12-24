@@ -269,7 +269,10 @@ entrada. Assim o agente trabalha em rodadas, de arquivo em arquivo, e confere ca
 Num `.plez`, o `aplicar` guarda o que a janela guarda: cada aceitação conta para o
 "Aprender", e o trecho ignorado fica decidido na fila de revisão. Na terceira aceitação da
 mesma correção, a saída avisa (`aprender_sugeridos` no `--json`), mas nada entra no
-dicionário sem uma ação `aprender`.
+dicionário sem uma ação `aprender`. Se a aceitação levou a última ocorrência, não sobra
+alerta: o `aprender` vai então sem `id`, com o `texto` e o `lance`
+(`{"acao": "aprender", "texto": "Qz7", "lance": "Qd7"}`, como o aviso já mostra), e só vale
+para uma correção já aceita no projeto ou antes, na mesma lista.
 
 Nos quatro livros de teste, um agente que só aceita a primeira sugestão de cada recusa fora da
 cascata levou o Hansen de 351 para 184 erros em três rodadas, e o Stonewall de 1 689 para 960.

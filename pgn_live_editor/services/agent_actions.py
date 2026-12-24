@@ -13,12 +13,15 @@ aprender vao para o projeto -- e por isso so valem quando a entrada e um `.plez`
 No projeto fica tambem o que a janela guarda de cada gesto (`record_decisions`): a
 aceitacao de uma leitura conta para o "Aprender", e o token ignorado fica decidido no
 registro de reconhecimento. A janela pergunta na terceira aceitacao; aqui a linha de
-comando so avisa, e quem decide aprender e o agente ou a pessoa.
+comando so avisa, e quem decide aprender e o agente ou a pessoa. Se a aceitacao levou a
+ultima ocorrencia, nao sobra alerta: o "aprender" vem entao com o ``texto`` e o ``lance``, e
+so vale para uma correcao ja aceita no projeto ou antes, na mesma lista -- o par que a janela
+ofereceria.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from ..core.issues import ACTION_ACCEPT, ACTION_IGNORE, ACTION_LEARN, ACTION_TO_COMMENT, Candidate, Issue
@@ -194,7 +197,24 @@ def _on_issue(number: int, kind: str, text: str, issue: Issue, action: Mapping[s
     return Done(number, kind, target, f"dicionário: '{issue.raw_text}' -> '{candidate.san}'", learned=learned)
 
 
-def _one(number: int, text: str, issues: Mapping[str, Issue], action: object, in_project: bool) -> Done:
+def _learn_accepted(number: int, action: Mapping[str, object], accepted: Collection[str]) -> Done:
+    """O "aprender" sem alerta: so a correcao que ja foi aceita, como a janela oferece."""
+    raw_text, san = _typed(action, "texto", str, "texto"), _typed(action, "lance", str, "texto")
+    if DictionaryService.acceptance_key(raw_text, san) not in accepted:
+        raise Refusal(
+            f"'{raw_text}' -> '{san}' não foi aceito neste projeto; sem 'id', 'aprender' só grava uma correção aceita"
+        )
+    return Done(number, LEARN, raw_text, f"dicionário: '{raw_text}' -> '{san}'", learned=(raw_text, san))
+
+
+def _one(
+    number: int,
+    text: str,
+    issues: Mapping[str, Issue],
+    action: object,
+    in_project: bool,
+    accepted: Collection[str],
+) -> Done:
     if not isinstance(action, Mapping):
         raise Refusal("a ação não é um objeto JSON")
     kind = action.get("acao")
@@ -206,6 +226,8 @@ def _one(number: int, text: str, issues: Mapping[str, Issue], action: object, in
         return Done(number, REPLACE, target, f"{text[edit.start : edit.end]} -> {edit.text}", edit=edit)
     if kind in PROJECT_ONLY and not in_project:
         raise Refusal(f"'{kind}' grava no projeto: só vale quando a entrada é um .plez")
+    if kind == LEARN and "id" not in action:
+        return _learn_accepted(number, action, accepted)
     issue = issues.get(str(action.get("id")))
     if issue is None:
         raise Refusal(f"o alerta {action.get('id')!r} não existe na análise da entrada")
@@ -217,16 +239,29 @@ def _target(action: object) -> str:
         return ""
     if action.get("acao") == REPLACE:
         return f"{action.get('inicio')}:{action.get('fim')}"
+    if "id" not in action:
+        return str(action.get("texto", ""))
     return str(action.get("id", ""))
 
 
-def plan_actions(text: str, issues: Mapping[str, Issue], actions: list[object], in_project: bool) -> Plan:
-    """Confere cada acao contra a analise da entrada; as que colidem com uma anterior sao recusadas."""
+def plan_actions(
+    text: str,
+    issues: Mapping[str, Issue],
+    actions: list[object],
+    in_project: bool,
+    accepted: Collection[str] = (),
+) -> Plan:
+    """Confere cada acao contra a analise da entrada; as que colidem com uma anterior sao recusadas.
+
+    `accepted` sao as chaves (`DictionaryService.acceptance_key`) das correcoes que o projeto
+    ja aceitou; as aceitas antes na mesma lista tambem valem para o "aprender" sem alerta.
+    """
     plan = Plan()
     for number, action in enumerate(actions, start=1):
         kind = str(action.get("acao", "")) if isinstance(action, Mapping) else ""
+        known = {*accepted, *(DictionaryService.acceptance_key(*pair) for pair in plan.accepted)}
         try:
-            done = _one(number, text, issues, action, in_project)
+            done = _one(number, text, issues, action, in_project, known)
             clash = next(
                 (item for item in plan.done if item.edit and done.edit and done.edit.overlaps(item.edit)), None
             )
