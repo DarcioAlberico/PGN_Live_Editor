@@ -108,6 +108,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 91 | O PDF que não abre não fecha o livro aberto, e o aviso aparece | 2 commits | ✅ 2026-12-24 (branch `fase-91`) |
 | 92 | Editar, ordenar e apagar um padrão de cabeçalho gravado; os avisos do PDF que ainda sumiam | 4 commits | ✅ 2026-12-24 (branch `fase-92`) |
 | 93 | O `aprender` sem alerta, pelo texto e lance já aceitos | 2 commits | ✅ 2026-12-24 (branch `fase-93`) |
+| 94 | A regra aprendida vale também quando a notação é de outro idioma | 2 commits | ✅ 2026-12-24 (branch `fase-94`) |
 
 ---
 
@@ -3931,11 +3932,49 @@ avisava "já foi aceito 3 vezes" e não deixava nenhum alerta `Qz7`, e o `aprend
 >   plantados reprovam. Suíte 3 034, portões verdes.
 >
 > O que ficou aberto:
-> - **A regra aprendida não vale quando os idiomas diferem.** Ela grava o idioma do dicionário
->   do projeto, e a análise só aplica as regras do idioma da notação. Num projeto `en` com
+> - ~~**A regra aprendida não vale quando os idiomas diferem.**~~ Feito na Fase 94. Ela gravava o idioma do dicionário
+>   do projeto, e a análise só aplicava as regras do idioma da notação. Num projeto `en` com
 >   dicionário `pt`, o `Qz7 -> Qd7` aprendido não corrige o `Qz7` seguinte, na janela e na
 >   linha de comando. Dos 43 projetos da máquina, 12 têm os dois idiomas diferentes; nenhum
 >   tem regra aprendida ainda.
+
+---
+
+## Fase 94 — A regra aprendida vale em qualquer notação
+
+A Fase 93 deixou aberto: num projeto com notação `en` e dicionário `pt`, a correção aprendida era
+gravada e nunca aplicada.
+
+**Medição:** a preferência "Dicionário OCR" decidia em que idioma a regra era gravada e quantos
+trechos a coluna "Alcance" contava, mas a análise nunca a consultava: filtrava pelo idioma da
+notação. Dos 191 projetos que abrem nesta máquina (quase todos de teste), 160 têm os dois idiomas
+diferentes, e 148 deles têm o par que o `converter` gravava. Nenhum tem regra aprendida, e não há
+"meu dicionário" gravado: nada a migrar.
+
+**Regra adotada:** o idioma do dicionário escolhe as regras, e elas valem no texto todo, também na
+linha principal lida noutro idioma. É o que a preferência já dizia.
+
+> **Feita em 2026-12-24; 1 commit de código e testes.**
+>
+> - **`DictionaryService.for_analysis`** entrega à análise as regras do idioma do dicionário, sem
+>   filtro de notação. O filtro vem antes de juntar as camadas: regra de outro idioma não tira do
+>   lugar a de "meu dicionário".
+> - **Preferências:** qualquer OK, até o de trocar o tema, devolvia o dicionário do livro aberto ao
+>   idioma da preferência. Agora só muda quando é ele que muda; aí o texto é reanalisado e o
+>   projeto guarda a escolha.
+> - **`converter --projeto`** grava o idioma do dicionário das preferências, como a janela.
+> - **Janela do dicionário:** regra de outro idioma mostra "só em de" no lugar do alcance, e não
+>   risca mais a de baixo.
+> - **Ponta a ponta:** `aceitar` e `aprender` um `Qz7` numa partida; o da partida seguinte vira
+>   correção automática, 4 erros -> 0. No master, o mesmo projeto fica com 2 erros.
+> - **Testes:** 12 novos; os 12 defeitos plantados reprovam. Suíte 3 046, portões verdes.
+>
+> O que ficou aberto:
+> - Regra gravada num idioma, em projeto cujo dicionário está noutro, só vale depois de trocar o
+>   idioma do dicionário. Antes valia se fosse o da notação.
+> - Na mesma camada, gravar uma regra troca a de mesmo texto e escopo, ainda que seja de outro
+>   idioma.
+> - Depois de abrir um projeto, o idioma do dicionário só muda mudando a preferência.
 
 ---
 
