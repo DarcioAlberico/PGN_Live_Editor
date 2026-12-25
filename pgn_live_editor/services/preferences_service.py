@@ -84,7 +84,6 @@ class Preferences:
     locale: str = "pt"
     interface_locale: str = "pt"
     notation_locale: str = "pt"
-    dictionary_locale: str = "pt"
     theme: str = THEME_DARK
     editor_font_family: str = "Consolas"
     editor_font_size: int = 11
@@ -100,10 +99,6 @@ class Preferences:
         """Compatibility view for projects created with the single locale."""
         return self.locale if self.notation_locale == "pt" and self.locale != "pt" else self.notation_locale
 
-    @property
-    def effective_dictionary_locale(self) -> str:
-        return self.locale if self.dictionary_locale == "pt" and self.locale != "pt" else self.dictionary_locale
-
     def sanitized(self) -> Preferences:
         """Valor fora do conjunto conhecido volta ao padrao, sem reclamar."""
         base = Preferences()
@@ -112,7 +107,6 @@ class Preferences:
             locale=self.locale if self.locale in LOCALES else base.locale,
             interface_locale=self.interface_locale if self.interface_locale in LOCALES else base.interface_locale,
             notation_locale=self.notation_locale if self.notation_locale in LOCALES else base.notation_locale,
-            dictionary_locale=self.dictionary_locale if self.dictionary_locale in LOCALES else base.dictionary_locale,
             theme=self.theme if self.theme in THEMES else base.theme,
             editor_font_size=self.editor_font_size if 6 <= self.editor_font_size <= 48 else base.editor_font_size,
             engine_movetime_ms=max(10, min(self.engine_movetime_ms, 60_000)),
@@ -178,7 +172,7 @@ def load_preferences() -> Preferences:
     stored, store_warnings = read_all()
     # Versao 1 guardava um `locale` so para tres coisas independentes.
     if "locale" in stored:
-        for name in ("interface_locale", "notation_locale", "dictionary_locale"):
+        for name in ("interface_locale", "notation_locale"):
             stored.setdefault(name, stored["locale"])
     values = {key: value for key, value in stored.items() if key != "layout"}
     preferences, warnings = from_payload(Preferences, values, source="preferências")

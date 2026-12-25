@@ -579,6 +579,7 @@ class TolerantParser:
                 candidates=list(candidates or []),
                 actions=list(actions or []),
                 is_cascade=self._desynchronized,
+                locale=self.resolver.locale,
             )
         )
 

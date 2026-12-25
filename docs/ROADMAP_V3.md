@@ -108,7 +108,8 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 91 | O PDF que não abre não fecha o livro aberto, e o aviso aparece | 2 commits | ✅ 2026-12-24 (branch `fase-91`) |
 | 92 | Editar, ordenar e apagar um padrão de cabeçalho gravado; os avisos do PDF que ainda sumiam | 4 commits | ✅ 2026-12-24 (branch `fase-92`) |
 | 93 | O `aprender` sem alerta, pelo texto e lance já aceitos | 2 commits | ✅ 2026-12-24 (branch `fase-93`) |
-| 94 | A regra aprendida vale também quando a notação é de outro idioma | 2 commits | ✅ 2026-12-24 (branch `fase-94`) |
+| 94 | A regra aprendida vale também quando a notação é de outro idioma | 2 commits | ↩️ 2026-12-24, desfeita na Fase 95 |
+| 95 | A regra aprendida vale no idioma da linha em que o lance foi lido; sai a opção "Dicionário OCR" | 6 commits | ✅ 2026-12-24 (branch `fase-95`) |
 | 96 | A fila de revisão no livro grande, e os botões dela no trecho certo | 3 commits | ✅ 2026-12-24 (branch `fase-96`) |
 
 ---
@@ -3933,7 +3934,7 @@ avisava "já foi aceito 3 vezes" e não deixava nenhum alerta `Qz7`, e o `aprend
 >   plantados reprovam. Suíte 3 034, portões verdes.
 >
 > O que ficou aberto:
-> - ~~**A regra aprendida não vale quando os idiomas diferem.**~~ Feito na Fase 94. Ela gravava o idioma do dicionário
+> - ~~**A regra aprendida não vale quando os idiomas diferem.**~~ Feito na Fase 94, refeito na Fase 95. Ela gravava o idioma do dicionário
 >   do projeto, e a análise só aplicava as regras do idioma da notação. Num projeto `en` com
 >   dicionário `pt`, o `Qz7 -> Qd7` aprendido não corrige o `Qz7` seguinte, na janela e na
 >   linha de comando. Dos 43 projetos da máquina, 12 têm os dois idiomas diferentes; nenhum
@@ -3942,6 +3943,10 @@ avisava "já foi aceito 3 vezes" e não deixava nenhum alerta `Qz7`, e o `aprend
 ---
 
 ## Fase 94 — A regra aprendida vale em qualquer notação
+
+> **Desfeita na Fase 95.** O dono escolheu o outro caminho: a regra vale no idioma da linha em
+> que o lance foi lido, e não em toda notação. O código e os testes desta fase saíram no commit
+> que abre a Fase 95.
 
 A Fase 93 deixou aberto: num projeto com notação `en` e dicionário `pt`, a correção aprendida era
 gravada e nunca aplicada.
@@ -3973,9 +3978,50 @@ linha principal lida noutro idioma. É o que a preferência já dizia.
 > O que ficou aberto:
 > - Regra gravada num idioma, em projeto cujo dicionário está noutro, só vale depois de trocar o
 >   idioma do dicionário. Antes valia se fosse o da notação.
-> - Na mesma camada, gravar uma regra troca a de mesmo texto e escopo, ainda que seja de outro
->   idioma.
+> - ~~Na mesma camada, gravar uma regra troca a de mesmo texto e escopo, ainda que seja de outro
+>   idioma.~~ Feito na Fase 95: o idioma entrou na chave da regra.
 > - Depois de abrir um projeto, o idioma do dicionário só muda mudando a preferência.
+
+---
+
+## Fase 95 — A regra aprendida vale no idioma da linha
+
+A Fase 93 deixou aberto, e a Fase 94 corrigiu pelo caminho oposto: a regra aprendida era gravada
+no idioma da opção "Dicionário OCR", e a análise só aplica a regra do idioma em que está lendo.
+
+**Medição:** dos 43 projetos da pasta de trabalho e de `Documents\Live PGN`, 14 perdiam a regra:
+9 com o texto em `en` e a opção em `pt`, e 5 mistos, com o texto em português e a partida em
+inglês (o fluxo das partidas Smyslov). Num projeto misto a linha principal e as variantes são
+lidas em idiomas diferentes, e nenhum idioma único serve. No protótipo, `Bz5 -> Bb5` só corrigia
+a partida quando gravada em `en`, e `Cz6 -> Nf6` só corrigia a variante quando gravada em `pt`.
+Nenhum projeto da máquina tem regra aprendida, e não há "meu dicionário" gravado: nada a migrar.
+
+**Decisão do dono:** a regra aprendida de um alerta vale no idioma da linha em que o lance foi
+lido. A regra digitada no diálogo, e a aprendida pelo texto sem alerta, valem nos idiomas do
+projeto (o do texto e o da linha principal). A opção "Dicionário OCR" perde a função e sai.
+
+> **Feita em 2026-12-24; 6 commits: 1 desfaz a Fase 94, 4 de código e testes, 1 de roadmap.**
+>
+> - **Desfaz a Fase 94:** reverte `d8bc911`; o código volta ao da Fase 93.
+> - **A chave da regra** passa a ser escopo, padrão e idioma: `Rc7 -> Kc7` em português e
+>   `Rc7 -> Rc8` em inglês são duas regras, e gravar uma não apaga a outra.
+> - **O alerta guarda o idioma** em que a análise lia o trecho (`Issue.locale`). A janela (o
+>   "Aprender" do painel e a oferta da terceira aceitação) e o `aplicar` gravam a regra nele.
+> - **Promover para o meu dicionário** mantém o idioma da regra; antes ela ganhava o do serviço.
+> - **Regra sem alerta** (digitada no diálogo, ou o `aprender` pelo texto) vale nos idiomas do
+>   projeto. `DictionaryService` deixa de guardar idioma: quem aprende diz onde a regra vale. A
+>   opção sai das preferências e do `meta.json`; o arquivo antigo que ainda a traz abre sem
+>   aviso. O diálogo ganha a coluna **Idioma** e sai da catraca de tipos.
+> - **Ponta a ponta:** numa cópia de `partida-28.plez` com um `Bz5` plantado na partida inglesa,
+>   o `aprender` pelo texto grava `pt` e `en`, e o `Bz5` vira correção automática. O original
+>   não foi tocado.
+> - **Testes:** 19 novos; os 20 defeitos plantados reprovam. Suíte 3 050, portões verdes.
+>
+> O que ficou aberto:
+> - A regra gravada com o idioma da opção antiga continua nesse idioma. Nenhum projeto da máquina
+>   tem uma, então não houve migração.
+> - O diálogo conta o alcance normalizando o texto no idioma do texto, também nos lances da
+>   linha principal.
 
 ---
 

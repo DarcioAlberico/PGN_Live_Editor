@@ -48,7 +48,7 @@ class MainWindow(QMainWindow):
         self.resize(1280, 860)
 
         preferences = load_preferences()
-        self.dictionary_service = DictionaryService(locale=preferences.effective_dictionary_locale)
+        self.dictionary_service = DictionaryService()
         self.engine_scanner = EngineScanner(self)
         self.diagram_ocr = AsyncDiagramOcr(self)
         self.full_pdf_recognition = AsyncFullPdfRecognition(self)

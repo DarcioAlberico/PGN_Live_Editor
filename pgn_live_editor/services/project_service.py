@@ -80,14 +80,13 @@ class ProjectMeta:
     author: str = ""
     source: str = ""
     locale: str = "pt"
-    # Kept separate from the legacy `locale` field so interface, chess
-    # notation and OCR dictionary can evolve independently.
+    # Separados do `locale` antigo: a interface e a notacao andam sozinhas. O
+    # dicionario segue a notacao -- a regra vale no idioma da linha (Fase 95).
     interface_locale: str = "pt"
     notation_locale: str = "pt"
     #: Idioma so da linha principal (PGN ingles com comentarios em descritiva
     #: portuguesa); vazio e o mesmo de `notation_locale`.
     main_line_locale: str = ""
-    dictionary_locale: str = "pt"
     saved_at: float = 0.0
 
 
@@ -424,7 +423,7 @@ def project_from_parts(
             f"Projeto usa o formato {stored_version}, mas esta versão entende até {FORMAT_VERSION}."
         )
     # Formato 1 guardava um `locale` so para tres coisas independentes.
-    for name in ("interface_locale", "notation_locale", "dictionary_locale"):
+    for name in ("interface_locale", "notation_locale"):
         if not isinstance(meta_payload, dict) or name not in meta_payload:
             setattr(meta, name, meta.locale)
     meta.version = FORMAT_VERSION

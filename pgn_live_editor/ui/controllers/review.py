@@ -23,7 +23,7 @@ from ...core.revision import SpanRef
 from ...core.substitutions import LAYER_PROJECT, SCOPE_TOKEN
 from ...core.suspects import book_records, is_partial, reconcile_partial, suspects_of
 from ...core.text_ops import OperationResult, TextEdit
-from ...services.dictionary_service import DictionaryService
+from ...services.dictionary_service import DictionaryService, notation_locales
 from ..dictionary_dialog import DictionaryDialog
 from .base import Controller
 from .pdf_diagram import same_pdf
@@ -281,29 +281,30 @@ class ReviewController(Controller):
         candidate = issue.best_candidate
         if not candidate or not issue.raw_text:
             return
-        self._learn(issue.raw_text, candidate.san)
+        self._learn(issue.raw_text, candidate.san, locales=(issue.locale,))
         self.window.report(
             f"Dicionário do projeto: '{issue.raw_text}' -> '{candidate.san}'. Salve o projeto para guardar.",
             6000,
         )
 
-    def _learn(self, pattern: str, replacement: str, layer: str = LAYER_PROJECT):
-        self.dictionary_service.learn(pattern, replacement, SCOPE_TOKEN, layer)
+    def _learn(self, pattern: str, replacement: str, layer: str = LAYER_PROJECT, *, locales: tuple[str, ...]):
+        self.dictionary_service.learn(pattern, replacement, SCOPE_TOKEN, layer, locales=locales)
         self.session.project.dictionary = self.dictionary_service.project
-        self.editor.set_dictionary(self.dictionary_service.for_analysis())
+        self.editor.set_dictionary(self.dictionary_service.merged())
         self.session.mark_dirty()
 
     def edit_dictionary(self):
         """Editor das tres camadas, com o alcance de cada regra no texto atual."""
         project_before = self.dictionary_service.project
         merged_before = self.dictionary_service.merged()
-        dialog = DictionaryDialog(self.dictionary_service, self.editor.document_text(), self.window)
+        locales = notation_locales(self.editor.notation_locale, self.editor.main_line_locale)
+        dialog = DictionaryDialog(self.dictionary_service, self.editor.document_text(), self.window, locales=locales)
         dialog.exec()
 
         # Abrir e fechar sem mudar nada nao reanalisa nem pede para salvar. O
         # meu dicionario (global) muda a analise, mas nao o projeto.
         if self.dictionary_service.merged() != merged_before:
-            self.editor.set_dictionary(self.dictionary_service.for_analysis())
+            self.editor.set_dictionary(self.dictionary_service.merged())
         if self.dictionary_service.project != project_before:
             self.session.project.dictionary = self.dictionary_service.project
             self.session.mark_dirty()
@@ -327,4 +328,4 @@ class ReviewController(Controller):
             QMessageBox.StandardButton.Yes,
         )
         if choice == QMessageBox.StandardButton.Yes:
-            self._learn(issue.raw_text, candidate.san)
+            self._learn(issue.raw_text, candidate.san, locales=(issue.locale,))

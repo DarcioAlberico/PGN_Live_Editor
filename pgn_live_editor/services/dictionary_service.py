@@ -17,16 +17,17 @@ e o scanner fazendo sempre a mesma coisa.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field, replace
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core.normalizer import LiveTextNormalizer
 from ..core.substitutions import (
-    ANY_LOCALE,
     LAYER_GLOBAL,
     LAYER_PROJECT,
     SCOPE_TOKEN,
     Dictionary,
+    RuleKey,
     Substitution,
     load_base_dictionary,
     merge_layers,
@@ -41,6 +42,15 @@ GLOBAL_DICTIONARY_FILE = "dictionary.json"
 
 #: Aceitacoes da mesma correcao antes de o programa oferecer aprende-la.
 LEARN_AFTER_ACCEPTANCES = 3
+
+
+def notation_locales(locale: str, main_line_locale: str = "") -> tuple[str, ...]:
+    """Os idiomas em que a analise le o projeto: o do texto e, se for outro, o da linha principal.
+
+    E onde vale a regra que nao veio de um alerta -- a digitada no dialogo e a
+    aprendida pelo texto, sem alerta --, porque nao ha linha que diga o idioma.
+    """
+    return tuple(dict.fromkeys(item for item in (locale, main_line_locale) if item))
 
 
 def global_dictionary_path() -> Path:
@@ -88,8 +98,7 @@ class SubstitutionUse:
 class DictionaryService:
     """Junta as camadas e responde por elas."""
 
-    def __init__(self, locale: str = "pt"):
-        self.locale = locale
+    def __init__(self) -> None:
         # Camada que veio quebrada do disco -- a embutida ou a do usuario -- vai
         # para o log e fica a mao do dialogo do dicionario, que e onde o
         # usuario ve as camadas (R-906). A do projeto nao entra aqui: ela chega
@@ -102,30 +111,12 @@ class DictionaryService:
 
     # ------------------------------------------------------------------
 
-    def set_locale(self, locale: str) -> None:
-        self.locale = locale
-
     def set_project(self, dictionary: Dictionary) -> None:
         self.project = dictionary
 
     def merged(self) -> Dictionary:
-        """As regras do idioma do dicionario; a camada mais especifica vence.
-
-        O idioma e filtrado **antes** de juntar: a regra de outro idioma nao
-        vale, e por isso tambem nao pode tirar do lugar a de uma camada de baixo.
-        """
-        layers = (self.base, self.user, self.project)
-        return merge_layers(*(Dictionary(layer.for_locale(self.locale)) for layer in layers))
-
-    def for_analysis(self) -> Dictionary:
-        """As mesmas regras, valendo no texto todo, seja qual for a notacao.
-
-        O resolvedor filtra pelo idioma em que esta lendo -- que e o da notacao,
-        e outro na linha principal --, e ali a regra de um dicionario `pt` num
-        livro `en` era gravada e nunca aplicada. Quem escolhe as regras e o
-        idioma do dicionario, e a escolha ja foi feita em `merged`.
-        """
-        return Dictionary(replace(entry, locale=ANY_LOCALE) for entry in self.merged())
+        """O que o resolvedor enxerga: a camada mais especifica vence."""
+        return merge_layers(self.base, self.user, self.project)
 
     def layer(self, layer: str) -> Dictionary:
         return {"base": self.base, LAYER_GLOBAL: self.user, LAYER_PROJECT: self.project}[layer]
@@ -139,26 +130,33 @@ class DictionaryService:
         scope: str = SCOPE_TOKEN,
         layer: str = LAYER_PROJECT,
         note: str = "",
-    ) -> Substitution:
-        """Grava uma substituicao na camada pedida e devolve a entrada criada."""
-        entry = Substitution(
-            pattern=pattern,
-            replacement=replacement,
-            scope=scope,
-            locale=self.locale,
-            layer=layer,
-            note=note,
-        )
+        *,
+        locales: Sequence[str],
+    ) -> list[Substitution]:
+        """Grava uma substituicao por idioma em `locales`, na camada pedida, e devolve as entradas.
 
+        A regra aprendida de um alerta vale so no idioma da linha em que ele foi
+        lido: a analise so aplica a regra do idioma em que esta lendo. A que nao
+        veio de um alerta vale nos idiomas do projeto (`notation_locales`).
+        """
+        wanted = dict.fromkeys(locale for locale in locales if locale)
+        if not wanted:
+            raise ValueError(f"a regra '{pattern}' precisa de um idioma")
+        entries = [
+            Substitution(pattern=pattern, replacement=replacement, scope=scope, locale=locale, layer=layer, note=note)
+            for locale in wanted
+        ]
+        target = self.user if layer == LAYER_GLOBAL else self.project
+        for entry in entries:
+            target = target.with_entry(entry)
         if layer == LAYER_GLOBAL:
-            self.user = self.user.with_entry(entry)
+            self.user = target
             save_global_dictionary(self.user)
         else:
-            self.project = self.project.with_entry(entry)
+            self.project = target
+        return entries
 
-        return entry
-
-    def forget(self, key: tuple[str, str], layer: str) -> None:
+    def forget(self, key: RuleKey, layer: str) -> None:
         if layer == LAYER_GLOBAL:
             self.user = self.user.without(key)
             save_global_dictionary(self.user)
@@ -166,14 +164,17 @@ class DictionaryService:
             self.project = self.project.without(key)
         # A camada embutida nao se apaga: sobrepoe-se com uma entrada de cima.
 
-    def move_to_global(self, key: tuple[str, str]) -> Substitution | None:
+    def move_to_global(self, key: RuleKey) -> Substitution | None:
         """Promove uma regra do projeto para valer em todos os livros."""
         entry = next((item for item in self.project if item.key == key), None)
         if entry is None:
             return None
 
         self.project = self.project.without(key)
-        return self.learn(entry.pattern, entry.replacement, entry.scope, LAYER_GLOBAL, entry.note)
+        # O idioma vai junto: a regra so troca de camada.
+        return self.learn(
+            entry.pattern, entry.replacement, entry.scope, LAYER_GLOBAL, entry.note, locales=(entry.locale,)
+        )[0]
 
     # ------------------------------------------------------------------
     # Aprendizado por repeticao
@@ -198,8 +199,10 @@ class DictionaryService:
     # Teste ao vivo
     # ------------------------------------------------------------------
 
-    def preview(self, text: str, dictionary: Dictionary | None = None) -> dict[tuple[str, str], SubstitutionUse]:
-        """Que tokens do texto atual cada substituicao alcanca.
+    def preview(
+        self, text: str, locales: Sequence[str], dictionary: Dictionary | None = None
+    ) -> dict[RuleKey, SubstitutionUse]:
+        """Que tokens do texto atual cada substituicao dos idiomas do projeto alcanca.
 
         E a resposta a pergunta que a SPEC chama de "teste ao vivo": antes de
         gravar uma regra, ver **onde ela pega** neste livro. O texto passa pelo
@@ -207,11 +210,15 @@ class DictionaryService:
         que o resolvedor vai ver.
         """
         source = dictionary if dictionary is not None else self.merged()
-        uses = {entry.key: SubstitutionUse(entry=entry) for entry in source.for_locale(self.locale)}
+        uses = {
+            entry.key: SubstitutionUse(entry=entry)
+            for entry in source
+            if any(entry.applies_to(locale) for locale in locales)
+        }
         if not uses or not text.strip():
             return uses
 
-        normalized = LiveTextNormalizer(locale=self.locale).normalize_with_mapping(text)
+        normalized = LiveTextNormalizer(locale=locales[0]).normalize_with_mapping(text)
         tokens = [
             token.value for token in PGNTokenizer().tokenize(normalized) if token.type in {"MOVE_CANDIDATE", "SAN_MOVE"}
         ]

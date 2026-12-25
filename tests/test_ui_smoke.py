@@ -27,7 +27,6 @@ from window_driver import (  # noqa: E402
 )
 
 from pgn_live_editor.core.issues import ENGINE_PREFERENCE, SUSPECT_BLUNDER  # noqa: E402
-from pgn_live_editor.core.substitutions import SCOPE_PREFIX, Dictionary, Substitution  # noqa: E402
 from pgn_live_editor.services.engine_service import (  # noqa: E402
     EngineSettings,
     scan_game,
@@ -38,7 +37,7 @@ from pgn_live_editor.services.preferences_service import (  # noqa: E402
     load_preferences,
     save_preferences,
 )
-from pgn_live_editor.services.project_service import Project, load_project  # noqa: E402
+from pgn_live_editor.services.project_service import load_project  # noqa: E402
 from pgn_live_editor.ui import header_dialog  # noqa: E402
 from pgn_live_editor.ui.dictionary_dialog import DictionaryDialog  # noqa: E402
 from pgn_live_editor.ui.editor_panel import EditorPanel  # noqa: E402
@@ -372,6 +371,34 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         self.assertEqual(3, counters["Bh5→Bb5"])
         self.assertEqual({"Bh5": "Bb5"}, self.window.project.dictionary.token_map("pt"))
 
+    def _main_line_issue(self):
+        """Fase 95: texto em portugues, partida em ingles (o fluxo das partidas Smyslov)."""
+        editor = self.window.editor_panel
+        editor.configure_recognition("pt", self.window.dictionary_service.merged(), [], main_line_locale="en")
+        editor.load_document_text("1.e4 e5 2.Nf3 Nc6 3.Bz5 {As brancas cravam.} a6")
+        editor.reparse_now()
+        return next(issue for issue in self.window.issues_panel.issues if issue.raw_text == "Bz5")
+
+    def test_the_offer_learns_in_the_language_of_the_main_line(self):
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            for _ in range(3):
+                self.window.issues_panel.accept_requested_signal.emit(self._main_line_issue())
+
+        self.assertEqual({"Bz5": "Bb5"}, self.window.project.dictionary.token_map("en"))
+        self.assertEqual({}, self.window.project.dictionary.token_map("pt"))
+
+    def test_a_rule_learned_from_the_main_line_is_kept_in_its_language(self):
+        """A regra vale na linha onde o lance estava, e a analise seguinte a usa."""
+        editor = self.window.editor_panel
+
+        self.window.issues_panel.learn_requested_signal.emit(self._main_line_issue())
+        editor.reparse_now()
+
+        self.assertEqual({"Bz5": "Bb5"}, self.window.project.dictionary.token_map("en"))
+        self.assertEqual({}, self.window.project.dictionary.token_map("pt"))
+        codes = [found.code for found in self.window.issues_panel.issues if found.raw_text == "Bz5"]
+        self.assertEqual(["AUTO_CORRECTED"], codes)
+
     def test_declining_the_offer_leaves_the_dictionary_alone(self):
         with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
             for _ in range(3):
@@ -387,6 +414,7 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         dialog = DictionaryDialog(
             self.window.dictionary_service,
             self.window.editor_panel.document_text(),
+            locales=("pt",),
         )
         self.addCleanup(dialog.deleteLater)
 
@@ -394,43 +422,30 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         self.assertIn(("projeto", "Bh5", 2), rows)
         self.assertTrue(any(layer == "base" for layer, _pattern, _count in rows))
 
-    def test_a_rule_learned_in_a_book_of_another_notation_is_used(self):
-        """Fase 94: notacao `en` e dicionario `pt`; a regra era gravada e nunca aplicada."""
-        self.window.editor_panel.set_locale("en")
-        self.assertEqual("pt", self.window.dictionary_service.locale)
+    def test_the_dialog_writes_a_typed_rule_in_every_project_language(self):
+        """Fase 95: sem alerta nao ha linha que diga o idioma; a regra vale no texto e na partida."""
+        editor = self.window.editor_panel
+        editor.configure_recognition("pt", self.window.dictionary_service.merged(), [], main_line_locale="en")
+        opened = []
 
-        self.window.issues_panel.learn_requested_signal.emit(self._rejected_issue())
+        def type_a_rule(dialog):
+            dialog.txt_pattern.setText("Bz5")
+            dialog.txt_replacement.setText("Bb5")
+            dialog._add_entry()
+            opened.append(dialog)
 
-        self.assertEqual([], [issue for issue in self.window.issues_panel.issues if issue.code == "UNRECOGNIZED_MOVE"])
+        with mock.patch.object(DictionaryDialog, "exec", type_a_rule):
+            trigger(self.window, "Dicionário de OCR...")
 
-    def test_reopening_the_project_still_uses_the_rule(self):
-        project = Project(raw_text="1.e4 e5 2.Nf3 Nc6 3.Bh5")
-        project.meta.notation_locale = "en"
-        project.dictionary = Dictionary([Substitution("Bh5", "Bb5", locale="pt")])
-
-        self.window.session.switch_to(project)
-
-        self.assertEqual([], [issue for issue in self.window.issues_panel.issues if issue.code == "UNRECOGNIZED_MOVE"])
-
-    def test_the_dialog_says_a_rule_is_of_another_language(self):
-        service = self.window.dictionary_service
-        service.set_project(
-            Dictionary([Substitution("Bh5", "Bb5", locale="de"), Substitution("4J", "B", SCOPE_PREFIX, "de")])
-        )
-
-        dialog = DictionaryDialog(service, "1.e4 e5 2.Nf3 Nc6 3.Bh5")
-        self.addCleanup(dialog.deleteLater)
-
-        shown = {
-            (entry.layer, entry.pattern): (dialog.table.item(row, 4).text(), overridden)
-            for row, (entry, _count, overridden) in enumerate(dialog._rows)
-        }
-        self.assertEqual(("só em de", False), shown[("projeto", "Bh5")])
-        self.assertEqual(("só em de", False), shown[("projeto", "4J")])
-        self.assertEqual(("-", False), shown[("base", "4J")], "a regra alema nao substitui a embutida")
+        self.assertEqual(("pt", "en"), opened[0].locales)
+        rules = sorted((entry.locale, entry.pattern) for entry in self.window.project.dictionary)
+        self.assertEqual([("en", "Bz5"), ("pt", "Bz5")], rules)
+        languages = [opened[0].table.item(row, 2).text() for row in range(opened[0].table.rowCount())]
+        self.assertIn("Inglês", languages)
+        self.assertIn("Português", languages)
 
     def test_intact_layers_show_no_warning_in_the_dialog(self):
-        dialog = DictionaryDialog(self.window.dictionary_service)
+        dialog = DictionaryDialog(self.window.dictionary_service, locales=("pt",))
         self.addCleanup(dialog.deleteLater)
 
         # `isVisibleTo` responde sem precisar abrir o dialogo de verdade.
@@ -442,7 +457,7 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         service = self.window.dictionary_service
         service.base_warnings = ["substitutions.json: não deu para ler; valem só as 7 embutidas."]
 
-        dialog = DictionaryDialog(service)
+        dialog = DictionaryDialog(service, locales=("pt",))
         self.addCleanup(dialog.deleteLater)
 
         self.assertIn("substitutions.json", dialog.lbl_layers.text())
@@ -453,7 +468,7 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         service = self.window.dictionary_service
         service.user_warnings = ["dictionary.json: não deu para ler; o dicionário salvo não vale nesta sessão."]
 
-        dialog = DictionaryDialog(service)
+        dialog = DictionaryDialog(service, locales=("pt",))
         self.addCleanup(dialog.deleteLater)
 
         self.assertIn("dictionary.json", dialog.lbl_layers.text())

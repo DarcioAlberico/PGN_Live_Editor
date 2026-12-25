@@ -264,7 +264,7 @@ def _from_project(path: Path, requested_locale: str) -> Document:
     from .services.project_service import load_project
 
     project = load_project(path)
-    service = DictionaryService(locale=project.meta.dictionary_locale)
+    service = DictionaryService()
     service.set_project(project.dictionary)
     locale = project.meta.notation_locale if requested_locale == AUTO_LOCALE else requested_locale
     return Document(
@@ -272,7 +272,7 @@ def _from_project(path: Path, requested_locale: str) -> Document:
         text=project.raw_text,
         locale=locale,
         main_line_locale=project.meta.main_line_locale,
-        dictionary=service.for_analysis(),
+        dictionary=service.merged(),
         ignored_tokens=tuple(project.state.ignored_issue_tokens),
         records=list(project.state.diagram_records),
         from_project=True,
@@ -398,7 +398,6 @@ def cmd_converter(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     """Texto do livro (ou o reconhecimento do PDF) -> PGN, pelo conversor da janela."""
     from .services.export_service import build_book_pgn, write_pgn
     from .services.parse_worker import build_games_for_export
-    from .services.preferences_service import load_preferences
     from .services.project_service import Project, save_project
 
     source = Path(args.entrada)
@@ -427,7 +426,6 @@ def cmd_converter(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         project.meta.title = args.titulo or source.stem
         project.meta.source = source.name
         project.meta.locale = project.meta.notation_locale = document.locale
-        project.meta.dictionary_locale = load_preferences().effective_dictionary_locale
         if source.suffix.lower() == ".pdf":
             project.state.pdf_path = str(source)
         project.state.header_patterns = [pattern_to_json(pattern) for pattern in patterns]
@@ -811,7 +809,7 @@ def _write_applied(source: Path, target: Path, text: str, plan: Plan) -> list[Of
     import time
 
     from .services.agent_actions import record_decisions
-    from .services.dictionary_service import DictionaryService
+    from .services.dictionary_service import DictionaryService, notation_locales
     from .services.durable_io import write_durable_text
     from .services.project_service import load_project, save_project
 
@@ -826,10 +824,13 @@ def _write_applied(source: Path, target: Path, text: str, plan: Plan) -> list[Of
     )
     ignored = state.ignored_issue_tokens
     ignored.extend(token for token in plan.ignored if token not in ignored)
-    service = DictionaryService(locale=project.meta.dictionary_locale)
+    service = DictionaryService()
     service.set_project(project.dictionary)
-    for pattern, san in plan.learned:
-        service.learn(pattern, san)
+    # Sem alerta (o "aprender" pelo texto), nao ha linha que diga o idioma: vale nos do projeto.
+    everywhere = notation_locales(project.meta.notation_locale, project.meta.main_line_locale)
+    for item in plan.done:
+        if item.learned:
+            service.learn(*item.learned, locales=(item.locale,) if item.locale else everywhere)
     project.dictionary = service.project
     save_project(project, target)
     return offers

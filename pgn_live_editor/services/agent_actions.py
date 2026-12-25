@@ -67,6 +67,8 @@ class Done:
     edit: Edit | None = None
     ignored: str = ""
     learned: tuple[str, str] | None = None
+    #: O idioma da linha do alerta aprendido; vazio quando o "aprender" veio sem alerta.
+    locale: str = ""
     #: A leitura corrigida e o lance que entrou no lugar, para contar a aceitacao.
     accepted: tuple[str, str] | None = None
     #: O trecho do token ignorado, para decidir o registro dele.
@@ -194,7 +196,8 @@ def _on_issue(number: int, kind: str, text: str, issue: Issue, action: Mapping[s
         return Done(number, kind, target, f"'{issue.raw_text}' passa a ser texto", ignored=issue.raw_text, span=span)
     candidate = _candidate(issue, action)
     learned = (issue.raw_text, candidate.san)
-    return Done(number, kind, target, f"dicionário: '{issue.raw_text}' -> '{candidate.san}'", learned=learned)
+    shown = f"dicionário: '{issue.raw_text}' -> '{candidate.san}'"
+    return Done(number, kind, target, shown, learned=learned, locale=issue.locale)
 
 
 def _learn_accepted(number: int, action: Mapping[str, object], accepted: Collection[str]) -> Done:

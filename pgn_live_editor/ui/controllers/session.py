@@ -125,7 +125,6 @@ class SessionController(Controller):
         project.meta.title = title
         project.meta.notation_locale = self.editor.notation_locale
         project.meta.main_line_locale = self.editor.main_line_locale
-        project.meta.dictionary_locale = self.dictionary_service.locale
         return project
 
     def open_path(self, path: Path) -> None:
@@ -215,12 +214,11 @@ class SessionController(Controller):
         """
         self.leaving.emit()
         self.project = project
-        self.dictionary_service.set_locale(project.meta.dictionary_locale)
         self.dictionary_service.set_project(project.dictionary)
         self.editor.configure_recognition(
             locale=project.meta.notation_locale,
             main_line_locale=project.meta.main_line_locale,
-            dictionary=self.dictionary_service.for_analysis(),
+            dictionary=self.dictionary_service.merged(),
             ignored_tokens=project.state.ignored_issue_tokens,
             reparse=False,
         )

@@ -32,7 +32,9 @@ from pgn_live_editor.core.tokenizer import PGNTokenizer  # noqa: E402
 from pgn_live_editor.services.dictionary_service import (  # noqa: E402
     LEARN_AFTER_ACCEPTANCES,
     DictionaryService,
+    notation_locales,
 )
+from pgn_live_editor.services.parse_worker import ParseConfig, ParsePipeline  # noqa: E402
 
 
 def parse(text: str, dictionary: Dictionary | None = None, locale: str = "pt"):
@@ -95,6 +97,25 @@ class LayerTests(unittest.TestCase):
         )
 
         self.assertEqual(2, len(merged))
+
+    def test_the_same_pattern_in_two_locales_are_two_rules(self):
+        king = Substitution(pattern="Rc7", replacement="Kc7", locale="pt")
+        rook = Substitution(pattern="Rc7", replacement="Rc8", locale="en")
+
+        dictionary = Dictionary([king]).with_entry(rook)
+
+        self.assertEqual({"Rc7": "Kc7"}, dictionary.token_map("pt"))
+        self.assertEqual({"Rc7": "Rc8"}, dictionary.token_map("en"))
+        self.assertEqual({"Rc7": "Rc8"}, dictionary.without(king.key).token_map("en"))
+
+    def test_a_rule_of_one_locale_beats_the_lower_layer_only_there(self):
+        base = Dictionary([Substitution(pattern="tD", replacement="N", scope=SCOPE_PREFIX)])
+        project = Dictionary([Substitution(pattern="tD", replacement="Q", scope=SCOPE_PREFIX, locale="pt")])
+
+        merged = merge_layers(base, project)
+
+        self.assertEqual({"tD": "Q"}, merged.prefix_map("pt"))
+        self.assertEqual({"tD": "N"}, merged.prefix_map("en"))
 
     def test_a_rule_of_another_locale_is_not_consulted(self):
         dictionary = Dictionary([Substitution(pattern="Sf3", replacement="Nf3", locale="de")])
@@ -173,34 +194,73 @@ class ServiceTests(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.service = DictionaryService(locale="pt")
+        self.service = DictionaryService()
 
     def test_the_embedded_layer_is_there_from_the_start(self):
         self.assertIn("4J", self.service.base.prefix_map("pt"))
         self.assertEqual(0, len(self.service.project))
 
     def test_a_global_rule_survives_a_new_service(self):
-        self.service.learn("4)", "Q", SCOPE_PREFIX, LAYER_GLOBAL)
+        self.service.learn("4)", "Q", SCOPE_PREFIX, LAYER_GLOBAL, locales=("pt",))
 
-        self.assertEqual("Q", DictionaryService(locale="pt").user.prefix_map("pt")["4)"])
+        self.assertEqual("Q", DictionaryService().user.prefix_map("pt")["4)"])
 
     def test_a_project_rule_does_not_leak_into_the_global_layer(self):
-        self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT)
+        self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT, locales=("pt",))
 
-        self.assertEqual({}, DictionaryService(locale="pt").user.token_map("pt"))
+        self.assertEqual({}, DictionaryService().user.token_map("pt"))
         self.assertEqual({"Bh5": "Bb5"}, self.service.merged().token_map("pt"))
 
+    def test_a_rule_is_written_once_per_language_asked_for(self):
+        """Fase 95: o idioma vem de quem aprende -- a linha do alerta --, nao do servico."""
+        entries = self.service.learn("Bz5", "Bb5", locales=("en", "", "en"))
+
+        self.assertEqual(["en"], [entry.locale for entry in entries])
+        self.assertEqual({"Bz5": "Bb5"}, self.service.project.token_map("en"))
+        self.assertEqual({}, self.service.project.token_map("pt"))
+
     def test_promoting_a_rule_moves_it_between_layers(self):
-        entry = self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT)
+        [entry] = self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT, locales=("pt",))
 
         self.service.move_to_global(entry.key)
 
         self.assertEqual({}, self.service.project.token_map("pt"))
         self.assertEqual({"Bh5": "Bb5"}, self.service.user.token_map("pt"))
-        self.assertEqual({"Bh5": "Bb5"}, DictionaryService(locale="pt").user.token_map("pt"))
+        self.assertEqual({"Bh5": "Bb5"}, DictionaryService().user.token_map("pt"))
+
+    def test_the_project_languages_are_the_text_and_the_main_line_once_each(self):
+        self.assertEqual(("pt", "en"), notation_locales("pt", "en"))
+        self.assertEqual(("en",), notation_locales("en", "en"))
+        self.assertEqual(("en",), notation_locales("en"))
+
+    def test_a_rule_without_a_language_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.service.learn("Bz5", "Bb5", locales=("",))
+
+        self.assertEqual(0, len(self.service.project))
+
+    def test_the_preview_counts_the_rules_of_every_project_language(self):
+        self.service.learn("Bz5", "Bb5", locales=("en",))
+        self.service.learn("Cz6", "Nf6", locales=("pt",))
+        self.service.learn("Sz3", "Nf3", locales=("de",))
+
+        uses = self.service.preview("1.e4 e5 2.Nf3 Nc6 3.Bz5 Cz6", ("pt", "en"))
+
+        counted = {key[1]: use.count for key, use in uses.items() if key[0] == SCOPE_TOKEN}
+        self.assertEqual({"Bz5": 1, "Cz6": 1}, counted)
+
+    def test_promoting_a_rule_keeps_its_language(self):
+        """Fase 95: antes a regra promovida ganhava o idioma do servico e parava de valer."""
+        [entry] = self.service.learn("Bz5", "Bb5", locales=("en",))
+
+        promoted = self.service.move_to_global(entry.key)
+
+        self.assertEqual("en", promoted.locale if promoted else None)
+        self.assertEqual({"Bz5": "Bb5"}, self.service.user.token_map("en"))
+        self.assertEqual({}, self.service.user.token_map("pt"))
 
     def test_forgetting_a_project_rule_uncovers_the_embedded_one(self):
-        entry = self.service.learn("4J", "Q", SCOPE_PREFIX, LAYER_PROJECT)
+        [entry] = self.service.learn("4J", "Q", SCOPE_PREFIX, LAYER_PROJECT, locales=("pt",))
         self.assertEqual("Q", self.service.merged().prefix_map("pt")["4J"])
 
         self.service.forget(entry.key, LAYER_PROJECT)
@@ -225,73 +285,60 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(2, len(counters))
 
     def test_the_live_preview_says_where_each_rule_touches_the_text(self):
-        self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT)
-        self.service.learn("5", "4", SCOPE_FREE, LAYER_PROJECT)
+        self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT, locales=("pt",))
+        self.service.learn("5", "4", SCOPE_FREE, LAYER_PROJECT, locales=("pt",))
 
-        uses = self.service.preview("1.e4 e5 2.Nf3 Nc6 3.Bh5 Bh5 B15")
+        uses = self.service.preview("1.e4 e5 2.Nf3 Nc6 3.Bh5 Bh5 B15", ("pt",))
 
-        self.assertEqual(2, uses[(SCOPE_TOKEN, "Bh5")].count)
+        self.assertEqual(2, uses[(SCOPE_TOKEN, "Bh5", "pt")].count)
         # A razao de existir a coluna "Alcance": a regra estreita pega dois
         # tokens, a livre pega o dobro -- e e isso que o dialogo mostra antes
         # de o usuario gravar.
-        self.assertEqual(["e5", "Bh5", "Bh5", "B15"], uses[(SCOPE_FREE, "5")].tokens)
+        self.assertEqual(["e5", "Bh5", "Bh5", "B15"], uses[(SCOPE_FREE, "5", "pt")].tokens)
 
     def test_the_preview_never_counts_a_move_number(self):
         """`1.` e numero de lance, nao lance: dicionario nenhum chega ali."""
-        self.service.learn("1", "l", SCOPE_FREE, LAYER_PROJECT)
+        self.service.learn("1", "l", SCOPE_FREE, LAYER_PROJECT, locales=("pt",))
 
-        uses = self.service.preview("1.e4 e5 2.Nf3 B15")
+        uses = self.service.preview("1.e4 e5 2.Nf3 B15", ("pt",))
 
-        self.assertEqual(["B15"], uses[(SCOPE_FREE, "1")].tokens)
+        self.assertEqual(["B15"], uses[(SCOPE_FREE, "1", "pt")].tokens)
 
     def test_the_preview_of_an_empty_document_is_empty(self):
-        self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT)
+        self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT, locales=("pt",))
 
-        uses = self.service.preview("   ")
+        uses = self.service.preview("   ", ("pt",))
 
-        self.assertEqual(0, uses[(SCOPE_TOKEN, "Bh5")].count)
+        self.assertEqual(0, uses[(SCOPE_TOKEN, "Bh5", "pt")].count)
 
 
-class DictionaryLanguageTests(unittest.TestCase):
-    """Fase 94: o idioma do dicionario escolhe as regras; o da notacao, nao."""
+MIXED = '[Event "A"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bz5 {As brancas cravam.} (3. Bc4 Bc5 4. c3 Cz6) a6 *\n'
 
-    def setUp(self):
-        self._temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._temp.cleanup)
-        patcher = mock.patch(
-            "pgn_live_editor.services.dictionary_service.app_data_dir", return_value=Path(self._temp.name)
+
+class LineLocaleTests(unittest.TestCase):
+    """Fase 95: texto em portugues, linha principal em ingles (o fluxo das partidas Smyslov)."""
+
+    @staticmethod
+    def issues(dictionary: Dictionary | None = None) -> dict[str, tuple[str, str]]:
+        config = ParseConfig.build(locale="pt", main_line_locale="en", dictionary=dictionary or Dictionary())
+        [game] = ParsePipeline(config).analyze_all(MIXED)
+        return {issue.raw_text: (issue.code, issue.locale) for issue in game.ast.issues}
+
+    def test_each_alert_says_the_language_its_line_was_read_in(self):
+        found = self.issues()
+
+        self.assertEqual(("UNRECOGNIZED_MOVE", "en"), found["Bz5"])
+        self.assertEqual(("UNRECOGNIZED_MOVE", "pt"), found["Cz6"])
+
+    def test_a_rule_in_the_line_language_corrects_the_move(self):
+        rules = Dictionary(
+            [Substitution(pattern="Bz5", replacement="Bb5", locale="en"), Substitution("Cz6", "Nf6", locale="pt")]
         )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.service = DictionaryService(locale="pt")
 
-    def test_a_learned_rule_is_applied_in_a_book_of_another_notation(self):
-        self.service.learn("Bh5", "Bb5")
+        found = self.issues(rules)
 
-        ast = parse("1.e4 e5 2.Nf3 Nc6 3.Bh5", self.service.for_analysis(), locale="en")
-
-        self.assertEqual("Bb5", ast.moves[-1].display_san)
-        self.assertFalse(ast.moves[-1].needs_review)
-
-    def test_the_analysis_gets_only_the_rules_of_the_dictionary_language(self):
-        self.service.learn("Sf3", "Nf3")
-        self.service.set_locale("de")
-        self.service.learn("Lb5", "Bb5")
-
-        self.assertEqual({"Lb5": "Bb5"}, self.service.for_analysis().token_map("pt"))
-        self.service.set_locale("pt")
-        self.assertEqual({"Sf3": "Nf3"}, self.service.for_analysis().token_map("de"))
-
-    def test_the_embedded_layer_goes_along(self):
-        self.assertEqual("N", self.service.for_analysis().prefix_map("en")["4J"])
-
-    def test_a_project_rule_of_another_language_does_not_hide_the_users(self):
-        self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_GLOBAL)
-        self.service.set_locale("de")
-        self.service.learn("Bh5", "Be2", SCOPE_TOKEN, LAYER_PROJECT)
-        self.service.set_locale("pt")
-
-        self.assertEqual({"Bh5": "Bb5"}, self.service.for_analysis().token_map("pt"))
+        self.assertEqual(("AUTO_CORRECTED", "en"), found["Bz5"])
+        self.assertEqual(("AUTO_CORRECTED", "pt"), found["Cz6"])
 
 
 class EmbeddedLayerLoadTests(unittest.TestCase):
@@ -357,7 +404,7 @@ class EmbeddedLayerLoadTests(unittest.TestCase):
             ),
             self.assertLogs("pgn_live_editor.services.dictionary_service", level="WARNING") as logs,
         ):
-            service = DictionaryService(locale="pt")
+            service = DictionaryService()
 
         self.assertEqual(1, len(service.base_warnings))
         self.assertIn("substitutions.json", logs.output[0])
@@ -370,7 +417,7 @@ class EmbeddedLayerLoadTests(unittest.TestCase):
             ),
             self.assertNoLogs("pgn_live_editor.services.dictionary_service", level="WARNING"),
         ):
-            service = DictionaryService(locale="pt")
+            service = DictionaryService()
 
         self.assertEqual([], service.base_warnings)
 

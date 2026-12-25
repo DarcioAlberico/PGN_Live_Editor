@@ -188,6 +188,22 @@ class ProjectRoundTripTests(unittest.TestCase):
 
         self.assertEqual({"Bh5": "Bb5"}, reopened.dictionary.token_map("pt"))
 
+    def test_a_project_saved_with_the_dictionary_option_opens_quietly(self):
+        """Fase 95: a opcao "Dicionario OCR" saiu; o `meta.json` antigo ainda a traz."""
+        path = save_project(Project(raw_text="1.e4"), self.tmp / "opcao")
+        with zipfile.ZipFile(path) as archive:
+            kept = {name: archive.read(name) for name in archive.namelist()}
+        kept["meta.json"] = json.dumps({**json.loads(kept["meta.json"]), "dictionary_locale": "fr"}).encode()
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, payload in kept.items():
+                archive.writestr(name, payload)
+
+        reopened = load_project(path)
+
+        self.assertEqual([], reopened.load_warnings)
+        with zipfile.ZipFile(save_project(reopened, path)) as archive:
+            self.assertNotIn("dictionary_locale", json.loads(archive.read("meta.json")))
+
     def test_accented_text_survives_the_zip(self):
         text = "{Excelente desenvolvimento das pretas. Ameaça mate.} 1.e4 e5"
         path = save_project(Project(raw_text=text), self.tmp / "acentos")

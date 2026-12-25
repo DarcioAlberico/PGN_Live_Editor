@@ -9,6 +9,8 @@ em trinta lances em vez de um.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
@@ -27,6 +29,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.substitutions import (
+    ANY_LOCALE,
     LAYER_BASE,
     LAYER_GLOBAL,
     LAYER_LABEL,
@@ -34,9 +37,9 @@ from ..core.substitutions import (
     SCOPE_FREE,
     SCOPE_LABEL,
     SCOPES,
-    Substitution,
 )
 from ..services.dictionary_service import DictionaryService
+from ..services.preferences_service import LOCALE_NAME
 from .qt_helpers import selected_row_item
 
 LAYER_COLOR = {
@@ -46,11 +49,18 @@ LAYER_COLOR = {
 }
 
 
+def locale_label(locale: str) -> str:
+    """O idioma da regra: a mesma leitura pode ter uma regra em cada idioma do projeto."""
+    return "todos" if locale == ANY_LOCALE else LOCALE_NAME.get(locale, locale)
+
+
 class DictionaryDialog(QDialog):
-    def __init__(self, service: DictionaryService, document_text: str = "", parent=None):
+    def __init__(self, service: DictionaryService, document_text: str = "", parent=None, *, locales: Sequence[str]):
         super().__init__(parent)
         self.service = service
         self.document_text = document_text
+        #: Os idiomas do projeto: a regra digitada vale neles, e o alcance e contado neles.
+        self.locales = tuple(locales)
 
         self.setWindowTitle("Dicionário de OCR")
         self.resize(760, 520)
@@ -76,19 +86,23 @@ class DictionaryDialog(QDialog):
         self.lbl_layers.setVisible(bool(layer_warnings))
         layout.addWidget(self.lbl_layers)
 
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Camada", "Escopo", "Encontra", "Vira", "Alcance"])
-        self.table.verticalHeader().setVisible(False)
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["Camada", "Escopo", "Idioma", "Encontra", "Vira", "Alcance"])
+        rows = self.table.verticalHeader()
+        assert rows is not None
+        rows.setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         header = self.table.horizontalHeader()
+        assert header is not None
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         self.table.itemSelectionChanged.connect(self._update_buttons)
         layout.addWidget(self.table)
 
@@ -147,19 +161,16 @@ class DictionaryDialog(QDialog):
     # ------------------------------------------------------------------
 
     def refresh(self):
-        uses = self.service.preview(self.document_text)
-        in_use = self.service.merged().entries
-        merged_keys = {entry.key for entry in in_use}
+        uses = self.service.preview(self.document_text, self.locales)
+        merged_keys = {entry.key for entry in self.service.merged()}
 
         rows = []
         for layer in (LAYER_BASE, LAYER_GLOBAL, LAYER_PROJECT):
             for entry in sorted(self.service.layer(layer), key=lambda item: (item.scope, item.pattern)):
                 use = uses.get(entry.key)
                 # Uma regra de camada de baixo pode ter sido substituida por
-                # outra de cima: a de baixo continua listada, mas apagada. A de
-                # outro idioma nao foi substituida: so nao vale neste.
-                applies = entry.applies_to(self.service.locale)
-                overridden = applies and entry.key in merged_keys and entry not in in_use
+                # outra de cima: a de baixo continua listada, mas apagada.
+                overridden = entry.key in merged_keys and entry not in self.service.merged().entries
                 rows.append((entry, use.count if use else 0, overridden))
 
         self._rows = rows
@@ -168,12 +179,13 @@ class DictionaryDialog(QDialog):
             cells = [
                 QTableWidgetItem(LAYER_LABEL.get(entry.layer, entry.layer)),
                 QTableWidgetItem(SCOPE_LABEL.get(entry.scope, entry.scope)),
+                QTableWidgetItem(locale_label(entry.locale)),
                 QTableWidgetItem(entry.pattern),
                 QTableWidgetItem(entry.replacement),
-                QTableWidgetItem(self._reach(entry, count)),
+                QTableWidgetItem(str(count) if count else "-"),
             ]
             cells[0].setForeground(QColor(LAYER_COLOR.get(entry.layer, "#cccccc")))
-            cells[4].setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            cells[5].setTextAlignment(Qt.AlignmentFlag.AlignCenter)
 
             if overridden:
                 for cell in cells:
@@ -186,11 +198,6 @@ class DictionaryDialog(QDialog):
                 self.table.setItem(row, column, cell)
 
         self._update_buttons()
-
-    def _reach(self, entry: Substitution, count: int) -> str:
-        if not entry.applies_to(self.service.locale):
-            return f"só em {entry.locale}"
-        return str(count) if count else "-"
 
     def _selected_row(self):
         return selected_row_item(self.table, self._rows)
@@ -225,6 +232,7 @@ class DictionaryDialog(QDialog):
             replacement=replacement,
             scope=self.cmb_scope.currentData(),
             layer=self.cmb_layer.currentData(),
+            locales=self.locales,
         )
         self.txt_pattern.clear()
         self.txt_replacement.clear()
