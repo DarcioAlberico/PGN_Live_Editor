@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .candidates import PAWN_TO_LAST_RANK, looks_like_move
+from .candidates import MISREAD_RANK_WORD_RE, PAWN_TO_LAST_RANK, looks_like_move
 from .nag_table import suffix_nag_pattern, symbolic_nag_pattern
 from .normalizer import COMMENT_PATTERN, NormalizedText
 
@@ -174,6 +174,8 @@ class PGNTokenizer:
     @staticmethod
     def _mark_notation_context(tokens: list[Token]) -> None:
         for index, token in enumerate(tokens):
+            if token.type == "TEXT" and _stands_where_a_move_goes(tokens, index):
+                token.type = "MOVE_CANDIDATE"
             if token.type == "MOVE_CANDIDATE":
                 token.in_notation_context = (
                     _neighbour_type(tokens, index, -1) in NOTATION_NEIGHBOURS
@@ -210,6 +212,23 @@ def _neighbour_type(tokens: list[Token], index: int, step: int) -> str | None:
     while 0 <= index < len(tokens) and tokens[index].type == "TEXT" and tokens[index].value in _SEPARATORS:
         index += step
     return tokens[index].type if 0 <= index < len(tokens) else None
+
+
+_MOVES = {"SAN_MOVE", "MOVE_CANDIDATE"}
+
+
+def _stands_where_a_move_goes(tokens: list[Token], index: int) -> bool:
+    """O `Rel` de `6. Rel b5` ou de `Rfe8 Rel 25. h3`; o `Tal` de `12. Cf3 Tal lance` nao.
+
+    A forma e de palavra (`MISREAD_RANK_WORD_RE`), entao o vizinho de um lado so
+    nao basta: ou o numero do lance vem logo antes, ou ha lance antes e notacao
+    depois. O parser ainda pergunta ao tabuleiro.
+    """
+    if not MISREAD_RANK_WORD_RE.fullmatch(tokens[index].value):
+        return False
+    before = _neighbour_type(tokens, index, -1)
+    after = _neighbour_type(tokens, index, 1)
+    return before == "MOVE_NUMBER" or (before in _MOVES and after in {None, "MOVE_NUMBER", *_MOVES})
 
 
 def comment_is_unclosed(value: str) -> bool:

@@ -90,6 +90,21 @@ DESCRIPTIVE_CAPTURE_RE = re.compile(rf"{_DESCRIPTIVE_PIECE}{{1,3}}[xX×:]{_DESCR
 DESCRIPTIVE_OCR_RE = re.compile(
     r"(?:K[Tt]|[PNBRQK]){1,3}-(?:[KQ]?(?:K[Tt]|[RNB])?[SlIZ|]|[A-Z]{1,3}['’`]?)(?:[+#]|ch)?"
 )
+#: A fila lida como letra: `S` por 5, `l` e `I` por 1.
+_RANK_GLYPHS = {"S": "5", "l": "1", "I": "1"}
+_ANY_PIECE = "".join(sorted(ENGLISH_PIECE_LETTERS.union(*LOCALE_PIECE_MAPS.values())))
+#: O lance com a fila lida como letra, nas formas que nenhuma palavra tem: `eS`,
+#: `RfS+`, `RedI`, `Rxel`, `Rel+`, `gxfl=Q`. O grupo e a letra que esta no lugar da fila.
+MISREAD_RANK_RE = re.compile(
+    rf"(?:[{_ANY_PIECE}]?[a-h]?[1-8]?x?[a-h](?P<five>S)"
+    rf"|[{_ANY_PIECE}][a-h]?[1-8]?x?[a-h](?P<one>I)"
+    rf"|[{_ANY_PIECE}][a-h]?[1-8]?x[a-h](?P<taken>l)"
+    rf"|[{_ANY_PIECE}][a-h]?[1-8]?[a-h](?P<check>l)(?=[+#])"
+    rf"|(?:[a-h]x)?[a-h](?P<promoted>[lI])=[{_ANY_PIECE}])[+#]?"
+)
+#: O mesmo erro na forma que tambem e palavra: `Rel` e Re1, mas `Tal`, `Del` e
+#: `Bel` a pagina escreve. Quem decide e a vizinhanca, e depois o tabuleiro.
+MISREAD_RANK_WORD_RE = re.compile(rf"[{_ANY_PIECE}][a-h]?[1-8]?[a-h]l")
 ANNOTATION_SUFFIX_RE = re.compile(r"(?:[!?]{1,2}|[∞±∓⩱⩲□])+$")
 
 # Limiares de aplicacao (SPEC 2.3).
@@ -107,6 +122,8 @@ def looks_like_move(token: str) -> bool:
         return False
     shorthand = ANNOTATION_SUFFIX_RE.sub("", token)
     if DESCRIPTIVE_CAPTURE_RE.fullmatch(shorthand) or DESCRIPTIVE_OCR_RE.fullmatch(shorthand):
+        return True
+    if MISREAD_RANK_RE.fullmatch(shorthand):
         return True
     if not any(char.isalpha() for char in token):
         # `1945`, `26`, `1/2`: numero puro nunca e lance.
@@ -238,6 +255,7 @@ class CandidateResolver:
             self._strip_novelty,
             self._suffix_words,
             self._ocr_prefix,
+            self._misread_rank,
             self._free_substitution,
             self._fix_case,
             self._locale_piece,
@@ -280,6 +298,18 @@ class CandidateResolver:
                 converted = good + token[len(bad) :]
                 return (converted, 0.92, "ocr", f"ruido de OCR: {token} -> {converted}")
         return None
+
+    def _misread_rank(self, token: str):
+        """A fila lida como letra: `RfS` -> `Rf5`, `Rel` -> `Re1`."""
+        match = MISREAD_RANK_RE.fullmatch(token)
+        if match is not None and match.lastgroup is not None:
+            index = match.start(match.lastgroup)
+        elif MISREAD_RANK_WORD_RE.fullmatch(token):
+            index = len(token) - 1
+        else:
+            return None
+        converted = token[:index] + _RANK_GLYPHS[token[index]] + token[index + 1 :]
+        return (converted, 0.92, "ocr", f"fila lida como letra: {token} -> {converted}")
 
     def _free_substitution(self, token: str):
         """Escopo `livre`: troca em qualquer trecho do token.

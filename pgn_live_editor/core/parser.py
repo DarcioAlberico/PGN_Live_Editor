@@ -18,6 +18,7 @@ import chess
 from .candidates import (
     CONFIDENCE_AUTO_APPLY,
     CONFIDENCE_PROVISIONAL,
+    MISREAD_RANK_WORD_RE,
     CandidateResolver,
     as_dictionary,
     standard_promotion,
@@ -2127,10 +2128,16 @@ class TolerantParser:
     def _read_candidate(self, state: _ParseState, token: Token) -> None:
         # Candidato solto no meio da prosa, ou silenciado pelo usuario: segue
         # como texto, sem virar alerta.
-        if not token.in_notation_context or token.value in self._ignored_tokens:
+        if not token.in_notation_context or token.value in self._ignored_tokens or self._is_a_word_after_all(token):
             state.add_comment(token.value.strip(), "TEXT")
         else:
             self._read_move(state, token)
+
+    def _is_a_word_after_all(self, token: Token) -> bool:
+        """O `Tal` de `1. Tal`: tem a forma de Ta1 mal lido, mas aqui nao e lance."""
+        return MISREAD_RANK_WORD_RE.fullmatch(token.value) is not None and not self.resolver.resolve(
+            token.value, self.validator.board, fuzzy=False
+        )
 
     def _read_move(self, state: _ParseState, token: Token) -> None:
         if state.number is None and self._is_cited_move(state.tokens, state.index):

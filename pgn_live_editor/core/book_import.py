@@ -47,7 +47,13 @@ from functools import lru_cache
 import chess
 
 from .book_games import mark_games
-from .candidates import ENGLISH_PIECE_LETTERS, LOCALE_PIECE_MAPS, PAWN_TO_LAST_RANK
+from .candidates import (
+    ENGLISH_PIECE_LETTERS,
+    LOCALE_PIECE_MAPS,
+    MISREAD_RANK_RE,
+    MISREAD_RANK_WORD_RE,
+    PAWN_TO_LAST_RANK,
+)
 from .comment_joins import join_split_comments
 from .delimiters import comment_spans, in_comment, structural_chars
 from .descriptive import FALLBACK_ORDER, LANGUAGES, parse_descriptive
@@ -1004,12 +1010,14 @@ def _garbled_move_re(locale: str) -> re.Pattern[str]:
     Letra de peca seguida de minuscula, ou coluna, e depois a fila -- o que
     nenhuma palavra de prosa tem. A peca sem minuscula fica de fora: `B12` e
     `C2` sao rotulo e secao do livro, e o rotulo citado na frase nao e lance.
+    A fila lida como letra (`RfS`, `Rel`) tambem e lance lido errado.
     O numero grudado (`6.Rte1`) vem no grupo `num`, como no atomo.
     """
     pieces = _piece_letters(locale)
     return re.compile(
         r"(?P<num>\d{1,3}\.(?:\.\.)?)?"
-        rf"(?:[{pieces}][a-z]{{1,3}}|[a-h][a-z]{{0,3}})[1-9]\d?(?:=?[{pieces}])?[+#]?[!?]*[,;:.]?"
+        rf"(?:(?:[{pieces}][a-z]{{1,3}}|[a-h][a-z]{{0,3}})[1-9]\d?(?:=?[{pieces}])?[+#]?"
+        rf"|{MISREAD_RANK_RE.pattern}|{MISREAD_RANK_WORD_RE.pattern})[!?]*[,;:.]?"
     )
 
 
@@ -1141,7 +1149,12 @@ def _promote_adjacent_moves(tokens: list[_Tok]) -> None:
     while changed:
         changed = False
         for index, token in enumerate(tokens):
-            if token.kind == "san" and not _heads_a_printed_label(tokens, index) and _touches_notation(tokens, index):
+            if (
+                token.kind == "san"
+                and not _heads_a_printed_label(tokens, index)
+                and _touches_notation(tokens, index)
+                and not _is_a_loose_word(tokens, index)
+            ):
                 token.kind = "notation"
                 changed = True
 
@@ -1185,6 +1198,17 @@ def _touches_notation(tokens: list[_Tok], index: int) -> bool:
     before = next((tokens[i] for i in range(index - 1, -1, -1) if not _not_a_neighbour(tokens[i])), None)
     after = next((tokens[i] for i in range(index + 1, len(tokens)) if not _not_a_neighbour(tokens[i])), None)
     return (before is not None and before.kind in _ANCHORS) or (after is not None and after.kind in _ANCHORS)
+
+
+def _is_a_loose_word(tokens: list[_Tok], index: int) -> bool:
+    """O `Tal` de `12.Cf3 Tal lance perde.`: forma de Ta1 mal lido, mas com prosa de um dos lados.
+
+    O `Rel` de `24.Re3 Rel 25.h3` tem lance antes, e lance ou o fim do paragrafo depois.
+    """
+    if not MISREAD_RANK_WORD_RE.fullmatch(tokens[index].text.rstrip("!?,;:.")):
+        return False
+    around = [tokens[i].kind for i in (index - 1, index + 1) if 0 <= i < len(tokens)]
+    return index == 0 or "prose" in around
 
 
 #: Ate quantos lances seguidos, cercados de prosa dos dois lados, ainda sao
