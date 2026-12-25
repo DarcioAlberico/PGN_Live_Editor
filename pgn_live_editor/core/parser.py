@@ -250,6 +250,15 @@ def iter_moves(moves: list[MoveNode]) -> Iterable[MoveNode]:
             yield from iter_moves(variation)
 
 
+def _lines_within(line: Variation) -> Iterator[Variation]:
+    """A linha e as variantes dentro dela, em qualquer profundidade; as vazias ficam de fora."""
+    if line:
+        yield line
+    for move in line:
+        for variation in move.variations:
+            yield from _lines_within(variation)
+
+
 def _append_comment(comments: list[str], value: str, token_type: str, floor: int = 0) -> None:
     """Acrescenta um comentario; prosa solta se junta ao anterior **depois de `floor`**.
 
@@ -363,6 +372,10 @@ def _variation_pair_end(tokens: list[Token], open_index: int) -> int | None:
 #: de decidir e a poda de `_choose_variation_anchor` deixa de podar.
 LEGAL_MOVE_SCORE = 45
 
+#: Entre dois numeros impressos errados, o mais perto vale ate 20 pontos a mais (`_number_score`):
+#: diferenca que nao basta para tirar uma variante da linha de fora.
+WRONG_NUMBER_SPREAD = 20
+
 
 @dataclass
 class Frame:
@@ -379,6 +392,7 @@ class Frame:
     number: Token | None
     owner: MoveNode
     variation: Variation
+    closed: list[Variation]
 
 
 @dataclass
@@ -403,6 +417,9 @@ class _ParseState:
     #: Quantos `(` a leitura ignorou por nao haver lance a que ancorar a
     #: variante. O `)` de cada um ainda vem, e nao e `)` sem par.
     ignored_opens: int = 0
+    #: As variantes fechadas depois do ultimo lance da linha: a seguinte pode sair de dentro
+    #: de uma delas (`TolerantParser._anchor_in_closed_variations`).
+    closed: list[Variation] = field(default_factory=list)
 
     def add_comment(self, value: str, token_type: str) -> None:
         if self.moves:
@@ -435,6 +452,7 @@ class _ParseState:
         self.moves.append(node)
         self.number = None
         self.floor = 0
+        self.closed = []
 
     def enter(self, frame: Frame, pending: list[str]) -> None:
         self.stack.append(frame)
@@ -450,6 +468,7 @@ class _ParseState:
         self.pending = frame.pending
         self.pending_floor = 0
         self.number = frame.number
+        self.closed = [*frame.closed, frame.variation]
         # Depois do `)`, prosa nova nao se cola no que veio antes dele. A linha
         # de fora sempre tem lance: sem lance, a variante nem abre.
         self.floor = len(self.moves[-1].comments_after)
@@ -781,6 +800,52 @@ class TolerantParser:
                 best_candidate = candidate
 
         return (best_candidate[0], best_candidate[1], self._anchor_fen(*best_candidate[:2]))
+
+    def _anchor_in_closed_variations(
+        self, closed: list[Variation], anchor_fen: str | None, preview_tokens: list[Token]
+    ) -> tuple[MoveNode, bool, str | None] | None:
+        """A ancora dentro de uma variante que acabou de fechar, se a nova claramente sai de la.
+
+        O livro escreve lado a lado duas variantes em que a segunda e alternativa a um lance
+        **de dentro** da primeira: `( 28...b5 29.a4 a6 30.Ng3? ) ( 30.axb5 axb5 )`. A linha de
+        fora nao tem a posicao do 30, e cada lance da segunda virava `UNRECOGNIZED_MOVE`.
+
+        A linha de fora continua sendo o normal. A de dentro nao pode jogar menos lances, e tem de
+        ganhar por mais que `WRONG_NUMBER_SPREAD`: ou joga mais, ou e a unica com o numero certo.
+        Partindo de zero, um lance so com o numero errado e coincidencia e nao conta. E o numero
+        so decide sozinho se a variante de dentro tambem abre com o numero certo: numa partida em
+        que a numeracao desandou, o acerto dele e que seria coincidencia.
+        """
+        offset = self._printed_number_offset()
+        best_key = max(self._score_variant_candidate(anchor_fen, preview_tokens, offset), (0, 0))
+        if best_key[0] >= LEGAL_MOVE_SCORE * sum(token.type in MOVE_TOKEN_TYPES for token in preview_tokens):
+            return None
+        needed = best_key[0] + WRONG_NUMBER_SPREAD
+        best = None
+        for move, anchor_after, extra_moves in self._candidates_within(closed):
+            fen = self._anchor_fen(move, anchor_after)
+            key = self._score_variant_candidate(fen, preview_tokens, offset)
+            if key > best_key and key[0] > needed and key[1] >= best_key[1] + extra_moves:
+                best_key = key
+                best = (move, anchor_after, fen)
+        return best
+
+    def _candidates_within(self, closed: list[Variation]) -> Iterator[tuple[MoveNode, bool, int]]:
+        """(lance, ancora depois dele?, lances que ela tem de jogar a mais que a de fora)."""
+        for variation in closed:
+            extra_moves = 0 if self._opens_with_the_right_number(variation) else 1
+            for line in _lines_within(variation):
+                for move, anchor_after, _position in self._anchor_candidates(line):
+                    yield move, anchor_after, extra_moves
+
+    def _opens_with_the_right_number(self, line: Variation) -> bool:
+        """O numero impresso no primeiro lance da linha e o da posicao dele? Sem numero, vale que sim."""
+        first = line[0] if line else None
+        printed = self._parse_move_number_value(first.number) if first else None
+        position = first.parent_move_identity() if first else None
+        if printed is None or position is None:
+            return True
+        return printed[0] == position[0] + self._printed_number_offset()
 
     @staticmethod
     def _anchor_candidates(active_list: list[MoveNode]) -> list[tuple[MoveNode, bool, int]]:
@@ -1612,6 +1677,9 @@ class TolerantParser:
         self._use_line_locale(in_variation=True)
         preview_tokens = self._collect_variant_preview_tokens(state.tokens, state.index + 1)
         anchor_move, anchor_after, anchor_fen = self._choose_variation_anchor(state.moves, preview_tokens)
+        inside = self._anchor_in_closed_variations(state.closed, anchor_fen, preview_tokens)
+        if inside is not None:
+            anchor_move, anchor_after, anchor_fen = inside
         cited_end = self._initial_position_citation_end(state, anchor_fen, preview_tokens)
         if cited_end is not None:
             self._use_line_locale(in_variation=bool(state.stack))
@@ -1619,7 +1687,10 @@ class TolerantParser:
             return cited_end
         variation = Variation(anchor_after=anchor_after, span=(token.start_index, token.end_index))
         anchor_move.variations.append(variation)
-        reopens_current = self._variation_reopens_the_current_move(state.moves, anchor_move, anchor_after)
+        # Vinda de dentro da variante anterior, a prosa entre as duas so pode apresentar esta.
+        reopens_current = inside is not None or self._variation_reopens_the_current_move(
+            state.moves, anchor_move, anchor_after
+        )
         transferred = self._comments_into_variation(state, reopens_current, preview_tokens)
         frame = Frame(
             state.moves,
@@ -1628,6 +1699,7 @@ class TolerantParser:
             state.number,
             anchor_move,
             variation,
+            state.closed,
         )
         state.enter(frame, transferred)
 
