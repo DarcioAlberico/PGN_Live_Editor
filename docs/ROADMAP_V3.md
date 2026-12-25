@@ -109,6 +109,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 92 | Editar, ordenar e apagar um padrão de cabeçalho gravado; os avisos do PDF que ainda sumiam | 4 commits | ✅ 2026-12-24 (branch `fase-92`) |
 | 93 | O `aprender` sem alerta, pelo texto e lance já aceitos | 2 commits | ✅ 2026-12-24 (branch `fase-93`) |
 | 94 | A regra aprendida vale também quando a notação é de outro idioma | 2 commits | ✅ 2026-12-24 (branch `fase-94`) |
+| 96 | A fila de revisão no livro grande, e os botões dela no trecho certo | 3 commits | ✅ 2026-12-24 (branch `fase-96`) |
 
 ---
 
@@ -3698,7 +3699,7 @@ mostra "texto". Não se adivinha a página.
 > - ~~**A marca não diz o livro.** Um texto com marcas aberto junto do PDF errado fica ligado a esse
 >   PDF, e abrir o certo depois não corrige. O mesmo acontece com Ctrl+Z depois de substituir o
 >   texto pelo de outro livro.~~ Feito na Fase 89, para o texto lido a partir dela.
-> - Texto com mais de 500 mil caracteres continua sem fila.
+> - ~~Texto com mais de 500 mil caracteres continua sem fila.~~ Feito na Fase 96.
 
 ---
 
@@ -3975,6 +3976,45 @@ linha principal lida noutro idioma. É o que a preferência já dizia.
 > - Na mesma camada, gravar uma regra troca a de mesmo texto e escopo, ainda que seja de outro
 >   idioma.
 > - Depois de abrir um projeto, o idioma do dicionário só muda mudando a preferência.
+
+---
+
+## Fase 96 — A fila de revisão no livro grande
+
+A Fase 85 deixou aberto: texto com mais de 500 mil caracteres não tem fila de revisão.
+
+**Medição:**
+
+- **Não é raro:** 112 dos 191 projetos que abrem nesta máquina passam do limite.
+- **As decisões sumiam:** ao passar do limite, a lista era esvaziada sem aviso, e o salvamento
+  seguinte as apagava do arquivo.
+- **O caro é o que ninguém revisa:** num livro de 6,9 milhões de caracteres são 827 907 registros,
+  e só 1 239 pedem revisão. Fazê-los leva 21 s, e gravá-los, 62 s.
+- **Defeito à parte, em qualquer livro:** "Virar comentário" e "Aceitar idênticos" regravavam as
+  posições de antes da edição. O segundo gesto estragava o texto: `2. d4 Bx99` virava
+  `2. d{4 Bx}99`. Nenhum teste passava por esses botões.
+
+> **Feita em 2026-12-24; 2 commits de código e testes.**
+>
+> - **Os botões da fila** só editam o texto, e a fila fica com o que a análise da edição devolve.
+>   Item cujo trecho não está mais no lugar não é aplicado; a mensagem pede para escolher de novo.
+> - **Livro grande** (`core/suspects.py`): a fila tem só os trechos não reconhecidos e as marcas de
+>   página. Eles saem de cada partida na análise em segundo plano, junto do resumo dela; editar uma
+>   partida não relê as outras. Até o livro ser lido, a fila diz "lendo o livro...".
+> - **As decisões** passam do inventário completo para o parcial e de volta, quando o texto cresce
+>   ou encolhe além do limite. A de um lance reconhecido anda com o suspeito vizinho; a de trecho
+>   que saiu do texto é avisada.
+> - **Livro real** (*Meu Sistema*, 720 mil caracteres): 6 483 itens em 272 páginas, iguais aos do
+>   inventário completo; a fila fica pronta em 10 s, com a tela livre. Projeto de 293 para 655 KB.
+> - **Custo na tela:** 0,3 s por análise nesse livro. A tabela da fila era montada duas vezes por
+>   análise, e agora só troca as linhas que mudaram, em livro de qualquer tamanho.
+> - **Testes:** 27 novos; dos 19 defeitos plantados, 18 reprovam, e o que sobra não muda o
+>   resultado. Suíte 3 073, portões verdes.
+>
+> O que ficou aberto:
+> - Abaixo do limite continua o inventário completo: perto de 500 mil caracteres, refazê-lo leva
+>   uns 2 s a cada análise.
+> - Na fila de um livro grande, os filtros não mostram o que o programa aceitou sozinho.
 
 ---
 
