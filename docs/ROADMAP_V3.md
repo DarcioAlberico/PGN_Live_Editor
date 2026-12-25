@@ -113,6 +113,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 96 | A fila de revisão no livro grande, e os botões dela no trecho certo | 3 commits | ✅ 2026-12-24 (branch `fase-96`) |
 | 97 | O lance deduzido pela continuação fica amarelo, e a exportação do livro avisa dele | 2 commits | ✅ 2026-12-25 (branch `fase-97`) |
 | 98 | O lance com a fila lida como letra (`RfS`, `Rel`) não some mais em comentário | 1 commit | ✅ 2026-12-25 (branch `fase-98`) |
+| 99 | O lance lido sem certeza fica pendente na fila, o alerta dele é aviso e o `.json` o marca | 3 commits | ✅ 2026-12-25 (branch `fase-99`) |
 | 100 | O xeque com "brancas ganham" (`Rd8++-`) é lido, e `7ª fila` não é lance | 2 commits | ✅ 2026-12-25 (branch `fase-100`) |
 
 ---
@@ -4099,9 +4100,10 @@ impedir.
 > - **Testes:** 11 novos; os 13 defeitos plantados reprovam. Suíte 3 088, portões verdes.
 >
 > O que ficou aberto:
-> - O alerta do lance deduzido continua `info` (`AUTO_CORRECTED`), e a fila de revisão o trata
->   como aceito sozinho: o amarelo está no editor e na árvore, não na contagem de pendentes.
-> - O payload estrutural (`.json`) segue marcando só `needs_review`.
+> - ~~O alerta do lance deduzido continua `info` (`AUTO_CORRECTED`), e a fila de revisão o trata
+>   como aceito sozinho: o amarelo está no editor e na árvore, não na contagem de pendentes.~~
+>   Feito na Fase 99.
+> - ~~O payload estrutural (`.json`) segue marcando só `needs_review`.~~ Feito na Fase 99.
 
 ---
 
@@ -4133,6 +4135,51 @@ A Fase 87 deixou aberto: `Rel` por `Re1` não tem dígito, então virava palavra
 > O que ficou aberto:
 > - `Rel` seguido de prosa (`24.Re3 Rel and Black...`) continua no comentário, sem alerta.
 > - Outras trocas de fila (`Bti+`, `Nxfi`, `QxhB`) continuam prosa: são raras e ambíguas.
+
+---
+
+## Fase 99 — O lance lido sem certeza na fila de revisão
+
+A Fase 97 deixou aberto: o lance deduzido fica amarelo no editor, mas a fila de revisão o conta
+como aceito sozinho, o alerta dele é nota e o `.json` estrutural não o marca.
+
+**Medição** (os projetos que abrem nesta máquina):
+
+- **A fila não sabia do parser:** ela nasce dos tokens do texto. Todo token com forma de SAN
+  nascia aceito, até o que o parser leu sem certeza; só o token não reconhecido ficava pendente.
+- **Nos projetos pequenos** (inventário completo) eram 74 lances assim, em 37 projetos, contra
+  117 077 pendências que já existiam.
+- **Nos livros grandes** a fila só tem os tokens não reconhecidos: os ~960 lances restantes dos
+  1 037 deduzidos nem apareciam.
+
+**Decisão do dono:** o lance entra pendente, com tipo próprio para filtrar; "Aceitar" grava a
+leitura do programa no texto, como no painel de alertas; o alerta vira aviso; e o `.json`
+estrutural marca todo lance lido sem certeza.
+
+> **Feita em 2026-12-25; 3 commits de código e testes.**
+>
+> - **A fila** (`core/recognition_record`): o token SAN de um lance de `read_with_doubt` vira
+>   `MOVE_DOUBT`, pendente, de confiança baixa, com a leitura como proposta e a regra
+>   `leitura-incerta`. Vem do resumo de cada partida (`parse_worker.doubtful_in`), e no livro
+>   grande é suspeito, com a mesma identidade que o inventário completo dá. Projeto gravado antes
+>   passa a pedir revisão do lance na primeira análise.
+> - **O alerta** (`parser.is_inferred`): o conserto e o desempate pela continuação dão
+>   `AUTO_CORRECTED` como aviso; a correção lida do que está escrito continua nota. O `verificar`
+>   conta o aviso e só sai com 1 em erro, como antes.
+> - **O `.json` estrutural** traz `"uncertain_reading": true` em todo lance lido sem certeza,
+>   também nas variantes. README atualizado.
+> - **Ponta a ponta** (lendo os projetos, sem gravar): no *Meu Sistema*, livro grande, entram 3
+>   lances (`f5 -> b5`, `Rbd8 -> Rb5`, `a4 -> b4`); o quarto, `g5 -> h5`, já estava pendente como
+>   token não reconhecido. No *Stonewall* entram 5, e os outros 10 já estavam pendentes; no
+>   *Hansen*, livro pequeno, entram 2. Todo lance lido sem certeza fica pendente na fila.
+> - **Testes:** 11 novos; 4 antigos passam a esperar o aviso; os 21 defeitos plantados reprovam.
+>   Suíte 3 124, portões verdes.
+>
+> O que ficou aberto:
+> - O lance lido sem certeza cujo token não tem forma de SAN (descritiva, `Bg5!`) já ficava
+>   pendente, mas a proposta dele continua o texto do livro, e não a leitura do programa.
+> - O item `MOVE_DOUBT` some da fila quando a leitura passa a ter certeza (por exemplo, depois
+>   de editar o lance seguinte); uma decisão de "Rejeitar" sobre ele fica órfã, com aviso.
 
 ---
 
