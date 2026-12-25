@@ -667,7 +667,14 @@ class TolerantParser:
             return candidates[0].san
         return None
 
-    def _score_variant_candidate(self, fen: str | None, preview_tokens: list[Token]) -> tuple[int, int]:
+    def _score_variant_candidate(
+        self, fen: str | None, preview_tokens: list[Token], number_offset: int = 0
+    ) -> tuple[int, int]:
+        """(pontos, lances que jogam) da previa a partir de `fen`.
+
+        `number_offset`: quanto o numero impresso passa do numero do tabuleiro
+        (`_printed_number_offset`). Zero para uma posicao que nao e da partida.
+        """
         if not fen:
             return (-10_000, 0)
 
@@ -677,7 +684,7 @@ class TolerantParser:
 
         for token in preview_tokens:
             if token.type == "MOVE_NUMBER":
-                score += self._number_score(token, board.fullmove_number, board.turn == chess.BLACK)
+                score += self._number_score(token, board.fullmove_number + number_offset, board.turn == chess.BLACK)
             elif token.type in MOVE_TOKEN_TYPES:
                 step = self._preview_move_score(token, board)
                 score += step
@@ -687,6 +694,15 @@ class TolerantParser:
                     legal_san_count += 1
 
         return (score, legal_san_count)
+
+    def _printed_number_offset(self) -> int:
+        """Quanto o numero impresso no livro passa do numero do tabuleiro, nesta partida.
+
+        A FEN de um diagrama costuma contar do lance 1 enquanto o livro esta no 62. Comparar
+        `62...` com o tabuleiro sem descontar isso reprovava todas as ancoras por igual, e
+        ganhava a que jogasse **menos** lances, por ler menos numeros tortos.
+        """
+        return self._number_offset or 0
 
     def _number_score(self, token: Token, fullmove_number: int, black_to_move: bool) -> int:
         """Quanto um numero de lance da previa combina com a posicao (0 se nao for numero)."""
@@ -737,7 +753,9 @@ class TolerantParser:
         for ceiling, candidate in reversed(ceilings):
             if ceiling <= best_key:
                 break
-            score, legal_san_count = self._score_variant_candidate(self._anchor_fen(*candidate[:2]), preview_tokens)
+            score, legal_san_count = self._score_variant_candidate(
+                self._anchor_fen(*candidate[:2]), preview_tokens, self._printed_number_offset()
+            )
             key = (score, legal_san_count, candidate[2])
             if key > best_key:
                 best_key = key
@@ -779,6 +797,7 @@ class TolerantParser:
         if identity is None:
             return (-10_000, 0)
         fullmove_number, is_black_to_move = identity
+        fullmove_number += self._printed_number_offset()
         score = 0
         moves = 0
         for token in preview_tokens:
@@ -1622,7 +1641,8 @@ class TolerantParser:
         if anchor_fen == chess.STARTING_FEN:
             return None
         start = self._score_variant_candidate(chess.STARTING_FEN, preview_tokens)
-        if start[1] < INITIAL_LINE_MIN_PLIES or start <= self._score_variant_candidate(anchor_fen, preview_tokens):
+        anchored = self._score_variant_candidate(anchor_fen, preview_tokens, self._printed_number_offset())
+        if start[1] < INITIAL_LINE_MIN_PLIES or start <= anchored:
             return None
         return _variation_pair_end(state.tokens, state.index)
 
