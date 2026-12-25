@@ -112,6 +112,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 95 | A regra aprendida vale no idioma da linha em que o lance foi lido; sai a opção "Dicionário OCR" | 6 commits | ✅ 2026-12-24 (branch `fase-95`) |
 | 96 | A fila de revisão no livro grande, e os botões dela no trecho certo | 3 commits | ✅ 2026-12-24 (branch `fase-96`) |
 | 97 | O lance deduzido pela continuação fica amarelo, e a exportação do livro avisa dele | 2 commits | ✅ 2026-12-25 (branch `fase-97`) |
+| 98 | O lance com a fila lida como letra (`RfS`, `Rel`) não some mais em comentário | 1 commit | ✅ 2026-12-25 (branch `fase-98`) |
 
 ---
 
@@ -3763,8 +3764,8 @@ ia inteiro para o comentário.
 >   lance. O `converter` na partida da Fase 83 agora diz `'Rte1' não foi reconhecido`.
 > - **Testes:** 8 novos em `test_book_import.py`, 5 falhavam antes. Suíte 2 964, portões verdes.
 >
-> O que ficou aberto: a letra trocada por outra sem dígito (`Rel` por `Re1`) continua prosa; é
-> erro de glifo, e decidir ali pede o léxico.
+> O que ficou aberto: ~~a letra trocada por outra sem dígito (`Rel` por `Re1`) continua prosa; é
+> erro de glifo, e decidir ali pede o léxico.~~ Feito na Fase 98.
 
 ## Fase 88 — A sugestão com duas peças iguais
 
@@ -4100,6 +4101,37 @@ impedir.
 > - O alerta do lance deduzido continua `info` (`AUTO_CORRECTED`), e a fila de revisão o trata
 >   como aceito sozinho: o amarelo está no editor e na árvore, não na contagem de pendentes.
 > - O payload estrutural (`.json`) segue marcando só `needs_review`.
+
+---
+
+## Fase 98 — A fila lida como letra
+
+A Fase 87 deixou aberto: `Rel` por `Re1` não tem dígito, então virava palavra de prosa.
+
+**Medição** (os trechos lidos dos 38 livros de `analise-9-local`):
+
+- **O erro mais comum é outro:** o `5` lido como `S` (`26.RfS`, `33.BxeS`), num livro só, o
+  *Chess Tactics 4*, de camada de texto suja. O `1` lido como `l` ou `I` aparece menos.
+- **O lance sumia nos dois lugares**, no editor e no `converter`, sem alerta: `3. BbS a6` virava
+  `3. {BbS} a6`, e o `a6` passava a ocupar a vez do bispo.
+- **Nos 119 projetos distintos desta máquina não há nenhum**: a correção não muda o que já está
+  gravado, só o próximo livro com esse OCR.
+
+> **Feita em 2026-12-25; 1 commit de código e testes.**
+>
+> - **As formas que nenhuma palavra tem** (`eS`, `RfS+`, `RedI`, `Rxel`, `gxfl=Q`) são lance lido
+>   errado (`MISREAD_RANK_RE`, em `core/candidates`). A leitura entra se for legal, com o aviso de
+>   OCR corrigido; se não for, o lance fica na linha com alerta.
+> - **`Rel` também tem forma de palavra** (`Tal`, `Del`, `Bel`). Só é lance logo depois do número,
+>   ou entre lances; e, no editor, só se `Re1` for legal ali. Senão continua prosa, sem alerta.
+> - **Livros:** só o *Chess Tactics 4* muda. Sete lances que sumiam agora têm alerta; nenhum foi
+>   corrigido sozinho, porque essas linhas partem de diagrama e o tabuleiro não as acompanha.
+>   Nos outros 37, nada muda: nenhuma prosa virou lance.
+> - **Testes:** 15 novos; os 18 defeitos plantados reprovam. Suíte 3 103, portões verdes.
+>
+> O que ficou aberto:
+> - `Rel` seguido de prosa (`24.Re3 Rel and Black...`) continua no comentário, sem alerta.
+> - Outras trocas de fila (`Bti+`, `Nxfi`, `QxhB`) continuam prosa: são raras e ambíguas.
 
 ---
 
