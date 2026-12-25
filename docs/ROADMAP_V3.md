@@ -115,6 +115,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 98 | O lance com a fila lida como letra (`RfS`, `Rel`) não some mais em comentário | 1 commit | ✅ 2026-12-25 (branch `fase-98`) |
 | 99 | O lance lido sem certeza fica pendente na fila, o alerta dele é aviso e o `.json` o marca | 3 commits | ✅ 2026-12-25 (branch `fase-99`) |
 | 100 | O xeque com "brancas ganham" (`Rd8++-`) é lido, e `7ª fila` não é lance | 2 commits | ✅ 2026-12-25 (branch `fase-100`) |
+| 101 | A variante sai do lance certo quando o número do livro não é o do tabuleiro | 2 commits | ✅ 2026-12-25 (branch `fase-101`) |
 
 ---
 
@@ -4203,6 +4204,49 @@ perdida. Duas formas eram erro de leitura do programa:
 > - **Projetos:** 23 recusas a menos (12 no *100 Finais*, 10 no Yusupov, 1 no *Mastering*) e
 >   nenhuma nova. Nos trechos dos 38 livros, a conversão não muda.
 > - **Testes:** 6 novos; os 11 defeitos plantados reprovam. Suíte 3 109, portões verdes.
+
+---
+
+## Fase 101 — De que lance a variante sai
+
+A Fase 100 deixou a pergunta: por que tantos lances bem escritos não jogam na posição?
+
+**Medição:** para cada primeira recusa em 48 projetos (até 350 mil caracteres de cada),
+procurou-se outra posição da mesma partida onde o lance e os seguintes jogassem. A maior parte
+não joga em lugar nenhum (diagrama ou linha que faltam). Mas umas 220 variantes jogavam inteiras
+de outro lance: o programa as prendia no lugar errado, por dois defeitos da pontuação.
+
+- **O deslocamento esquecido:** a partida de diagrama conta do lance 1, o livro imprime `62...`,
+  e os dois eram comparados sem desconto.
+- **O número valia demais:** cada número torto custava de 50 a 70 pontos e cada lance que joga
+  valia 10; numeração errada no meio da partida premiava a posição que jogava menos.
+
+**Gabarito:** o PGN original de um curso em nove volumes, com os parênteses certos. A âncora do
+parser foi comparada com a do python-chess em 3 234 variantes, também com os números estragados
+de propósito.
+
+| Variantes no lance errado | antes | depois |
+|---|---|---|
+| números certos | 0 | 0 |
+| partida de diagrama, números deslocados | 2 721 | 0 |
+| numeração que erra do meio em diante (1 767) | 1 151 | 183 |
+
+> **Feita em 2026-12-25; 2 commits de código e testes.**
+>
+> - **A regra** (`_score_variant_candidate`): o número impresso é comparado com o deslocamento da
+>   partida; só o primeiro número da linha conta, mesmo depois de um lance; e cada lance que joga
+>   vale 45 (`LEGAL_MOVE_SCORE`).
+> - **Projetos:** de 16 405 lances recusados para 15 387, e 939 lidos a mais. O *Stonewall* perde
+>   304, o *Meu Sistema* 177, o *100 Finais* 104, o *Mastering* 62, o *Hansen* 15 e o Yusupov
+>   352. Há 366 recusas novas: variantes que mudaram de lugar e param noutro lance.
+> - **Tempo:** o mesmo, em CPU, nos três livros maiores.
+> - **Testes:** 9 novos; os 12 defeitos plantados reprovam.
+>
+> O que ficou aberto:
+> - A variante escrita logo depois de outra, mas que é alternativa a um lance **de dentro** dela
+>   (`( 28...b5 29.a4 a6 30.Ng3? ) ( 30.axb5 ...`): a âncora só procura na linha de fora.
+> - O *Yusupov* traduzido chegou ao programa sem metade dos `)` (34 625 `(` e 18 262 `)`): o
+>   defeito é do arquivo, e o original em russo os tem.
 
 ---
 
