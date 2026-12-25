@@ -39,6 +39,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 #: Duas partidas; o lance torto da segunda esta na linha 8, coluna 7.
 TWO_GAMES = '[Event "A"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n\n[Event "B"]\n\n1. d4 d5\n2. c4 Qz7 3. e3 1-0\n'
 CLEAN_GAME = '[Event "A"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n'
+#: O livro diz `Bc4`, e a partida leva `Bb5`: so ele deixa `a6` e `Bxc6` legais.
+DEDUCED_GAME = "1. e4 e5 2. Nf3 Nc6 3. Bc4 a6 4. Bxc6 dxc6\n"
 BOOK_TEXT = "Capitulo 1\n\nDepois de 1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 as brancas jogam 4.Ba4 Nf6 5.O-O com jogo normal.\n"
 #: Notacao em portugues: so le sem erro com o idioma `pt`.
 PORTUGUESE = "1. e4 e5 2. Cf3 Cc6 3. Bb5 a6 1-0\n"
@@ -455,6 +457,35 @@ class ExportTests(TempDirTest):
 
         self.assertEqual(cli.EXIT_USAGE, code)
         self.assertIn("--formato", err)
+
+    def test_a_move_deduced_from_the_next_moves_is_warned_about(self):
+        """O livro diz `Bc4`, e a partida leva `Bb5`: o arquivo sai igual, com o aviso (Fase 97)."""
+        source = self.write("a.txt", DEDUCED_GAME)
+
+        code, out, _err = run("exportar", str(source), "--json")
+
+        self.assertEqual(cli.EXIT_OK, code)
+        payload = json.loads(out)
+        self.assertEqual(1, payload["leituras_por_conferir"])
+        self.assertIn("partida 1: Bc4 -> Bb5", payload["resumo"])
+        self.assertEqual("Bb5", mainline(self.dir / "a.pgn")[4])
+
+    def test_every_format_warns_about_it(self):
+        source = self.write("a.txt", DEDUCED_GAME)
+
+        code, out, _err = run("exportar", str(source), "--formato", "html")
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertIn("1 lance(s) lido(s) sem certeza", out)
+
+    def test_a_game_read_with_certainty_warns_about_nothing(self):
+        source = self.write("a.txt", CLEAN_GAME)
+
+        code, out, _err = run("exportar", str(source), "--json")
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertEqual(0, json.loads(out)["leituras_por_conferir"])
+        self.assertNotIn("sem certeza", json.loads(out)["resumo"])
 
     def test_the_default_name_follows_the_format(self):
         source = self.write("a.pgn", CLEAN_GAME)

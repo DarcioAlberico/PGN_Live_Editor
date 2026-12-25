@@ -97,5 +97,48 @@ class UncertainReadingWarningTests(unittest.TestCase):
         save_dialog.assert_called_once()
 
 
+#: O livro diz `Bc4`, e a partida leva `Bb5`: so ele deixa `a6` e `Bxc6` legais.
+DEDUCED_FROM_THE_NEXT_MOVES = "1. e4 e5 2. Nf3 Nc6 3. Bc4 a6 4. Bxc6 dxc6\n"
+
+
+class BookExportWarningTests(unittest.TestCase):
+    """A exportacao do livro levava ao arquivo, calada, o que a de uma partida pergunta (Fase 97)."""
+
+    def setUp(self):
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            self.window = MainWindow()
+        self.addCleanup(self.window.deleteLater)
+
+    def export_book(self, text: str, menu: str = "Exportar o livro num arquivo...") -> tuple[mock.Mock, mock.Mock]:
+        self.window.editor_panel.load_document_text(text)
+        with (
+            mock.patch.object(QMessageBox, "warning", return_value=QMessageBox.StandardButton.Cancel) as warned,
+            mock.patch.object(QFileDialog, "getSaveFileName", return_value=("", "")) as save_dialog,
+            mock.patch.object(QFileDialog, "getExistingDirectory", return_value="") as folder_dialog,
+        ):
+            trigger(self.window, menu)
+        return warned, save_dialog if menu.startswith("Exportar o livro") else folder_dialog
+
+    def test_the_book_export_asks_about_a_move_deduced_from_the_next_moves(self):
+        warned, save_dialog = self.export_book(DEDUCED_FROM_THE_NEXT_MOVES)
+
+        warned.assert_called_once()
+        self.assertIn("1 lance(s) lido(s) sem certeza em 1 partida(s)", warned.call_args.args[2])
+        self.assertIn("partida 1: Bc4 -> Bb5", warned.call_args.args[2])
+        save_dialog.assert_not_called()
+
+    def test_one_file_per_game_asks_too(self):
+        warned, folder_dialog = self.export_book(DEDUCED_FROM_THE_NEXT_MOVES, "Exportar uma partida por arquivo...")
+
+        warned.assert_called_once()
+        folder_dialog.assert_not_called()
+
+    def test_a_book_read_with_certainty_asks_nothing(self):
+        warned, save_dialog = self.export_book("1. e4 e5 2. Nf3 Nc6\n")
+
+        warned.assert_not_called()
+        save_dialog.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -52,8 +52,9 @@ O comando é `pgn-live-editor`, ou `uv run pgn-live-editor` dentro da pasta do p
    scanner trocando sempre as mesmas letras, mande na próxima rodada a ação que o aviso
    mostra: `{"acao": "aprender", "texto": ..., "lance": ...}`, sem `id`. Ela vale mesmo
    quando não sobrou alerta com esse trecho, mas só para correção já aceita no projeto.
-6. **No fim:** `pgn-live-editor exportar livro.rN.plez -o livro.pgn` e conte à pessoa o que
-   mudou e o que ficou em aberto.
+6. **No fim:** `pgn-live-editor exportar livro.rN.plez -o livro.pgn --json` e conte à pessoa o
+   que mudou e o que ficou em aberto. `leituras_por_conferir` conta os lances que o programa leu
+   sem certeza (o resumo diz quais): eles vão ao arquivo, mas peça que a pessoa os confira.
 
 ## As ações
 

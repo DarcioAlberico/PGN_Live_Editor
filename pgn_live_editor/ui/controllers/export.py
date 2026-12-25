@@ -243,7 +243,8 @@ class ExportController(Controller):
     def confirm_book_report(self, report) -> bool:
         if not self.confirm_diagram_export():
             return False
-        return report.ok or confirm_save(
+        # O lance lido sem certeza nao reprova o livro, mas pergunta, como na exportacao de uma partida.
+        return (report.ok and not report.doubtful) or confirm_save(
             self.window, "Conferência do livro", f"{report.summary()}\n\nSalvar assim mesmo?"
         )
 

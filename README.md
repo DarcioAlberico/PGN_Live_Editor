@@ -327,7 +327,11 @@ inteiro -- evento, local, data, rodada, comentarista -- pode ser guardado como
 Para exportar PGN ha três caminhos: **esta partida** (`Ctrl+Shift+E`), **o livro
 num arquivo so** ou **uma partida por arquivo** (`01_Smyslov-Rudakovsky.pgn`,
 `02_...`). Nos três, cada partida passa pela conferência de round-trip antes de
-ser gravada, é o relatório diz quais não conferiram.
+ser gravada, é o relatório diz quais não conferiram. Os três também perguntam antes de
+gravar quando há lance lido sem certeza (o amarelo do editor): corrigido abaixo do limiar,
+ou deduzido pelos lances seguintes. O aviso diz quais são e em que partida, e o arquivo sai
+igual. O `exportar` da linha de comando diz o mesmo no resumo, e no `--json` o número vem em
+`leituras_por_conferir`.
 
 Ha ainda duas saídas que não são PGN. O **`.json` estrutural** é a única que não
 perde nada: guarda o trecho de origem no texto bruto, a confiança de cada lance e

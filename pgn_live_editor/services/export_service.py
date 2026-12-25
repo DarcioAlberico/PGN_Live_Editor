@@ -21,8 +21,9 @@ import chess.pgn
 
 from ..core.diagram_text import BlockDiagram, rejected_diagram
 from ..core.fen_tools import fen_error
+from ..core.move_reading import read_with_doubt
 from ..core.move_tree import build_move_entries, pgn_line, render_game_html, render_game_pgn
-from ..core.parser import GameAST, MoveNode
+from ..core.parser import GameAST, MoveNode, iter_moves
 from .durable_io import write_durable_text
 from .observability import measure
 
@@ -259,10 +260,21 @@ class BookExportReport:
     Nao entra em `ok`: deixar a leitura reprovada fora do PGN e o que a exportacao faz, nao
     uma divergencia a confirmar. Entra no `summary`, que e onde a pessoa le o que saiu.
     """
+    doubtful: list[tuple[int, list[str]]] = field(default_factory=list)
+    """Os lances lidos sem certeza de cada partida (`read_with_doubt`), como `texto -> SAN`.
+
+    A exportacao de uma partida ja perguntava por eles; a do livro os levava ao arquivo calada,
+    e eram 1 037 nos projetos da maquina (Fase 97). Nao entra em `ok`: o arquivo sai igual, e
+    quem decide se confere antes e a pessoa.
+    """
 
     @property
     def ok(self) -> bool:
         return not self.failed_games and not self.header_problems
+
+    @property
+    def doubtful_moves(self) -> int:
+        return sum(len(moves) for _number, moves in self.doubtful)
 
     def summary(self) -> str:
         blocks: list[str] = []
@@ -284,6 +296,12 @@ class BookExportReport:
             blocks.append(
                 f"{len(self.quarantined)} partida(s) de diagrama rejeitado na revisão ficaram "
                 f"fora do arquivo: {listed}."
+            )
+        if self.doubtful:
+            detail = "\n".join(f"- partida {number + 1}: {', '.join(moves[:5])}" for number, moves in self.doubtful[:8])
+            blocks.append(
+                f"{self.doubtful_moves} lance(s) lido(s) sem certeza em {len(self.doubtful)} partida(s), "
+                f"corrigidos abaixo do limiar ou deduzidos pelos lances seguintes:\n{detail}"
             )
         return "\n\n".join(blocks)
 
@@ -346,6 +364,11 @@ def quarantine_rejected(
     return kept, left_out
 
 
+def doubtful_readings(game: ExportGame) -> list[str]:
+    """Os lances da partida lidos sem certeza (`read_with_doubt`), como `texto -> SAN`."""
+    return [f"{move.san} -> {move.display_san}" for move in iter_moves(game.ast.moves) if read_with_doubt(move)]
+
+
 def build_book_pgn(
     games: Sequence[ExportGame],
     *,
@@ -377,6 +400,8 @@ def build_book_pgn(
         # sozinha -- quem conserta e quem le o livro.
         if header_problems := validate_pgn_headers(dict(game.ast.headers), game.start_fen):
             report.header_problems.append((game.number, header_problems))
+        if doubtful := doubtful_readings(game):
+            report.doubtful.append((game.number, doubtful))
 
     # Duas quebras entre partidas: e o separador que o padrao PGN exige.
     return ("\n\n".join(texts) + "\n" if texts else "", report)

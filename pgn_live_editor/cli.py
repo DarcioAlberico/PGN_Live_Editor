@@ -514,6 +514,7 @@ def cmd_exportar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         build_html,
         build_normalized_text,
         build_structural_json,
+        doubtful_readings,
         write_pgn,
     )
     from .services.parse_worker import build_games_for_export
@@ -532,9 +533,13 @@ def cmd_exportar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             raise CliError(f"Nenhuma partida para gravar. {book.summary()}")
         write_pgn(target, pgn_text)
         summary = book.summary()
+        doubtful = book.doubtful_moves
     else:
         builders = {"html": build_html, "json": build_structural_json, "texto": build_normalized_text}
         write_durable_text(target, builders[chosen](games))
+        # O laudo do livro so existe no PGN; o aviso do lance lido sem certeza vale para todo formato.
+        if doubtful := sum(len(doubtful_readings(game)) for game in games):
+            summary += f"; {doubtful} lance(s) lido(s) sem certeza, corrigidos abaixo do limiar ou deduzidos"
     payload: dict[str, object] = {
         "comando": "exportar",
         "entrada": str(source),
@@ -542,6 +547,7 @@ def cmd_exportar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         "formato": chosen,
         "partidas": len(games),
         "resumo": summary,
+        "leituras_por_conferir": doubtful,
     }
     _emit(out, args.json, payload, [summary, f"{chosen.upper()} gravado em {target}"])
     return EXIT_OK

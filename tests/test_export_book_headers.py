@@ -55,6 +55,32 @@ def test_a_clean_book_reports_no_header_problem():
 
     assert report.ok, report.summary()
     assert report.header_problems == []
+    assert report.doubtful == []
+
+
+def test_a_move_read_without_certainty_is_named_without_failing_the_book():
+    """O livro diz `Bc4`, e a partida leva `Bb5`: o laudo o nomeia, e o arquivo sai igual (Fase 97)."""
+    deduced = "1.e4 e5 2.Nf3 Nc6 3.Bc4 a6 4.Bxc6 dxc6"
+
+    pgn_text, report = build_book_pgn([game(CLEAN), game(deduced, 1)])
+
+    assert report.ok, report.summary()
+    assert report.doubtful == [(1, ["Bc4 -> Bb5"])]
+    assert report.doubtful_moves == 1
+    assert "1 lance(s) lido(s) sem certeza em 1 partida(s)" in report.summary()
+    assert "- partida 2: Bc4 -> Bb5" in report.summary()
+    assert "3. Bb5 a6" in pgn_text
+
+
+def test_the_move_read_without_certainty_in_a_variation_counts_too():
+    """A mesma deducao na partida e numa variante: dois lances, numa partida so."""
+    deduced = "1.e4 e5 (1...c5 2.Nf3 Nc6 3.Bc4 a6 4.Bxc6 dxc6) 2.Nf3 Nc6 3.Bc4 a6 4.Bxc6 dxc6"
+
+    _pgn, report = build_book_pgn([game(deduced)])
+
+    assert report.doubtful == [(0, ["Bc4 -> Bb5", "Bc4 -> Bb5"])]
+    assert report.doubtful_moves == 2
+    assert "2 lance(s) lido(s) sem certeza em 1 partida(s)" in report.summary()
 
 
 def test_the_game_whose_fen_python_chess_refuses_is_named():
