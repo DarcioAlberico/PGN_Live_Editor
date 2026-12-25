@@ -159,7 +159,7 @@ class GlobalDictionaryFileTests(_DataDirFile, unittest.TestCase):
         self.path.write_text("nao e json", encoding="utf-8")
 
         with self.assertLogs(DICTIONARY_LOGGER, level="WARNING") as logs:
-            service = DictionaryService(locale="pt")
+            service = DictionaryService()
 
         self.assertEqual(1, len(service.user_warnings))
         self.assertIn(GLOBAL_DICTIONARY_FILE, logs.output[0])
@@ -169,7 +169,7 @@ class GlobalDictionaryFileTests(_DataDirFile, unittest.TestCase):
         save_global_dictionary(Dictionary([Substitution(pattern="tD", replacement="N")]))
 
         with self.assertNoLogs(DICTIONARY_LOGGER, level="WARNING"):
-            service = DictionaryService(locale="pt")
+            service = DictionaryService()
 
         self.assertEqual([], service.user_warnings)
         self.assertEqual({"tD": "N"}, service.user.token_map("pt"))

@@ -44,6 +44,15 @@ GLOBAL_DICTIONARY_FILE = "dictionary.json"
 LEARN_AFTER_ACCEPTANCES = 3
 
 
+def notation_locales(locale: str, main_line_locale: str = "") -> tuple[str, ...]:
+    """Os idiomas em que a analise le o projeto: o do texto e, se for outro, o da linha principal.
+
+    E onde vale a regra que nao veio de um alerta -- a digitada no dialogo e a
+    aprendida pelo texto, sem alerta --, porque nao ha linha que diga o idioma.
+    """
+    return tuple(dict.fromkeys(item for item in (locale, main_line_locale) if item))
+
+
 def global_dictionary_path() -> Path:
     return app_data_dir() / GLOBAL_DICTIONARY_FILE
 
@@ -89,8 +98,7 @@ class SubstitutionUse:
 class DictionaryService:
     """Junta as camadas e responde por elas."""
 
-    def __init__(self, locale: str = "pt"):
-        self.locale = locale
+    def __init__(self) -> None:
         # Camada que veio quebrada do disco -- a embutida ou a do usuario -- vai
         # para o log e fica a mao do dialogo do dicionario, que e onde o
         # usuario ve as camadas (R-906). A do projeto nao entra aqui: ela chega
@@ -102,9 +110,6 @@ class DictionaryService:
         self.project = Dictionary()
 
     # ------------------------------------------------------------------
-
-    def set_locale(self, locale: str) -> None:
-        self.locale = locale
 
     def set_project(self, dictionary: Dictionary) -> None:
         self.project = dictionary
@@ -125,16 +130,21 @@ class DictionaryService:
         scope: str = SCOPE_TOKEN,
         layer: str = LAYER_PROJECT,
         note: str = "",
-        locales: Sequence[str] = (),
+        *,
+        locales: Sequence[str],
     ) -> list[Substitution]:
         """Grava uma substituicao por idioma em `locales`, na camada pedida, e devolve as entradas.
 
         A regra aprendida de um alerta vale so no idioma da linha em que ele foi
-        lido: a analise so aplica a regra do idioma em que esta lendo.
+        lido: a analise so aplica a regra do idioma em que esta lendo. A que nao
+        veio de um alerta vale nos idiomas do projeto (`notation_locales`).
         """
+        wanted = dict.fromkeys(locale for locale in locales if locale)
+        if not wanted:
+            raise ValueError(f"a regra '{pattern}' precisa de um idioma")
         entries = [
             Substitution(pattern=pattern, replacement=replacement, scope=scope, locale=locale, layer=layer, note=note)
-            for locale in dict.fromkeys(locale for locale in locales if locale) or (self.locale,)
+            for locale in wanted
         ]
         target = self.user if layer == LAYER_GLOBAL else self.project
         for entry in entries:
@@ -162,7 +172,9 @@ class DictionaryService:
 
         self.project = self.project.without(key)
         # O idioma vai junto: a regra so troca de camada.
-        return self.learn(entry.pattern, entry.replacement, entry.scope, LAYER_GLOBAL, entry.note, (entry.locale,))[0]
+        return self.learn(
+            entry.pattern, entry.replacement, entry.scope, LAYER_GLOBAL, entry.note, locales=(entry.locale,)
+        )[0]
 
     # ------------------------------------------------------------------
     # Aprendizado por repeticao
@@ -187,8 +199,10 @@ class DictionaryService:
     # Teste ao vivo
     # ------------------------------------------------------------------
 
-    def preview(self, text: str, dictionary: Dictionary | None = None) -> dict[RuleKey, SubstitutionUse]:
-        """Que tokens do texto atual cada substituicao alcanca.
+    def preview(
+        self, text: str, locales: Sequence[str], dictionary: Dictionary | None = None
+    ) -> dict[RuleKey, SubstitutionUse]:
+        """Que tokens do texto atual cada substituicao dos idiomas do projeto alcanca.
 
         E a resposta a pergunta que a SPEC chama de "teste ao vivo": antes de
         gravar uma regra, ver **onde ela pega** neste livro. O texto passa pelo
@@ -196,11 +210,15 @@ class DictionaryService:
         que o resolvedor vai ver.
         """
         source = dictionary if dictionary is not None else self.merged()
-        uses = {entry.key: SubstitutionUse(entry=entry) for entry in source.for_locale(self.locale)}
+        uses = {
+            entry.key: SubstitutionUse(entry=entry)
+            for entry in source
+            if any(entry.applies_to(locale) for locale in locales)
+        }
         if not uses or not text.strip():
             return uses
 
-        normalized = LiveTextNormalizer(locale=self.locale).normalize_with_mapping(text)
+        normalized = LiveTextNormalizer(locale=locales[0]).normalize_with_mapping(text)
         tokens = [
             token.value for token in PGNTokenizer().tokenize(normalized) if token.type in {"MOVE_CANDIDATE", "SAN_MOVE"}
         ]

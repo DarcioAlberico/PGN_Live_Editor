@@ -603,6 +603,20 @@ class ApplyTests(TempDirTest):
         self.assertEqual((cli.EXIT_OK, []), (code, json.loads(out)["recusadas"]))
         dictionary = load_project(target).dictionary
         self.assertEqual([("Qz7", "Qd7")], [(entry.pattern, entry.replacement) for entry in dictionary.entries])
+        self.assertEqual(["en"], [entry.locale for entry in dictionary], "o idioma do texto, nao o padrao 'pt'")
+
+    def test_learning_by_text_in_a_mixed_project_covers_both_languages(self):
+        """Fase 95: sem alerta nao ha linha que diga o idioma; a regra vale no texto e na partida."""
+        project = load_project(self.decided_project({"Qz7→Qd7": 3}))
+        project.meta.notation_locale, project.meta.main_line_locale = "pt", "en"
+        source = save_project(project, self.dir / "misto.plez")
+        target = self.dir / "aprendido.plez"
+        learn = self.actions({"acao": "aprender", "texto": "Qz7", "lance": "Qd7"})
+
+        code, _out, _err = run("aplicar", str(source), "-o", str(target), "--acoes", str(learn))
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertEqual(["en", "pt"], sorted(entry.locale for entry in load_project(target).dictionary))
 
     def test_learning_by_text_what_was_never_accepted_is_refused(self):
         source = self.decided_project({"Qz7→Qd7": 1})

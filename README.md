@@ -272,7 +272,8 @@ mesma correção, a saída avisa (`aprender_sugeridos` no `--json`), mas nada en
 dicionário sem uma ação `aprender`. Se a aceitação levou a última ocorrência, não sobra
 alerta: o `aprender` vai então sem `id`, com o `texto` e o `lance`
 (`{"acao": "aprender", "texto": "Qz7", "lance": "Qd7"}`, como o aviso já mostra), e só vale
-para uma correção já aceita no projeto ou antes, na mesma lista.
+para uma correção já aceita no projeto ou antes, na mesma lista. Com `id`, a regra vale no
+idioma da linha do alerta; sem `id`, nos idiomas do projeto, como a regra digitada na janela.
 
 Nos quatro livros de teste, um agente que só aceita a primeira sugestão de cada recusa fora da
 cascata levou o Hansen de 351 para 184 erros em três rodadas, e o Stonewall de 1 689 para 960.
@@ -422,6 +423,12 @@ agora cada regra pega, antes de você grava-la.
 Você não precisa abrir esse dialogo para o programa aprender: **na terceira vez**
 que você aceitar a mesma correção a mao, ele oferece grava-la. Uma vez é acaso,
 duas é coincidência, três é o scanner fazendo sempre a mesma coisa.
+
+Cada regra também tem **idioma** (a coluna **Idioma**), porque o mesmo `Rc7` é Rei em
+português e Torre em inglês. A regra aprendida de um alerta vale no idioma em que o lance
+foi lido: num projeto com o texto em português e a partida em inglês, a correção de um
+lance da partida vale na notação inglesa, e a de uma variante, na portuguesa. A regra
+digitada no diálogo vale nos idiomas do projeto: o do texto e o da linha principal.
 
 ### O PDF do livro ao lado do editor
 

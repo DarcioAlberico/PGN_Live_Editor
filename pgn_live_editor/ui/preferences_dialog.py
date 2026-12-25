@@ -57,13 +57,6 @@ class PreferencesDialog(QDialog):
         )
         form.addRow("Notação dos livros:", self.cmb_locale)
 
-        self.cmb_dictionary_locale = QComboBox()
-        for locale in LOCALES:
-            self.cmb_dictionary_locale.addItem(LOCALE_LABEL[locale], locale)
-        self.cmb_dictionary_locale.setCurrentIndex(max(0, LOCALES.index(preferences.dictionary_locale)))
-        self.cmb_dictionary_locale.setToolTip("Idioma das regras do dicionário OCR")
-        form.addRow("Dicionário OCR:", self.cmb_dictionary_locale)
-
         self.cmb_interface_locale = QComboBox()
         for locale in LOCALES:
             self.cmb_interface_locale.addItem(LOCALE_LABEL[locale], locale)
@@ -153,7 +146,6 @@ class PreferencesDialog(QDialog):
             self._preferences,
             locale=self.cmb_locale.currentData(),
             notation_locale=self.cmb_locale.currentData(),
-            dictionary_locale=self.cmb_dictionary_locale.currentData(),
             interface_locale=self.cmb_interface_locale.currentData(),
             theme=self.cmb_theme.currentData(),
             editor_font_family=self.cmb_font.currentText(),

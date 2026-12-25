@@ -414,6 +414,7 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         dialog = DictionaryDialog(
             self.window.dictionary_service,
             self.window.editor_panel.document_text(),
+            locales=("pt",),
         )
         self.addCleanup(dialog.deleteLater)
 
@@ -421,8 +422,30 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         self.assertIn(("projeto", "Bh5", 2), rows)
         self.assertTrue(any(layer == "base" for layer, _pattern, _count in rows))
 
+    def test_the_dialog_writes_a_typed_rule_in_every_project_language(self):
+        """Fase 95: sem alerta nao ha linha que diga o idioma; a regra vale no texto e na partida."""
+        editor = self.window.editor_panel
+        editor.configure_recognition("pt", self.window.dictionary_service.merged(), [], main_line_locale="en")
+        opened = []
+
+        def type_a_rule(dialog):
+            dialog.txt_pattern.setText("Bz5")
+            dialog.txt_replacement.setText("Bb5")
+            dialog._add_entry()
+            opened.append(dialog)
+
+        with mock.patch.object(DictionaryDialog, "exec", type_a_rule):
+            trigger(self.window, "Dicionário de OCR...")
+
+        self.assertEqual(("pt", "en"), opened[0].locales)
+        rules = sorted((entry.locale, entry.pattern) for entry in self.window.project.dictionary)
+        self.assertEqual([("en", "Bz5"), ("pt", "Bz5")], rules)
+        languages = [opened[0].table.item(row, 2).text() for row in range(opened[0].table.rowCount())]
+        self.assertIn("Inglês", languages)
+        self.assertIn("Português", languages)
+
     def test_intact_layers_show_no_warning_in_the_dialog(self):
-        dialog = DictionaryDialog(self.window.dictionary_service)
+        dialog = DictionaryDialog(self.window.dictionary_service, locales=("pt",))
         self.addCleanup(dialog.deleteLater)
 
         # `isVisibleTo` responde sem precisar abrir o dialogo de verdade.
@@ -434,7 +457,7 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         service = self.window.dictionary_service
         service.base_warnings = ["substitutions.json: não deu para ler; valem só as 7 embutidas."]
 
-        dialog = DictionaryDialog(service)
+        dialog = DictionaryDialog(service, locales=("pt",))
         self.addCleanup(dialog.deleteLater)
 
         self.assertIn("substitutions.json", dialog.lbl_layers.text())
@@ -445,7 +468,7 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         service = self.window.dictionary_service
         service.user_warnings = ["dictionary.json: não deu para ler; o dicionário salvo não vale nesta sessão."]
 
-        dialog = DictionaryDialog(service)
+        dialog = DictionaryDialog(service, locales=("pt",))
         self.addCleanup(dialog.deleteLater)
 
         self.assertIn("dictionary.json", dialog.lbl_layers.text())

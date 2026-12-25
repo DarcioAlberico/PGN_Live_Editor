@@ -93,11 +93,18 @@ class PreferencesStorageTests(unittest.TestCase):
         self.assertEqual(THEME_DARK, restored.theme)
         self.assertEqual(11, restored.editor_font_size)
 
-    def test_notation_and_dictionary_locales_are_independent(self):
-        save_preferences(Preferences(locale="pt", notation_locale="de", dictionary_locale="fr"))
+    def test_the_notation_locale_survives_and_the_old_dictionary_option_is_dropped(self):
+        """Fase 95: o dicionario segue a notacao; a opcao antiga gravada no banco nao atrapalha."""
+        preferences_service.write_all({"dictionary_locale": "fr"})
+        save_preferences(Preferences(locale="pt", notation_locale="de"))
+
         restored = load_preferences()
+
         self.assertEqual("de", restored.notation_locale)
-        self.assertEqual("fr", restored.dictionary_locale)
+        self.assertFalse(hasattr(restored, "dictionary_locale"))
+        dialog = PreferencesDialog(restored)
+        self.addCleanup(dialog.deleteLater)
+        self.assertFalse(hasattr(dialog, "cmb_dictionary_locale"))
 
     def test_a_corrupt_database_does_not_take_the_program_down(self):
         database_path().write_bytes(b"isto nao e um banco")

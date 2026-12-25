@@ -32,6 +32,7 @@ from pgn_live_editor.core.tokenizer import PGNTokenizer  # noqa: E402
 from pgn_live_editor.services.dictionary_service import (  # noqa: E402
     LEARN_AFTER_ACCEPTANCES,
     DictionaryService,
+    notation_locales,
 )
 from pgn_live_editor.services.parse_worker import ParseConfig, ParsePipeline  # noqa: E402
 
@@ -193,21 +194,21 @@ class ServiceTests(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.service = DictionaryService(locale="pt")
+        self.service = DictionaryService()
 
     def test_the_embedded_layer_is_there_from_the_start(self):
         self.assertIn("4J", self.service.base.prefix_map("pt"))
         self.assertEqual(0, len(self.service.project))
 
     def test_a_global_rule_survives_a_new_service(self):
-        self.service.learn("4)", "Q", SCOPE_PREFIX, LAYER_GLOBAL)
+        self.service.learn("4)", "Q", SCOPE_PREFIX, LAYER_GLOBAL, locales=("pt",))
 
-        self.assertEqual("Q", DictionaryService(locale="pt").user.prefix_map("pt")["4)"])
+        self.assertEqual("Q", DictionaryService().user.prefix_map("pt")["4)"])
 
     def test_a_project_rule_does_not_leak_into_the_global_layer(self):
-        self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT)
+        self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT, locales=("pt",))
 
-        self.assertEqual({}, DictionaryService(locale="pt").user.token_map("pt"))
+        self.assertEqual({}, DictionaryService().user.token_map("pt"))
         self.assertEqual({"Bh5": "Bb5"}, self.service.merged().token_map("pt"))
 
     def test_a_rule_is_written_once_per_language_asked_for(self):
@@ -219,13 +220,34 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual({}, self.service.project.token_map("pt"))
 
     def test_promoting_a_rule_moves_it_between_layers(self):
-        [entry] = self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT)
+        [entry] = self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT, locales=("pt",))
 
         self.service.move_to_global(entry.key)
 
         self.assertEqual({}, self.service.project.token_map("pt"))
         self.assertEqual({"Bh5": "Bb5"}, self.service.user.token_map("pt"))
-        self.assertEqual({"Bh5": "Bb5"}, DictionaryService(locale="pt").user.token_map("pt"))
+        self.assertEqual({"Bh5": "Bb5"}, DictionaryService().user.token_map("pt"))
+
+    def test_the_project_languages_are_the_text_and_the_main_line_once_each(self):
+        self.assertEqual(("pt", "en"), notation_locales("pt", "en"))
+        self.assertEqual(("en",), notation_locales("en", "en"))
+        self.assertEqual(("en",), notation_locales("en"))
+
+    def test_a_rule_without_a_language_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.service.learn("Bz5", "Bb5", locales=("",))
+
+        self.assertEqual(0, len(self.service.project))
+
+    def test_the_preview_counts_the_rules_of_every_project_language(self):
+        self.service.learn("Bz5", "Bb5", locales=("en",))
+        self.service.learn("Cz6", "Nf6", locales=("pt",))
+        self.service.learn("Sz3", "Nf3", locales=("de",))
+
+        uses = self.service.preview("1.e4 e5 2.Nf3 Nc6 3.Bz5 Cz6", ("pt", "en"))
+
+        counted = {key[1]: use.count for key, use in uses.items() if key[0] == SCOPE_TOKEN}
+        self.assertEqual({"Bz5": 1, "Cz6": 1}, counted)
 
     def test_promoting_a_rule_keeps_its_language(self):
         """Fase 95: antes a regra promovida ganhava o idioma do servico e parava de valer."""
@@ -238,7 +260,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual({}, self.service.user.token_map("pt"))
 
     def test_forgetting_a_project_rule_uncovers_the_embedded_one(self):
-        [entry] = self.service.learn("4J", "Q", SCOPE_PREFIX, LAYER_PROJECT)
+        [entry] = self.service.learn("4J", "Q", SCOPE_PREFIX, LAYER_PROJECT, locales=("pt",))
         self.assertEqual("Q", self.service.merged().prefix_map("pt")["4J"])
 
         self.service.forget(entry.key, LAYER_PROJECT)
@@ -263,10 +285,10 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(2, len(counters))
 
     def test_the_live_preview_says_where_each_rule_touches_the_text(self):
-        self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT)
-        self.service.learn("5", "4", SCOPE_FREE, LAYER_PROJECT)
+        self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT, locales=("pt",))
+        self.service.learn("5", "4", SCOPE_FREE, LAYER_PROJECT, locales=("pt",))
 
-        uses = self.service.preview("1.e4 e5 2.Nf3 Nc6 3.Bh5 Bh5 B15")
+        uses = self.service.preview("1.e4 e5 2.Nf3 Nc6 3.Bh5 Bh5 B15", ("pt",))
 
         self.assertEqual(2, uses[(SCOPE_TOKEN, "Bh5", "pt")].count)
         # A razao de existir a coluna "Alcance": a regra estreita pega dois
@@ -276,16 +298,16 @@ class ServiceTests(unittest.TestCase):
 
     def test_the_preview_never_counts_a_move_number(self):
         """`1.` e numero de lance, nao lance: dicionario nenhum chega ali."""
-        self.service.learn("1", "l", SCOPE_FREE, LAYER_PROJECT)
+        self.service.learn("1", "l", SCOPE_FREE, LAYER_PROJECT, locales=("pt",))
 
-        uses = self.service.preview("1.e4 e5 2.Nf3 B15")
+        uses = self.service.preview("1.e4 e5 2.Nf3 B15", ("pt",))
 
         self.assertEqual(["B15"], uses[(SCOPE_FREE, "1", "pt")].tokens)
 
     def test_the_preview_of_an_empty_document_is_empty(self):
-        self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT)
+        self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_PROJECT, locales=("pt",))
 
-        uses = self.service.preview("   ")
+        uses = self.service.preview("   ", ("pt",))
 
         self.assertEqual(0, uses[(SCOPE_TOKEN, "Bh5", "pt")].count)
 
@@ -382,7 +404,7 @@ class EmbeddedLayerLoadTests(unittest.TestCase):
             ),
             self.assertLogs("pgn_live_editor.services.dictionary_service", level="WARNING") as logs,
         ):
-            service = DictionaryService(locale="pt")
+            service = DictionaryService()
 
         self.assertEqual(1, len(service.base_warnings))
         self.assertIn("substitutions.json", logs.output[0])
@@ -395,7 +417,7 @@ class EmbeddedLayerLoadTests(unittest.TestCase):
             ),
             self.assertNoLogs("pgn_live_editor.services.dictionary_service", level="WARNING"),
         ):
-            service = DictionaryService(locale="pt")
+            service = DictionaryService()
 
         self.assertEqual([], service.base_warnings)
 

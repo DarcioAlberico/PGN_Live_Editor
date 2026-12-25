@@ -20,7 +20,7 @@ from ...core.review_queue import accept_identical, apply_batch_action, reject_ru
 from ...core.revision import SpanRef
 from ...core.substitutions import LAYER_PROJECT, SCOPE_TOKEN
 from ...core.text_ops import OperationResult, TextEdit
-from ...services.dictionary_service import DictionaryService
+from ...services.dictionary_service import DictionaryService, notation_locales
 from ..dictionary_dialog import DictionaryDialog
 from .base import Controller
 from .pdf_diagram import same_pdf
@@ -261,7 +261,7 @@ class ReviewController(Controller):
             6000,
         )
 
-    def _learn(self, pattern: str, replacement: str, layer: str = LAYER_PROJECT, *, locales: tuple[str, ...] = ()):
+    def _learn(self, pattern: str, replacement: str, layer: str = LAYER_PROJECT, *, locales: tuple[str, ...]):
         self.dictionary_service.learn(pattern, replacement, SCOPE_TOKEN, layer, locales=locales)
         self.session.project.dictionary = self.dictionary_service.project
         self.editor.set_dictionary(self.dictionary_service.merged())
@@ -271,7 +271,8 @@ class ReviewController(Controller):
         """Editor das tres camadas, com o alcance de cada regra no texto atual."""
         project_before = self.dictionary_service.project
         merged_before = self.dictionary_service.merged()
-        dialog = DictionaryDialog(self.dictionary_service, self.editor.document_text(), self.window)
+        locales = notation_locales(self.editor.notation_locale, self.editor.main_line_locale)
+        dialog = DictionaryDialog(self.dictionary_service, self.editor.document_text(), self.window, locales=locales)
         dialog.exec()
 
         # Abrir e fechar sem mudar nada nao reanalisa nem pede para salvar. O

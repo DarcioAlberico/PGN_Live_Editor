@@ -102,7 +102,6 @@ paths = ["pgn_live_editor/ui"]
 
 [tool.mypy_ratchet.baseline]
 "pgn_live_editor/ui/board_view.py" = 8
-"pgn_live_editor/ui/dictionary_dialog.py" = 6
 "pgn_live_editor/ui/editor/cursor_context.py" = 17
 "pgn_live_editor/ui/editor/edit_operations.py" = 67
 "pgn_live_editor/ui/editor/highlighting.py" = 6

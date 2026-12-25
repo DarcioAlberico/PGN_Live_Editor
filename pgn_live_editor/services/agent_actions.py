@@ -104,11 +104,6 @@ class Plan:
         return [item.learned for item in self.done if item.learned]
 
     @property
-    def rules(self) -> list[tuple[str, str, str]]:
-        """O que o "aprender" grava: a leitura, o lance e o idioma da linha do alerta."""
-        return [(*item.learned, item.locale) for item in self.done if item.learned]
-
-    @property
     def accepted(self) -> list[tuple[str, str]]:
         return [item.accepted for item in self.done if item.accepted]
 

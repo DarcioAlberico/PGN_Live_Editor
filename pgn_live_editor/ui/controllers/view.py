@@ -61,7 +61,6 @@ class ViewSettings(Controller):
         if apply_notation_locale:
             editor.set_locale(preferences.effective_notation_locale)
             self.session.project.meta.notation_locale = editor.notation_locale
-        self.dictionary_service.set_locale(preferences.effective_dictionary_locale)
         self.preferences_applied.emit(preferences)
 
     def remember_engine_path(self, path: str) -> None:

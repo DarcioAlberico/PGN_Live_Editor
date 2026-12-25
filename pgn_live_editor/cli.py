@@ -264,7 +264,7 @@ def _from_project(path: Path, requested_locale: str) -> Document:
     from .services.project_service import load_project
 
     project = load_project(path)
-    service = DictionaryService(locale=project.meta.dictionary_locale)
+    service = DictionaryService()
     service.set_project(project.dictionary)
     locale = project.meta.notation_locale if requested_locale == AUTO_LOCALE else requested_locale
     return Document(
@@ -809,7 +809,7 @@ def _write_applied(source: Path, target: Path, text: str, plan: Plan) -> list[Of
     import time
 
     from .services.agent_actions import record_decisions
-    from .services.dictionary_service import DictionaryService
+    from .services.dictionary_service import DictionaryService, notation_locales
     from .services.durable_io import write_durable_text
     from .services.project_service import load_project, save_project
 
@@ -824,10 +824,13 @@ def _write_applied(source: Path, target: Path, text: str, plan: Plan) -> list[Of
     )
     ignored = state.ignored_issue_tokens
     ignored.extend(token for token in plan.ignored if token not in ignored)
-    service = DictionaryService(locale=project.meta.dictionary_locale)
+    service = DictionaryService()
     service.set_project(project.dictionary)
-    for pattern, san, locale in plan.rules:
-        service.learn(pattern, san, locales=(locale,))
+    # Sem alerta (o "aprender" pelo texto), nao ha linha que diga o idioma: vale nos do projeto.
+    everywhere = notation_locales(project.meta.notation_locale, project.meta.main_line_locale)
+    for item in plan.done:
+        if item.learned:
+            service.learn(*item.learned, locales=(item.locale,) if item.locale else everywhere)
     project.dictionary = service.project
     save_project(project, target)
     return offers

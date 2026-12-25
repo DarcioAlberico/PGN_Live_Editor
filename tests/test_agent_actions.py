@@ -98,7 +98,7 @@ class ProjectTests(unittest.TestCase):
 
         result = plan({"acao": "aprender", "id": ID}, found=found, in_project=True)
 
-        self.assertEqual([("Qz7", "Nc6", "en")], result.rules)
+        self.assertEqual(([("Qz7", "Nc6")], "en"), (result.learned, result.done[0].locale))
 
     def test_learn_takes_the_move_asked_for(self):
         result = plan({"acao": "aprender", "id": ID, "lance": "Nf6"}, in_project=True)
@@ -216,7 +216,7 @@ class LearnWithoutAlertTests(unittest.TestCase):
         result = self.learn({"acao": "aprender", "texto": "Bh5", "lance": "Bb5"})
 
         self.assertEqual(([], [("Bh5", "Bb5")], TEXT), (result.refused, result.learned, result.apply(TEXT)))
-        self.assertEqual([("Bh5", "Bb5", "")], result.rules, "sem alerta, nao ha linha que diga o idioma")
+        self.assertEqual("", result.done[0].locale, "sem alerta, nao ha linha que diga o idioma")
         self.assertEqual(
             ("aprender", "Bh5", "dicionário: 'Bh5' -> 'Bb5'"),
             (result.done[0].kind, result.done[0].target, result.done[0].change),
