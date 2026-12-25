@@ -12,11 +12,14 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from pgn_live_editor.core.recognition_record import ReviewAction, build_recognition_records
+from pgn_live_editor.core.recognition_record import DOUBTFUL_MOVE, ReviewAction, build_recognition_records
 from pgn_live_editor.services.project_service import Project
 from pgn_live_editor.ui.main_window import MainWindow
 
 _app = QApplication.instance() or QApplication([])
+
+# `3. Bc4` nao deixa `4. Bxc6` legal; o unico bispo que deixa e o de `Bb5` (Fase 97).
+DEDUCED = "1. e4 e5 2. Nf3 Nc6 3. Bc4 a6 4. Bxc6 dxc6"
 
 
 class QueueActionsTests(unittest.TestCase):
@@ -117,6 +120,49 @@ class QueueActionsTests(unittest.TestCase):
             self.editor.load_document_text("1. e4 Qz7 2. d4 Rte1")
             self.assertEqual(7, built.call_count, "uma linha, uma vez")
 
+    def wait_for_the_book(self) -> None:
+        deadline = time.monotonic() + 20
+        while not self.editor.analysis.is_complete and time.monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertTrue(self.editor.analysis.is_complete)
+
+    def test_a_move_read_from_the_continuation_waits_for_review(self):
+        """Antes nascia aceito, enquanto o editor o pintava de amarelo (Fase 99)."""
+        self.editor.load_document_text(DEDUCED)
+        self.wait_for_the_book()
+
+        found = [(r.raw_text, r.interpretation, r.proposal, r.action) for r in self.panel.visible_records]
+        self.assertEqual([("Bc4", DOUBTFUL_MOVE, "Bb5", ReviewAction.PENDING)], found)
+        self.queued_in_place()
+
+    def test_accepting_it_writes_the_reading_and_it_leaves_the_queue(self):
+        self.editor.load_document_text(DEDUCED)
+        self.wait_for_the_book()
+
+        self.panel.accept_requested_signal.emit(self.panel.visible_records[:1])
+
+        self.assertEqual(DEDUCED.replace("Bc4", "Bb5"), self.editor.document_text())
+        self.assertEqual([], self.queue())
+
+    def test_the_doubt_of_a_game_away_from_the_cursor_is_queued_too(self):
+        book = f'[Event "A"]\n\n1. d4 d5 1-0\n\n[Event "B"]\n\n{DEDUCED} 0-1\n'
+        self.editor.load_document_text(book)
+        self.wait_for_the_book()
+        self.editor.reparse_now()
+
+        self.assertIn(("Bc4", "Bb5"), [(r.raw_text, r.proposal) for r in self.panel.visible_records])
+        self.queued_in_place()
+
+    def test_a_saved_project_asks_again_for_the_move_it_took_as_read(self):
+        """O registro gravado antes desta fase dizia aceito sozinho; a analise de agora pede revisao."""
+        project = Project(raw_text=DEDUCED)
+        project.state.recognition_records = build_recognition_records(DEDUCED)
+        self.window.session.switch_to(project)
+        self.wait_for_the_book()
+        self.editor.reparse_now()
+
+        self.assertEqual(["Bc4"], self.queue())
+
     def test_a_decision_is_not_reported_as_lost_after_the_edit(self):
         self.editor.load_document_text("1. e4 Qz7 2. d4 Bx99")
 
@@ -139,12 +185,6 @@ class LargeBookQueueTests(QueueActionsTests):
         patcher = mock.patch("pgn_live_editor.ui.controllers.review.MAX_FULL_INVENTORY_CHARS", 10)
         patcher.start()
         self.addCleanup(patcher.stop)
-
-    def wait_for_the_book(self) -> None:
-        deadline = time.monotonic() + 20
-        while not self.editor.analysis.is_complete and time.monotonic() < deadline:
-            QTest.qWait(10)
-        self.assertTrue(self.editor.analysis.is_complete)
 
     def test_the_queue_has_only_what_asks_for_review_with_its_page_and_game(self):
         self.editor.load_document_text(self.GAMES)

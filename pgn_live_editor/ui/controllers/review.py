@@ -21,7 +21,7 @@ from ...core.record_origin import trace_origins
 from ...core.review_queue import accept_identical, reject_rule
 from ...core.revision import SpanRef
 from ...core.substitutions import LAYER_PROJECT, SCOPE_TOKEN
-from ...core.suspects import book_records, is_partial, reconcile_partial, suspects_of
+from ...core.suspects import book_records, doubtful_readings, is_partial, reconcile_partial, suspects_of
 from ...core.text_ops import OperationResult, TextEdit
 from ...services.dictionary_service import DictionaryService, notation_locales
 from ..dictionary_dialog import DictionaryDialog
@@ -66,7 +66,7 @@ class ReviewController(Controller):
             # guardadas ficam como estao: e contra elas que a fila vai reconciliar.
             self.panel.show_preparing()
             return
-        fresh = self._large_book_records(analysis) if large else build_recognition_records(text)
+        fresh = self._large_book_records(analysis) if large else self._full_records(analysis)
         if large or is_partial(previous):
             records, orphans = reconcile_partial(fresh, previous, text)
         else:
@@ -77,6 +77,16 @@ class ReviewController(Controller):
             listed = ", ".join(sorted({orphan.raw_text for orphan in orphans}))
             self.window.report(f"{len(orphans)} decisão(ões) de revisão sem o trecho no texto: {listed}")
         self.panel.set_records(self.state.recognition_records)
+
+    @staticmethod
+    def _full_records(analysis) -> list[RecognitionRecord]:
+        """Um registro por token; o lance lido sem certeza vem dos resumos das partidas ja lidas."""
+        doubtful: dict[tuple[int, int], str] = {}
+        for segment in analysis.segments:
+            digest = analysis.digests.get(segment.index)
+            if digest is not None:
+                doubtful.update(doubtful_readings(digest.suspects, segment.raw_offset))
+        return build_recognition_records(analysis.raw_text, doubtful=doubtful)
 
     @staticmethod
     def _large_book_records(analysis) -> list[RecognitionRecord]:

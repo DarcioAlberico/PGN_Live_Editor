@@ -6,9 +6,15 @@ import unittest
 
 import _isolation  # noqa: F401
 
-from pgn_live_editor.core.recognition_record import RecognitionRecord, ReviewAction, build_recognition_records
+from pgn_live_editor.core.recognition_record import (
+    DOUBTFUL_MOVE,
+    RecognitionRecord,
+    ReviewAction,
+    build_recognition_records,
+)
 from pgn_live_editor.core.suspects import book_records, is_partial, is_suspect, reconcile_partial
 from pgn_live_editor.services.parse_worker import ParsePipeline
+from pgn_live_editor.ui.controllers.review import ReviewController
 
 BOOK = (
     '[Event "A"]\n\n{ PDF livro.pdf - página 3 } 1. e4 Qz7 2. d4 Bx99 1-0\n\n'
@@ -61,6 +67,35 @@ class SuspectsTests(unittest.TestCase):
         self.assertFalse(pipeline.analyze(BOOK).is_complete)
         pipeline.analyze_all(BOOK)
         self.assertTrue(pipeline.analyze(BOOK).is_complete)
+
+    def test_the_move_read_without_certainty_is_a_suspect_with_the_same_identity(self):
+        """O livro grande e o pequeno dao ao lance deduzido o mesmo registro (Fase 99)."""
+        # O `Bc4` da partida C e lido com certeza; so o da D e deduzido pelos lances seguintes.
+        text = (
+            BOOK
+            + '\n[Event "C"]\n\n1. e4 e5 2. Bc4 Nf6 1-0\n'
+            + '\n[Event "D"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 a6 4. Bxc6 dxc6 1-0\n'
+        )
+        pipeline = ParsePipeline()
+        pipeline.analyze_all(text)
+        whole = [record for record in ReviewController._full_records(pipeline.analyze(text)) if is_suspect(record)]
+
+        found = partial(text)
+
+        doubts = [(r.raw_text, r.proposal, r.action) for r in found if r.interpretation == DOUBTFUL_MOVE]
+        self.assertEqual([("Bc4", "Bb5", ReviewAction.PENDING)], doubts)
+        self.assertEqual(
+            [(r.source_id, r.interpretation, r.source.start, r.proposal) for r in whole],
+            [(r.source_id, r.interpretation, r.source.start, r.proposal) for r in found],
+        )
+        self.assertTrue(is_partial(found))
+
+    def test_the_move_read_without_certainty_in_a_variation_is_a_suspect_too(self):
+        text = "1. e4 e5 2. Nf3 Nc6 3. d4 (3. Bc4 a6 4. Bxc6 dxc6) 3... exd4 1-0\n"
+
+        found = [(r.raw_text, r.proposal) for r in partial(text) if r.interpretation == DOUBTFUL_MOVE]
+
+        self.assertEqual([("Bc4", "Bb5")], found)
 
     def test_only_the_list_without_automatic_tokens_is_partial(self):
         self.assertTrue(is_partial(partial(BOOK)))

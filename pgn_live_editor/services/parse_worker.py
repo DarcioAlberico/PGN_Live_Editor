@@ -34,7 +34,7 @@ from ..core.game_splitter import (
     split_games,
 )
 from ..core.issues import Issue, count_by_severity
-from ..core.move_reading import move_kind
+from ..core.move_reading import move_kind, read_with_doubt
 from ..core.normalizer import LiveTextNormalizer
 from ..core.parser import GameAST, TolerantParser, iter_moves
 from ..core.pgn_headers import validate_headers
@@ -163,8 +163,18 @@ class SegmentDigest:
             move_count=analysis.move_count,
             error_count=counts["error"],
             warning_count=counts["warning"],
-            suspects=suspects_in(analysis.segment.body),
+            suspects=suspects_in(analysis.segment.body, doubtful_in(analysis)),
         )
+
+
+def doubtful_in(analysis: SegmentAnalysis) -> dict[tuple[int, int], str]:
+    """O trecho do SAN de cada lance lido sem certeza, relativo ao comeco da partida, e a leitura dele."""
+    offset = analysis.segment.raw_offset
+    return {
+        (move.san_start_index - offset, move.san_end_index - offset): move.display_san
+        for move in iter_moves(analysis.ast.moves)
+        if read_with_doubt(move)
+    }
 
 
 @dataclass

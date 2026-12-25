@@ -4,7 +4,8 @@ O inventario de `recognition_record` tem um registro por token: num livro de
 7 milhoes de caracteres sao 828 mil, dos quais 1 239 pedem revisao -- os outros
 nascem aceitos. Refaze-lo a cada analise trava a tela, e grava-lo leva mais de
 um minuto. Aqui ficam so os **suspeitos** (o token que o tokenizador nao
-reconheceu) e as marcas de pagina, que dizem de onde cada um veio.
+reconheceu e o lance que o parser leu sem certeza) e as marcas de pagina, que
+dizem de onde cada um veio.
 
 Eles saem de cada partida em separado, junto do resumo dela, na analise em
 segundo plano: editar uma partida nao rele as outras.
@@ -14,11 +15,12 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 
 from .header_patterns import PAGE_MARK_RE
 from .recognition_record import (
+    DOUBTFUL_MOVE,
     RecognitionRecord,
     align_records,
     build_recognition_records,
@@ -26,7 +28,7 @@ from .recognition_record import (
     record_id,
 )
 
-_SUSPECT = "MOVE_CANDIDATE"
+_SUSPECTS = frozenset({"MOVE_CANDIDATE", DOUBTFUL_MOVE})
 
 
 def is_suspect(record: RecognitionRecord) -> bool:
@@ -35,16 +37,28 @@ def is_suspect(record: RecognitionRecord) -> bool:
 
 
 def _wanted(kind: str, raw_text: str) -> bool:
-    return kind == _SUSPECT or PAGE_MARK_RE.search(raw_text) is not None
+    return kind in _SUSPECTS or PAGE_MARK_RE.search(raw_text) is not None
 
 
 def suspects_of(records: Iterable[RecognitionRecord]) -> list[RecognitionRecord]:
     return [record for record in records if is_suspect(record)]
 
 
-def suspects_in(body: str) -> tuple[RecognitionRecord, ...]:
-    """Os suspeitos de uma partida, com posicoes relativas ao comeco dela."""
-    return tuple(build_recognition_records(body, wanted=_wanted))
+def suspects_in(body: str, doubtful: Mapping[tuple[int, int], str] | None = None) -> tuple[RecognitionRecord, ...]:
+    """Os suspeitos de uma partida, com posicoes relativas ao comeco dela.
+
+    `doubtful`: os lances lidos sem certeza, nas mesmas posicoes, com a leitura do programa.
+    """
+    return tuple(build_recognition_records(body, wanted=_wanted, doubtful=doubtful))
+
+
+def doubtful_readings(records: Iterable[RecognitionRecord], offset: int = 0) -> dict[tuple[int, int], str]:
+    """O trecho de cada lance lido sem certeza, deslocado de `offset`, e a leitura do programa."""
+    return {
+        (record.source.start + offset, record.source.end + offset): record.normalized_text
+        for record in records
+        if record.interpretation == DOUBTFUL_MOVE
+    }
 
 
 def book_records(

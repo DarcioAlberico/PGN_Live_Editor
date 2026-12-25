@@ -19,7 +19,7 @@ from difflib import SequenceMatcher
 from enum import StrEnum
 from typing import Any
 
-from .tokenizer import PGNTokenizer
+from .tokenizer import PGNTokenizer, Token
 
 RECOGNITION_SCHEMA_VERSION = "3"
 
@@ -241,6 +241,11 @@ _CONFIDENCE = {
     "MOVE_CANDIDATE": "low",
 }
 
+#: O lance escrito como SAN que o parser leu sem certeza: corrigido abaixo do limiar ou
+#: deduzido pelos lances seguintes (`move_reading.read_with_doubt`). Nasce pendente, com a
+#: leitura do programa como proposta: aceitar grava a leitura no texto (Fase 99).
+DOUBTFUL_MOVE = "MOVE_DOUBT"
+
 
 def record_id(kind: str, raw_text: str, occurrence: int, analysis_version: str = RECOGNITION_SCHEMA_VERSION) -> str:
     """A identidade do token: o tipo, a grafia bruta e a ocorrencia no documento."""
@@ -252,11 +257,16 @@ def build_recognition_records(
     *,
     analysis_version: str = RECOGNITION_SCHEMA_VERSION,
     wanted: Callable[[str, str], bool] | None = None,
+    doubtful: Mapping[tuple[int, int], str] | None = None,
 ) -> list[RecognitionRecord]:
     """Um registro por token, com identidade estavel diante de edicoes em volta.
 
     `wanted(tipo, grafia bruta)` escolhe quais tokens viram registro; os outros
     continuam servindo de vizinho e contando ocorrencia.
+
+    `doubtful` leva o trecho `(inicio, fim)` de cada lance lido sem certeza a leitura
+    do programa; o token SAN ali vira `DOUBTFUL_MOVE`. Sem isso, a fila o dava como
+    aceito sozinho, enquanto o editor o pintava de amarelo.
 
     O texto vizinho e evidencia, nao identidade: entra em `previous`/`following`
     para diagnostico, mas o `source_id` usa so o tipo do token, a grafia bruta e
@@ -264,32 +274,43 @@ def build_recognition_records(
     """
     tokens = list(PGNTokenizer().tokenize(raw_text))
     document_hash = _digest(raw_text)
+    doubts = doubtful or {}
     records: list[RecognitionRecord] = []
     occurrences: dict[tuple[str, str], int] = {}
     for index, token in enumerate(tokens):
         raw_value = raw_text[token.start_index : token.end_index]
-        fingerprint = (token.type, raw_value)
+        kind, proposal, confidence, rule, candidates = _reading_of(token, doubts)
+        fingerprint = (kind, raw_value)
         occurrence = occurrences.get(fingerprint, 0)
         occurrences[fingerprint] = occurrence + 1
         if wanted is not None and not wanted(*fingerprint):
             continue
-        confidence = _CONFIDENCE.get(token.type, "medium")
         records.append(
             RecognitionRecord(
-                source_id=record_id(token.type, raw_value, occurrence, analysis_version),
+                source_id=record_id(kind, raw_value, occurrence, analysis_version),
                 raw_text=raw_value,
-                normalized_text=token.value,
-                interpretation=token.type,
+                normalized_text=proposal,
+                interpretation=kind,
                 confidence=confidence,
                 source=RecordSource(token.start_index, token.end_index, document_hash),
                 action=ReviewAction.PENDING if confidence == "low" else ReviewAction.ACCEPTED,
+                rule_id=rule,
                 analysis_version=analysis_version,
-                candidates=(token.value,) if token.type == "MOVE_CANDIDATE" else (),
+                candidates=candidates,
                 previous=tokens[index - 1].value if index else "<BOF>",
                 following=tokens[index + 1].value if index + 1 < len(tokens) else "<EOF>",
             )
         )
     return records
+
+
+def _reading_of(token: Token, doubts: Mapping[tuple[int, int], str]) -> tuple[str, str, str, str, tuple[str, ...]]:
+    """O tipo, a proposta, a confianca, a regra e os candidatos do registro de um token."""
+    reading = doubts.get((token.start_index, token.end_index)) if token.type == "SAN_MOVE" else None
+    if reading is not None:
+        return DOUBTFUL_MOVE, reading, "low", "leitura-incerta", (reading,)
+    candidates = (token.value,) if token.type == "MOVE_CANDIDATE" else ()
+    return token.type, token.value, _CONFIDENCE.get(token.type, "medium"), "tokenizer", candidates
 
 
 def reconcile_with_orphans(

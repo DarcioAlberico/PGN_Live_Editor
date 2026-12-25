@@ -392,6 +392,9 @@ Cada alerta tem quatro ações: **Aceitar correção** (grava no texto bruto), *
 **Aprender** (guarda a correção no dicionário do projeto) e **Ignorar**.
 `F8` percorre os alertas, `F4` aceita o selecionado, `F9` mostra/oculta o painel.
 
+O lance amarelo também fica pendente na fila de revisão, com o tipo `MOVE_DOUBT` para filtrar.
+Aceitar o item grava a leitura do programa no texto (`Bc4` vira `Bb5`), e o amarelo some.
+
 Prosa nunca e alterada: `chances`, `Cada`, `Chega` e `mate` continuam exatamente como você
 escreveu. A troca de letra de peça so acontece sobre um token com cara de lance **e** so se o
 resultado for legal na posição.
