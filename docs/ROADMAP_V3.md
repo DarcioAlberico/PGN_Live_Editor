@@ -116,6 +116,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 99 | O lance lido sem certeza fica pendente na fila, o alerta dele é aviso e o `.json` o marca | 3 commits | ✅ 2026-12-25 (branch `fase-99`) |
 | 100 | O xeque com "brancas ganham" (`Rd8++-`) é lido, e `7ª fila` não é lance | 2 commits | ✅ 2026-12-25 (branch `fase-100`) |
 | 101 | A variante sai do lance certo quando o número do livro não é o do tabuleiro | 2 commits | ✅ 2026-12-25 (branch `fase-101`) |
+| 103 | A variante escrita ao lado de outra, mas que sai de dentro dela, acha o lugar certo | 2 commits | ✅ 2026-12-25 (branch `fase-103`) |
 
 ---
 
@@ -4247,6 +4248,38 @@ de propósito.
 >   (`( 28...b5 29.a4 a6 30.Ng3? ) ( 30.axb5 ...`): a âncora só procura na linha de fora.
 > - O *Yusupov* traduzido chegou ao programa sem metade dos `)` (34 625 `(` e 18 262 `)`): o
 >   defeito é do arquivo, e o original em russo os tem.
+
+---
+
+## Fase 103 — A variante que sai de dentro da anterior
+
+> **Concluída em 2026-12-25**, no branch `fase-103` (2 commits). A 102 é de outra sessão.
+
+**Objetivo:** o livro escreve lado a lado duas variantes em que a segunda é alternativa a um lance
+**de dentro** da primeira: `( 28...b5 29.a4 a6 30.Ng3? ) ( 30.axb5 axb5 )`. A âncora só era
+procurada na linha de fora, que não tem a posição do 30: a segunda variante ia para o lance errado
+e os lances dela eram recusados.
+
+**O que mudou:**
+
+- **Âncora:** quando a linha de fora não joga a variante inteira com o número certo, a busca
+  continua dentro das variantes fechadas desde o último lance. A de dentro ganha se joga mais
+  lances, ou se joga os mesmos e é a única com o número certo. Um lance só com o número errado é
+  coincidência e não conta. O número só decide sozinho se a variante de dentro também abre com o
+  número certo.
+- **Edição:** promover uma variante dessas partia o parêntese ao meio (o texto dela está fora da
+  linha de que sai). Agora o programa recusa e diz o que fazer: *Reancorar a variante* no lance
+  dono, que antes respondia "já está neste lance", leva o texto para dentro.
+
+**Medição (48 projetos):** 15 387 → 15 008 recusas. Sumiram 392 e surgiram 13; 355 lances a mais
+são lidos e 236 mudaram de posição sem deixar de ser lidos. Por livro, sumiram: *Meu Sistema* 167,
+*100 Finais* 92, Hansen 65, *Stonewall* 49, Yusupov 17, partida-44 2.
+
+**Gabarito (PGN original do Yusupov):** nenhuma variante sai do lugar com a numeração certa ou só
+deslocada. Com a numeração estragada de propósito no meio, 183 → 192 de 1 767 no lance errado: é o
+preço da busca nova. Sem a conferência do número da variante de dentro seriam 218.
+
+**Limite:** não conferido por uma pessoa no programa aberto.
 
 ---
 
