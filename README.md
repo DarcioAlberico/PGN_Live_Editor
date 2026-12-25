@@ -396,6 +396,8 @@ Cada alerta tem quatro ações: **Aceitar correção** (grava no texto bruto), *
 O lance amarelo também fica pendente na fila de revisão, com o tipo `MOVE_DOUBT` para filtrar,
 e o alerta dele é aviso, mesmo quando a leitura saiu dos lances seguintes.
 Aceitar o item grava a leitura do programa no texto (`Bc4` vira `Bb5`), e o amarelo some.
+O lance em descritiva lido sem certeza entra do mesmo jeito, e aceitar grava descritiva
+(`P4C` vira `P4CR`).
 
 Prosa nunca e alterada: `chances`, `Cada`, `Chega` e `mate` continuam exatamente como você
 escreveu. A troca de letra de peça so acontece sobre um token com cara de lance **e** so se o

@@ -20,6 +20,8 @@ _app = QApplication.instance() or QApplication([])
 
 # `3. Bc4` nao deixa `4. Bxc6` legal; o unico bispo que deixa e o de `Bb5` (Fase 97).
 DEDUCED = "1. e4 e5 2. Nf3 Nc6 3. Bc4 a6 4. Bxc6 dxc6"
+# `P4C` pode ser `b4` ou `g4`; so `b4` deixa o `BXP` seguinte legal (Fase 102).
+TIED_DESCRIPTIVE = "1. P4R P4R 2. C3BR C3BR 3. P4C BXP"
 
 
 class QueueActionsTests(unittest.TestCase):
@@ -143,6 +145,29 @@ class QueueActionsTests(unittest.TestCase):
 
         self.assertEqual(DEDUCED.replace("Bc4", "Bb5"), self.editor.document_text())
         self.assertEqual([], self.queue())
+
+    def doubts(self) -> list[tuple[str, str, ReviewAction]]:
+        return [(r.raw_text, r.proposal, r.action) for r in self.panel.records if r.interpretation == DOUBTFUL_MOVE]
+
+    def test_a_descriptive_move_read_from_the_continuation_waits_with_its_writing(self):
+        """Antes era token nao reconhecido, e a proposta era o proprio `P4C` (Fase 102)."""
+        self.editor.load_document_text(TIED_DESCRIPTIVE)
+        self.wait_for_the_book()
+
+        self.assertEqual([("P4C", "P4CD", ReviewAction.PENDING)], self.doubts())
+        self.queued_in_place()
+
+    def test_accepting_it_writes_descriptive_and_it_leaves_the_queue(self):
+        self.editor.load_document_text(TIED_DESCRIPTIVE)
+        self.wait_for_the_book()
+        doubt = [r for r in self.panel.records if r.interpretation == DOUBTFUL_MOVE]
+
+        self.panel.accept_requested_signal.emit(doubt)
+        self.editor.reparse_now()
+        self.wait_for_the_book()
+
+        self.assertEqual(TIED_DESCRIPTIVE.replace("P4C", "P4CD"), self.editor.document_text())
+        self.assertEqual([], self.doubts())
 
     def test_the_doubt_of_a_game_away_from_the_cursor_is_queued_too(self):
         book = f'[Event "A"]\n\n1. d4 d5 1-0\n\n[Event "B"]\n\n{DEDUCED} 0-1\n'

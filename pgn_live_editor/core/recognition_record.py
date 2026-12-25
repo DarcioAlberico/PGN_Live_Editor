@@ -304,9 +304,14 @@ def build_recognition_records(
     return records
 
 
+#: Os tokens que a leitura pode ter lido sem certeza: o SAN e a descritiva (`P4C`), que o tokenizador
+#: deixa como candidato a lance.
+_READ_MOVES = frozenset({"SAN_MOVE", "MOVE_CANDIDATE"})
+
+
 def _reading_of(token: Token, doubts: Mapping[tuple[int, int], str]) -> tuple[str, str, str, str, tuple[str, ...]]:
     """O tipo, a proposta, a confianca, a regra e os candidatos do registro de um token."""
-    reading = doubts.get((token.start_index, token.end_index)) if token.type == "SAN_MOVE" else None
+    reading = doubts.get((token.start_index, token.end_index)) if token.type in _READ_MOVES else None
     if reading is not None:
         return DOUBTFUL_MOVE, reading, "low", "leitura-incerta", (reading,)
     candidates = (token.value,) if token.type == "MOVE_CANDIDATE" else ()

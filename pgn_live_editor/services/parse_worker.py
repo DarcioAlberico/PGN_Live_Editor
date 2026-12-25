@@ -168,10 +168,13 @@ class SegmentDigest:
 
 
 def doubtful_in(analysis: SegmentAnalysis) -> dict[tuple[int, int], str]:
-    """O trecho do SAN de cada lance lido sem certeza, relativo ao comeco da partida, e a leitura dele."""
+    """O trecho do lance lido sem certeza, relativo ao comeco da partida, e o que "Aceitar" grava nele.
+
+    O lance lido de descritiva grava descritiva (`P4C` -> `P4CR`, Fase 102); os outros, o SAN.
+    """
     offset = analysis.segment.raw_offset
     return {
-        (move.san_start_index - offset, move.san_end_index - offset): move.display_san
+        (move.san_start_index - offset, move.san_end_index - offset): move.candidates[0].replacement or move.display_san
         for move in iter_moves(analysis.ast.moves)
         if read_with_doubt(move)
     }
