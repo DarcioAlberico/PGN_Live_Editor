@@ -111,6 +111,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 94 | A regra aprendida vale também quando a notação é de outro idioma | 2 commits | ↩️ 2026-12-24, desfeita na Fase 95 |
 | 95 | A regra aprendida vale no idioma da linha em que o lance foi lido; sai a opção "Dicionário OCR" | 6 commits | ✅ 2026-12-24 (branch `fase-95`) |
 | 96 | A fila de revisão no livro grande, e os botões dela no trecho certo | 3 commits | ✅ 2026-12-24 (branch `fase-96`) |
+| 97 | O lance deduzido pela continuação fica amarelo, e a exportação do livro avisa dele | 2 commits | ✅ 2026-12-25 (branch `fase-97`) |
 
 ---
 
@@ -1696,9 +1697,10 @@ desde as Fases 37 e 39.
 > O que ficou aberto — decisões do dono, achadas pelos agentes:
 > - **Exportação:** o payload estrutural (`export_service`, versão 1) segue marcando só
 >   `needs_review`; para ferramenta externa ver a regra inteira seria chave nova, com a versão
->   subindo. A exportação do **livro** não avisa de lance duvidoso nenhum, nem de
->   `needs_review`. O laudo gravado ao lado do arquivo não registra os lances confirmados. No
->   editor, o lance lido pela continuação sai verde ("corrigido"), não amarelo.
+>   subindo. ~~A exportação do **livro** não avisa de lance duvidoso nenhum, nem de
+>   `needs_review`.~~ (Fase 97.) O laudo gravado ao lado do arquivo não registra os lances
+>   confirmados. ~~No editor, o lance lido pela continuação sai verde ("corrigido"), não
+>   amarelo.~~ (Fase 97.)
 > - **Diagramas:** dois diagramas da mesma posição deixam `{[#]} {[#]}` no mesmo lance; a
 >   conferência fica no **primeiro** lance que confere (numa repetição, a primeira); o
 >   diagrama que nunca confere mantém o `[#]` onde o texto o pôs.
@@ -3034,8 +3036,8 @@ adiante, saía com duas marcas (`{[#]} 1... e5 2. Nf3 {[#]} Nc6`).
 > O que ficou aberto, do mesmo levantamento:
 > - `services/worker_host.run_process` não fecha o pipe de stderr do filho, e se a leitura
 >   falha no meio o filho segue rodando (o teste mostra `ResourceWarning`).
-> - A exportação do livro não avisa de lance duvidoso; no editor, o lance lido pela
->   continuação sai verde, não amarelo (Fase 42).
+> - ~~A exportação do livro não avisa de lance duvidoso; no editor, o lance lido pela
+>   continuação sai verde, não amarelo (Fase 42).~~ Feito na Fase 97.
 
 ## Fase 78 — A linha de comando
 
@@ -4061,6 +4063,43 @@ A Fase 85 deixou aberto: texto com mais de 500 mil caracteres não tem fila de r
 > - Abaixo do limite continua o inventário completo: perto de 500 mil caracteres, refazê-lo leva
 >   uns 2 s a cada análise.
 > - Na fila de um livro grande, os filtros não mostram o que o programa aceitou sozinho.
+
+---
+
+## Fase 97 — O lance deduzido pela continuação
+
+A Fase 42 deixou aberto: no editor, o lance lido pela continuação sai verde ("corrigido"), não
+amarelo, e a exportação do livro não avisa de lance duvidoso nenhum.
+
+**Medição** (os 192 projetos que abrem nesta máquina):
+
+- **1 037 lances deduzidos**, em 149 projetos, contra 66 corrigidos abaixo do limiar. Todos
+  saíam verdes, como uma correção certa de OCR.
+- **A dedução troca o lance:** o livro diz `c3`, a partida leva `f5`; diz `Rh8`, leva `Rf3`. É o
+  lance da mesma peça que deixa os dois seguintes legais (`parser._apply_contextual_reading`).
+- **A exportação de uma partida já perguntava** por eles (`read_with_doubt`, Fase 42). A do
+  livro, na janela e no `exportar` da linha de comando, os levava ao arquivo calada.
+
+**Decisão do dono:** amarelo, a cor de "por conferir"; e a exportação do livro avisa, sem
+impedir.
+
+> **Feita em 2026-12-25; 2 commits de código e testes.**
+>
+> - **A cor** (`move_kind`, em `core/move_reading`) sai de `read_with_doubt`. O realce do editor
+>   e a árvore tinham cada um a sua cópia da regra, e agora usam a mesma.
+> - **A exportação do livro:** `BookExportReport.doubtful` nomeia, por partida, cada lance como
+>   `texto -> SAN`. Não entra em `ok`: o arquivo sai igual, e a janela pergunta "Salvar assim
+>   mesmo?" no livro num arquivo e numa partida por arquivo. O `exportar` diz o mesmo no resumo,
+>   em todo formato, e o `--json` traz `leituras_por_conferir`. README e skill do agente
+>   atualizados.
+> - **Ponta a ponta:** o `exportar` de *Meu Sistema* avisa de 4 lances em 3 partidas
+>   (`f5 -> b5`, `Rbd8 -> Rb5`, `g5 -> h5`, `a4 -> b4`); o HTML também. O projeto não foi tocado.
+> - **Testes:** 11 novos; os 13 defeitos plantados reprovam. Suíte 3 088, portões verdes.
+>
+> O que ficou aberto:
+> - O alerta do lance deduzido continua `info` (`AUTO_CORRECTED`), e a fila de revisão o trata
+>   como aceito sozinho: o amarelo está no editor e na árvore, não na contagem de pendentes.
+> - O payload estrutural (`.json`) segue marcando só `needs_review`.
 
 ---
 
