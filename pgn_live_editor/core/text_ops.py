@@ -576,6 +576,12 @@ def promote_variation(text: str, ast: GameAST, owner: MoveNode, variation_index:
         return OperationResult([], problem)
     open_index, close_index = owner.variations[variation_index].span
     anchor_after = owner.variations[variation_index].anchor_after
+    if _written_outside_its_line(text, owner, open_index):
+        return OperationResult(
+            [],
+            "Esta variante está escrita fora da linha de que ela sai: "
+            f"use Reancorar a variante em '{owner.raw_text}' antes de promovê-la.",
+        )
 
     variation_body = text[open_index + 1 : close_index - 1].strip()
     if not variation_body:
@@ -680,10 +686,20 @@ def _span_problem(owner: MoveNode, variation_index: int) -> str:
     return "Variante sem parentese de fechamento." if close_index <= open_index else ""
 
 
+def _written_outside_its_line(text: str, owner: MoveNode, open_index: int) -> bool:
+    """O `)` da linha do lance dono fecha antes de a variante abrir?
+
+    O livro escreve `( 3...Nf6 4.O-O Nxe4 5.d4 ) ( 5.Re1 )`, e a segunda sai de dentro da primeira
+    (`TolerantParser._anchor_in_closed_variations`). O trecho entre o dono e ela nao e mais uma
+    linha so: troca-lo de lugar partia o parentese ao meio.
+    """
+    return scope_end(text, owner.san_end_index) < open_index
+
+
 def _reanchor_problem(text: str, owner: MoveNode, variation_index: int, new_owner: MoveNode, anchor_after: bool) -> str:
     """Por que a variante nao pode ir para `new_owner`; vazio se pode."""
     open_index, close_index = owner.variations[variation_index].span
-    if new_owner is owner:
+    if new_owner is owner and not _written_outside_its_line(text, owner, open_index):
         return "A variante já esta neste lance."
     if open_index <= _anchor_point(text, new_owner, anchor_after) <= close_index:
         return "Não da para pendurar a variante nela mesma."

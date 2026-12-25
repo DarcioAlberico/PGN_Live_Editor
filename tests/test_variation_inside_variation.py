@@ -10,6 +10,7 @@ import chess
 from pgn_live_editor.core.move_tree import pgn_line
 from pgn_live_editor.core.normalizer import LiveTextNormalizer
 from pgn_live_editor.core.parser import TolerantParser, iter_moves
+from pgn_live_editor.core.text_ops import apply_edits, promote_variation, reanchor_variation
 from pgn_live_editor.core.tokenizer import PGNTokenizer
 
 MAIN = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6"
@@ -112,6 +113,31 @@ class AnchorInsideTheClosedVariationTests(unittest.TestCase):
         first = owner.variations[0]
         alternatives = {move.san: [line[0].san for line in lines] for move, lines in pgn_line(first)}
         self.assertEqual(["Re1"], alternatives["d4"])
+
+
+class EditingTheSecondVariationTests(unittest.TestCase):
+    TEXT = f"{MAIN} {FIRST} (5.Re1 Nd6 6.Nxe5) 4.Ba4 Nf6"
+
+    def test_promoting_it_refuses_instead_of_breaking_the_parentheses(self):
+        game = parse(self.TEXT)
+        owner, index = owner_of(game, "Re1")
+        result = promote_variation(self.TEXT, game, owner, index)
+        self.assertEqual([], result.edits)
+        self.assertIn("fora", result.message)
+
+    def test_a_variation_written_inside_is_still_promoted(self):
+        text = f"{MAIN} (3...Nf6 4.O-O Nxe4 5.d4 (5.Re1 Nd6) 5...Nd6) 4.Ba4 Nf6"
+        game = parse(text)
+        promoted = apply_edits(text, promote_variation(text, game, *owner_of(game, "Re1")).edits)
+        self.assertIn("Nxe4 5.Re1 Nd6 (5.d4 5...Nd6))", promoted)
+        self.assertEqual([], rejected(parse(promoted)))
+
+    def test_it_can_be_moved_inside_by_reanchoring_to_the_same_move(self):
+        game = parse(self.TEXT)
+        owner, index = owner_of(game, "Re1")
+        moved = apply_edits(self.TEXT, reanchor_variation(self.TEXT, owner, index, owner).edits)
+        self.assertIn("Nxe4 (5. Re1 Nd6 6.Nxe5) 5.d4 Nd6)", moved)
+        self.assertEqual([], rejected(parse(moved)))
 
 
 if __name__ == "__main__":
