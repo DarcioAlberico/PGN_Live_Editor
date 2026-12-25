@@ -16,7 +16,7 @@ from ...core.recognition_record import (
     reconcile_with_orphans,
 )
 from ...core.record_origin import trace_origins
-from ...core.review_queue import accept_identical, apply_batch_action, reject_rule
+from ...core.review_queue import accept_identical, reject_rule
 from ...core.revision import SpanRef
 from ...core.substitutions import LAYER_PROJECT, SCOPE_TOKEN
 from ...core.text_ops import OperationResult, TextEdit
@@ -158,14 +158,11 @@ class ReviewController(Controller):
             self.panel.set_records(records)
 
     def accept_records(self, selected: list[RecognitionRecord]):
-        records, changed = accept_identical(self.state.recognition_records, {item.source_id for item in selected})
+        _records, changed = accept_identical(self.state.recognition_records, {item.source_id for item in selected})
         if not changed:
             self.window.report("Aceitação em lote cancelada: as propostas não são idênticas.")
             return
-        spans = [item for item in selected if item.source.end > item.source.start]
-        edits = [TextEdit(item.source.start, item.source.end, item.proposal) for item in spans]
-        self.editor.apply_operation(OperationResult(edits, "Correções idênticas aceitas."))
-        self._store(records, changed)
+        self._edit_text([(item, item.proposal) for item in selected], "Correções idênticas aceitas.")
 
     def reject_rule(self, rule_id: str):
         records, changed = reject_rule(self.state.recognition_records, rule_id)
@@ -174,14 +171,22 @@ class ReviewController(Controller):
             self.window.report(f"{changed} proposta(s) da regra '{rule_id}' rejeitada(s).")
 
     def comment_records(self, selected: list[RecognitionRecord]):
-        ids = {item.source_id for item in selected}
-        records, changed = apply_batch_action(self.state.recognition_records, ids, ReviewAction.COMMENTED)
+        self._edit_text([(item, "{" + item.raw_text + "}") for item in selected], "Itens transformados em comentário.")
+
+    def _edit_text(self, changes: list[tuple[RecognitionRecord, str]], message: str) -> None:
+        """Troca cada item da fila no texto; a decisao **e** o texto novo.
+
+        A edicao reanalisa na hora e a fila volta com as posicoes de agora.
+        Regravar os registros de antes punha as posicoes velhas no lugar delas,
+        e o gesto seguinte cortava o texto no lugar errado.
+        """
         text = self.editor.document_text()
-        spans = [(item.source.start, item.source.end) for item in selected if 0 <= item.source.start < item.source.end]
-        if spans:
-            edits = [TextEdit(start, end, "{" + text[start:end] + "}") for start, end in spans]
-            self.editor.apply_operation(OperationResult(edits, "Itens transformados em comentário."))
-        self._store(records, changed)
+        if any(text[item.source.start : item.source.end] != item.raw_text for item, _new in changes):
+            self.editor.reparse_now()
+            self.window.report("O texto mudou desde a análise; a fila foi refeita. Escolha o item de novo.")
+            return
+        edits = [TextEdit(item.source.start, item.source.end, new) for item, new in changes]
+        self.editor.apply_operation(OperationResult(edits, message))
 
     # ------------------------------------------------------------------
     # Alertas
