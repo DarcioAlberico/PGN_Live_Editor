@@ -148,7 +148,8 @@ class LiveTextNormalizer:
     SYMBOL_PATTERNS: tuple[tuple[str, str], ...] = (
         (r"\b0-0-0\b", "O-O-O"),
         (r"\b0-0\b", "O-O"),
-        (r"(?<=[a-h1-8QRBNO])\+\+", "#"),
+        # `Rd8++-` nao e mate: e o xeque e o `+-` de "brancas ganham".
+        (r"(?<=[a-h1-8QRBNO])\+\+(?!-)", "#"),
         (r"=/\+", "⩱"),
         (r"\+/=", "⩲"),
         (r"-/\+", "∓"),

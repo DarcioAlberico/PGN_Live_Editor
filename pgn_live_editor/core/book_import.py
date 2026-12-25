@@ -116,6 +116,10 @@ _RESULT = rf"(?<![\w./-])(?:{alternation(VALID_RESULTS)})(?![\w/-])"
 _MOVE_NUMBER = r"\d{1,3}\s*\.(?:\s*\.)*"
 
 
+#: O xeque, o mate e o xeque duplo (`++`). Em `Rd8++-` a borda do atomo devolve o segundo `+` ao `+-`.
+_CHECK = r"(?:\+\+|[+#])?"
+
+
 def _piece_letters(locale: str) -> str:
     """As letras de peca do idioma, prontas para um `[...]` de `re`.
 
@@ -256,8 +260,8 @@ def _token_re(locale: str) -> re.Pattern[str]:
         # `e1` mais marca de novidade. A fila de chegada e o que separa as duas,
         # e ela vive num lugar so, em `candidates.PAWN_TO_LAST_RANK`, com os
         # outros dois leitores dela: `Re8N` tem letra de peca, e segue novidade.
-        rf"{PAWN_TO_LAST_RANK}[{pieces}][+#]?"
-        rf"|[{pieces}]?[a-h]?[1-8]?x?[a-h][1-8](?:=[{pieces}])?[+#]?"
+        rf"{PAWN_TO_LAST_RANK}[{pieces}]{_CHECK}"
+        rf"|[{pieces}]?[a-h]?[1-8]?x?[a-h][1-8](?:=[{pieces}])?{_CHECK}"
         r"|[O0]-[O0]-[O0][+#]?"
         r"|[O0]-[O0][+#]?"
     )
