@@ -22,7 +22,8 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 
-from .parser import GameAST, MoveNode
+from .move_reading import move_kind
+from .parser import GameAST
 from .tree_walk import Line, move_label
 
 #: Quantos lances aparecem na previa de uma variante recolhida.
@@ -92,16 +93,6 @@ class VariationItem:
         return " ".join(self.moves[0].comments_before) if self.moves else ""
 
 
-def _kind_of(move: MoveNode) -> str:
-    if not move.is_valid:
-        return "error"
-    if move.needs_review:
-        return "review"
-    if move.corrected_san:
-        return "fixed"
-    return "valid"
-
-
 def build_pgn_tree(ast: GameAST) -> list[MoveItem]:
     """Os lances da linha principal, cada um com as suas variantes."""
     return _items_of(Line(ast.moves))
@@ -121,7 +112,7 @@ def _items_of(line: Line) -> list[MoveItem]:
             node_id=line.node_id(move_index),
             start_index=move.start_index,
             end_index=move.end_index,
-            kind=_kind_of(move),
+            kind=move_kind(move),
             nags="".join(move.nags),
             comments_before=tuple(comment for comment in move.comments_before if comment),
             comments_after=tuple(comment for comment in move.comments_after if comment),

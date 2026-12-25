@@ -381,7 +381,7 @@ O painel de alertas na parte de baixo mostra tudo que o parser fez com o texto:
 |---|---|
 | azul | lance entendido sem nenhuma dúvida |
 | verde sublinhado | corrigido com alta confiança (ex.: `Cf3` -> `Nf3`, `4Jf3` -> `Nf3`) |
-| amarelo pontilhado | corrigido **em caráter provisorio** -- precisa de conferência |
+| amarelo pontilhado | corrigido **em caráter provisorio**, ou deduzido pelos lances seguintes em vez do que está escrito (o livro diz `Bc4`, a partida leva `Bb5`) -- precisa de conferência |
 | vermelho ondulado | não reconhecido; nenhum lance foi aplicado |
 
 Cada alerta tem quatro ações: **Aceitar correção** (grava no texto bruto), **Virar comentário**,

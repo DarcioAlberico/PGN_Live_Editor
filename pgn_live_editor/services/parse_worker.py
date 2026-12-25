@@ -34,6 +34,7 @@ from ..core.game_splitter import (
     split_games,
 )
 from ..core.issues import Issue, count_by_severity
+from ..core.move_reading import move_kind
 from ..core.normalizer import LiveTextNormalizer
 from ..core.parser import GameAST, TolerantParser, iter_moves
 from ..core.pgn_headers import validate_headers
@@ -116,15 +117,7 @@ def highlight_spans(ast: GameAST) -> tuple[tuple[int, int, str, int], ...]:
     def walk(moves: list, depth: int):
         for move in moves:
             if move.start_index >= 0 and move.end_index > move.start_index:
-                if not move.is_valid:
-                    kind = "error"
-                elif move.needs_review:
-                    kind = "review"
-                elif move.corrected_san:
-                    kind = "fixed"
-                else:
-                    kind = "valid"
-                spans.append((move.start_index, move.end_index, kind, depth))
+                spans.append((move.start_index, move.end_index, move_kind(move), depth))
 
             for variation in move.variations:
                 walk(variation, depth + 1)

@@ -22,6 +22,7 @@ from pgn_live_editor.core.pgn_tree import (  # noqa: E402
     find_move_at,
 )
 from pgn_live_editor.core.tokenizer import PGNTokenizer  # noqa: E402
+from pgn_live_editor.services.parse_worker import highlight_spans  # noqa: E402
 from pgn_live_editor.ui.editor_panel import EditorPanel  # noqa: E402
 from pgn_live_editor.ui.theme import color_for_depth  # noqa: E402
 
@@ -132,10 +133,12 @@ class CursorSyncTests(unittest.TestCase):
 class KindTests(unittest.TestCase):
     """A mesma classificacao do realce do editor, lance a lance."""
 
-    def kinds(self, text: str, locale: str) -> list[str]:
+    def parse(self, text: str, locale: str):
         normalized = LiveTextNormalizer(locale=locale).normalize_with_mapping(text)
-        ast = TolerantParser(locale=locale).parse(PGNTokenizer().tokenize(normalized))
-        return [item.kind for item in build_pgn_tree(ast)]
+        return TolerantParser(locale=locale).parse(PGNTokenizer().tokenize(normalized))
+
+    def kinds(self, text: str, locale: str) -> list[str]:
+        return [item.kind for item in build_pgn_tree(self.parse(text, locale))]
 
     def test_a_translated_move_is_fixed_and_a_doubtful_reading_asks_for_review(self):
         """`Cf3` e so o cavalo em portugues; `C3B` serve aos dois cavalos, e a escolha e duvidosa."""
@@ -144,6 +147,26 @@ class KindTests(unittest.TestCase):
 
     def test_an_impossible_move_is_an_error(self):
         self.assertEqual(["valid", "valid", "error"], self.kinds("1.e4 e5 2.Qxh8", "en"))
+
+    def test_a_move_read_from_the_continuation_asks_for_review(self):
+        """O livro diz `Bc4`, e a partida leva `Bb5`: so ele deixa `a6` e `Bxc6` legais.
+
+        O SAN nao saiu do que esta escrito, e sim do que vem depois. Saia verde, como a
+        traducao certa de `Cf3`; agora fica amarelo, como a leitura duvidosa.
+        """
+        self.assertEqual("review", self.kinds("1.e4 e5 2.Nf3 Nc6 3.Bc4 a6 4.Bxc6 dxc6", "en")[4])
+
+    def test_a_tie_broken_by_the_continuation_asks_for_review(self):
+        """`C3B` e c3 ou f3; quem escolhe f3 e o `BXC` de depois, com confianca acima do limiar."""
+        self.assertEqual("review", self.kinds("1. d4 d5 2. a3 Bg4 3. C3B, BXC", "pt")[4])
+
+    def test_the_editor_paints_the_same_kind_as_the_tree(self):
+        """O realce do editor e a arvore tinham cada um a sua copia da regra."""
+        for text in ("1.e4 e5 2.Nf3 Nc6 3.Bc4 a6 4.Bxc6 dxc6", "1. d4 d5 2. a3 Bg4 3. C3B, BXC", "1.e4 e5 2.Qxh8"):
+            with self.subTest(text=text):
+                ast = self.parse(text, "pt")
+                painted = [kind for _start, _end, kind, _depth in highlight_spans(ast)]
+                self.assertEqual([item.kind for item in build_pgn_tree(ast)], painted)
 
 
 class PanelTests(unittest.TestCase):
