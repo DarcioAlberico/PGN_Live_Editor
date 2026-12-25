@@ -442,7 +442,8 @@ class ContinuationTieTests(unittest.TestCase):
         self.assertEqual(["Nf3", "Nc3"], [candidate.san for candidate in ast.moves[0].candidates])
         (first, *_) = codes(ast, AUTO_CORRECTED)
         self.assertEqual("N-B3", first.raw_text)
-        self.assertEqual([], [issue for issue in ast.issues if issue.severity != "info"])
+        # So o aviso da propria leitura: ela saiu do lance seguinte (Fase 99).
+        self.assertEqual([(AUTO_CORRECTED, "N-B3")], [(i.code, i.raw_text) for i in ast.issues if i.severity != "info"])
 
     def test_two_readings_at_the_confidence_floor_still_dispute_the_tie(self):
         # `N-KBS` e fileira ilegivel: `N-KB5` e `N-KB3` sao as duas leituras, e
@@ -453,7 +454,10 @@ class ContinuationTieTests(unittest.TestCase):
 
         self.assertEqual(["Nf5", "gxf5"], sans(ast.moves))
         self.assertIn("continuação", ast.moves[0].candidates[0].source)
-        self.assertEqual([], [issue for issue in ast.issues if issue.severity != "info"])
+        # So o aviso da propria leitura: ela saiu do lance seguinte (Fase 99).
+        self.assertEqual(
+            [(AUTO_CORRECTED, "N-KBS")], [(i.code, i.raw_text) for i in ast.issues if i.severity != "info"]
+        )
 
     def test_a_continuation_that_fits_both_readings_does_not_decide(self):
         # `P-Q3` e legal com o cavalo em c3 e em f3: a duvida continua, e o
@@ -506,7 +510,8 @@ class ContinuationLookaheadTests(unittest.TestCase):
 
         self.assertEqual(["Nf3", "Bxf3"], sans(ast.moves))
         self.assertIn("continuação", ast.moves[0].candidates[0].source)
-        self.assertEqual([], [issue for issue in ast.issues if issue.severity != "info"])
+        # So o aviso da propria leitura: ela saiu do lance seguinte (Fase 99).
+        self.assertEqual([(AUTO_CORRECTED, "N-B3")], [(i.code, i.raw_text) for i in ast.issues if i.severity != "info"])
 
     def test_a_reading_that_only_the_third_move_would_decide_stays_in_doubt(self):
         # `BxN` so vem no terceiro lance seguinte. A prova olha dois: o lance

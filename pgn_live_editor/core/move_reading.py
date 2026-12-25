@@ -15,15 +15,7 @@ texto nem de `TextEdit`.
 
 from __future__ import annotations
 
-from .parser import MoveNode
-
-#: Como o parser marca a leitura que ele **inferiu** da partida, em vez de
-#: le-la do que esta escrito: o conserto pela continuacao
-#: (`parser._apply_contextual_reading`) e o desempate entre leituras
-#: igualmente provaveis (`parser._break_tie_by_continuation`). As duas valem
-#: `CONTINUATION_CONFIDENCE`, e o comentario dela no parser diz por que: "a
-#: continuacao e evidencia forte, mas continua sendo inferencia".
-_INFERRED_READING_MARKS = ("contexto", "continuação")
+from .parser import MoveNode, is_inferred
 
 
 def read_with_doubt(move: MoveNode) -> bool:
@@ -37,8 +29,7 @@ def read_with_doubt(move: MoveNode) -> bool:
     """
     if move.needs_review:
         return True
-    best = move.candidates[0] if move.candidates else None
-    return best is not None and any(mark in best.source for mark in _INFERRED_READING_MARKS)
+    return bool(move.candidates) and is_inferred(move.candidates[0])
 
 
 def move_kind(move: MoveNode) -> str:

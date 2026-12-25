@@ -132,6 +132,19 @@ class VerifyTests(TempDirTest):
         self.assertIn("Qd7", problem["candidatos"])
         self.assertEqual(payload["alertas"]["error"], sum(p["severidade"] == "error" for p in payload["problemas"]))
 
+    def test_a_move_deduced_from_the_next_moves_counts_as_a_warning_and_exits_ok(self):
+        """Era nota, fora das suspeitas; aviso continua sem mudar o codigo de saida (Fase 99)."""
+        source = self.write("a.txt", DEDUCED_GAME)
+
+        code, out, _err = run("verificar", str(source), "--json")
+
+        self.assertEqual(cli.EXIT_OK, code)
+        payload = json.loads(out)
+        self.assertEqual({"error": 0, "warning": 1, "info": 0}, payload["alertas"])
+        self.assertEqual(
+            ("AUTO_CORRECTED", "Bc4"), (payload["problemas"][0]["codigo"], payload["problemas"][0]["texto"])
+        )
+
     def test_json_carries_what_an_agent_needs_to_act_on_the_finding(self):
         source = self.write("duas.pgn", TWO_GAMES)
 

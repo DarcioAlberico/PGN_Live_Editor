@@ -85,8 +85,23 @@ SEPARATOR_NEIGHBOURS = {"SAN_MOVE", "MOVE_CANDIDATE", "MOVE_NUMBER", "NAG", "NUL
 # `N-B3 ... N-Q2`; mais que isso encarece a analise sem ganho visivel.
 LOOKAHEAD_PLIES = 2
 # Abaixo de `CONFIDENCE_AUTO_APPLY` de proposito? Nao: a continuacao e evidencia
-# forte, mas continua sendo inferencia -- o alerta `info` mostra de onde veio.
+# forte, mas continua sendo inferencia -- o alerta mostra de onde veio, e e aviso.
 CONTINUATION_CONFIDENCE = 0.93
+#: Como o parser marca a leitura que ele **inferiu** da partida, em vez de le-la do que
+#: esta escrito: o conserto pela continuacao (`_apply_contextual_reading`) e o desempate
+#: entre leituras igualmente provaveis (`_break_tie_by_continuation`).
+INFERRED_READING_MARKS = ("contexto", "continuação")
+
+
+def is_inferred(candidate: Candidate) -> bool:
+    """A leitura saiu dos lances seguintes, e nao do que esta escrito.
+
+    O alerta dela e aviso, como o da correcao abaixo do limiar: antes era nota, nao contava
+    nas suspeitas e o lance ficava amarelo so no editor (Fase 99).
+    """
+    return any(mark in candidate.source for mark in INFERRED_READING_MARKS)
+
+
 # Janela maior para achar o lance que o OCR engoliu (ver `_missing_move_candidates`).
 MISSING_MOVE_LOOKAHEAD = 14
 
@@ -1021,7 +1036,7 @@ class TolerantParser:
         )
         node.candidates = [candidate]
         self._add_issue(
-            "info",
+            "warning",
             AUTO_CORRECTED,
             f"'{token.value}' foi lido como '{contextual_san}' para manter a continuação legal da partida.",
             token,
@@ -1079,7 +1094,7 @@ class TolerantParser:
         self.validator.push_san(best.san)
         if best.confidence >= CONFIDENCE_AUTO_APPLY:
             self._add_issue(
-                "info",
+                "warning" if is_inferred(best) else "info",
                 AUTO_CORRECTED,
                 f"'{token.value}' foi lido como '{best.san}' ({best.rationale}).",
                 token,

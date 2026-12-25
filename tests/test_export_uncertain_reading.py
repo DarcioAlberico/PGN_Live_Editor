@@ -59,18 +59,19 @@ class UncertainReadingWarningTests(unittest.TestCase):
         # Cancelar o aviso impede a gravacao, como ja impedia com `needs_review`.
         save_dialog.assert_not_called()
 
-    def test_the_reading_from_the_continuation_is_not_the_one_that_asks_for_review(self):
-        """O painel de alertas da esse lance como automatico, nao como pendente.
+    def test_the_reading_from_the_continuation_is_a_warning_without_needs_review(self):
+        """O painel de alertas o dava como nota; desde a Fase 99 e aviso, como o amarelo do editor.
 
-        E por isso que o aviso antigo nao o via, e e o que mantem o teste de cima honesto:
-        se um dia ele passar a pedir revisao, o caso deixa de ser o caso que falta.
+        Continua sem `needs_review`, e e o que mantem o teste de cima honesto: o aviso da
+        exportacao o ve pela continuacao, nao pela correcao abaixo do limiar.
         """
         self.window.editor_panel.load_document_text(READ_FROM_CONTINUATION)
 
         alert = next(issue for issue in self.window.issues_panel.issues if "C3B" in issue.message)
+        move = next(m for m in self.window.editor_panel.analysis.active.ast.moves if m.raw_text == "C3B")
 
-        self.assertEqual("AUTO_CORRECTED", alert.code)
-        self.assertEqual("info", alert.severity)
+        self.assertEqual(("AUTO_CORRECTED", "warning"), (alert.code, alert.severity))
+        self.assertFalse(move.needs_review)
 
     def test_a_correction_below_the_certainty_floor_is_still_warned_about(self):
         warned, save_dialog = self.export(CORRECTED_BELOW_THE_FLOOR)
