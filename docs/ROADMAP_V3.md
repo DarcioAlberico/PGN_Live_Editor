@@ -113,6 +113,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 96 | A fila de revisão no livro grande, e os botões dela no trecho certo | 3 commits | ✅ 2026-12-24 (branch `fase-96`) |
 | 97 | O lance deduzido pela continuação fica amarelo, e a exportação do livro avisa dele | 2 commits | ✅ 2026-12-25 (branch `fase-97`) |
 | 98 | O lance com a fila lida como letra (`RfS`, `Rel`) não some mais em comentário | 1 commit | ✅ 2026-12-25 (branch `fase-98`) |
+| 100 | O xeque com "brancas ganham" (`Rd8++-`) é lido, e `7ª fila` não é lance | 2 commits | ✅ 2026-12-25 (branch `fase-100`) |
 
 ---
 
@@ -4132,6 +4133,29 @@ A Fase 87 deixou aberto: `Rel` por `Re1` não tem dígito, então virava palavra
 > O que ficou aberto:
 > - `Rel` seguido de prosa (`24.Re3 Rel and Black...`) continua no comentário, sem alerta.
 > - Outras trocas de fila (`Bti+`, `Nxfi`, `QxhB`) continuam prosa: são raras e ambíguas.
+
+---
+
+## Fase 100 — O xeque com avaliação e a fila por extenso
+
+**Medição:** os lances recusados em 48 projetos distintos (até 700 mil caracteres de cada),
+agrupados pela forma. Quase todos têm forma certa e não jogam na posição, por diagrama ou linha
+perdida. Duas formas eram erro de leitura do programa:
+
+- **`Rd8++-`** (xeque e `+-`, "brancas ganham"): o `++` virava `#` antes, e o lance chegava como
+  `Rd8#-`, recusado. São 34 nos textos medidos, em *100 Finais*, Yusupov e *Mastering Minor
+  Piece Endgames*.
+- **`a 7ª (2ª) ou a 8ª (1ª) linha`**: o `ª` vira `a`, e `7a` passava por lance mal lido.
+- **À parte, no conversor:** `Qh5++ Kf7` saía `Qh5+ {+ Kf7}`, e o lance seguinte se perdia.
+
+> **Feita em 2026-12-25; 2 commits de código e testes.**
+>
+> - **`++` seguido de `-`** não é mais mate: o lance fica com o xeque, e o `+-` é a avaliação. O
+>   conversor lê o `++` sozinho inteiro.
+> - **O ordinal** (`7ª`, `1º`, `2as`, `7th`) é número, não candidato a lance (`looks_like_move`).
+> - **Projetos:** 23 recusas a menos (12 no *100 Finais*, 10 no Yusupov, 1 no *Mastering*) e
+>   nenhuma nova. Nos trechos dos 38 livros, a conversão não muda.
+> - **Testes:** 6 novos; os 11 defeitos plantados reprovam. Suíte 3 109, portões verdes.
 
 ---
 
