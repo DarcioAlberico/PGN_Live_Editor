@@ -336,7 +336,8 @@ igual. O `exportar` da linha de comando diz o mesmo no resumo, e no `--json` o n
 Ha ainda duas saídas que não são PGN. O **`.json` estrutural** é a única que não
 perde nada: guarda o trecho de origem no texto bruto, a confiança de cada lance e
 o que o programa leu antes de corrigir -- é dissó que precisa quem for conferir o
-trabalho com outro programa. O **`.txt` normalizado** é o oposto: so número e
+trabalho com outro programa. Todo lance lido sem certeza (o amarelo) traz
+`"uncertain_reading": true`. O **`.txt` normalizado** é o oposto: so número e
 lance, sem chave nem parentese, para passar o olho ao lado da página impressa.
 
 Digitar num capitulo grande não trava: só a partida que está sendo editada e

@@ -463,6 +463,10 @@ def _move_to_dict(move: MoveNode) -> dict:
         payload["read_as"] = move.san
     if move.needs_review:
         payload["needs_review"] = True
+    if read_with_doubt(move):
+        # Tambem o lance deduzido pelos lances seguintes, que nao tem `needs_review`:
+        # e o amarelo do editor, o que uma ferramenta externa deve conferir (Fase 99).
+        payload["uncertain_reading"] = True
     if move.nags:
         payload["nags"] = list(move.nags)
     if move.comments_before:

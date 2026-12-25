@@ -10,12 +10,15 @@ nomeia "a partida que o python-chess nao rele", e o PGN continua sendo escrito.
 
 from __future__ import annotations
 
+import json
+
 import _isolation  # noqa: F401
 
 from pgn_live_editor.services.export_service import (
     ExportGame,
     build_book_pgn,
     build_pgn,
+    build_structural_json,
     export_audit_text,
     validate_pgn_headers,
 )
@@ -81,6 +84,23 @@ def test_the_move_read_without_certainty_in_a_variation_counts_too():
     assert report.doubtful == [(0, ["Bc4 -> Bb5", "Bc4 -> Bb5"])]
     assert report.doubtful_moves == 2
     assert "2 lance(s) lido(s) sem certeza em 1 partida(s)" in report.summary()
+
+
+def test_the_structural_json_marks_every_move_read_without_certainty():
+    """So o `needs_review` ia marcado; o deduzido pela continuacao saia como lido com certeza (Fase 99)."""
+    deduced = "1.e4 e5 (1...c5 2.Nf3 Nc6 3.Bc4 a6 4.Bxc6 dxc6) 2.Nf3 Nc6 3.Bc4 a6 4.Bxc6 dxc6"
+
+    moves = json.loads(build_structural_json([game(deduced)]))["games"][0]["moves"]
+
+    def walk(line):
+        for move in line:
+            yield move
+            for variation in move.get("variations", []):
+                yield from walk(variation)
+
+    marked = [(move["raw"], move["san"]) for move in walk(moves) if move.get("uncertain_reading")]
+    assert marked == [("Bc4", "Bb5"), ("Bc4", "Bb5")]
+    assert "uncertain_reading" not in moves[0]
 
 
 def test_the_game_whose_fen_python_chess_refuses_is_named():
