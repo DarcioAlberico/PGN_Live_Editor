@@ -55,5 +55,36 @@ class PrintedNumberFromADiagramTests(unittest.TestCase):
         self.assertEqual(("Nf3", False), owner_of_the_variation(game))
 
 
+class NumberingThatDriftsTests(unittest.TestCase):
+    #: Do lance 3 em diante o livro numera um a mais: falta um lance, ou o numero saiu errado.
+    MAIN = "1.e4 e5 2.Nf3 Nc6 4.Bb5 a6 5.Ba4 Nf6"
+
+    def test_the_position_that_plays_the_line_wins(self):
+        game = parse(f"{self.MAIN} (4...f5 5.Bc4 fxe4 6.Nxe5 Nxe5) 6.O-O Be7")
+        self.assertEqual([], rejected(game))
+        self.assertEqual(("Bb5", True), owner_of_the_variation(game))
+
+    def test_the_number_still_decides_between_positions_that_play_the_line(self):
+        # `h3 h6` joga de quase toda parte.
+        game = parse("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 (3.h3 h6) 5.O-O Be7")
+        self.assertEqual(("Nc6", True), owner_of_the_variation(game))
+
+    def test_one_more_move_does_not_outweigh_the_number(self):
+        # `3...Bc5 4.Ba4 Nf6` joga dois lances do lugar impresso; o ultimo e que esta errado.
+        game = parse("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 (3...Nf6 4.O-O Nxe4 5.Qe8) 5.O-O Be7")
+        self.assertEqual(("Bb5", True), owner_of_the_variation(game))
+        self.assertEqual(["Qe8"], rejected(game))
+
+    def test_a_square_in_the_prose_does_not_hide_the_number(self):
+        # O `e5` da prosa so joga depois de `1.e4`; o `4...` diz que a variante e outra.
+        text = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 (the pawn on e5 is strong; also 4...d5 5.exd5) 5.d3 d6"
+        self.assertNotEqual(("e4", True), owner_of_the_variation(parse(text)))
+
+    def test_the_first_number_counts_even_after_a_move(self):
+        # A variante abre sem numero; a linha joga tambem depois de `5.Be2`.
+        game = parse("1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 a6 5.Be2 e6 (Nf6 5.Nc3 g6) 6.O-O Be7")
+        self.assertEqual(("Nxd4", True), owner_of_the_variation(game))
+
+
 if __name__ == "__main__":
     unittest.main()

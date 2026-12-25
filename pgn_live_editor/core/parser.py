@@ -355,6 +355,15 @@ def _variation_pair_end(tokens: list[Token], open_index: int) -> int | None:
     return None
 
 
+#: Quanto vale cada lance da previa que joga, na escolha da ancora de uma variante. O numero
+#: impresso vale de +30 a -70: dois lances a mais pagam um numero que
+#: erra por um, e tres pagam qualquer numero errado. Medido contra o PGN original de um curso
+#: em nove volumes, com a numeracao estragada de proposito (Fase 101): com 10, 327 de 1 767
+#: variantes saiam do lance errado; com 30, 223; com 45, 183. Muito acima disso o numero deixa
+#: de decidir e a poda de `_choose_variation_anchor` deixa de podar.
+LEGAL_MOVE_SCORE = 45
+
+
 @dataclass
 class Frame:
     """A linha de fora, guardada enquanto uma variante dela esta aberta.
@@ -672,6 +681,11 @@ class TolerantParser:
     ) -> tuple[int, int]:
         """(pontos, lances que jogam) da previa a partir de `fen`.
 
+        So conta o primeiro numero impresso: os seguintes repetem o acerto ou o erro dele, e
+        cobrar cada um tirava pontos de quem joga mais lances do livro. O primeiro pode vir
+        depois de um lance, quando a variante abre com prosa que cita uma casa ("o bastião em
+        e5 ... 11... d5").
+
         `number_offset`: quanto o numero impresso passa do numero do tabuleiro
         (`_printed_number_offset`). Zero para uma posicao que nao e da partida.
         """
@@ -681,9 +695,10 @@ class TolerantParser:
         board = chess.Board(fen)
         score = 0
         legal_san_count = 0
+        first_number = self._first_number(preview_tokens)
 
         for token in preview_tokens:
-            if token.type == "MOVE_NUMBER":
+            if token is first_number:
                 score += self._number_score(token, board.fullmove_number + number_offset, board.turn == chess.BLACK)
             elif token.type in MOVE_TOKEN_TYPES:
                 step = self._preview_move_score(token, board)
@@ -695,12 +710,16 @@ class TolerantParser:
 
         return (score, legal_san_count)
 
+    @staticmethod
+    def _first_number(preview_tokens: list[Token]) -> Token | None:
+        return next((token for token in preview_tokens if token.type == "MOVE_NUMBER"), None)
+
     def _printed_number_offset(self) -> int:
         """Quanto o numero impresso no livro passa do numero do tabuleiro, nesta partida.
 
         A FEN de um diagrama costuma contar do lance 1 enquanto o livro esta no 62. Comparar
         `62...` com o tabuleiro sem descontar isso reprovava todas as ancoras por igual, e
-        ganhava a que jogasse **menos** lances, por ler menos numeros tortos.
+        o numero deixava de dizer de qual lance a variante sai.
         """
         return self._number_offset or 0
 
@@ -715,7 +734,7 @@ class TolerantParser:
         return 30 if is_black == black_to_move else -50
 
     def _preview_move_score(self, token: Token, board: chess.Board) -> int:
-        """+10 se o lance foi jogado no `board`; -10 se ele quebra a linha (a pontuacao para)."""
+        """`LEGAL_MOVE_SCORE` se o lance foi jogado no `board`; -10 se ele quebra a linha (a pontuacao para)."""
         san = self._preview_move_san(token, board)
         if san is None:
             # Candidato que nao resolve nao diz nada sobre a ancora -- pode ser
@@ -725,7 +744,7 @@ class TolerantParser:
             board.push_san(san)
         except ValueError:
             return -10
-        return 10
+        return LEGAL_MOVE_SCORE
 
     def _choose_variation_anchor(
         self, active_list: list[MoveNode], preview_tokens: list[Token]
@@ -790,9 +809,9 @@ class TolerantParser:
     def _score_ceiling(self, identity: tuple[int, bool] | None, preview_tokens: list[Token]) -> tuple[int, int]:
         """Um teto de `_score_variant_candidate`: nunca menor que ela.
 
-        Os numeros de lance antes do primeiro lance da previa sao pontuados de
-        verdade (a posicao ainda e a do candidato); depois, cada numero vale o
-        maximo (+30) e cada lance tambem (+10), como se todos fossem legais.
+        O primeiro numero, se vem antes de qualquer lance, e pontuado de verdade
+        (a posicao ainda e a do candidato); depois de um lance vale o maximo (+30).
+        Cada lance vale o maximo, como se todos fossem legais.
         """
         if identity is None:
             return (-10_000, 0)
@@ -800,14 +819,13 @@ class TolerantParser:
         fullmove_number += self._printed_number_offset()
         score = 0
         moves = 0
+        first_number = self._first_number(preview_tokens)
         for token in preview_tokens:
             if token.type in MOVE_TOKEN_TYPES:
-                score += 10
+                score += LEGAL_MOVE_SCORE
                 moves += 1
-            elif token.type == "MOVE_NUMBER" and moves:
-                score += 30 if self._parse_move_number_value(token.value) else 0
-            elif token.type == "MOVE_NUMBER":
-                score += self._number_score(token, fullmove_number, is_black_to_move)
+            elif token is first_number:
+                score += 30 if moves else self._number_score(token, fullmove_number, is_black_to_move)
         return (score, moves)
 
     def _parse_move_number_value(self, value: str | None) -> tuple[int, bool] | None:
@@ -2008,10 +2026,9 @@ class TolerantParser:
     def _start_side_key(self, board: chess.Board, preview: list[Token]) -> tuple[int, int]:
         """Quanto o comeco do livro combina com esta posicao inicial: lances legais na frente.
 
-        A pontuacao de `_score_variant_candidate` compara ancoras **da mesma partida**, que
-        leem todas os mesmos numeros de lance; entre duas posicoes iniciais ela sozinha premia
-        a que para mais cedo, porque cada numero que nao bate custa pontos e a contagem para no
-        primeiro lance ilegal. `11.e5 Nd7 12.Bxh7+ ...` sob um diagrama de brancas (pagina 30
+        A pontuacao de `_score_variant_candidate` compara ancoras **da mesma partida**; entre
+        duas posicoes iniciais o numero impresso, que pode errar por muito, nao pode passar na
+        frente dos lances. `11.e5 Nd7 12.Bxh7+ ...` sob um diagrama de brancas (pagina 30
         do Hansen) joga sete lances pagando quatro numeros tortos; com a vez trocada joga um so
         e paga um -- pontuava melhor e virava uma troca errada. Quantos lances do livro a
         posicao joga decide, e a pontuacao desempata.
