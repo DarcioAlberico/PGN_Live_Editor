@@ -237,6 +237,11 @@ class ReviewController(Controller):
         if not candidate:
             return
         text = candidate.replacement or candidate.san
+        if text == issue.raw_text:
+            # A descritiva que ja diz o lance com certeza: aceitar e so a decisao (Fase 102).
+            self._decide(issue, ReviewAction.ACCEPTED, candidate.san)
+            self.window.report(f"'{text}' já diz '{candidate.san}'; o texto fica como está.", 4000)
+            return
         if not self.editor.replace_ref(self._issue_ref(issue), text):
             self._report_changed_span(issue)
             return

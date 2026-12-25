@@ -415,6 +415,9 @@ Em inglês são aceitas formas como `P-K4` e `N-KB3`. O texto descritivo precisa
 manter a letra da peça em maiúscula, para `d4` algébrico continuar sendo um
 lance de peão. Quando a posição permite mais de uma leitura, as alternativas
 permanecem como pendência de revisão.
+Aceitar um lance lido de descritiva grava descritiva, no idioma do lance, e não o SAN: `P4C`
+com os dois peões podendo ir vira `P4CR`, `CXP` vira `CXPB`, e o `!` e o `+` do livro ficam.
+O lance que a descritiva já diz com certeza continua como está; aceitar só registra a decisão.
 
 ### O dicionário aprende com você
 
