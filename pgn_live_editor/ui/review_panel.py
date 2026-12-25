@@ -30,6 +30,8 @@ class ReviewPanel(QWidget):
         super().__init__()
         self.records: list[RecognitionRecord] = []
         self.visible_records: list[RecognitionRecord] = []
+        # O que cada linha da tabela mostra, com o id do registro.
+        self._rows: list[tuple[str, ...]] = []
 
         layout = QVBoxLayout(self)
         filters = QHBoxLayout()
@@ -103,8 +105,16 @@ class ReviewPanel(QWidget):
         self._fill(self.cmb_type, types, "Todos os tipos")
         self._fill(self.cmb_altered, ["yes", "no"], "Alteração: todas")
         self._fill(self.cmb_action, [action.value for action in ReviewAction], "Todos os estados")
+        # Calado: a tabela e montada uma vez, logo abaixo.
+        blocked = self.cmb_action.blockSignals(True)
         self.cmb_action.setCurrentIndex(self.cmb_action.findData("pending"))
+        self.cmb_action.blockSignals(blocked)
         self._rebuild_table()
+
+    def show_preparing(self) -> None:
+        """O livro ainda esta sendo lido: fila vazia aqui nao quer dizer nada a revisar."""
+        self.set_records([])
+        self.lbl_count.setText("lendo o livro...")
 
     def _criteria(self) -> ReviewFilter:
         def value(combo):
@@ -126,24 +136,35 @@ class ReviewPanel(QWidget):
         selected_ids = {record.source_id for record in self.selected_records()} if self.visible_records else set()
         self.visible_records = filter_records(self.records, self._criteria())
         self.lbl_count.setText(f"{len(self.visible_records)} item(ns)")
-        self.table.setRowCount(len(self.visible_records))
-        for row, record in enumerate(self.visible_records):
-            origin = f"p. {record.source.page}" if record.source.page is not None else "texto"
-            values = [
-                "⚠" if record.action is ReviewAction.PENDING else "✓",
-                record.raw_text,
-                record.interpretation,
-                record.confidence,
-                record.rule_id,
-                origin,
-                record.action.value,
-            ]
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                item.setData(Qt.ItemDataRole.UserRole, record.source_id)
-                self.table.setItem(row, column, item)
+        self._show_rows([self._row_of(record) for record in self.visible_records])
         self._reselect(selected_ids)
         self._update_buttons()
+
+    @staticmethod
+    def _row_of(record: RecognitionRecord) -> tuple[str, ...]:
+        return (
+            record.source_id,
+            "⚠" if record.action is ReviewAction.PENDING else "✓",
+            record.raw_text,
+            record.interpretation,
+            record.confidence,
+            record.rule_id,
+            f"p. {record.source.page}" if record.source.page is not None else "texto",
+            record.action.value,
+        )
+
+    def _show_rows(self, rows: list[tuple[str, ...]]) -> None:
+        """Troca so as linhas que mudaram: a cada tecla a fila volta quase sempre igual."""
+        self.table.setRowCount(len(rows))
+        for row, values in enumerate(rows):
+            if row < len(self._rows) and self._rows[row] == values:
+                continue
+            source_id, *cells = values
+            for column, value in enumerate(cells):
+                item = QTableWidgetItem(value)
+                item.setData(Qt.ItemDataRole.UserRole, source_id)
+                self.table.setItem(row, column, item)
+        self._rows = rows
 
     def _reselect(self, source_ids: set[str]) -> None:
         model = self.table.selectionModel()

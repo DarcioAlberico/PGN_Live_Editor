@@ -17,7 +17,7 @@ from __future__ import annotations
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import chess
 from PyQt6.QtCore import QObject, QTimer
@@ -37,7 +37,9 @@ from ..core.issues import Issue, count_by_severity
 from ..core.normalizer import LiveTextNormalizer
 from ..core.parser import GameAST, TolerantParser, iter_moves
 from ..core.pgn_headers import validate_headers
+from ..core.recognition_record import RecognitionRecord
 from ..core.substitutions import Dictionary
+from ..core.suspects import suspects_in
 from ..core.tokenizer import PGNTokenizer
 from .export_service import ExportGame
 from .observability import measure
@@ -146,17 +148,17 @@ class SegmentDigest:
     move_count: int
     error_count: int
     warning_count: int
+    #: O que a partida poe na fila de revisao de um livro grande, relativo ao comeco dela.
+    suspects: tuple[RecognitionRecord, ...] = ()
 
     def shifted_to(self, raw_offset: int) -> SegmentDigest:
         delta = raw_offset - self.parsed_at
         if delta == 0:
             return self
-        return SegmentDigest(
+        return replace(
+            self,
             parsed_at=raw_offset,
             spans=tuple((start + delta, end + delta, kind, depth) for start, end, kind, depth in self.spans),
-            move_count=self.move_count,
-            error_count=self.error_count,
-            warning_count=self.warning_count,
         )
 
     @classmethod
@@ -168,6 +170,7 @@ class SegmentDigest:
             move_count=analysis.move_count,
             error_count=counts["error"],
             warning_count=counts["warning"],
+            suspects=suspects_in(analysis.segment.body),
         )
 
 
@@ -200,6 +203,11 @@ class DocumentAnalysis:
     @property
     def game_count(self) -> int:
         return len(self.segments)
+
+    @property
+    def is_complete(self) -> bool:
+        """Se todas as partidas ja tem resumo; ate la, a analise em segundo plano esta a caminho."""
+        return len(self.digests) == self.game_count
 
     @property
     def highlight_spans(self) -> list[tuple[int, int, str, int]]:
@@ -388,7 +396,7 @@ class ParsePipeline:
             active_index = index_at(segments, cursor_position)
             active = self.analyze_segment(raw_text, segments[active_index])
 
-            digests = {active_index: SegmentDigest.of(active)}
+            digests = {active_index: self.digest_for(segments[active_index]) or SegmentDigest.of(active)}
             for segment in segments:
                 if segment.index == active_index:
                     continue
@@ -523,7 +531,7 @@ class AsyncParser(QObject):
         """
         if analysis.game_count > self.pipeline.DIGEST_LIMIT:
             return
-        if len(analysis.digests) < analysis.game_count and self._pending is None:
+        if not analysis.is_complete and self._pending is None:
             self._host.submit((analysis.raw_text, cursor_position, self._generation, self._config, True))
 
     def schedule(self, raw_text: str, cursor_position: int = 0) -> None:

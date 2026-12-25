@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from enum import StrEnum
@@ -236,10 +236,27 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+_CONFIDENCE = {
+    **dict.fromkeys(("SAN_MOVE", "MOVE_NUMBER", "NAG", "COMMENT", "RESULT", "NULL_MOVE"), "high"),
+    "MOVE_CANDIDATE": "low",
+}
+
+
+def record_id(kind: str, raw_text: str, occurrence: int, analysis_version: str = RECOGNITION_SCHEMA_VERSION) -> str:
+    """A identidade do token: o tipo, a grafia bruta e a ocorrencia no documento."""
+    return _digest(f"{analysis_version}|{kind}|{raw_text}|{occurrence}")[:24]
+
+
 def build_recognition_records(
-    raw_text: str, *, analysis_version: str = RECOGNITION_SCHEMA_VERSION
+    raw_text: str,
+    *,
+    analysis_version: str = RECOGNITION_SCHEMA_VERSION,
+    wanted: Callable[[str, str], bool] | None = None,
 ) -> list[RecognitionRecord]:
     """Um registro por token, com identidade estavel diante de edicoes em volta.
+
+    `wanted(tipo, grafia bruta)` escolhe quais tokens viram registro; os outros
+    continuam servindo de vizinho e contando ocorrencia.
 
     O texto vizinho e evidencia, nao identidade: entra em `previous`/`following`
     para diagnostico, mas o `source_id` usa so o tipo do token, a grafia bruta e
@@ -254,11 +271,12 @@ def build_recognition_records(
         fingerprint = (token.type, raw_value)
         occurrence = occurrences.get(fingerprint, 0)
         occurrences[fingerprint] = occurrence + 1
-        recognized = token.type in {"SAN_MOVE", "MOVE_NUMBER", "NAG", "COMMENT", "RESULT", "NULL_MOVE"}
-        confidence = "high" if recognized else "low" if token.type == "MOVE_CANDIDATE" else "medium"
+        if wanted is not None and not wanted(*fingerprint):
+            continue
+        confidence = _CONFIDENCE.get(token.type, "medium")
         records.append(
             RecognitionRecord(
-                source_id=_digest(f"{analysis_version}|{token.type}|{raw_value}|{occurrence}")[:24],
+                source_id=record_id(token.type, raw_value, occurrence, analysis_version),
                 raw_text=raw_value,
                 normalized_text=token.value,
                 interpretation=token.type,

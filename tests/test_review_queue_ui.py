@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import time
 import unittest
 from dataclasses import replace
+from unittest import mock
 
 import _isolation  # noqa: F401
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from pgn_live_editor.core.recognition_record import build_recognition_records
+from pgn_live_editor.core.recognition_record import ReviewAction, build_recognition_records
 from pgn_live_editor.services.project_service import Project
 from pgn_live_editor.ui.main_window import MainWindow
 
@@ -77,6 +81,42 @@ class QueueActionsTests(unittest.TestCase):
         self.assertEqual("abc 1. e4 Qz7 2. d4 Bx99", self.editor.document_text())
         self.queued_in_place()
 
+    def test_the_table_shows_the_queue_after_it_shrinks_grows_and_moves(self):
+        """So a linha que mudou e trocada: nenhuma pode ficar com o texto de antes."""
+        for text in (
+            "1. e4 Qz7 2. d4 Bx99 3. Nf3 Rte1",
+            "1. e4 e5 2. d4 Bx99 3. Nf3 Rte1",
+            "1. e4 Zz9 2. d4 Qz7 3. Nf3 Bx99 4. c3 Rte1",
+            "1. e4 e5",
+            "1. e4 Qz7",
+        ):
+            with self.subTest(text):
+                self.editor.load_document_text(text)
+                table = self.panel.table
+                shown = [table.item(row, 1).text() for row in range(table.rowCount())]
+                ids = [table.item(row, 0).data(Qt.ItemDataRole.UserRole) for row in range(table.rowCount())]
+                self.assertEqual(self.queue(), shown)
+                self.assertEqual([record.source_id for record in self.panel.visible_records], ids)
+
+    def test_a_row_that_looks_the_same_but_is_another_item_is_replaced(self):
+        records = build_recognition_records("1. e4 Qz7 2. d4 Qz7")
+        first, second = (index for index, record in enumerate(records) if record.raw_text == "Qz7")
+        self.panel.set_records(records)
+
+        records[first] = records[first].decide(ReviewAction.REJECTED)
+        self.panel.set_records(records)
+
+        shown = self.panel.table.item(0, 0).data(Qt.ItemDataRole.UserRole)
+        self.assertEqual((1, records[second].source_id), (self.panel.table.rowCount(), shown))
+
+    def test_the_same_queue_keeps_the_cells_and_a_new_one_is_built_once(self):
+        self.editor.load_document_text("1. e4 Qz7 2. d4 Bx99")
+        with mock.patch.object(self.panel.table, "setItem", wraps=self.panel.table.setItem) as built:
+            self.editor.reparse_now()
+            self.assertEqual(0, built.call_count)
+            self.editor.load_document_text("1. e4 Qz7 2. d4 Rte1")
+            self.assertEqual(7, built.call_count, "uma linha, uma vez")
+
     def test_a_decision_is_not_reported_as_lost_after_the_edit(self):
         self.editor.load_document_text("1. e4 Qz7 2. d4 Bx99")
 
@@ -84,6 +124,82 @@ class QueueActionsTests(unittest.TestCase):
         self.editor.reparse_now()
 
         self.assertNotIn("sem o trecho", self.window.statusBar().currentMessage())
+
+
+class LargeBookQueueTests(QueueActionsTests):
+    """Os mesmos gestos com o livro acima do limite, e o que so acontece ali."""
+
+    GAMES = (
+        '[Event "A"]\n\n{ PDF livro.pdf - página 3 } 1. e4 Qz7 2. d4 Bx99 1-0\n\n'
+        '[Event "B"]\n\n{ PDF livro.pdf - página 4 } 1. d4 Qz7 2. c4 0-1\n'
+    )
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch("pgn_live_editor.ui.controllers.review.MAX_FULL_INVENTORY_CHARS", 10)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def wait_for_the_book(self) -> None:
+        deadline = time.monotonic() + 20
+        while not self.editor.analysis.is_complete and time.monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertTrue(self.editor.analysis.is_complete)
+
+    def test_the_queue_has_only_what_asks_for_review_with_its_page_and_game(self):
+        self.editor.load_document_text(self.GAMES)
+        self.assertEqual("lendo o livro...", self.panel.lbl_count.text())
+        self.wait_for_the_book()
+
+        self.assertEqual("3 item(ns)", self.panel.lbl_count.text())
+        found = [(r.raw_text, r.game, r.source.page) for r in self.panel.visible_records]
+        self.assertEqual([("Qz7", 0, 3), ("Bx99", 0, 3), ("Qz7", 1, 4)], found)
+        self.assertEqual(5, len(self.panel.records), "os tres suspeitos e as duas marcas de pagina")
+        self.queued_in_place()
+
+    def test_opening_a_large_project_keeps_the_saved_decisions(self):
+        """Antes a lista era esvaziada, e o proximo salvamento apagava as decisoes do arquivo."""
+        project = Project(raw_text=self.GAMES)
+        project.state.recognition_records = [
+            record.decide(ReviewAction.REJECTED, at=1.0) if record.raw_text == "Bx99" else record
+            for record in build_recognition_records(self.GAMES)
+        ]
+
+        self.window.session.switch_to(project)
+
+        def rejected():
+            return [r.raw_text for r in project.state.recognition_records if r.action is ReviewAction.REJECTED]
+
+        self.assertEqual(["Bx99"], rejected(), "enquanto o livro e lido")
+        self.wait_for_the_book()
+        self.assertEqual(["Bx99"], rejected())
+        self.assertEqual(["Qz7", "Qz7"], self.queue())
+
+    def test_a_saved_full_inventory_does_not_lose_the_decision_of_a_repeated_token(self):
+        """Inventario completo contra a fila curta: sem token unico no meio, nada se alinhava."""
+        text = "1. e4 Qz7 Bx99 " * 200
+        records = build_recognition_records(text)
+        middle = [index for index, record in enumerate(records) if record.raw_text == "Qz7"][100]
+        records[middle] = records[middle].decide(ReviewAction.REJECTED, at=1.0)
+        project = Project(raw_text=text)
+        project.state.recognition_records = records
+
+        self.window.session.switch_to(project)
+        self.wait_for_the_book()
+
+        kept = [r.source.start for r in project.state.recognition_records if r.is_human_decision]
+        self.assertEqual([records[middle].source.start], kept)
+
+    def test_ignoring_an_alert_before_the_book_is_read_touches_no_record(self):
+        project = Project(raw_text=self.GAMES)
+        project.state.recognition_records = build_recognition_records(self.GAMES)
+        self.window.session.switch_to(project)
+        issue = next(issue for issue in self.window.issues_panel.issues if issue.raw_text == "Qz7")
+
+        self.window.review.ignore_issue(issue)
+
+        self.assertFalse([record for record in project.state.recognition_records if record.is_human_decision])
+        self.assertIn("Qz7", project.state.ignored_issue_tokens)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
+from bisect import bisect_right
 from pathlib import Path
 
 from PyQt6.QtWidgets import QInputDialog, QMessageBox
@@ -19,16 +21,17 @@ from ...core.record_origin import trace_origins
 from ...core.review_queue import accept_identical, reject_rule
 from ...core.revision import SpanRef
 from ...core.substitutions import LAYER_PROJECT, SCOPE_TOKEN
+from ...core.suspects import book_records, is_partial, reconcile_partial, suspects_of
 from ...core.text_ops import OperationResult, TextEdit
 from ...services.dictionary_service import DictionaryService
 from ..dictionary_dialog import DictionaryDialog
 from .base import Controller
 from .pdf_diagram import same_pdf
 
-# O inventario e auxiliar para auditoria e cria um dicionario por token.
-# Faze-lo automaticamente num livro de milhoes de caracteres trava a interface
-# e ainda consome centenas de MB; a analise PGN nao depende dele.
-MAX_AUTO_RECOGNITION_CHARS = 500_000
+# O inventario completo cria um registro por token. Refaze-lo a cada analise num
+# livro de milhoes de caracteres trava a interface e consome centenas de MB:
+# acima disto, a fila tem so o que pede revisao (`core.suspects`).
+MAX_FULL_INVENTORY_CHARS = 500_000
 
 
 class ReviewController(Controller):
@@ -40,6 +43,9 @@ class ReviewController(Controller):
         self.panel = window.review_panel
         # Nome -> endereco dos livros ja vistos: a marca no texto so traz o nome.
         self._known_books: dict[str, str] = {}
+        # `False` enquanto um livro grande ainda e lido: os registros guardados
+        # podem ser de um texto anterior, e as posicoes deles nao valem.
+        self._queue_is_current = True
 
     @property
     def state(self):
@@ -51,31 +57,44 @@ class ReviewController(Controller):
 
     def reconcile(self, analysis) -> None:
         """Leva as decisoes guardadas para os tokens do texto recem-analisado."""
-        if len(analysis.raw_text) > MAX_AUTO_RECOGNITION_CHARS:
-            # Registros antigos nao podem ser associados calados ao texto novo.
-            # Em livros grandes a fonte de verdade continua sendo o PGN, e o
-            # inventario fica vazio ate existir uma acao explicita para gera-lo.
-            self.state.recognition_records = []
+        text = analysis.raw_text
+        previous = self.state.recognition_records
+        large = len(text) > MAX_FULL_INVENTORY_CHARS
+        self._queue_is_current = not large or analysis.is_complete
+        if not self._queue_is_current:
+            # O resto do livro chega da analise em segundo plano. As decisoes
+            # guardadas ficam como estao: e contra elas que a fila vai reconciliar.
+            self.panel.show_preparing()
+            return
+        fresh = self._large_book_records(analysis) if large else build_recognition_records(text)
+        if large or is_partial(previous):
+            records, orphans = reconcile_partial(fresh, previous, text)
         else:
-            records, orphans = reconcile_with_orphans(
-                build_recognition_records(analysis.raw_text), self.state.recognition_records
-            )
-            self.state.recognition_records = self._with_provenance(records, analysis)
-            if orphans:
-                # O token decidido sumiu do texto: dizer, em vez de perder calado.
-                listed = ", ".join(sorted({orphan.raw_text for orphan in orphans}))
-                self.window.report(f"{len(orphans)} decisão(ões) de revisão sem o trecho no texto: {listed}")
+            records, orphans = reconcile_with_orphans(fresh, previous)
+        self.state.recognition_records = self._with_provenance(records, analysis)
+        if orphans:
+            # O token decidido sumiu do texto: dizer, em vez de perder calado.
+            listed = ", ".join(sorted({orphan.raw_text for orphan in orphans}))
+            self.window.report(f"{len(orphans)} decisão(ões) de revisão sem o trecho no texto: {listed}")
         self.panel.set_records(self.state.recognition_records)
+
+    @staticmethod
+    def _large_book_records(analysis) -> list[RecognitionRecord]:
+        games = [(segment.raw_offset, analysis.digests[segment.index].suspects) for segment in analysis.segments]
+        return book_records(games, hashlib.sha256(analysis.raw_text.encode("utf-8")).hexdigest())
 
     def _with_provenance(self, records: list[RecognitionRecord], analysis) -> list[RecognitionRecord]:
         """A partida, a pagina e o livro de cada registro; o PDF aberto so vale para pagina nova."""
         opened = self.state.pdf_path or None
-        origins = trace_origins(records, self.state.recognition_records, opened)
+        previous = self.state.recognition_records
+        if is_partial(records):
+            previous = suspects_of(previous)
+        origins = trace_origins(records, previous, opened)
         address = self._addresses({origin.pdf_path for origin in origins}, opened)
+        starts = [segment.start_offset for segment in analysis.segments]
         enriched = []
         for record, (page, book) in zip(records, origins, strict=True):
-            segment = analysis.segment_at(record.source.start)
-            game = segment.index if segment is not None else None
+            game = max(0, bisect_right(starts, record.source.start) - 1) if starts else None
             enriched.append(record.with_provenance(game=game, page=page, pdf_path=address[book]))
         return enriched
 
@@ -100,6 +119,8 @@ class ReviewController(Controller):
 
     def _decide(self, issue, action: ReviewAction, decision: str = "") -> None:
         """Persist a human decision for the exact token, when it is known."""
+        if not self._queue_is_current:
+            return  # as posicoes guardadas sao de um texto anterior
         start, end = int(issue.raw_start), int(issue.raw_end)
         records = self.state.recognition_records
         for index, record in enumerate(records):
