@@ -27,7 +27,6 @@ from window_driver import (  # noqa: E402
 )
 
 from pgn_live_editor.core.issues import ENGINE_PREFERENCE, SUSPECT_BLUNDER  # noqa: E402
-from pgn_live_editor.core.substitutions import SCOPE_PREFIX, Dictionary, Substitution  # noqa: E402
 from pgn_live_editor.services.engine_service import (  # noqa: E402
     EngineSettings,
     scan_game,
@@ -38,7 +37,7 @@ from pgn_live_editor.services.preferences_service import (  # noqa: E402
     load_preferences,
     save_preferences,
 )
-from pgn_live_editor.services.project_service import Project, load_project  # noqa: E402
+from pgn_live_editor.services.project_service import load_project  # noqa: E402
 from pgn_live_editor.ui import header_dialog  # noqa: E402
 from pgn_live_editor.ui.dictionary_dialog import DictionaryDialog  # noqa: E402
 from pgn_live_editor.ui.editor_panel import EditorPanel  # noqa: E402
@@ -393,41 +392,6 @@ class DictionaryInTheWindowTests(unittest.TestCase):
         rows = [(entry.layer, entry.pattern, count) for entry, count, _ in dialog._rows]
         self.assertIn(("projeto", "Bh5", 2), rows)
         self.assertTrue(any(layer == "base" for layer, _pattern, _count in rows))
-
-    def test_a_rule_learned_in_a_book_of_another_notation_is_used(self):
-        """Fase 94: notacao `en` e dicionario `pt`; a regra era gravada e nunca aplicada."""
-        self.window.editor_panel.set_locale("en")
-        self.assertEqual("pt", self.window.dictionary_service.locale)
-
-        self.window.issues_panel.learn_requested_signal.emit(self._rejected_issue())
-
-        self.assertEqual([], [issue for issue in self.window.issues_panel.issues if issue.code == "UNRECOGNIZED_MOVE"])
-
-    def test_reopening_the_project_still_uses_the_rule(self):
-        project = Project(raw_text="1.e4 e5 2.Nf3 Nc6 3.Bh5")
-        project.meta.notation_locale = "en"
-        project.dictionary = Dictionary([Substitution("Bh5", "Bb5", locale="pt")])
-
-        self.window.session.switch_to(project)
-
-        self.assertEqual([], [issue for issue in self.window.issues_panel.issues if issue.code == "UNRECOGNIZED_MOVE"])
-
-    def test_the_dialog_says_a_rule_is_of_another_language(self):
-        service = self.window.dictionary_service
-        service.set_project(
-            Dictionary([Substitution("Bh5", "Bb5", locale="de"), Substitution("4J", "B", SCOPE_PREFIX, "de")])
-        )
-
-        dialog = DictionaryDialog(service, "1.e4 e5 2.Nf3 Nc6 3.Bh5")
-        self.addCleanup(dialog.deleteLater)
-
-        shown = {
-            (entry.layer, entry.pattern): (dialog.table.item(row, 4).text(), overridden)
-            for row, (entry, _count, overridden) in enumerate(dialog._rows)
-        }
-        self.assertEqual(("só em de", False), shown[("projeto", "Bh5")])
-        self.assertEqual(("só em de", False), shown[("projeto", "4J")])
-        self.assertEqual(("-", False), shown[("base", "4J")], "a regra alema nao substitui a embutida")
 
     def test_intact_layers_show_no_warning_in_the_dialog(self):
         dialog = DictionaryDialog(self.window.dictionary_service)

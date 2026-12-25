@@ -264,7 +264,7 @@ class ReviewController(Controller):
     def _learn(self, pattern: str, replacement: str, layer: str = LAYER_PROJECT):
         self.dictionary_service.learn(pattern, replacement, SCOPE_TOKEN, layer)
         self.session.project.dictionary = self.dictionary_service.project
-        self.editor.set_dictionary(self.dictionary_service.for_analysis())
+        self.editor.set_dictionary(self.dictionary_service.merged())
         self.session.mark_dirty()
 
     def edit_dictionary(self):
@@ -277,7 +277,7 @@ class ReviewController(Controller):
         # Abrir e fechar sem mudar nada nao reanalisa nem pede para salvar. O
         # meu dicionario (global) muda a analise, mas nao o projeto.
         if self.dictionary_service.merged() != merged_before:
-            self.editor.set_dictionary(self.dictionary_service.for_analysis())
+            self.editor.set_dictionary(self.dictionary_service.merged())
         if self.dictionary_service.project != project_before:
             self.session.project.dictionary = self.dictionary_service.project
             self.session.mark_dirty()

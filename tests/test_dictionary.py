@@ -252,48 +252,6 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(0, uses[(SCOPE_TOKEN, "Bh5")].count)
 
 
-class DictionaryLanguageTests(unittest.TestCase):
-    """Fase 94: o idioma do dicionario escolhe as regras; o da notacao, nao."""
-
-    def setUp(self):
-        self._temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._temp.cleanup)
-        patcher = mock.patch(
-            "pgn_live_editor.services.dictionary_service.app_data_dir", return_value=Path(self._temp.name)
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.service = DictionaryService(locale="pt")
-
-    def test_a_learned_rule_is_applied_in_a_book_of_another_notation(self):
-        self.service.learn("Bh5", "Bb5")
-
-        ast = parse("1.e4 e5 2.Nf3 Nc6 3.Bh5", self.service.for_analysis(), locale="en")
-
-        self.assertEqual("Bb5", ast.moves[-1].display_san)
-        self.assertFalse(ast.moves[-1].needs_review)
-
-    def test_the_analysis_gets_only_the_rules_of_the_dictionary_language(self):
-        self.service.learn("Sf3", "Nf3")
-        self.service.set_locale("de")
-        self.service.learn("Lb5", "Bb5")
-
-        self.assertEqual({"Lb5": "Bb5"}, self.service.for_analysis().token_map("pt"))
-        self.service.set_locale("pt")
-        self.assertEqual({"Sf3": "Nf3"}, self.service.for_analysis().token_map("de"))
-
-    def test_the_embedded_layer_goes_along(self):
-        self.assertEqual("N", self.service.for_analysis().prefix_map("en")["4J"])
-
-    def test_a_project_rule_of_another_language_does_not_hide_the_users(self):
-        self.service.learn("Bh5", "Bb5", SCOPE_TOKEN, LAYER_GLOBAL)
-        self.service.set_locale("de")
-        self.service.learn("Bh5", "Be2", SCOPE_TOKEN, LAYER_PROJECT)
-        self.service.set_locale("pt")
-
-        self.assertEqual({"Bh5": "Bb5"}, self.service.for_analysis().token_map("pt"))
-
-
 class EmbeddedLayerLoadTests(unittest.TestCase):
     """`data/substitutions.json` quebrado nao pode sumir calado (R-906).
 

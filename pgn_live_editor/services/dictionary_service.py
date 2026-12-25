@@ -17,12 +17,11 @@ e o scanner fazendo sempre a mesma coisa.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core.normalizer import LiveTextNormalizer
 from ..core.substitutions import (
-    ANY_LOCALE,
     LAYER_GLOBAL,
     LAYER_PROJECT,
     SCOPE_TOKEN,
@@ -109,23 +108,8 @@ class DictionaryService:
         self.project = dictionary
 
     def merged(self) -> Dictionary:
-        """As regras do idioma do dicionario; a camada mais especifica vence.
-
-        O idioma e filtrado **antes** de juntar: a regra de outro idioma nao
-        vale, e por isso tambem nao pode tirar do lugar a de uma camada de baixo.
-        """
-        layers = (self.base, self.user, self.project)
-        return merge_layers(*(Dictionary(layer.for_locale(self.locale)) for layer in layers))
-
-    def for_analysis(self) -> Dictionary:
-        """As mesmas regras, valendo no texto todo, seja qual for a notacao.
-
-        O resolvedor filtra pelo idioma em que esta lendo -- que e o da notacao,
-        e outro na linha principal --, e ali a regra de um dicionario `pt` num
-        livro `en` era gravada e nunca aplicada. Quem escolhe as regras e o
-        idioma do dicionario, e a escolha ja foi feita em `merged`.
-        """
-        return Dictionary(replace(entry, locale=ANY_LOCALE) for entry in self.merged())
+        """O que o resolvedor enxerga: a camada mais especifica vence."""
+        return merge_layers(self.base, self.user, self.project)
 
     def layer(self, layer: str) -> Dictionary:
         return {"base": self.base, LAYER_GLOBAL: self.user, LAYER_PROJECT: self.project}[layer]

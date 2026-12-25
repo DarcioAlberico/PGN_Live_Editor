@@ -17,7 +17,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 from window_driver import choose_preferences, requested_scan, trigger  # noqa: E402
 
-from pgn_live_editor.core.substitutions import Dictionary, Substitution  # noqa: E402
 from pgn_live_editor.services import preferences_service  # noqa: E402
 from pgn_live_editor.services.preferences_service import (  # noqa: E402
     THEME_DARK,
@@ -28,7 +27,6 @@ from pgn_live_editor.services.preferences_service import (  # noqa: E402
     load_preferences,
     save_preferences,
 )
-from pgn_live_editor.services.project_service import Project  # noqa: E402
 from pgn_live_editor.ui.main_window import MainWindow  # noqa: E402
 from pgn_live_editor.ui.preferences_dialog import PreferencesDialog  # noqa: E402
 from pgn_live_editor.ui.theme import PALETTES, palette_of  # noqa: E402
@@ -166,36 +164,6 @@ class PreferencesInTheWindowTests(unittest.TestCase):
         self.window = MainWindow()
         self.addCleanup(self.window.deleteLater)
         self.addCleanup(self.window.editor_panel.shutdown)
-
-    def open_spanish_dictionary(self) -> None:
-        project = Project(raw_text="1.e4 e5 2.Nf3 Nc6 3.Bh5")
-        project.meta.notation_locale = "en"
-        project.meta.dictionary_locale = "es"
-        project.dictionary = Dictionary(
-            [Substitution("Bh5", "Bb5", locale="es"), Substitution("Bh6", "Bb5", locale="fr")]
-        )
-        self.window.session.switch_to(project)
-
-    def rules_in_use(self) -> dict[str, str]:
-        return self.window.editor_panel.async_parser.config.dictionary_map.token_map("en")
-
-    def test_changing_the_theme_keeps_the_dictionary_language_of_the_open_book(self):
-        """Fase 94: o idioma do dicionario voltava ao da preferencia a cada OK."""
-        self.open_spanish_dictionary()
-
-        choose_preferences(self.window, Preferences(theme=THEME_LIGHT))
-
-        self.assertEqual("es", self.window.dictionary_service.locale)
-        self.assertEqual({"Bh5": "Bb5"}, self.rules_in_use())
-
-    def test_changing_the_dictionary_language_changes_the_rules_in_use(self):
-        self.open_spanish_dictionary()
-
-        choose_preferences(self.window, Preferences(dictionary_locale="fr"))
-
-        self.assertEqual({"Bh6": "Bb5"}, self.rules_in_use())
-        self.assertEqual("fr", self.window.project.meta.dictionary_locale, "o projeto guarda a escolha")
-        self.assertEqual("en", self.window.editor_panel.notation_locale)
 
     def test_choosing_a_theme_reaches_the_editor_without_reopening(self):
         choose_preferences(self.window, Preferences(theme=THEME_LIGHT))

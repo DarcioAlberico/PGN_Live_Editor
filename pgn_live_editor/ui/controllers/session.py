@@ -220,7 +220,7 @@ class SessionController(Controller):
         self.editor.configure_recognition(
             locale=project.meta.notation_locale,
             main_line_locale=project.meta.main_line_locale,
-            dictionary=self.dictionary_service.for_analysis(),
+            dictionary=self.dictionary_service.merged(),
             ignored_tokens=project.state.ignored_issue_tokens,
             reparse=False,
         )
