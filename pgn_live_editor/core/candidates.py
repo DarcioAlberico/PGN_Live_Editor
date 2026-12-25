@@ -105,6 +105,11 @@ MISREAD_RANK_RE = re.compile(
 #: O mesmo erro na forma que tambem e palavra: `Rel` e Re1, mas `Tal`, `Del` e
 #: `Bel` a pagina escreve. Quem decide e a vizinhanca, e depois o tabuleiro.
 MISREAD_RANK_WORD_RE = re.compile(rf"[{_ANY_PIECE}][a-h]?[1-8]?[a-h]l")
+#: O lance que nao traz digito de casa e mesmo assim e lance.
+_MOVES_WITHOUT_A_RANK = (DESCRIPTIVE_CAPTURE_RE, DESCRIPTIVE_OCR_RE, MISREAD_RANK_RE)
+#: Numero nunca e lance: `1945`, `26`, `1/2`, e a fila ou a ordem por extenso, `7ª`
+#: (que o normalizador escreve `7a`), `1º`, `7th`.
+_NUMBER_RE = re.compile(r"[^A-Za-z]+|\d{1,2}(?:[ao]s?|st|nd|rd|th)")
 ANNOTATION_SUFFIX_RE = re.compile(r"(?:[!?]{1,2}|[∞±∓⩱⩲□])+$")
 
 # Limiares de aplicacao (SPEC 2.3).
@@ -121,12 +126,9 @@ def looks_like_move(token: str) -> bool:
     if not MOVE_CANDIDATE_RE.match(token):
         return False
     shorthand = ANNOTATION_SUFFIX_RE.sub("", token)
-    if DESCRIPTIVE_CAPTURE_RE.fullmatch(shorthand) or DESCRIPTIVE_OCR_RE.fullmatch(shorthand):
+    if any(shape.fullmatch(shorthand) for shape in _MOVES_WITHOUT_A_RANK):
         return True
-    if MISREAD_RANK_RE.fullmatch(shorthand):
-        return True
-    if not any(char.isalpha() for char in token):
-        # `1945`, `26`, `1/2`: numero puro nunca e lance.
+    if _NUMBER_RE.fullmatch(token):
         return False
     if not any(char.isdigit() for char in token):
         # Sem digito so sobra o roque; `Cada` e `chances` param aqui.
