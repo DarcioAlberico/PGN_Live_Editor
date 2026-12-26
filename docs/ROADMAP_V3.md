@@ -128,6 +128,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 111 | A legenda `Posição após` partida pela coluna, e a partida que recomeça depois do sumário | 2 commits | ✅ 2026-12-26 (branch `fase-111`) |
 | 112 | A linha da partida, impressa em parágrafos só de lances, não se mistura mais com o comentário | 1 commit | ✅ 2026-12-26 (branch `fase-112`) |
 | 113 | Uma partida por vez: o editor mostra só a partida do cursor, com anterior e próxima | 1 commit | ✅ 2026-12-26 (branch `fase-113`) |
+| 114 | Linha de comando: entrada estragada, número fora da faixa e comando desconhecido viram erro de uso | 4 commits | ✅ 2026-12-26 (branch `fase-114`) |
 
 ---
 
@@ -4641,6 +4642,21 @@ caixa acima do texto) mostra só a partida do cursor, com **Anterior** e **Próx
 - **Medido** (livro de 7.552 partidas, 7 MB): trocar de partida custa o mesmo com o modo ligado ou não
   (2,5 a 12 s, custo que já existia); ligar o modo leva de 7 a 11 s.
 - **Aberto:** os segundos por troca nesse tamanho de livro são da análise, e não do modo.
+
+## Fase 114 — Bordas da linha de comando
+
+> **Feita em 2026-12-26; 4 commits de código.** Saíram de uma análise da CLI pedida pelo dono.
+
+- **`.plez` inválido** (e `.jsonl` fora de UTF-8) saía com traceback e código 1, que significa "o texto
+  tem erro". Agora é erro de uso (2), também com `--json`.
+- **`consertar --limite -1`** perguntava todas as recusas menos a última.
+- **`motor --tempo -5`** rodava com 1 ms e informava "0 suspeitas". `--tempo`, `--limiar` e
+  `--profundidade` têm piso.
+- **`--version` ou `verifica`** abriam a janela e prendiam quem chamou. A janela abre só sem argumento
+  ou com um arquivo que existe; `--version` é novo.
+- **Aberto:** `consertar` repete o mesmo erro de provedor em cada recusa; HTML, JSON e texto são
+  sobrescritos sem cópia; os erros do argparse saem em inglês, sem objeto no `--json`; saída cortada
+  por pipe sai com 120.
 
 ## Ordem e paralelismo
 
