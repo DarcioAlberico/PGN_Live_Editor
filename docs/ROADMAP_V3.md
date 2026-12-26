@@ -121,6 +121,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 104 | O roque sem os traços (`OO`, `OOO`), como o tradutor automático escreve, é lido | 1 commit | ✅ 2026-12-26 (branch `fase-104`) |
 | 105 | A fila de revisão segue o que o programa leu: `1.e4` lido não fica pendente, e o lance recusado fica | 1 commit | ✅ 2026-12-26 (branch `fase-105`) |
 | 106 | A variante impressa depois do diagrama, mas de um lance de antes dele, volta para a partida de cima | 1 commit | ✅ 2026-12-26 (branch `fase-106`) |
+| 107 | O trecho solto depois do `)`, que continua a variante que fechou, vira variante | 2 commits | ✅ 2026-12-26 (branch `fase-107`) |
 
 ---
 
@@ -4423,6 +4424,38 @@ eram a maior família clara das recusas que restavam (cerca de 54 primeiras recu
 >   reconhecimento do PDF.
 > - A frase depois do `)` que continua a variante que acabou de fechar
 >   (`… 9.Qf4 ) {Depois de} 9.Qf4 …`), cerca de 70 primeiras recusas em três livros.
+
+---
+
+## Fase 107 — O trecho solto depois do parêntese
+
+**Objetivo:** fechar o que a Fase 106 deixou aberto: a frase depois do `)` que continua a
+variante que acabou de fechar (`( 5...Bxf5 6.d4 … 8...c6 ) 8...Nf6 9.Bc4 …`).
+
+> **Feita em 2026-12-26; 2 commits de código.**
+>
+> - **A causa:** o `8...Nf6` é alternativa ao `8...c6` de dentro dos parênteses, mas ficou na
+>   linha de fora, que está no lance 5. Lá ele não joga, e o trecho inteiro era recusado.
+> - **A correção:** novo `core/loose_lines.py`. O trecho cujo primeiro lance foi recusado logo
+>   depois de um `)` ganha parênteses próprios, e o parser acha o lugar dele dentro da variante
+>   anterior, como já fazia desde a Fase 103. Só fica se jogar inteiro, do número impresso, com
+>   dois lances ou mais, e se a partida ficar com menos recusas. Acaba no número menor que o
+>   primeiro, porque ali o livro voltou à partida; se um lance não joga, vai só até ele.
+> - **Livros:** recusas de 4 450 para 4 057 com só 38 trechos, e 338 lances válidos a mais.
+>   *Meu Sistema* 1 907 → 1 631, *100 Finais* 970 → 897, *Stonewall* 1 302 → 1 258, Hansen
+>   igual. Fora os parênteses, o texto é o mesmo, e o python-chess não acha erro nos quatro
+>   PGNs. Nos 38 textos sem diagrama nada muda.
+> - **Custo:** a conversão fica cerca de 30% mais longa no *Stonewall* e 64% no *Meu Sistema*
+>   (5 e 9 s de processador), porque relê as partidas que têm texto depois de um `)`.
+> - **Medido e deixado:** a mesma regra para o trecho recusado depois de um **lance**, e não de
+>   um `)`, tirava só 22 recusas a mais e relia as partidas cerca de seis vezes mais.
+> - **Testes:** 22 novos em `test_loose_lines.py`; 16 defeitos plantados, 14 pegos e dois que
+>   não mudam o resultado (um só custa releituras, o outro é coberto pela prova).
+>
+> O que ficou aberto:
+> - Só vale na conversão, como a Fase 106.
+> - Depois de um `)`, cerca de 110 recusas têm um lance que não joga em nenhuma posição da
+>   partida com o número impresso: vêm de lance perdido ou de texto embaralhado antes delas.
 
 ---
 
