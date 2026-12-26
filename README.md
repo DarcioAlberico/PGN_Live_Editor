@@ -394,10 +394,14 @@ Cada alerta tem quatro ações: **Aceitar correção** (grava no texto bruto), *
 `F8` percorre os alertas, `F4` aceita o selecionado, `F9` mostra/oculta o painel.
 
 Na fila de revisão fica pendente só o que o programa recusou (vermelho) ou leu sem certeza
-(amarelo). O lance recusado por causa de uma recusa anterior aparece com o estado `waiting`:
+(amarelo). O lance recusado por causa de uma recusa anterior aparece como **Aguardando**:
 ele costuma se resolver quando a primeira é corrigida, e entra como pendente se não se resolver.
 
-O lance amarelo fica pendente com o tipo `MOVE_DOUBT` para filtrar,
+A coluna **Proposta** traz o lance que o alerta sugere, quando há um. **Aceitar idênticos** grava
+essa proposta no texto; **Dispensar** tira da fila só os itens selecionados e não mexe no texto.
+Os filtros ficam como você deixou até abrir outro projeto.
+
+O lance amarelo fica pendente com o motivo **Leitura incerta**, que serve de filtro,
 e o alerta dele é aviso, mesmo quando a leitura saiu dos lances seguintes.
 Aceitar o item grava a leitura do programa no texto (`Bc4` vira `Bb5`), e o amarelo some.
 O lance em descritiva lido sem certeza entra do mesmo jeito, e aceitar grava descritiva

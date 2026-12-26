@@ -171,11 +171,15 @@ def readings_in(analysis: SegmentAnalysis) -> dict[int, Reading]:
     """O que a partida deixa por conferir, pelo comeco do lance, relativo ao comeco dela.
 
     Sao os lances recusados e os lidos sem certeza. O lido de descritiva grava descritiva
-    (`P4C` -> `P4CR`, Fase 102); os outros, o SAN.
+    (`P4C` -> `P4CR`, Fase 102); os outros, o SAN. O recusado leva a sugestao do alerta dele.
     """
     offset = analysis.segment.raw_offset
     readings = {
-        issue.raw_start - offset: Reading(issue.raw_end - offset, cascade=issue.is_cascade)
+        issue.raw_start - offset: Reading(
+            issue.raw_end - offset,
+            cascade=issue.is_cascade,
+            suggestion=_suggested(issue),
+        )
         for issue in analysis.ast.issues
         if issue.code == UNRECOGNIZED_MOVE
     }
@@ -184,6 +188,12 @@ def readings_in(analysis: SegmentAnalysis) -> dict[int, Reading]:
             text = move.candidates[0].replacement or move.display_san
             readings[move.san_start_index - offset] = Reading(move.san_end_index - offset, text)
     return readings
+
+
+def _suggested(issue: Issue) -> str | None:
+    """O que "Aceitar correcao" grava no lugar do trecho do alerta."""
+    candidate = issue.best_candidate
+    return (candidate.replacement or candidate.san) if candidate else None
 
 
 @dataclass

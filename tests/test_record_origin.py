@@ -228,7 +228,7 @@ class OriginInTheWindowTests(unittest.TestCase):
 
         self.assertEqual((0, 1), (games["e4"], games["d4"]))
 
-    def test_the_queue_shows_the_page_or_text(self):
+    def test_the_queue_shows_the_page_when_it_is_known(self):
         self.pdf.open_pdf(self.book, 2)
         self.analyze("1. Qz9\n{ PDF página 2 }\n1. Qz8\n")
 
@@ -238,7 +238,7 @@ class OriginInTheWindowTests(unittest.TestCase):
             panel.table.item(row, 1).text(): panel.table.item(row, 5).text() for row in range(panel.table.rowCount())
         }
 
-        self.assertEqual(("texto", "p. 2"), (shown["Qz9"], shown["Qz8"]))
+        self.assertEqual(("—", "p. 2"), (shown["Qz9"], shown["Qz8"]))
 
     def test_choosing_an_item_opens_the_book_and_page_it_came_from(self):
         self.pdf.open_pdf(self.book)

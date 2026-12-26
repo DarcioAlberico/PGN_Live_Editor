@@ -26,11 +26,9 @@ def _record(source_id, *, decision="Nf3", rule="ocr", action=ReviewAction.PENDIN
     )
 
 
-def test_filters_by_game_page_confidence_type_and_altered():
+def test_filters_by_game_page_rule_and_altered():
     records = [_record("a"), _record("b", game=1, page=3, decision="Bc4")]
-    found = filter_records(
-        records, ReviewFilter(game=1, page=3, confidence="low", interpretation="MOVE_CANDIDATE", altered="yes")
-    )
+    found = filter_records(records, ReviewFilter(game=1, page=3, rule="ocr", altered="yes"))
     assert [item.source_id for item in found] == ["b"]
 
 
@@ -68,8 +66,7 @@ def test_each_criterion_alone_rejects_a_record_that_differs_only_there():
     rejecting = [
         ReviewFilter(game=2, action="all"),
         ReviewFilter(page=4, action="all"),
-        ReviewFilter(confidence="high", action="all"),
-        ReviewFilter(interpretation="MOVE", action="all"),
+        ReviewFilter(rule="other", action="all"),
         ReviewFilter(altered="no", action="all"),
         ReviewFilter(action="accepted"),
     ]

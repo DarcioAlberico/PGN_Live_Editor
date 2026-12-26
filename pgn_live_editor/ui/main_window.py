@@ -194,6 +194,7 @@ class MainWindow(QMainWindow):
         self.session.leaving.connect(self.engine.forget_findings)
         self.session.leaving.connect(self.edits.record_undo.forget)
         self.session.switched.connect(self.diagrams.restore_pdf)
+        self.session.switched.connect(lambda _project: self.review_panel.reset_filters())
         self.session.recent_changed.connect(self.menus.rebuild_recent)
 
         self.editor_panel.edited_signal.connect(self.session.retitle_while_typing)

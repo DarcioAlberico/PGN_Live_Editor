@@ -84,6 +84,22 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(("pending", "low", "lance-recusado"), found["Ke3"])
         self.assertEqual(("waiting", "low", "recusa-em-cascata"), found["Kd4"])
 
+    def proposal(self, reading: Reading) -> tuple[str, tuple[str, ...]]:
+        records = build_recognition_records("1.e4 e5 2.Ke3! d5", readings={10: reading})
+        record = next(record for record in records if record.source.start == 10)
+        self.assertEqual("Ke3!", record.raw_text)
+        return record.proposal, record.candidates
+
+    def test_a_refused_move_proposes_what_its_alert_suggests(self):
+        """A mesma troca do alerta: o `!` colado, que o alerta nao cobre, fica (Fase 108)."""
+        self.assertEqual(("Ke2!", ("Ke2!",)), self.proposal(Reading(13, suggestion="Ke2")))
+        self.assertEqual("Ke3!", self.proposal(Reading(13))[0])
+
+    def test_a_suggestion_for_more_text_than_the_token_is_not_proposed(self):
+        """Trocar so o token deixaria o resto do trecho do alerta duplicado no texto."""
+        self.assertEqual("Ke2", self.proposal(Reading(14, suggestion="Ke2"))[0])
+        self.assertEqual("Ke3!", self.proposal(Reading(15, suggestion="Ke2"))[0])
+
     def test_an_accepted_token_of_low_confidence_was_accepted_by_someone(self):
         """O projeto antigo gravava a aceitacao sem a hora; ela nao pode sumir com a analise nova."""
         old = build_recognition_records("1. e4 Xf6")

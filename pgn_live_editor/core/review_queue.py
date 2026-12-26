@@ -18,8 +18,7 @@ from .recognition_record import RecognitionRecord, ReviewAction
 class ReviewFilter:
     game: int | None = None
     page: int | None = None
-    confidence: str = "all"
-    interpretation: str = "all"
+    rule: str = "all"
     altered: str = "all"
     action: str = "pending"
 
@@ -29,8 +28,7 @@ def matches(record: RecognitionRecord, criteria: ReviewFilter) -> bool:
     return (
         criteria.game in (None, record.game)
         and criteria.page in (None, record.source.page)
-        and criteria.confidence in ("all", record.confidence)
-        and criteria.interpretation in ("all", record.interpretation)
+        and criteria.rule in ("all", record.rule_id)
         and (criteria.altered == "all" or record.altered == (criteria.altered == "yes"))
         and criteria.action in ("all", record.action.value)
     )

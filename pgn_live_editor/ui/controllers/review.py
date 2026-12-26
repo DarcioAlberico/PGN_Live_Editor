@@ -123,6 +123,7 @@ class ReviewController(Controller):
 
     def forget_origins(self) -> None:
         """O texto do editor vai dar lugar ao de outro livro: a pagina de mesmo numero nao herda o antigo."""
+        self.panel.reset_filters()
         self.state.recognition_records = [
             record.with_provenance(game=record.game, page=None, pdf_path=None)
             for record in self.state.recognition_records

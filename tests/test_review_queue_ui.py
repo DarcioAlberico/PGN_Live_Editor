@@ -12,7 +12,9 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from pgn_live_editor.core.recognition_record import DOUBTFUL_MOVE, ReviewAction, build_recognition_records
+from pgn_live_editor.core.issues import UNRECOGNIZED_MOVE
+from pgn_live_editor.core.recognition_record import DOUBTFUL_MOVE, Reading, ReviewAction, build_recognition_records
+from pgn_live_editor.services.parse_worker import readings_in
 from pgn_live_editor.services.project_service import Project
 from pgn_live_editor.ui.main_window import MainWindow
 
@@ -212,6 +214,53 @@ class QueueActionsTests(unittest.TestCase):
         self.assertIn("Kd4", self.queue())
         self.assertEqual("…", self.panel.table.item(0, 0).text())
 
+    def row(self, number: int = 0) -> list[str]:
+        table = self.panel.table
+        return [table.item(number, column).text() for column in range(table.columnCount())]
+
+    def choose(self, combo, value) -> None:
+        index = combo.findData(value)
+        self.assertGreaterEqual(index, 0, value)
+        combo.setCurrentIndex(index)
+
+    def test_the_row_says_in_portuguese_what_the_item_is(self):
+        """Mostrava `MOVE_CANDIDATE`, `low`, `lance-recusado`, `pending` (Fase 108)."""
+        self.states("1. e4 e5 2. Nf6 Nc6 3. Kd4")
+        self.assertEqual(["⚠", "Nf6", "Nf3", "Lance recusado", "1", "—", "Pendente"], self.row())
+
+        self.choose(self.panel.cmb_action, "waiting")
+        waiting = ["…", "Kd4", "—", "Depende da recusa anterior", "1", "—", "Aguardando"]
+        self.assertEqual(waiting, self.row(self.queue().index("Kd4")))
+
+        self.states(DEDUCED)
+        self.choose(self.panel.cmb_action, "pending")
+        self.assertEqual(["⚠", "Bc4", "Bb5", "Leitura incerta", "1", "—", "Pendente"], self.row())
+
+    def test_every_state_has_a_name(self):
+        from pgn_live_editor.ui.review_panel import _STATES
+
+        self.assertEqual(set(ReviewAction), set(_STATES))
+
+    def test_accepting_a_refused_move_writes_the_suggestion_of_its_alert(self):
+        text = "1.e4 e5 2.Nf3 Nc6 3.Bh5! a6"
+        self.assertEqual(("Bh5!", "pending"), self.states(text)[0])
+        self.panel.table.selectRow(0)
+        self.assertTrue(self.panel.btn_accept.isEnabled())
+
+        self.panel.btn_accept.click()
+
+        self.assertEqual(text.replace("Bh5!", "Bb5!"), self.editor.document_text())
+        self.assertEqual([], self.queue())
+
+    def test_the_proposal_is_the_text_the_alert_would_write(self):
+        """O alerta grava a escrita do livro quando ha uma, e nao o SAN (Fase 102)."""
+        self.states("1. e4 e5 2. Ke3")
+        segment = self.editor.analysis.active
+        issue = next(issue for issue in segment.ast.issues if issue.code == UNRECOGNIZED_MOVE)
+        issue.candidates[0] = replace(issue.candidates[0], replacement="R2R")
+
+        self.assertEqual(["R2R"], [reading.suggestion for reading in readings_in(segment).values()])
+
     def test_dismissing_one_item_leaves_the_others_of_the_same_kind(self):
         """`Rejeitar regra` tirava da fila todos os lances recusados do livro (Fase 108)."""
         text = "1. e4 Qz7 e5 2. d4 Bx99 exd4 3. Nf3 Rte1 Nc6 4. c3"
@@ -224,6 +273,77 @@ class QueueActionsTests(unittest.TestCase):
         self.assertEqual(text, self.editor.document_text())
         self.editor.reparse_now()
         self.assertEqual(["Qz7", "Rte1"], self.queue())
+
+    def test_only_an_item_still_to_decide_can_be_dismissed(self):
+        self.editor.load_document_text("1. e4 Qz7")
+        self.choose(self.panel.cmb_action, "accepted")
+        self.panel.table.selectRow(0)
+        self.assertFalse(self.panel.btn_dismiss.isEnabled())
+        self.choose(self.panel.cmb_action, "pending")
+        self.panel.table.selectRow(0)
+        self.assertTrue(self.panel.btn_dismiss.isEnabled())
+
+    def test_each_filter_narrows_the_queue(self):
+        refused, doubt = build_recognition_records(
+            "1. e4 Ke3 e5 Bc4", readings={6: Reading(9), 13: Reading(16, "Bb5")}
+        )[2::2]
+        self.panel.set_records(
+            [
+                refused.with_provenance(game=0, page=4, pdf_path=None),
+                doubt.with_provenance(game=0, page=5, pdf_path=None),
+            ]
+        )
+        for combo, value, expected in (
+            (self.panel.cmb_page, 4, ["Ke3"]),
+            (self.panel.cmb_rule, "leitura-incerta", ["Bc4"]),
+            (self.panel.cmb_altered, "no", ["Ke3"]),
+        ):
+            with self.subTest(value):
+                self.panel.reset_filters()
+                self.choose(combo, value)
+                self.assertEqual(expected, self.queue())
+
+    def test_the_filters_stay_when_the_text_is_read_again(self):
+        """Cada tecla e cada decisao devolvia os filtros ao comeco (Fase 108)."""
+        book = "\n\n".join(f'[Event "{n}"]\n\n1. e4 e5 2. Ke3 1-0' for n in range(3))
+        self.states(book)
+        self.assertEqual(3, len(self.queue()))
+        self.choose(self.panel.cmb_game, 1)
+        self.choose(self.panel.cmb_altered, "yes")
+        self.choose(self.panel.cmb_rule, "lance-recusado")
+
+        self.editor.reparse_now()
+        self.assertEqual([1], [record.game for record in self.panel.visible_records])
+
+        self.panel.set_records([record for record in self.panel.records if record.game != 1])
+        self.assertEqual("Partida 2", self.panel.cmb_game.currentText(), "a partida resolvida continua escolhida")
+        self.assertEqual([], self.queue())
+        self.panel.show_preparing()
+        self.assertEqual(1, self.panel.cmb_game.currentData())
+
+    def test_another_project_starts_with_the_filters_at_the_beginning(self):
+        self.states("1. e4 e5 2. Ke3")
+        self.choose(self.panel.cmb_game, 0)
+        self.choose(self.panel.cmb_action, "all")
+
+        self.window.session.switch_to(Project(raw_text="1. d4 d5 2. Ke3"))
+
+        self.assertIsNone(self.panel.cmb_game.currentData())
+        self.assertEqual("pending", self.panel.cmb_action.currentData())
+        self.choose(self.panel.cmb_game, 0)
+        self.window.review.forget_origins()
+        self.assertIsNone(self.panel.cmb_game.currentData())
+
+    def test_games_and_pages_are_listed_in_order_and_numbered_from_one(self):
+        """Vinham como texto, `1, 10, 11, 2`, e a primeira partida era a 0."""
+        record = build_recognition_records("1. e4 Qz7")[-1]
+        numbers = (10, 1, 9)
+        self.panel.set_records([record.with_provenance(game=n, page=n, pdf_path=None) for n in numbers])
+        for combo, labels in (
+            (self.panel.cmb_game, ["Todas as partidas", "Partida 2", "Partida 10", "Partida 11"]),
+            (self.panel.cmb_page, ["Todas as páginas", "Página 1", "Página 9", "Página 10"]),
+        ):
+            self.assertEqual(labels, [combo.itemText(index) for index in range(combo.count())])
 
     def doubts(self) -> list[tuple[str, str, ReviewAction]]:
         return [(r.raw_text, r.proposal, r.action) for r in self.panel.records if r.interpretation == DOUBTFUL_MOVE]
