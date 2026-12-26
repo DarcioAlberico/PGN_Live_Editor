@@ -19,6 +19,8 @@ from PyQt6.QtWidgets import (
 from ..core.recognition_record import RecognitionRecord, ReviewAction
 from ..core.review_queue import ReviewFilter, filter_records
 
+_MARKS = {ReviewAction.PENDING: "⚠", ReviewAction.WAITING: "…"}
+
 
 class ReviewPanel(QWidget):
     record_selected_signal = Signal(object)
@@ -144,7 +146,7 @@ class ReviewPanel(QWidget):
     def _row_of(record: RecognitionRecord) -> tuple[str, ...]:
         return (
             record.source_id,
-            "⚠" if record.action is ReviewAction.PENDING else "✓",
+            _MARKS.get(record.action, "✓"),
             record.raw_text,
             record.interpretation,
             record.confidence,

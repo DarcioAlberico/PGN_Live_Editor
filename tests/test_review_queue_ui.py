@@ -44,14 +44,14 @@ class QueueActionsTests(unittest.TestCase):
 
     def test_commenting_one_item_after_another_wraps_each_in_place(self):
         """O segundo usava a posicao de antes da primeira edicao: `2. d{4 Bx}99`."""
-        self.editor.load_document_text("1. e4 Qz7 2. d4 Bx99 3. Nf3 Rte1 4. c3")
+        self.editor.load_document_text("1. e4 Qz7 e5 2. d4 Bx99 exd4 3. Nf3 Rte1 Nc6 4. c3")
         self.assertEqual(["Qz7", "Bx99", "Rte1"], self.queue())
 
         for _ in range(3):
             self.panel.comment_requested_signal.emit(self.panel.visible_records[:1])
             self.queued_in_place()
 
-        self.assertEqual("1. e4 {Qz7} 2. d4 {Bx99} 3. Nf3 {Rte1} 4. c3", self.editor.document_text())
+        self.assertEqual("1. e4 {Qz7} e5 2. d4 {Bx99} exd4 3. Nf3 {Rte1} Nc6 4. c3", self.editor.document_text())
         self.assertEqual([], self.queue())
 
     def test_accepting_one_correction_after_another_replaces_each_in_place(self):
@@ -75,7 +75,7 @@ class QueueActionsTests(unittest.TestCase):
     def test_an_item_older_than_the_text_is_not_applied(self):
         """Digitou e clicou antes de a analise chegar: a fila se refaz e nada e trocado."""
         self.editor.load_document_text("1. e4 Qz7 2. d4 Bx99")
-        old = self.panel.visible_records[1:]
+        old = self.panel.visible_records[:1]
         cursor = self.editor.text_edit.textCursor()
         cursor.setPosition(0)
         cursor.insertText("abc ")
@@ -119,7 +119,7 @@ class QueueActionsTests(unittest.TestCase):
         with mock.patch.object(self.panel.table, "setItem", wraps=self.panel.table.setItem) as built:
             self.editor.reparse_now()
             self.assertEqual(0, built.call_count)
-            self.editor.load_document_text("1. e4 Qz7 2. d4 Rte1")
+            self.editor.load_document_text("1. e4 Qz8 2. d4 Bx99")
             self.assertEqual(7, built.call_count, "uma linha, uma vez")
 
     def wait_for_the_book(self) -> None:
@@ -145,6 +145,72 @@ class QueueActionsTests(unittest.TestCase):
 
         self.assertEqual(DEDUCED.replace("Bc4", "Bb5"), self.editor.document_text())
         self.assertEqual([], self.queue())
+
+    def states(self, text: str) -> list[tuple[str, str]]:
+        """Os itens por conferir, com o estado; no livro pequeno a lista tem tambem os aceitos."""
+        self.editor.load_document_text(text)
+        self.wait_for_the_book()
+        self.editor.reparse_now()
+        self.queued_in_place()
+        automatic = (ReviewAction.PENDING, ReviewAction.WAITING)
+        return [(r.raw_text, r.action.value) for r in self.panel.records if r.action in automatic]
+
+    def test_a_move_glued_to_its_number_and_read_does_not_wait_for_review(self):
+        """O `e4` de `1.e4` ficava pendente so por nao ter espaco antes (Fase 105)."""
+        self.assertEqual([], self.states("1.e4 e5 2.Nf3! Nc6 3.Bb5 a6"))
+
+    def test_a_well_written_move_that_was_refused_waits_for_review(self):
+        """`Ke3` tem forma de lance e nascia aceito, com alerta vermelho no editor."""
+        self.assertEqual([("Ke3", "pending")], self.states("1. e4 e5 2. Ke3"))
+
+    def test_only_the_first_refusal_is_pending_and_the_next_waits_for_it(self):
+        text = "1. e4 e5 2. Ke3 Nc6 3. Kd4 Nf6"
+        found = self.states(text)
+        self.assertEqual(("Ke3", "pending"), found[0])
+        self.assertIn(("Kd4", "waiting"), found)
+        self.assertEqual(1, sum(state == "pending" for _raw, state in found))
+
+        self.assertEqual([("Kd4", "pending")], [item for item in self.states(text.replace("Ke3", "Ke2"))][:1])
+
+    def test_a_quoted_line_left_in_the_comment_does_not_wait_for_review(self):
+        self.assertEqual([], self.states("1.e4 e5 {Como em} 1.d4 d5 2.c4 {e tambem} 2.Nf3 Nc6"))
+
+    def test_a_descriptive_move_read_with_certainty_does_not_wait_for_review(self):
+        self.assertEqual([], self.states("1. P4R P4R 2. C3BR C3BD"))
+
+    def test_the_comment_mark_glued_to_a_doubtful_move_stays_when_accepting(self):
+        """O token de `3.Bc4!` leva o `!`, e o lance do parser nao: a duvida passava sem ser vista."""
+        text = "1.e4 e5 2.Nf3 Nc6 3.Bc4! a6 4.Bxc6 dxc6"
+        self.assertEqual([("Bc4!", "pending")], self.states(text))
+        self.assertEqual([("Bc4!", "Bb5!", ReviewAction.PENDING)], self.doubts())
+
+        self.panel.accept_requested_signal.emit(self.panel.visible_records[:1])
+
+        self.assertEqual(text.replace("Bc4!", "Bb5!"), self.editor.document_text())
+
+    def test_what_an_old_project_left_pending_by_itself_is_not_kept(self):
+        """O projeto gravado antes desta fase traz como pendente o `e4` que ninguem olhou."""
+        text = "1.e4 e5 2.Nf3 Nc6 3.Bb5"
+        old = build_recognition_records(text)
+        self.assertEqual(["e4", "Nf3", "Bb5"], [r.raw_text for r in old if r.action is ReviewAction.PENDING])
+        old = [r.decide(ReviewAction.REJECTED, at=1.0) if r.raw_text == "Nf3" else r for r in old]
+        project = Project(raw_text=text)
+        project.state.recognition_records = old
+
+        self.window.session.switch_to(project)
+        self.wait_for_the_book()
+        self.editor.reparse_now()
+
+        self.assertEqual([], self.queue())
+        kept = [(r.raw_text, r.action) for r in project.state.recognition_records if r.is_human_decision]
+        self.assertEqual([("Nf3", ReviewAction.REJECTED)], kept)
+        self.assertNotIn("sem o trecho", self.window.statusBar().currentMessage())
+
+    def test_the_row_that_waits_has_its_own_mark(self):
+        self.states("1. e4 e5 2. Ke3 Nc6 3. Kd4")
+        self.panel.cmb_action.setCurrentIndex(self.panel.cmb_action.findData("waiting"))
+        self.assertIn("Kd4", self.queue())
+        self.assertEqual("…", self.panel.table.item(0, 0).text())
 
     def doubts(self) -> list[tuple[str, str, ReviewAction]]:
         return [(r.raw_text, r.proposal, r.action) for r in self.panel.records if r.interpretation == DOUBTFUL_MOVE]
@@ -216,10 +282,10 @@ class LargeBookQueueTests(QueueActionsTests):
         self.assertEqual("lendo o livro...", self.panel.lbl_count.text())
         self.wait_for_the_book()
 
-        self.assertEqual("3 item(ns)", self.panel.lbl_count.text())
+        self.assertEqual("2 item(ns)", self.panel.lbl_count.text())
         found = [(r.raw_text, r.game, r.source.page) for r in self.panel.visible_records]
-        self.assertEqual([("Qz7", 0, 3), ("Bx99", 0, 3), ("Qz7", 1, 4)], found)
-        self.assertEqual(5, len(self.panel.records), "os tres suspeitos e as duas marcas de pagina")
+        self.assertEqual([("Qz7", 0, 3), ("Qz7", 1, 4)], found)
+        self.assertEqual(7, len(self.panel.records), "com os tres que esperam e as duas marcas de pagina")
         self.queued_in_place()
 
     def test_opening_a_large_project_keeps_the_saved_decisions(self):

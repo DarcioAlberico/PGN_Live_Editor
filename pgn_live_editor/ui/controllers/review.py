@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import QInputDialog, QMessageBox
 from ...core.header_patterns import book_name
 from ...core.issues import ENGINE_ISSUE_CODES
 from ...core.recognition_record import (
+    Reading,
     RecognitionRecord,
     ReviewAction,
     build_recognition_records,
@@ -21,7 +22,7 @@ from ...core.record_origin import trace_origins
 from ...core.review_queue import accept_identical, reject_rule
 from ...core.revision import SpanRef
 from ...core.substitutions import LAYER_PROJECT, SCOPE_TOKEN
-from ...core.suspects import book_records, doubtful_readings, is_partial, reconcile_partial, suspects_of
+from ...core.suspects import book_records, is_partial, readings_of, reconcile_partial, suspects_of
 from ...core.text_ops import OperationResult, TextEdit
 from ...services.dictionary_service import DictionaryService, notation_locales
 from ..dictionary_dialog import DictionaryDialog
@@ -80,13 +81,13 @@ class ReviewController(Controller):
 
     @staticmethod
     def _full_records(analysis) -> list[RecognitionRecord]:
-        """Um registro por token; o lance lido sem certeza vem dos resumos das partidas ja lidas."""
-        doubtful: dict[tuple[int, int], str] = {}
+        """Um registro por token; o que pede revisao vem dos resumos das partidas ja lidas."""
+        readings: dict[int, Reading] = {}
         for segment in analysis.segments:
             digest = analysis.digests.get(segment.index)
             if digest is not None:
-                doubtful.update(doubtful_readings(digest.suspects, segment.raw_offset))
-        return build_recognition_records(analysis.raw_text, doubtful=doubtful)
+                readings.update(readings_of(digest.suspects, segment.raw_offset))
+        return build_recognition_records(analysis.raw_text, readings=readings)
 
     @staticmethod
     def _large_book_records(analysis) -> list[RecognitionRecord]:

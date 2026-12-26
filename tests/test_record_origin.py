@@ -233,11 +233,12 @@ class OriginInTheWindowTests(unittest.TestCase):
         self.analyze("1. Qz9\n{ PDF página 2 }\n1. Qz8\n")
 
         panel = self.window.review_panel
+        panel.cmb_action.setCurrentIndex(panel.cmb_action.findData("all"))  # o `Qz8` espera pelo `Qz9`
         shown = {
             panel.table.item(row, 1).text(): panel.table.item(row, 5).text() for row in range(panel.table.rowCount())
         }
 
-        self.assertEqual({"Qz9": "texto", "Qz8": "p. 2"}, shown)
+        self.assertEqual(("texto", "p. 2"), (shown["Qz9"], shown["Qz8"]))
 
     def test_choosing_an_item_opens_the_book_and_page_it_came_from(self):
         self.pdf.open_pdf(self.book)

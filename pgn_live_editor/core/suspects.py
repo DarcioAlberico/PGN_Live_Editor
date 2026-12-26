@@ -3,9 +3,8 @@
 O inventario de `recognition_record` tem um registro por token: num livro de
 7 milhoes de caracteres sao 828 mil, dos quais 1 239 pedem revisao -- os outros
 nascem aceitos. Refaze-lo a cada analise trava a tela, e grava-lo leva mais de
-um minuto. Aqui ficam so os **suspeitos** (o token que o tokenizador nao
-reconheceu e o lance que o parser leu sem certeza) e as marcas de pagina, que
-dizem de onde cada um veio.
+um minuto. Aqui ficam so os **suspeitos** (o lance que o parser recusou ou leu
+sem certeza) e as marcas de pagina, que dizem de onde cada um veio.
 
 Eles saem de cada partida em separado, junto do resumo dela, na analise em
 segundo plano: editar uma partida nao rele as outras.
@@ -21,43 +20,47 @@ from dataclasses import replace
 from .header_patterns import PAGE_MARK_RE
 from .recognition_record import (
     DOUBTFUL_MOVE,
+    Reading,
     RecognitionRecord,
+    ReviewAction,
     align_records,
     build_recognition_records,
     reconcile_with_orphans,
     record_id,
 )
 
-_SUSPECTS = frozenset({"MOVE_CANDIDATE", DOUBTFUL_MOVE})
-
 
 def is_suspect(record: RecognitionRecord) -> bool:
     """Se o registro fica na fila de um livro grande sem ninguem ter decidido nada sobre ele."""
-    return _wanted(record.interpretation, record.raw_text)
+    return _wanted(record.confidence, record.raw_text)
 
 
-def _wanted(kind: str, raw_text: str) -> bool:
-    return kind in _SUSPECTS or PAGE_MARK_RE.search(raw_text) is not None
+def _wanted(confidence: str, raw_text: str) -> bool:
+    return confidence == "low" or PAGE_MARK_RE.search(raw_text) is not None
 
 
 def suspects_of(records: Iterable[RecognitionRecord]) -> list[RecognitionRecord]:
     return [record for record in records if is_suspect(record)]
 
 
-def suspects_in(body: str, doubtful: Mapping[tuple[int, int], str] | None = None) -> tuple[RecognitionRecord, ...]:
+def suspects_in(body: str, readings: Mapping[int, Reading] | None = None) -> tuple[RecognitionRecord, ...]:
     """Os suspeitos de uma partida, com posicoes relativas ao comeco dela.
 
-    `doubtful`: os lances lidos sem certeza, nas mesmas posicoes, com a leitura do programa.
+    `readings`: o que o parser deixou por conferir, nas mesmas posicoes.
     """
-    return tuple(build_recognition_records(body, wanted=_wanted, doubtful=doubtful))
+    return tuple(build_recognition_records(body, wanted=_wanted, readings=readings))
 
 
-def doubtful_readings(records: Iterable[RecognitionRecord], offset: int = 0) -> dict[tuple[int, int], str]:
-    """O trecho de cada lance lido sem certeza, deslocado de `offset`, e a leitura do programa."""
+def readings_of(records: Iterable[RecognitionRecord], offset: int = 0) -> dict[int, Reading]:
+    """O que cada suspeito ainda tem por conferir, deslocado de `offset`: o caminho de volta de `suspects_in`."""
     return {
-        (record.source.start + offset, record.source.end + offset): record.normalized_text
+        record.source.start + offset: Reading(
+            end=record.source.end + offset,
+            text=record.normalized_text if record.interpretation == DOUBTFUL_MOVE else None,
+            cascade=record.action is ReviewAction.WAITING,
+        )
         for record in records
-        if record.interpretation == DOUBTFUL_MOVE
+        if record.confidence == "low"
     }
 
 
@@ -101,15 +104,14 @@ def reconcile_partial(
     lance ilegal virado comentario, por exemplo) anda com o suspeito vizinho.
     """
     new, old = suspects_of(fresh), suspects_of(previous)
-    decided, orphans = reconcile_with_orphans(new, old)
+    decided, unmatched = reconcile_with_orphans(new, old)
     in_order = iter(decided)
     result = [next(in_order) if is_suspect(record) else record for record in fresh]
 
+    # O suspeito decidido que o programa agora le com certeza continua no texto: anda como os outros.
     others = [record for record in previous if record.is_human_decision and not is_suspect(record)]
-    if not others:
-        return result, orphans
-    moved, lost = _moved(others, _anchors(old, new), raw_text)
-    return _placed(result, moved), [*orphans, *lost]
+    moved, lost = _moved([*others, *unmatched], _anchors(old, new), raw_text)
+    return _placed(result, moved), lost
 
 
 def _anchors(old: list[RecognitionRecord], new: list[RecognitionRecord]) -> list[tuple[int, int]]:

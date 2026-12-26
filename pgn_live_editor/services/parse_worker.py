@@ -33,12 +33,12 @@ from ..core.game_splitter import (
     index_at,
     split_games,
 )
-from ..core.issues import Issue, count_by_severity
+from ..core.issues import UNRECOGNIZED_MOVE, Issue, count_by_severity
 from ..core.move_reading import move_kind, read_with_doubt
 from ..core.normalizer import LiveTextNormalizer
 from ..core.parser import GameAST, TolerantParser, iter_moves
 from ..core.pgn_headers import validate_headers
-from ..core.recognition_record import RecognitionRecord
+from ..core.recognition_record import Reading, RecognitionRecord
 from ..core.substitutions import Dictionary
 from ..core.suspects import suspects_in
 from ..core.tokenizer import PGNTokenizer
@@ -163,21 +163,27 @@ class SegmentDigest:
             move_count=analysis.move_count,
             error_count=counts["error"],
             warning_count=counts["warning"],
-            suspects=suspects_in(analysis.segment.body, doubtful_in(analysis)),
+            suspects=suspects_in(analysis.segment.body, readings_in(analysis)),
         )
 
 
-def doubtful_in(analysis: SegmentAnalysis) -> dict[tuple[int, int], str]:
-    """O trecho do lance lido sem certeza, relativo ao comeco da partida, e o que "Aceitar" grava nele.
+def readings_in(analysis: SegmentAnalysis) -> dict[int, Reading]:
+    """O que a partida deixa por conferir, pelo comeco do lance, relativo ao comeco dela.
 
-    O lance lido de descritiva grava descritiva (`P4C` -> `P4CR`, Fase 102); os outros, o SAN.
+    Sao os lances recusados e os lidos sem certeza. O lido de descritiva grava descritiva
+    (`P4C` -> `P4CR`, Fase 102); os outros, o SAN.
     """
     offset = analysis.segment.raw_offset
-    return {
-        (move.san_start_index - offset, move.san_end_index - offset): move.candidates[0].replacement or move.display_san
-        for move in iter_moves(analysis.ast.moves)
-        if read_with_doubt(move)
+    readings = {
+        issue.raw_start - offset: Reading(issue.raw_end - offset, cascade=issue.is_cascade)
+        for issue in analysis.ast.issues
+        if issue.code == UNRECOGNIZED_MOVE
     }
+    for move in iter_moves(analysis.ast.moves):
+        if read_with_doubt(move):
+            text = move.candidates[0].replacement or move.display_san
+            readings[move.san_start_index - offset] = Reading(move.san_end_index - offset, text)
+    return readings
 
 
 @dataclass

@@ -40,11 +40,13 @@ def decided(records: list[RecognitionRecord]) -> list[tuple[str, int, str]]:
 
 class SuspectsTests(unittest.TestCase):
     def test_game_by_game_gives_the_suspects_of_the_whole_book(self):
-        whole = [record for record in build_recognition_records(BOOK) if is_suspect(record)]
+        pipeline = ParsePipeline()
+        pipeline.analyze_all(BOOK)
+        whole = [record for record in ReviewController._full_records(pipeline.analyze(BOOK)) if is_suspect(record)]
 
         found = partial(BOOK)
 
-        self.assertEqual(6, len(found))
+        self.assertEqual(8, len(found), "dois recusados, quatro que esperam por eles e as marcas de pagina")
         self.assertEqual(
             [(r.source_id, r.raw_text, r.source.start, r.source.end, r.action) for r in whole],
             [(r.source_id, r.raw_text, r.source.start, r.source.end, r.action) for r in found],
@@ -96,6 +98,13 @@ class SuspectsTests(unittest.TestCase):
         found = [(r.raw_text, r.proposal) for r in partial(text) if r.interpretation == DOUBTFUL_MOVE]
 
         self.assertEqual([("Bc4", "Bb5")], found)
+
+    def test_the_mark_glued_to_a_doubtful_move_stays_in_a_game_that_is_not_the_first(self):
+        text = '[Event "A"]\n\n1.e4 e5 1-0\n\n[Event "B"]\n\n1.e4 e5 2.Nf3 Nc6 3.Bc4! a6 4.Bxc6 dxc6 1-0\n'
+
+        found = [(r.raw_text, r.proposal) for r in partial(text) if r.interpretation == DOUBTFUL_MOVE]
+
+        self.assertEqual([("Bc4!", "Bb5!")], found)
 
     def test_only_the_list_without_automatic_tokens_is_partial(self):
         self.assertTrue(is_partial(partial(BOOK)))

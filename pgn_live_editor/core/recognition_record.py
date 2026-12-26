@@ -30,6 +30,8 @@ class ReviewAction(StrEnum):
     REJECTED = "rejected"
     COMMENTED = "commented"
     IGNORED = "ignored"
+    # Recusado por causa de uma recusa anterior: costuma se resolver com ela (Fase 105).
+    WAITING = "waiting"
 
 
 @dataclass(frozen=True)
@@ -79,10 +81,15 @@ class RecognitionRecord:
 
     @property
     def is_human_decision(self) -> bool:
-        """Se alguem decidiu algo sobre este token (e nao so o reconhecimento automatico)."""
+        """Se alguem decidiu algo sobre este token (e nao so o reconhecimento automatico).
+
+        O programa nunca aceita sozinho um token de confianca baixa: o aceito veio de alguem, mesmo
+        no projeto antigo, que nao gravava a hora.
+        """
         return (
             self.decided_at is not None
             or self.decision is not None
+            or (self.action is ReviewAction.ACCEPTED and self.confidence == "low")
             or self.action in (ReviewAction.REJECTED, ReviewAction.COMMENTED, ReviewAction.IGNORED)
         )
 
@@ -247,6 +254,17 @@ _CONFIDENCE = {
 DOUBTFUL_MOVE = "MOVE_DOUBT"
 
 
+@dataclass(frozen=True)
+class Reading:
+    """O que o parser deixou por conferir num lance: a recusa dele ou a leitura sem certeza."""
+
+    end: int
+    #: O que "Aceitar" grava no lance lido sem certeza; `None` = recusado.
+    text: str | None = None
+    #: Recusado por causa de uma recusa anterior da mesma linha.
+    cascade: bool = False
+
+
 def record_id(kind: str, raw_text: str, occurrence: int, analysis_version: str = RECOGNITION_SCHEMA_VERSION) -> str:
     """A identidade do token: o tipo, a grafia bruta e a ocorrencia no documento."""
     return _digest(f"{analysis_version}|{kind}|{raw_text}|{occurrence}")[:24]
@@ -257,16 +275,16 @@ def build_recognition_records(
     *,
     analysis_version: str = RECOGNITION_SCHEMA_VERSION,
     wanted: Callable[[str, str], bool] | None = None,
-    doubtful: Mapping[tuple[int, int], str] | None = None,
+    readings: Mapping[int, Reading] | None = None,
 ) -> list[RecognitionRecord]:
     """Um registro por token, com identidade estavel diante de edicoes em volta.
 
-    `wanted(tipo, grafia bruta)` escolhe quais tokens viram registro; os outros
+    `wanted(confianca, grafia bruta)` escolhe quais tokens viram registro; os outros
     continuam servindo de vizinho e contando ocorrencia.
 
-    `doubtful` leva o trecho `(inicio, fim)` de cada lance lido sem certeza a leitura
-    do programa; o token SAN ali vira `DOUBTFUL_MOVE`. Sem isso, a fila o dava como
-    aceito sozinho, enquanto o editor o pintava de amarelo.
+    `readings` leva o comeco de cada lance por conferir ao que o parser fez com ele, e so
+    esses pedem revisao. Sem a analise, quem decide e a forma do token, que engana: o `e4`
+    de `1.e4` fica pendente porque esta colado no numero, e o lance ilegal bem escrito nao.
 
     O texto vizinho e evidencia, nao identidade: entra em `previous`/`following`
     para diagnostico, mas o `source_id` usa so o tipo do token, a grafia bruta e
@@ -274,16 +292,15 @@ def build_recognition_records(
     """
     tokens = list(PGNTokenizer().tokenize(raw_text))
     document_hash = _digest(raw_text)
-    doubts = doubtful or {}
     records: list[RecognitionRecord] = []
     occurrences: dict[tuple[str, str], int] = {}
     for index, token in enumerate(tokens):
         raw_value = raw_text[token.start_index : token.end_index]
-        kind, proposal, confidence, rule, candidates = _reading_of(token, doubts)
+        kind, proposal, confidence, rule, candidates, action = _verdict(token, raw_value, readings)
         fingerprint = (kind, raw_value)
         occurrence = occurrences.get(fingerprint, 0)
         occurrences[fingerprint] = occurrence + 1
-        if wanted is not None and not wanted(*fingerprint):
+        if wanted is not None and not wanted(confidence, raw_value):
             continue
         records.append(
             RecognitionRecord(
@@ -293,7 +310,7 @@ def build_recognition_records(
                 interpretation=kind,
                 confidence=confidence,
                 source=RecordSource(token.start_index, token.end_index, document_hash),
-                action=ReviewAction.PENDING if confidence == "low" else ReviewAction.ACCEPTED,
+                action=action,
                 rule_id=rule,
                 analysis_version=analysis_version,
                 candidates=candidates,
@@ -304,18 +321,27 @@ def build_recognition_records(
     return records
 
 
-#: Os tokens que a leitura pode ter lido sem certeza: o SAN e a descritiva (`P4C`), que o tokenizador
-#: deixa como candidato a lance.
-_READ_MOVES = frozenset({"SAN_MOVE", "MOVE_CANDIDATE"})
+_Verdict = tuple[str, str, str, str, tuple[str, ...], ReviewAction]
 
 
-def _reading_of(token: Token, doubts: Mapping[tuple[int, int], str]) -> tuple[str, str, str, str, tuple[str, ...]]:
-    """O tipo, a proposta, a confianca, a regra e os candidatos do registro de um token."""
-    reading = doubts.get((token.start_index, token.end_index)) if token.type in _READ_MOVES else None
-    if reading is not None:
-        return DOUBTFUL_MOVE, reading, "low", "leitura-incerta", (reading,)
-    candidates = (token.value,) if token.type == "MOVE_CANDIDATE" else ()
-    return token.type, token.value, _CONFIDENCE.get(token.type, "medium"), "tokenizer", candidates
+def _verdict(token: Token, raw_value: str, readings: Mapping[int, Reading] | None) -> _Verdict:
+    """O tipo, a proposta, a confianca, a regra, os candidatos e o estado do registro de um token."""
+    kind, value = token.type, token.value
+    candidates = (value,) if kind == "MOVE_CANDIDATE" else ()
+    confidence = _CONFIDENCE.get(kind, "medium")
+    reading = readings.get(token.start_index) if readings is not None else None
+    if reading is None:
+        if readings is not None and confidence == "low":
+            confidence = "medium"  # o parser leu com certeza, ou deixou na prosa como citacao
+        action = ReviewAction.PENDING if confidence == "low" else ReviewAction.ACCEPTED
+        return kind, value, confidence, "tokenizer", candidates, action
+    if reading.text is not None:
+        # Colado no numero, o token leva junto o `!` que o parser le a parte: ele fica.
+        text = reading.text + raw_value[max(0, reading.end - token.start_index) :]
+        return DOUBTFUL_MOVE, text, "low", "leitura-incerta", (text,), ReviewAction.PENDING
+    if reading.cascade:
+        return kind, value, "low", "recusa-em-cascata", candidates, ReviewAction.WAITING
+    return kind, value, "low", "lance-recusado", candidates, ReviewAction.PENDING
 
 
 def reconcile_with_orphans(
@@ -339,8 +365,8 @@ def reconcile_with_orphans(
     result = list(new)
     for old_index, new_index in pairs:
         decided = old[old_index]
-        if not decided.is_human_decision and decided.action is new[new_index].action:
-            continue
+        if not decided.is_human_decision:
+            continue  # o estado automatico e o da analise de agora
         result[new_index] = replace(
             new[new_index],
             action=decided.action,

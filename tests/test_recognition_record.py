@@ -5,6 +5,8 @@ import unittest
 import _isolation  # noqa: F401
 
 from pgn_live_editor.core.recognition_record import (
+    Reading,
+    RecognitionRecord,
     ReviewAction,
     build_recognition_records,
     pending_records,
@@ -61,6 +63,45 @@ class RecognitionRecordTests(unittest.TestCase):
         self.assertEqual([], pending_records([records[-1]]))
         with self.assertRaises(ValueError):
             apply_batch_action(records, {source_id}, "silence")
+
+
+class ReadingTests(unittest.TestCase):
+    """O estado automatico vem do que o parser fez com o lance, e nao da forma do token (Fase 105)."""
+
+    def states(self, text: str, readings) -> dict[str, tuple[str, str, str]]:
+        records = build_recognition_records(text, readings=readings)
+        return {r.raw_text: (r.action.value, r.confidence, r.rule_id) for r in records}
+
+    def test_without_the_analysis_the_shape_of_the_token_decides(self):
+        found = self.states("1.e4 e5", None)
+        self.assertEqual(("pending", "low", "tokenizer"), found["e4"])
+        self.assertEqual("accepted", found["e5"][0])
+
+    def test_with_the_analysis_only_what_it_left_open_asks_for_review(self):
+        found = self.states("1.e4 e5 2.Ke3 Kd4", {8 + 2: Reading(13), 14: Reading(17, cascade=True)})
+        self.assertEqual(("accepted", "medium", "tokenizer"), found["e4"])
+        self.assertEqual(("accepted", "high", "tokenizer"), found["e5"])
+        self.assertEqual(("pending", "low", "lance-recusado"), found["Ke3"])
+        self.assertEqual(("waiting", "low", "recusa-em-cascata"), found["Kd4"])
+
+    def test_an_accepted_token_of_low_confidence_was_accepted_by_someone(self):
+        """O projeto antigo gravava a aceitacao sem a hora; ela nao pode sumir com a analise nova."""
+        old = build_recognition_records("1. e4 Xf6")
+        old[-1] = old[-1].decide(ReviewAction.ACCEPTED)
+        self.assertTrue(old[-1].is_human_decision)
+
+        fresh = build_recognition_records("1. e4 Xf6", readings={6: Reading(9)})
+
+        self.assertEqual(ReviewAction.ACCEPTED, reconcile_with_orphans(fresh, old)[0][-1].action)
+
+    def test_the_automatic_state_is_never_a_human_decision(self):
+        readings = {10: Reading(13), 14: Reading(17, cascade=True)}
+        for record in build_recognition_records("1.e4 e5 2.Ke3 Kd4", readings=readings):
+            self.assertFalse(record.is_human_decision, record.raw_text)
+
+    def test_the_waiting_state_survives_the_file(self):
+        waiting = build_recognition_records("1. e4 Ke3", readings={6: Reading(9, cascade=True)})[-1]
+        self.assertEqual(waiting, RecognitionRecord.from_json(waiting.to_json()))
 
 
 if __name__ == "__main__":
