@@ -212,6 +212,19 @@ class QueueActionsTests(unittest.TestCase):
         self.assertIn("Kd4", self.queue())
         self.assertEqual("…", self.panel.table.item(0, 0).text())
 
+    def test_dismissing_one_item_leaves_the_others_of_the_same_kind(self):
+        """`Rejeitar regra` tirava da fila todos os lances recusados do livro (Fase 108)."""
+        text = "1. e4 Qz7 e5 2. d4 Bx99 exd4 3. Nf3 Rte1 Nc6 4. c3"
+        self.editor.load_document_text(text)
+        self.panel.table.selectRow(1)
+
+        self.panel.btn_dismiss.click()
+
+        self.assertEqual(["Qz7", "Rte1"], self.queue())
+        self.assertEqual(text, self.editor.document_text())
+        self.editor.reparse_now()
+        self.assertEqual(["Qz7", "Rte1"], self.queue())
+
     def doubts(self) -> list[tuple[str, str, ReviewAction]]:
         return [(r.raw_text, r.proposal, r.action) for r in self.panel.records if r.interpretation == DOUBTFUL_MOVE]
 
