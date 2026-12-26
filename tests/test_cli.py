@@ -42,6 +42,8 @@ CLEAN_GAME = '[Event "A"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n'
 #: O livro diz `Bc4`, e a partida leva `Bb5`: so ele deixa `a6` e `Bxc6` legais.
 DEDUCED_GAME = "1. e4 e5 2. Nf3 Nc6 3. Bc4 a6 4. Bxc6 dxc6\n"
 BOOK_TEXT = "Capitulo 1\n\nDepois de 1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 as brancas jogam 4.Ba4 Nf6 5.O-O com jogo normal.\n"
+#: `P4C` pode ser `b4` ou `g4`; so `b4` deixa o `BXP` seguinte legal.
+TIED_DESCRIPTIVE = "1. P4R P4R 2. C3BR C3BR 3. P4C BXP\n"
 #: Notacao em portugues: so le sem erro com o idioma `pt`.
 PORTUGUESE = "1. e4 e5 2. Cf3 Cc6 3. Bb5 a6 1-0\n"
 
@@ -547,6 +549,23 @@ class ApplyTests(TempDirTest):
         )
         self.assertIn("2. c4 Qd7 3. e3", target.read_text(encoding="utf-8"))
         self.assertIn("Qz7", source.read_text(encoding="utf-8"), "a entrada fica como estava")
+
+    def test_accepting_a_descriptive_reading_writes_descriptive(self):
+        source = self.write("descritiva.pgn", TIED_DESCRIPTIVE)
+        target = self.dir / "aceita.pgn"
+        problems = json.loads(run("verificar", str(source), "--idioma", "pt", "--json")[1])["problemas"]
+        tied = next(problem for problem in problems if problem["texto"] == "P4C")
+        actions = self.actions({"acao": "aceitar", "id": tied["id"]})
+
+        code, out, _err = run(
+            "aplicar", str(source), "--idioma", "pt", "-o", str(target), "--acoes", str(actions), "--json"
+        )
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertEqual(["b4", "g4"], [suggestion["lance"] for suggestion in tied["sugestoes"]])
+        self.assertEqual(["P4CD", "P4CR"], [suggestion["texto"] for suggestion in tied["sugestoes"]])
+        self.assertEqual("P4C -> P4CD", json.loads(out)["aplicadas"][0]["mudanca"])
+        self.assertIn("3. P4CD BXP", target.read_text(encoding="utf-8"))
 
     def test_the_actions_come_from_standard_input_too(self):
         source = self.write("duas.pgn", TWO_GAMES)

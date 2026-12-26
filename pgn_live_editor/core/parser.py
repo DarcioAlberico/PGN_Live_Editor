@@ -10,7 +10,7 @@ from __future__ import annotations
 import itertools
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import ClassVar
 
 import chess
@@ -23,6 +23,7 @@ from .candidates import (
     as_dictionary,
     standard_promotion,
 )
+from .descriptive import write_descriptive
 from .font_diagram import deduced_castling, placement_differences, start_fen_from_placement
 from .issues import (
     ACTION_ACCEPT,
@@ -1185,6 +1186,7 @@ class TolerantParser:
         candidates = self.resolver.resolve(token.value, self.validator.board)
         if len(candidates) > 1 and candidates[0].confidence < CONFIDENCE_AUTO_APPLY:
             candidates = self._break_tie_by_continuation(candidates, self._following_move_tokens(*lookahead))
+        candidates = self._written_in_descriptive(token, candidates)
         node.candidates = candidates
         best = candidates[0] if candidates else None
         if best is None or best.confidence < CONFIDENCE_PROVISIONAL or best.source == "levenshtein":
@@ -1216,6 +1218,27 @@ class TolerantParser:
             candidates,
             [ACTION_ACCEPT, ACTION_IGNORE, ACTION_LEARN, ACTION_TO_COMMENT],
         )
+
+    def _written_in_descriptive(self, token: Token, candidates: list[Candidate]) -> list[Candidate]:
+        """O texto que "Aceitar" grava em cada leitura de descritiva: descritiva, e nao o SAN (Fase 102).
+
+        A leitura que o token ja diz com certeza fica como esta escrita. As outras, e a que saiu
+        dos lances seguintes, ganham a escrita que so elas satisfazem (`P4C` -> `P4CR`). Sem
+        escrita assim, o SAN, como antes.
+        """
+        board = self.validator.board
+        written: list[Candidate] = []
+        for index, candidate in enumerate(candidates):
+            if candidate.replacement is None and candidate.source.startswith("descritiva"):
+                if index == 0 and candidate.confidence >= CONFIDENCE_AUTO_APPLY and not is_inferred(candidate):
+                    text: str | None = token.value
+                else:
+                    move = board.parse_san(candidate.san)
+                    text = write_descriptive(token.value, move, board, self.resolver.locale)
+                if text is not None:
+                    candidate = replace(candidate, replacement=text)
+            written.append(candidate)
+        return written
 
     def _reject_reading(self, node: MoveNode, token: Token, best: Candidate | None) -> None:
         node.is_valid = False

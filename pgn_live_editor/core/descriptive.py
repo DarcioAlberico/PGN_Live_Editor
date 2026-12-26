@@ -22,7 +22,9 @@ daquela peca; a posicao desempata.
 
 from __future__ import annotations
 
+import itertools
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 
@@ -33,6 +35,9 @@ from .patterns import alternation
 
 KING_SIDE = frozenset(range(4, 8))
 QUEEN_SIDE = frozenset(range(0, 4))
+
+#: A confianca do token que so um lance legal satisfaz, no idioma tentado primeiro.
+UNIQUE_READING = 0.97
 
 
 def _files(*names: str) -> frozenset[int]:
@@ -584,7 +589,7 @@ def _candidates_for(token: str, board: chess.Board, language: DescriptiveLanguag
     if len(found) > 1:
         found = _prefer_announced_check(found, board, token)
 
-    candidates = [Candidate(board.san(move), 0.97 - penalty, "descritiva", note) for move, note in found]
+    candidates = [Candidate(board.san(move), UNIQUE_READING - penalty, "descritiva", note) for move, note in found]
     if len(candidates) <= 1:
         return candidates
 
@@ -619,3 +624,134 @@ def _shared_confidence(query: DescriptiveQuery, found: list[tuple[chess.Move, st
     if query.mover_is_wing and all("preferência" in note for _move, note in found):
         return 0.96 - penalty
     return (0.82 if query.fully_located else 0.72) - penalty
+
+
+# ----------------------------------------------------------------------
+# Escrever o lance de volta em descritiva
+# ----------------------------------------------------------------------
+
+# O que o livro escreveu depois do lance e nao escolhe o lance: xeque, mate, avaliacao.
+_WRITTEN_TAIL_RE = re.compile(r"(?:\+{1,2}|#|[!?]{1,2})*$")
+
+
+def write_descriptive(token: str, move: chess.Move, board: chess.Board, locale: str) -> str | None:
+    """`move` escrito em descritiva no idioma de `token`, de um jeito que so ele satisfaz.
+
+    `P4C` com os dois peoes podendo ir vira `P4CR`; `CXP` com duas capturas vira `CXPB`. O
+    "Aceitar" grava isto no lugar do token, para o comentario em descritiva continuar em
+    descritiva (antes ganhava o SAN, `g5`). O xeque e a avaliacao do livro ficam, e o `x` tem a
+    caixa que o livro usou. `None` quando o token nao e descritiva deste lance, ou quando
+    nenhuma escrita tira a duvida: quem chama grava o SAN.
+    """
+    san = board.san(move)
+    language = _language_of(token, board, san, locale)
+    if language is None:
+        return None
+    match = _WRITTEN_TAIL_RE.search(token.strip())
+    tail = match.group() if match else ""
+    capture = "X" if "X" in token else "x"
+    for body in _writings(board, move, language, capture):
+        found = descriptive_candidates(body, board, language.code)
+        if len(found) == 1 and found[0].san == san and found[0].confidence >= UNIQUE_READING:
+            return body + tail
+    return None
+
+
+def _language_of(token: str, board: chess.Board, san: str, locale: str) -> DescriptiveLanguage | None:
+    """O idioma em que o token le `san`: o da linha primeiro, como na leitura."""
+    order = [code for code in dict.fromkeys((locale, *FALLBACK_ORDER)) if code in LANGUAGES]
+    for code in order:
+        if any(candidate.san == san for candidate in _candidates_for(token, board, LANGUAGES[code], 0.0)):
+            return LANGUAGES[code]
+    primary = LANGUAGES.get(locale)
+    if primary is not None and any(c.san == san for c in _misread_rank_candidates(token, board, primary)):
+        return primary
+    return None
+
+
+def _writings(board: chess.Board, move: chess.Move, language: DescriptiveLanguage, capture: str) -> list[str]:
+    """Toda escrita do lance que a gramatica le, da mais curta para a mais longa: a peca e o que a
+    qualifica (`P`, `CD`, `T2B`, `QN`, `R/B2`), depois o destino ou a captura (`4R`, `XP`, `-KB3`)."""
+    promotion = f"={_names(language.pieces, move.promotion)[0]}" if move.promotion else ""
+    forms = (
+        lead + tail + promotion
+        for lead, tail in itertools.product(_leads(language, board, move), _tails(language, board, move, capture))
+    )
+    return sorted(dict.fromkeys(forms), key=len)
+
+
+def _leads(language: DescriptiveLanguage, board: chess.Board, move: chess.Move) -> list[str]:
+    """A peca com o que a separa das iguais: a ala ou a coluna antes (`KN`) e a casa de saida depois."""
+    piece = board.piece_type_at(move.from_square)
+    if piece is None:
+        return []
+    qualifiers = _qualifiers(language, piece, chess.square_file(move.from_square))
+    origins = _origins(language, board, move.from_square)
+    leads: list[str] = []
+    for letter in _names(language.pieces, piece):
+        if language.rank_first:
+            leads += [letter + more for more in ["", *qualifiers, *origins]]
+        else:
+            leads += [qualifier + letter for qualifier in ["", *qualifiers]] + [letter + more for more in origins]
+    return leads
+
+
+def _tails(language: DescriptiveLanguage, board: chess.Board, move: chess.Move, capture: str) -> list[str]:
+    """O destino (`4R`, `-KB3`), ou a vitima com o que a separa das outras (`XPB`, `XC6C`, `xKP`)."""
+    to_file = chess.square_file(move.to_square)
+    rank = _written_rank(move.to_square, board.turn)
+    files = _names(language.files, to_file)
+    victim = chess.PAWN if board.is_en_passant(move) else board.piece_type_at(move.to_square)
+    if victim is None:
+        return _arrivals(language, rank, files)
+    qualifiers = ["", *_qualifiers(language, victim, to_file)]
+    return [
+        tail
+        for letter in _names(language.pieces, victim)
+        for tail in _captures(language, capture + letter, qualifiers, rank, files)
+    ]
+
+
+def _arrivals(language: DescriptiveLanguage, rank: int, files: list[str]) -> list[str]:
+    if language.rank_first:
+        # O traco so e preciso depois da casa de saida (`T2B-1B`).
+        return [f"{dash}{rank}{name}" for dash in ("", "-") for name in files]
+    return [f"-{name}{rank}" for name in files]
+
+
+def _captures(
+    language: DescriptiveLanguage, takes: str, qualifiers: list[str], rank: int, files: list[str]
+) -> list[str]:
+    """`takes` e o `x` com a letra da vitima: `XP` ganha a coluna (`XPB`) ou a casa (`XP5B`, `xP/B5`)."""
+    if language.rank_first:
+        return [takes + q for q in qualifiers] + [f"{takes}{rank}{name}" for name in files]
+    x, victim = takes[0], takes[1:]
+    return [f"{x}{q}{victim}" for q in qualifiers] + [f"{takes}/{name}{rank}" for name in files]
+
+
+def _written_rank(square: chess.Square, color: chess.Color) -> int:
+    """A fileira da casa contada do lado de quem joga, 1..8 (o inverso de `_relative_rank`)."""
+    return chess.square_rank(chess.square_mirror(square) if color == chess.BLACK else square) + 1
+
+
+def _names(table: Mapping[str, object], value: object) -> list[str]:
+    """Os nomes que o idioma da a uma peca ou coluna, do mais curto (`N` antes de `KT`)."""
+    return sorted((name for name, meaning in table.items() if _means(meaning, value)), key=len)
+
+
+def _means(meaning: object, value: object) -> bool:
+    return value in meaning if isinstance(meaning, frozenset) else meaning == value
+
+
+def _qualifiers(language: DescriptiveLanguage, piece: int, file: int) -> list[str]:
+    """O que separa a peca das iguais: a coluna do peao (`PBD`), a ala das outras (`CR`, `QN`)."""
+    if piece == chess.PAWN:
+        return _names(language.files, file)
+    return [wing for wing, files in language.wings.items() if file in files]
+
+
+def _origins(language: DescriptiveLanguage, board: chess.Board, square: chess.Square) -> list[str]:
+    """A casa de saida (`T2B-1B`, `R/B2-B1`), o ultimo recurso entre pecas iguais."""
+    rank = _written_rank(square, board.turn)
+    names = _names(language.files, chess.square_file(square))
+    return [f"{rank}{name}" if language.rank_first else f"/{name}{rank}" for name in names]

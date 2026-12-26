@@ -116,6 +116,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 99 | O lance lido sem certeza fica pendente na fila, o alerta dele é aviso e o `.json` o marca | 3 commits | ✅ 2026-12-25 (branch `fase-99`) |
 | 100 | O xeque com "brancas ganham" (`Rd8++-`) é lido, e `7ª fila` não é lance | 2 commits | ✅ 2026-12-25 (branch `fase-100`) |
 | 101 | A variante sai do lance certo quando o número do livro não é o do tabuleiro | 2 commits | ✅ 2026-12-25 (branch `fase-101`) |
+| 102 | Aceitar o lance lido de descritiva grava descritiva (`P4C` -> `P4CR`), e a fila o pede quando lido sem certeza | 2 commits | ✅ 2026-12-25 (branch `fase-102`) |
 | 103 | A variante escrita ao lado de outra, mas que sai de dentro dela, acha o lugar certo | 2 commits | ✅ 2026-12-25 (branch `fase-103`) |
 | 104 | O roque sem os traços (`OO`, `OOO`), como o tradutor automático escreve, é lido | 1 commit | ✅ 2026-12-26 (branch `fase-104`) |
 
@@ -4179,8 +4180,9 @@ estrutural marca todo lance lido sem certeza.
 >   Suíte 3 124, portões verdes.
 >
 > O que ficou aberto:
-> - O lance lido sem certeza cujo token não tem forma de SAN (descritiva, `Bg5!`) já ficava
->   pendente, mas a proposta dele continua o texto do livro, e não a leitura do programa.
+> - ~~O lance lido sem certeza cujo token não tem forma de SAN (descritiva, `Bg5!`) já ficava
+>   pendente, mas a proposta dele continua o texto do livro, e não a leitura do programa.~~
+>   Feito na Fase 102.
 > - O item `MOVE_DOUBT` some da fila quando a leitura passa a ter certeza (por exemplo, depois
 >   de editar o lance seguinte); uma decisão de "Rejeitar" sobre ele fica órfã, com aviso.
 
@@ -4249,6 +4251,52 @@ de propósito.
 >   (`( 28...b5 29.a4 a6 30.Ng3? ) ( 30.axb5 ...`): a âncora só procura na linha de fora.
 > - O *Yusupov* traduzido chegou ao programa sem metade dos `)` (34 625 `(` e 18 262 `)`): o
 >   defeito é do arquivo, e o original em russo os tem.
+
+---
+
+## Fase 102 — A descritiva aceita continua descritiva
+
+A Fase 99 deixou aberto: o lance lido sem certeza cujo token não tem forma de SAN ficava
+pendente como "token não reconhecido", e a proposta era o próprio texto do livro.
+
+**Medição:** nos projetos pequenos da máquina, 15 lances em descritiva lidos sem certeza, em 11
+partidas do Smyslov (`P4C` lido `g5`, `CXP` lido `Nxc7`). "Aceitar" na fila gravava `P4C` de
+novo; o "Aceitar" do painel de alertas gravava `g5` no meio do comentário em português. Um
+protótipo que escreve o lance em descritiva sem ambiguidade acertou 14 dos 15.
+
+**Decisões do dono:** "Aceitar" grava descritiva clara no idioma da linha (`P4C` -> `P4CR`); o
+item vira `MOVE_DOUBT`, como o SAN da Fase 99; e o painel de alertas muda também, em todo lance
+lido de descritiva.
+
+> **Feita em 2026-12-25; 2 commits de código e testes.**
+>
+> - **A escrita** (`write_descriptive`): o lance em descritiva no idioma do token, com o menor
+>   qualificador que só ele satisfaz: a ala (`P4CR`, `CD2D`, `QN-Q2`), a coluna da vítima
+>   (`CXPB`), a casa da vítima (`BXC4B`, `BxN/N7`) ou a casa de saída (`T1T-2T`, `R/R1-R2`). A
+>   própria leitura é o juiz: a escrita só vale se for lida como aquele lance, e só ele, sem
+>   preferência de recaptura nem de ala. O `!` e o `+` do livro ficam, e o `x` tem a caixa do livro.
+> - **O alerta:** o parser guarda a escrita em cada leitura de descritiva. O que a descritiva já
+>   diz com certeza fica como está; aceitar só registra a decisão, sem contar para o "aprender"
+>   (`P4C -> g5` como regra só valeria naquela posição). Janela, `verificar --json`
+>   (`sugestoes[].texto`) e `aplicar` gravam igual.
+> - **A fila:** o token lido sem certeza que o tokenizador deixa como candidato vira
+>   `MOVE_DOUBT`, com a escrita como proposta, também no livro grande. Uma decisão gravada sobre
+>   o item antigo fica órfã, com aviso.
+> - **Ponta a ponta** (lendo os projetos, sem gravar): nos projetos pequenos, os 15 lances em
+>   descritiva entram com a escrita (`P4C -> P4CR`, `BXC -> BXC6C`, `P3T+ -> P3TR+`), e nenhum
+>   item `MOVE_DOUBT` propõe mais o texto do livro. Nas partidas Smyslov, os 171 lances lidos de
+>   descritiva ganham escrita. Nos livros grandes, todo `MOVE_DOUBT` propõe a leitura: 4 no
+>   *Meu Sistema*, 21 no *Stonewall*.
+> - **Testes:** 25 novos, entre eles uma varredura de partidas aleatórias nos três idiomas em
+>   que toda escrita volta a ser lida como o lance e só ele; os 24 defeitos plantados reprovam.
+>   Suíte 3 151, portões verdes.
+>
+> O que ficou aberto:
+> - No *Stonewall*, tokens soltos como `B2` e `C3` já eram lidos como descritiva sem certeza
+>   (bispo para a segunda fila); a proposta deles agora é descritiva (`B2D`), num livro em SAN.
+> - O `PXP` que só o en passant separa (`dxc5` e `dxc6` tomam o mesmo peão) não tem escrita: o
+>   "Aceitar" grava o SAN.
+> - A fila não mostra a proposta numa coluna; ela aparece só no texto, ao aceitar.
 
 ---
 

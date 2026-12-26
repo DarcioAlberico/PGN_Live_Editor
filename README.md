@@ -396,6 +396,8 @@ Cada alerta tem quatro ações: **Aceitar correção** (grava no texto bruto), *
 O lance amarelo também fica pendente na fila de revisão, com o tipo `MOVE_DOUBT` para filtrar,
 e o alerta dele é aviso, mesmo quando a leitura saiu dos lances seguintes.
 Aceitar o item grava a leitura do programa no texto (`Bc4` vira `Bb5`), e o amarelo some.
+O lance em descritiva lido sem certeza entra do mesmo jeito, e aceitar grava descritiva
+(`P4C` vira `P4CR`).
 
 Prosa nunca e alterada: `chances`, `Cada`, `Chega` e `mate` continuam exatamente como você
 escreveu. A troca de letra de peça so acontece sobre um token com cara de lance **e** so se o
@@ -415,6 +417,9 @@ Em inglês são aceitas formas como `P-K4` e `N-KB3`. O texto descritivo precisa
 manter a letra da peça em maiúscula, para `d4` algébrico continuar sendo um
 lance de peão. Quando a posição permite mais de uma leitura, as alternativas
 permanecem como pendência de revisão.
+Aceitar um lance lido de descritiva grava descritiva, no idioma do lance, e não o SAN: `P4C`
+com os dois peões podendo ir vira `P4CR`, `CXP` vira `CXPB`, e o `!` e o `+` do livro ficam.
+O lance que a descritiva já diz com certeza continua como está; aceitar só registra a decisão.
 
 ### O dicionário aprende com você
 
