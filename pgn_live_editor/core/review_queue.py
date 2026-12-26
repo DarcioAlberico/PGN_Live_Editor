@@ -90,3 +90,13 @@ def dismiss(records: list[RecognitionRecord], source_ids: set[str]) -> tuple[lis
     """Tira da fila os itens escolhidos, e so eles. O texto fica como esta."""
     ids = {record.source_id for record in records if record.source_id in source_ids and can_dismiss(record)}
     return apply_batch_action(records, ids, ReviewAction.REJECTED)
+
+
+def can_restore(record: RecognitionRecord) -> bool:
+    """So volta a fila o que foi dispensado dela; o aceito e o comentado mudaram o texto."""
+    return record.action is ReviewAction.REJECTED
+
+
+def restore(records: list[RecognitionRecord], source_ids: set[str]) -> list[RecognitionRecord]:
+    """Desfaz a dispensa dos itens escolhidos; o estado de cada um e o que a proxima analise der."""
+    return [r.undecided() if r.source_id in source_ids and can_restore(r) else r for r in records]

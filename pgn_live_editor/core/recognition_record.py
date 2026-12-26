@@ -110,6 +110,10 @@ class RecognitionRecord:
             decided_at=at if at is not None else self.decided_at,
         )
 
+    def undecided(self) -> RecognitionRecord:
+        """O registro sem a dispensa: o estado e o que a analise der, e a proposta gravada fica."""
+        return replace(self, action=ReviewAction.PENDING, comment_text=None, decided_at=None)
+
     def with_provenance(self, *, game: int | None, page: int | None, pdf_path: str | None) -> RecognitionRecord:
         return replace(self, game=game, source=replace(self.source, page=page, pdf_path=pdf_path))
 

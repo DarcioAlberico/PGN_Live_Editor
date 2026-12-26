@@ -165,6 +165,7 @@ class MainWindow(QMainWindow):
         self.review_panel.record_selected_signal.connect(self.review.focus_record)
         self.review_panel.accept_requested_signal.connect(self.review.accept_records)
         self.review_panel.dismiss_requested_signal.connect(self.review.dismiss_records)
+        self.review_panel.restore_requested_signal.connect(self.review.restore_records)
         self.review_panel.comment_requested_signal.connect(self.review.comment_records)
         self.chess_panel.outline_panel.line_selected_signal.connect(self.editor_panel.focus_span)
         self.pdf_panel.text_requested_signal.connect(self.diagrams.insert_from_pdf)

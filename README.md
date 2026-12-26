@@ -399,6 +399,7 @@ ele costuma se resolver quando a primeira é corrigida, e entra como pendente se
 
 A coluna **Proposta** traz o lance que o alerta sugere, quando há um. **Aceitar idênticos** grava
 essa proposta no texto; **Dispensar** tira da fila só os itens selecionados e não mexe no texto.
+Para desfazer, escolha o estado **Dispensado**, selecione os itens e use **Devolver à fila**.
 Os filtros ficam como você deixou até abrir outro projeto.
 
 O lance amarelo fica pendente com o motivo **Leitura incerta**, que serve de filtro,

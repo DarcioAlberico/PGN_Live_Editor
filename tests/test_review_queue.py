@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import _isolation  # noqa: F401
 
 from pgn_live_editor.core.recognition_record import RecognitionRecord, RecordSource, ReviewAction
@@ -8,6 +10,7 @@ from pgn_live_editor.core.review_queue import (
     dismiss,
     filter_records,
     matches,
+    restore,
 )
 
 
@@ -58,6 +61,16 @@ def test_dismiss_only_touches_the_chosen_items_still_to_decide():
     records, changed = dismiss(records, {"a", "b", "c"})
     assert changed == 2
     assert [item.action.value for item in records] == ["rejected", "accepted", "rejected", "pending"]
+
+
+def test_restore_only_undoes_the_dismissal_of_the_chosen_items():
+    actions = {"a": "rejected", "b": "rejected", "c": "accepted", "d": "ignored"}
+    records = [replace(_record(name, action=action), decided_at=1.0) for name, action in actions.items()]
+
+    restored = restore(records, {"a", "c", "d"})
+
+    assert restored[1:] == records[1:]
+    assert restored[0] == _record("a"), "sem a hora da decisao, e com a proposta que ja tinha"
 
 
 def test_each_criterion_alone_rejects_a_record_that_differs_only_there():

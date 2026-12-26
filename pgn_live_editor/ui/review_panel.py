@@ -24,7 +24,7 @@ from ..core.recognition_record import (
     RecognitionRecord,
     ReviewAction,
 )
-from ..core.review_queue import ReviewFilter, can_dismiss, filter_records
+from ..core.review_queue import ReviewFilter, can_dismiss, can_restore, filter_records
 
 _MARKS = {ReviewAction.PENDING: "⚠", ReviewAction.WAITING: "…"}
 _STATES = {
@@ -49,6 +49,7 @@ class ReviewPanel(QWidget):
     record_selected_signal = Signal(object)
     accept_requested_signal = Signal(object)
     dismiss_requested_signal = Signal(object)
+    restore_requested_signal = Signal(object)
     comment_requested_signal = Signal(object)
 
     def __init__(self):
@@ -87,14 +88,19 @@ class ReviewPanel(QWidget):
         self.btn_accept = QPushButton("Aceitar idênticos")
         self.btn_dismiss = QPushButton("Dispensar")
         self.btn_dismiss.setToolTip("Tira da fila os itens selecionados, sem mexer no texto. Ctrl+A seleciona todos.")
+        self.btn_restore = QPushButton("Devolver à fila")
+        self.btn_restore.setToolTip(
+            'Desfaz o "Dispensar" dos itens selecionados. O estado "Dispensado" mostra quais são.'
+        )
         self.btn_comment = QPushButton("Virar comentário")
-        for button in (self.btn_accept, self.btn_dismiss, self.btn_comment):
+        for button in (self.btn_accept, self.btn_dismiss, self.btn_restore, self.btn_comment):
             button.setEnabled(False)
             actions.addWidget(button)
         actions.addStretch()
         layout.addLayout(actions)
         self.btn_accept.clicked.connect(lambda: self.accept_requested_signal.emit(self.selected_records()))
         self.btn_dismiss.clicked.connect(lambda: self.dismiss_requested_signal.emit(self.selected_records()))
+        self.btn_restore.clicked.connect(lambda: self.restore_requested_signal.emit(self.selected_records()))
         self.btn_comment.clicked.connect(lambda: self.comment_requested_signal.emit(self.selected_records()))
 
         for combo in self._filters():
@@ -227,6 +233,7 @@ class ReviewPanel(QWidget):
         enabled = bool(selected)
         self.btn_accept.setEnabled(enabled and all(record.altered and record.proposal for record in selected))
         self.btn_dismiss.setEnabled(any(can_dismiss(record) for record in selected))
+        self.btn_restore.setEnabled(any(can_restore(record) for record in selected))
         self.btn_comment.setEnabled(enabled)
 
 

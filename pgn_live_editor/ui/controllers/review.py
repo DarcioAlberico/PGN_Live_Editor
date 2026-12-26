@@ -19,7 +19,7 @@ from ...core.recognition_record import (
     reconcile_with_orphans,
 )
 from ...core.record_origin import trace_origins
-from ...core.review_queue import accept_identical, dismiss
+from ...core.review_queue import accept_identical, can_dismiss, can_restore, dismiss, restore
 from ...core.revision import SpanRef
 from ...core.substitutions import LAYER_PROJECT, SCOPE_TOKEN
 from ...core.suspects import book_records, is_partial, readings_of, reconcile_partial, suspects_of
@@ -202,6 +202,22 @@ class ReviewController(Controller):
         self._store(records, changed)
         if changed:
             self.window.report(f"{changed} item(ns) dispensado(s) da fila; o texto fica como está.")
+
+    def restore_records(self, selected: list[RecognitionRecord]):
+        """O caminho de volta do "Dispensar"."""
+        restored = {item.source_id for item in selected if can_restore(item)}
+        if not restored:
+            return
+        self.state.recognition_records = restore(self.state.recognition_records, restored)
+        self.session.mark_dirty(retitle=False)
+        # O item pode ter mudado de estado enquanto estava fora: outra correcao o resolveu, ou
+        # agora ele espera por uma recusa anterior. Quem sabe e a analise que esta na tela.
+        self.reconcile(self.editor.analysis)
+        queued = sum(can_dismiss(record) for record in self.state.recognition_records if record.source_id in restored)
+        message = f"{queued} item(ns) devolvido(s) à fila."
+        if queued < len(restored):
+            message += f" {len(restored) - queued} já não pede(m) revisão."
+        self.window.report(message)
 
     def comment_records(self, selected: list[RecognitionRecord]):
         self._edit_text([(item, "{" + item.raw_text + "}") for item in selected], "Itens transformados em comentário.")

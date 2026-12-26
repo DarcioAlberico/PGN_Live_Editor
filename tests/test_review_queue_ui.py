@@ -274,6 +274,56 @@ class QueueActionsTests(unittest.TestCase):
         self.editor.reparse_now()
         self.assertEqual(["Qz7", "Rte1"], self.queue())
 
+    def dismiss(self, *raw_texts: str) -> None:
+        self.panel.dismiss_requested_signal.emit([r for r in self.panel.records if r.raw_text in raw_texts])
+
+    def test_a_dismissed_item_goes_back_to_the_queue_and_stays_there(self):
+        """O filtro "Dispensado" mostrava o item, e nada o devolvia (Fase 110)."""
+        text = "1. e4 Qz7 e5 2. d4 Bx99 exd4 3. Nf3 Rte1 Nc6 4. c3"
+        before = self.states(text)
+        self.panel.table.selectRow(0)
+        self.assertFalse(self.panel.btn_restore.isEnabled(), "ainda na fila")
+        self.dismiss("Qz7", "Rte1")
+        self.assertFalse(self.panel.btn_restore.isEnabled())
+        self.choose(self.panel.cmb_action, "rejected")
+        self.assertEqual(["Qz7", "Rte1"], self.queue())
+        self.panel.table.selectRow(1)
+        self.assertTrue(self.panel.btn_restore.isEnabled())
+        self.window.session.state_dirty = False
+
+        self.panel.btn_restore.click()
+
+        self.assertEqual(["Qz7"], self.queue())
+        self.assertEqual("1 item(ns) devolvido(s) à fila.", self.window.statusBar().currentMessage())
+        self.assertTrue(self.window.session.state_dirty)
+        self.panel.table.selectRow(0)
+        self.panel.btn_restore.click()
+        self.assertEqual([], self.queue())
+        self.assertEqual(before, self.states(text), "a analise seguinte mantem o que foi devolvido")
+
+    def test_a_returned_item_that_depends_on_another_refusal_waits_for_it(self):
+        before = self.states("1. e4 Qz7 2. d4 Bx99")
+        self.assertIn(("Bx99", "waiting"), before)
+        self.dismiss("Bx99")
+
+        self.panel.restore_requested_signal.emit([r for r in self.panel.records if r.raw_text == "Bx99"])
+
+        states = [(r.raw_text, r.action.value) for r in self.panel.records]
+        self.assertEqual(before, [item for item in states if item[1] in ("pending", "waiting")])
+
+    def test_a_returned_item_that_was_resolved_meanwhile_does_not_ask_for_review(self):
+        """Dispensou o lance, e a correcao de outro o tornou legal: nada mais a conferir."""
+        self.states("1. e4 e5 2. Ke3 Nc6 3. Nf3 a6 4. Kd3")
+        self.dismiss("Kd3")
+        self.assertIn("Kd3", [r.raw_text for r in self.panel.records if r.action is ReviewAction.REJECTED])
+        self.states("1. e4 e5 2. Ke2 Nc6 3. Nf3 a6 4. Kd3")
+        self.panel.restore_requested_signal.emit([r for r in self.panel.records if r.raw_text == "Kd3"])
+
+        self.assertNotIn("Kd3", self.queue())
+        self.assertEqual(
+            "0 item(ns) devolvido(s) à fila. 1 já não pede(m) revisão.", self.window.statusBar().currentMessage()
+        )
+
     def test_only_an_item_still_to_decide_can_be_dismissed(self):
         self.editor.load_document_text("1. e4 Qz7")
         self.choose(self.panel.cmb_action, "accepted")
