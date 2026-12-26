@@ -16,16 +16,39 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ..core.recognition_record import RecognitionRecord, ReviewAction
-from ..core.review_queue import ReviewFilter, filter_records
+from ..core.recognition_record import (
+    RULE_CASCADE,
+    RULE_DOUBT,
+    RULE_READ,
+    RULE_REFUSED,
+    RecognitionRecord,
+    ReviewAction,
+)
+from ..core.review_queue import ReviewFilter, can_dismiss, filter_records
 
 _MARKS = {ReviewAction.PENDING: "⚠", ReviewAction.WAITING: "…"}
+_STATES = {
+    ReviewAction.PENDING: "Pendente",
+    ReviewAction.WAITING: "Aguardando",
+    ReviewAction.ACCEPTED: "Aceito",
+    ReviewAction.REJECTED: "Dispensado",
+    ReviewAction.COMMENTED: "Virou comentário",
+    ReviewAction.IGNORED: "Ignorado",
+}
+_REASONS = {
+    RULE_REFUSED: "Lance recusado",
+    RULE_DOUBT: "Leitura incerta",
+    RULE_CASCADE: "Depende da recusa anterior",
+    RULE_READ: "Lido pelo programa",
+}
+_NONE = "—"
+_COLUMN_WIDTHS = {0: 28, 3: 190}
 
 
 class ReviewPanel(QWidget):
     record_selected_signal = Signal(object)
     accept_requested_signal = Signal(object)
-    reject_rule_requested_signal = Signal(str)
+    dismiss_requested_signal = Signal(object)
     comment_requested_signal = Signal(object)
 
     def __init__(self):
@@ -39,16 +62,19 @@ class ReviewPanel(QWidget):
         filters = QHBoxLayout()
         self.cmb_game = self._combo(filters, "Partida")
         self.cmb_page = self._combo(filters, "Página")
-        self.cmb_confidence = self._combo(filters, "Confiança")
-        self.cmb_type = self._combo(filters, "Tipo")
-        self.cmb_altered = self._combo(filters, "Alterou")
+        self.cmb_rule = self._combo(filters, "Motivo")
+        self.cmb_altered = self._combo(filters, "Proposta")
         self.cmb_action = self._combo(filters, "Estado")
+        self._fill_filters()
+        self.reset_filters()
         self.lbl_count = QLabel("0 pendência(s)")
         filters.addWidget(self.lbl_count)
         layout.addLayout(filters)
 
         self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["", "Trecho", "Interpretação", "Confiança", "Regra", "Origem", "Estado"])
+        self.table.setHorizontalHeaderLabels(["", "Trecho", "Proposta", "Motivo", "Partida", "Página", "Estado"])
+        for column, width in _COLUMN_WIDTHS.items():
+            self.table.setColumnWidth(column, width)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -59,26 +85,23 @@ class ReviewPanel(QWidget):
 
         actions = QHBoxLayout()
         self.btn_accept = QPushButton("Aceitar idênticos")
-        self.btn_reject_rule = QPushButton("Rejeitar regra")
+        self.btn_dismiss = QPushButton("Dispensar")
+        self.btn_dismiss.setToolTip("Tira da fila os itens selecionados, sem mexer no texto. Ctrl+A seleciona todos.")
         self.btn_comment = QPushButton("Virar comentário")
-        for button in (self.btn_accept, self.btn_reject_rule, self.btn_comment):
+        for button in (self.btn_accept, self.btn_dismiss, self.btn_comment):
             button.setEnabled(False)
             actions.addWidget(button)
         actions.addStretch()
         layout.addLayout(actions)
         self.btn_accept.clicked.connect(lambda: self.accept_requested_signal.emit(self.selected_records()))
-        self.btn_reject_rule.clicked.connect(self._reject_rule)
+        self.btn_dismiss.clicked.connect(lambda: self.dismiss_requested_signal.emit(self.selected_records()))
         self.btn_comment.clicked.connect(lambda: self.comment_requested_signal.emit(self.selected_records()))
 
-        for combo in (
-            self.cmb_game,
-            self.cmb_page,
-            self.cmb_confidence,
-            self.cmb_type,
-            self.cmb_altered,
-            self.cmb_action,
-        ):
+        for combo in self._filters():
             combo.currentIndexChanged.connect(self._rebuild_table)
+
+    def _filters(self) -> tuple[QComboBox, ...]:
+        return self.cmb_game, self.cmb_page, self.cmb_rule, self.cmb_altered, self.cmb_action
 
     @staticmethod
     def _combo(layout, label: str) -> QComboBox:
@@ -88,29 +111,39 @@ class ReviewPanel(QWidget):
         return combo
 
     @staticmethod
-    def _fill(combo: QComboBox, values: list[str], all_label: str):
-        combo.blockSignals(True)
+    def _fill(combo: QComboBox, options: list[tuple[str, object]], all_label: str, all_value: object = "all"):
+        """Troca as opcoes sem perder a escolhida, nem quando nenhum item a tem mais."""
+        chosen, label = combo.currentData(), combo.currentText()
+        blocked = combo.blockSignals(True)
         combo.clear()
-        combo.addItem(all_label, "all")
-        for value in values:
-            combo.addItem(value, value)
-        combo.blockSignals(False)
+        combo.addItem(all_label, all_value)
+        for text, value in options:
+            combo.addItem(text, value)
+        if chosen is not None and combo.findData(chosen) < 0:
+            combo.addItem(label, chosen)
+        combo.setCurrentIndex(max(0, combo.findData(chosen)) if chosen is not None else 0)
+        combo.blockSignals(blocked)
+
+    def _fill_filters(self) -> None:
+        games = sorted({record.game for record in self.records if record.game is not None})
+        pages = sorted({record.source.page for record in self.records if record.source.page is not None})
+        rules = {record.rule_id for record in self.records}
+        self._fill(self.cmb_game, [(f"Partida {game + 1}", game) for game in games], "Todas as partidas", None)
+        self._fill(self.cmb_page, [(f"Página {page}", page) for page in pages], "Todas as páginas", None)
+        self._fill(self.cmb_rule, sorted((_reason(rule), rule) for rule in rules), "Todos os motivos")
+        self._fill(self.cmb_altered, [("Com proposta", "yes"), ("Sem proposta", "no")], "Com e sem proposta")
+        self._fill(self.cmb_action, [(label, action.value) for action, label in _STATES.items()], "Todos os estados")
+
+    def reset_filters(self) -> None:
+        """Texto de outro livro: a partida e a pagina escolhidas eram do anterior."""
+        for combo in self._filters():
+            blocked = combo.blockSignals(True)
+            combo.setCurrentIndex(combo.findData("pending") if combo is self.cmb_action else 0)
+            combo.blockSignals(blocked)
 
     def set_records(self, records: list[RecognitionRecord]):
         self.records = records
-        games = sorted({str(record.game) for record in records if record.game is not None})
-        pages = sorted({str(record.source.page) for record in records if record.source.page is not None})
-        types = sorted({record.interpretation for record in records})
-        self._fill(self.cmb_game, games, "Todas as partidas")
-        self._fill(self.cmb_page, pages, "Todas as páginas")
-        self._fill(self.cmb_confidence, ["high", "medium", "low"], "Todas as confianças")
-        self._fill(self.cmb_type, types, "Todos os tipos")
-        self._fill(self.cmb_altered, ["yes", "no"], "Alteração: todas")
-        self._fill(self.cmb_action, [action.value for action in ReviewAction], "Todos os estados")
-        # Calado: a tabela e montada uma vez, logo abaixo.
-        blocked = self.cmb_action.blockSignals(True)
-        self.cmb_action.setCurrentIndex(self.cmb_action.findData("pending"))
-        self.cmb_action.blockSignals(blocked)
+        self._fill_filters()
         self._rebuild_table()
 
     def show_preparing(self) -> None:
@@ -119,17 +152,12 @@ class ReviewPanel(QWidget):
         self.lbl_count.setText("lendo o livro...")
 
     def _criteria(self) -> ReviewFilter:
-        def value(combo):
-            value = combo.currentData()
-            return value if value != "all" else None
-
         return ReviewFilter(
-            game=int(value(self.cmb_game)) if value(self.cmb_game) is not None else None,
-            page=int(value(self.cmb_page)) if value(self.cmb_page) is not None else None,
-            confidence=value(self.cmb_confidence) or "all",
-            interpretation=value(self.cmb_type) or "all",
-            altered=value(self.cmb_altered) or "all",
-            action=value(self.cmb_action) or "all",
+            game=self.cmb_game.currentData(),
+            page=self.cmb_page.currentData(),
+            rule=self.cmb_rule.currentData(),
+            altered=self.cmb_altered.currentData(),
+            action=self.cmb_action.currentData(),
         )
 
     def _rebuild_table(self):
@@ -148,11 +176,11 @@ class ReviewPanel(QWidget):
             record.source_id,
             _MARKS.get(record.action, "✓"),
             record.raw_text,
-            record.interpretation,
-            record.confidence,
-            record.rule_id,
-            f"p. {record.source.page}" if record.source.page is not None else "texto",
-            record.action.value,
+            record.proposal if record.altered else _NONE,
+            _reason(record.rule_id),
+            str(record.game + 1) if record.game is not None else _NONE,
+            f"p. {record.source.page}" if record.source.page is not None else _NONE,
+            _STATES[record.action],
         )
 
     def _show_rows(self, rows: list[tuple[str, ...]]) -> None:
@@ -198,10 +226,9 @@ class ReviewPanel(QWidget):
         selected = self.selected_records()
         enabled = bool(selected)
         self.btn_accept.setEnabled(enabled and all(record.altered and record.proposal for record in selected))
-        self.btn_reject_rule.setEnabled(enabled and len({record.rule_id for record in selected}) == 1)
+        self.btn_dismiss.setEnabled(any(can_dismiss(record) for record in selected))
         self.btn_comment.setEnabled(enabled)
 
-    def _reject_rule(self):
-        selected = self.selected_records()
-        if selected:
-            self.reject_rule_requested_signal.emit(selected[0].rule_id)
+
+def _reason(rule_id: str) -> str:
+    return _REASONS.get(rule_id, rule_id)

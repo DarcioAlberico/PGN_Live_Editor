@@ -58,6 +58,7 @@ def readings_of(records: Iterable[RecognitionRecord], offset: int = 0) -> dict[i
             end=record.source.end + offset,
             text=record.normalized_text if record.interpretation == DOUBTFUL_MOVE else None,
             cascade=record.action is ReviewAction.WAITING,
+            suggestion=record.normalized_text if record.altered else None,
         )
         for record in records
         if record.confidence == "low"

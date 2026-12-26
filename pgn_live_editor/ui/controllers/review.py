@@ -19,7 +19,7 @@ from ...core.recognition_record import (
     reconcile_with_orphans,
 )
 from ...core.record_origin import trace_origins
-from ...core.review_queue import accept_identical, reject_rule
+from ...core.review_queue import accept_identical, dismiss
 from ...core.revision import SpanRef
 from ...core.substitutions import LAYER_PROJECT, SCOPE_TOKEN
 from ...core.suspects import book_records, is_partial, readings_of, reconcile_partial, suspects_of
@@ -123,6 +123,7 @@ class ReviewController(Controller):
 
     def forget_origins(self) -> None:
         """O texto do editor vai dar lugar ao de outro livro: a pagina de mesmo numero nao herda o antigo."""
+        self.panel.reset_filters()
         self.state.recognition_records = [
             record.with_provenance(game=record.game, page=None, pdf_path=None)
             for record in self.state.recognition_records
@@ -196,11 +197,11 @@ class ReviewController(Controller):
             return
         self._edit_text([(item, item.proposal) for item in selected], "Correções idênticas aceitas.")
 
-    def reject_rule(self, rule_id: str):
-        records, changed = reject_rule(self.state.recognition_records, rule_id)
+    def dismiss_records(self, selected: list[RecognitionRecord]):
+        records, changed = dismiss(self.state.recognition_records, {item.source_id for item in selected})
         self._store(records, changed)
         if changed:
-            self.window.report(f"{changed} proposta(s) da regra '{rule_id}' rejeitada(s).")
+            self.window.report(f"{changed} item(ns) dispensado(s) da fila; o texto fica como está.")
 
     def comment_records(self, selected: list[RecognitionRecord]):
         self._edit_text([(item, "{" + item.raw_text + "}") for item in selected], "Itens transformados em comentário.")

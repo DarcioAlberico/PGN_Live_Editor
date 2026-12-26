@@ -254,6 +254,13 @@ _CONFIDENCE = {
 DOUBTFUL_MOVE = "MOVE_DOUBT"
 
 
+# Por que o item esta na fila (`rule_id`).
+RULE_READ = "tokenizer"
+RULE_REFUSED = "lance-recusado"
+RULE_CASCADE = "recusa-em-cascata"
+RULE_DOUBT = "leitura-incerta"
+
+
 @dataclass(frozen=True)
 class Reading:
     """O que o parser deixou por conferir num lance: a recusa dele ou a leitura sem certeza."""
@@ -263,6 +270,8 @@ class Reading:
     text: str | None = None
     #: Recusado por causa de uma recusa anterior da mesma linha.
     cascade: bool = False
+    #: O lance que o alerta do recusado sugere; `None` = nenhum.
+    suggestion: str | None = None
 
 
 def record_id(kind: str, raw_text: str, occurrence: int, analysis_version: str = RECOGNITION_SCHEMA_VERSION) -> str:
@@ -334,14 +343,24 @@ def _verdict(token: Token, raw_value: str, readings: Mapping[int, Reading] | Non
         if readings is not None and confidence == "low":
             confidence = "medium"  # o parser leu com certeza, ou deixou na prosa como citacao
         action = ReviewAction.PENDING if confidence == "low" else ReviewAction.ACCEPTED
-        return kind, value, confidence, "tokenizer", candidates, action
+        return kind, value, confidence, RULE_READ, candidates, action
+    return _left_open(token, raw_value, reading, candidates)
+
+
+def _left_open(token: Token, raw_value: str, reading: Reading, candidates: tuple[str, ...]) -> _Verdict:
+    """O registro do lance que o parser recusou ou leu sem certeza."""
+    # O `!` colado que o token leva junto, e o parser le a parte, fica no texto.
+    mark = raw_value[max(0, reading.end - token.start_index) :]
     if reading.text is not None:
-        # Colado no numero, o token leva junto o `!` que o parser le a parte: ele fica.
-        text = reading.text + raw_value[max(0, reading.end - token.start_index) :]
-        return DOUBTFUL_MOVE, text, "low", "leitura-incerta", (text,), ReviewAction.PENDING
+        text = reading.text + mark
+        return DOUBTFUL_MOVE, text, "low", RULE_DOUBT, (text,), ReviewAction.PENDING
     if reading.cascade:
-        return kind, value, "low", "recusa-em-cascata", candidates, ReviewAction.WAITING
-    return kind, value, "low", "lance-recusado", candidates, ReviewAction.PENDING
+        # Sem proposta: a posicao de onde saiu a sugestao do alerta pode estar errada.
+        return token.type, token.value, "low", RULE_CASCADE, candidates, ReviewAction.WAITING
+    if reading.suggestion is not None and reading.end <= token.end_index:
+        text = reading.suggestion + mark
+        return token.type, text, "low", RULE_REFUSED, (text,), ReviewAction.PENDING
+    return token.type, token.value, "low", RULE_REFUSED, candidates, ReviewAction.PENDING
 
 
 def reconcile_with_orphans(

@@ -18,8 +18,7 @@ from .recognition_record import RecognitionRecord, ReviewAction
 class ReviewFilter:
     game: int | None = None
     page: int | None = None
-    confidence: str = "all"
-    interpretation: str = "all"
+    rule: str = "all"
     altered: str = "all"
     action: str = "pending"
 
@@ -29,8 +28,7 @@ def matches(record: RecognitionRecord, criteria: ReviewFilter) -> bool:
     return (
         criteria.game in (None, record.game)
         and criteria.page in (None, record.source.page)
-        and criteria.confidence in ("all", record.confidence)
-        and criteria.interpretation in ("all", record.interpretation)
+        and criteria.rule in ("all", record.rule_id)
         and (criteria.altered == "all" or record.altered == (criteria.altered == "yes"))
         and criteria.action in ("all", record.action.value)
     )
@@ -83,9 +81,12 @@ def apply_batch_action(
     return _decide_selected(records, source_ids, action)
 
 
-def reject_rule(records: list[RecognitionRecord], rule_id: str) -> tuple[list[RecognitionRecord], int]:
-    """Rejeita todas as propostas pendentes de uma regra."""
-    ids = {
-        record.source_id for record in records if record.rule_id == rule_id and record.action is ReviewAction.PENDING
-    }
+def can_dismiss(record: RecognitionRecord) -> bool:
+    """So se dispensa o que ainda pede uma decisao."""
+    return record.action in (ReviewAction.PENDING, ReviewAction.WAITING)
+
+
+def dismiss(records: list[RecognitionRecord], source_ids: set[str]) -> tuple[list[RecognitionRecord], int]:
+    """Tira da fila os itens escolhidos, e so eles. O texto fica como esta."""
+    ids = {record.source_id for record in records if record.source_id in source_ids and can_dismiss(record)}
     return apply_batch_action(records, ids, ReviewAction.REJECTED)

@@ -5,9 +5,9 @@ from pgn_live_editor.core.review_queue import (
     ReviewFilter,
     accept_identical,
     apply_batch_action,
+    dismiss,
     filter_records,
     matches,
-    reject_rule,
 )
 
 
@@ -26,11 +26,9 @@ def _record(source_id, *, decision="Nf3", rule="ocr", action=ReviewAction.PENDIN
     )
 
 
-def test_filters_by_game_page_confidence_type_and_altered():
+def test_filters_by_game_page_rule_and_altered():
     records = [_record("a"), _record("b", game=1, page=3, decision="Bc4")]
-    found = filter_records(
-        records, ReviewFilter(game=1, page=3, confidence="low", interpretation="MOVE_CANDIDATE", altered="yes")
-    )
+    found = filter_records(records, ReviewFilter(game=1, page=3, rule="ocr", altered="yes"))
     assert [item.source_id for item in found] == ["b"]
 
 
@@ -50,11 +48,16 @@ def test_accept_identical_and_comment_preserve_source():
     assert records[0].comment_text == "Nf8"
 
 
-def test_reject_rule_only_touches_pending_records():
-    records = [_record("a"), _record("b", action=ReviewAction.ACCEPTED), _record("c", rule="other")]
-    records, changed = reject_rule(records, "ocr")
-    assert changed == 1
-    assert [item.action.value for item in records] == ["rejected", "accepted", "pending"]
+def test_dismiss_only_touches_the_chosen_items_still_to_decide():
+    records = [
+        _record("a"),
+        _record("b", action=ReviewAction.ACCEPTED),
+        _record("c", action=ReviewAction.WAITING),
+        _record("d"),
+    ]
+    records, changed = dismiss(records, {"a", "b", "c"})
+    assert changed == 2
+    assert [item.action.value for item in records] == ["rejected", "accepted", "rejected", "pending"]
 
 
 def test_each_criterion_alone_rejects_a_record_that_differs_only_there():
@@ -63,8 +66,7 @@ def test_each_criterion_alone_rejects_a_record_that_differs_only_there():
     rejecting = [
         ReviewFilter(game=2, action="all"),
         ReviewFilter(page=4, action="all"),
-        ReviewFilter(confidence="high", action="all"),
-        ReviewFilter(interpretation="MOVE", action="all"),
+        ReviewFilter(rule="other", action="all"),
         ReviewFilter(altered="no", action="all"),
         ReviewFilter(action="accepted"),
     ]
