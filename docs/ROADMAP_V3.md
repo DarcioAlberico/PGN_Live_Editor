@@ -126,6 +126,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 109 | O lance citado no meio da frase (`in view of 22...Rxe2`), de que o lance seguinte precisa, sai do comentário | 2 commits | ✅ 2026-12-26 (branch `fase-109`) |
 | 110 | O item dispensado da fila de revisão pode voltar a ela | 1 commit | ✅ 2026-12-26 (branch `fase-110`) |
 | 111 | A legenda `Posição após` partida pela coluna, e a partida que recomeça depois do sumário | 2 commits | ✅ 2026-12-26 (branch `fase-111`) |
+| 112 | A linha da partida, impressa em parágrafos só de lances, não se mistura mais com o comentário | 1 commit | ✅ 2026-12-26 (branch `fase-112`) |
 | 113 | Uma partida por vez: o editor mostra só a partida do cursor, com anterior e próxima | 1 commit | ✅ 2026-12-26 (branch `fase-113`) |
 
 ---
@@ -4588,6 +4589,45 @@ cai com ele.
 
 ---
 
+## Fase 112 — A partida em parágrafos só de lances
+
+**Objetivo:** "Converter texto de livro" perdia a linha principal nas partidas de texto cru, como as
+do Smyslov, em que o comentário também numera os lances que cita.
+
+**Medição** (as 20 partidas do dono ainda em texto cru):
+
+- A linha principal ficava com 605 lances, com 737 recusas. Na partida 42 sobravam 10 lances de 101,
+  e na 40, 18 de 108: a regra dos números punha a partida dentro da variante de um comentário.
+- **O livro separa as duas coisas:** a partida vem em parágrafos só de lances, e o comentário, em
+  parágrafos com prosa.
+
+**Decisão do dono:** o lance citado no comentário vira variante se a linha dele jogar inteira; senão
+fica no comentário.
+
+> **Feita em 2026-12-26; 1 commit de código e testes.**
+>
+> - **A correção:** novo `core/printed_game.py`. Os parágrafos só de lances, cada um seguindo o
+>   número do anterior desde o lance 1, são a partida. Aceita o número omitido (`Nxg4 18.Bg1`), o
+>   dígito a mais (`118. Qxc4 Bg7 19. Qxb4`) e o lance que perdeu o número (`Bxf5!`).
+> - **A prova:** só vale se a linha principal ganhar mais lances do que o texto ganha de recusas. A
+>   página de rótulos (`A)`, `B1)`) fica com a árvore dela.
+> - **As 20 partidas:** 605 → 1 449 lances na linha principal, 737 → 101 recusas e 111 → 178
+>   variantes. A regra vale em 18; das outras duas, uma já saía inteira e na 37 falta um lance no texto.
+> - **Livros** (do reconhecimento guardado, as duas versões sobre o mesmo texto): *Meu Sistema* troca
+>   45 partidas, com 3 584 → 3 444 recusas e 744 lances a mais na linha principal; *Stonewall* 7, com
+>   6 336 → 6 216; *Hansen* 5, com 398 → 334; *100 Finais* não muda. Nenhuma palavra do livro se
+>   perde, e sete diagramas a mais são confirmados pelos lances.
+> - **Custo:** no *Meu Sistema*, 16 s de processador a mais, sobre 43 a 47; nos outros, até 4 s.
+> - **Testes:** 34 novos em `test_printed_game.py`; os 39 defeitos plantados reprovam.
+>
+> O que ficou aberto:
+> - Só vale na conversão, e só na partida que começa do lance 1: a que parte de um diagrama fica
+>   como estava.
+> - Falta um lance no texto: a partida para ali, e o conversor fica com a leitura antiga (partida 37).
+> - A linha citada depois do último lance da partida fica no comentário.
+> - Não conferido por uma pessoa no programa aberto.
+
+---
 ## Fase 113 — Uma partida por vez
 
 Pedido do dono: um livro inteiro no editor fica confuso. O modo (`Ctrl+Shift+U`, menu Partidas ou a
