@@ -148,6 +148,10 @@ class LiveTextNormalizer:
     SYMBOL_PATTERNS: tuple[tuple[str, str], ...] = (
         (r"\b0-0-0\b", "O-O-O"),
         (r"\b0-0\b", "O-O"),
+        # O tradutor automatico come os tracos do roque: `8. OO`, `14. OOO`, `OO-O+`.
+        # So maiuscula e solto: `Oo` e casa de diagrama em fonte de xadrez.
+        (r"(?<![\w-])(?:OOO|OO-O|O-OO)(?![\w-])", "O-O-O"),
+        (r"(?<![\w-])OO(?![\w-])", "O-O"),
         # `Rd8++-` nao e mate: e o xeque e o `+-` de "brancas ganham".
         (r"(?<=[a-h1-8QRBNO])\+\+(?!-)", "#"),
         (r"=/\+", "⩱"),
