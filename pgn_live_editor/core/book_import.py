@@ -59,6 +59,7 @@ from .delimiters import comment_spans, in_comment, structural_chars
 from .descriptive import FALLBACK_ORDER, LANGUAGES, parse_descriptive
 from .diagram_lead import move_leads_into_diagrams, restart_games_after_diagrams
 from .diagram_merge import DiagramVerdict, merge_confirmed_diagrams
+from .diagram_return import return_variations_to_their_game
 from .fen_tools import DIAGRAM_MARK
 from .header_patterns import PAGE_MARK_RE, HeaderPattern
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols, suffix_nag_pattern
@@ -418,6 +419,7 @@ class BookImportReport:
             ("merged_diagrams", "{n} diagrama(s) confirmado(s) pelos lances da própria partida"),
             ("diagram_leads", "{n} lance(s) de cima do diagrama passaram para a partida dele"),
             ("diagram_restarts", "{n} partida(s) recomeçada(s) do lance 1 logo depois do diagrama"),
+            ("returned_variations", "{n} variante(s) de baixo do diagrama voltaram para a partida de cima"),
             ("exercises", "{n} exercício(s) viraram partidas"),
             ("games", "{n} partida(s) abertas pelo título"),
             ("results", "{n} partida(s) encerradas pelo resultado"),
@@ -1896,6 +1898,10 @@ def convert_book_text(text: str, options: BookImportOptions | None = None) -> Bo
     ]
     report.text = "\n".join(piece for piece in pieces if piece)
     _merge_diagrams(report, options)
+    # So depois da juncao: a variante de um diagrama que juntou ja esta na partida dela.
+    report.text, report.stats["returned_variations"] = return_variations_to_their_game(
+        report.text, locale=options.locale
+    )
     report.text, report.stats["joined_comments"] = join_split_comments(report.text)
     return report
 
