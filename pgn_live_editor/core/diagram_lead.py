@@ -39,6 +39,13 @@ primeiros lances saem da posicao inicial e o primeiro nao sai do diagrama, a par
 comeca ali (`restart_games_after_diagrams`): o separador `=== ===` entra antes do `1.`, e o
 diagrama fica com a prosa que o apresenta. Medido no *Meu Sistema*: 11 partidas, e os lances
 nao reconhecidos caem de 2 424 para 2 261.
+
+Entre o diagrama e o `1.` a pagina pode trazer numeros que nao sao lance de partida nenhuma, e a
+busca passa por eles: o sumario do capitulo do *Stonewall* (`A) 8.a4 Game 16 120`) e o lance da
+legenda (`Posição após 15.Nh4`). Depois do sumario o `1.` tem de abrir a linha, como a do
+capitulo abre: no meio da frase (`the main lines involving 1.d4 e6 2.c4 f5`) e citacao. E a
+coluna estreita parte a linha depois do `1.e4`, com a resposta `e5` na de baixo: a prova le as
+duas linhas.
 """
 
 from __future__ import annotations
@@ -49,6 +56,7 @@ import chess
 
 from .diagram_text import DIAGRAM_TAG, side_was_guessed
 from .pgn_headers import HEADER_LINE_RE
+from .position_caption import ends_in_a_position_caption
 
 #: A primeira linha do bloco que o leitor de PDF escreve para cada diagrama.
 _DIAGRAM_EVENT = '[Event "PDF Diagram OCR"]'
@@ -160,6 +168,9 @@ _NUMBERED_MOVE_RE = re.compile(r"(?<![\d.\w])(\d{1,3})(\.\.\.|…|\.)\s*(?=[A-Za
 #: rotulo da linha, e a linha deixava de ser lida como indice.
 _LABEL_RE = re.compile(r"[A-Z]\d*(?:\.\d+)*\)")
 
+#: A entrada do sumario: rotulo, lances e o numero da pagina no fim (`book_import._is_index_entry`).
+_INDEX_ENTRY_RE = re.compile(rf"{_LABEL_RE.pattern}\s.*\s\d{{1,4}}")
+
 #: O separador que fecha uma partida e abre outra sem titulo (`book_games._CLOSING_SEPARATOR`).
 _SEPARATOR = "=== ==="
 
@@ -176,9 +187,11 @@ def restart_games_after_diagrams(text: str) -> tuple[str, int]:
             continue
         block = _read_block(lines, index)
         found = _first_numbered_move(lines, block[0]) if block else None
-        if block is None or found is None or not _restarts(found[1], block[1]):
+        if block is None or found is None:
             continue
         cursor, move = found
+        if not _restarts(move, "".join(lines[cursor + 1 : cursor + 2]), block[1]):
+            continue
         head = move.string[: move.start()].rstrip()
         lines[cursor : cursor + 1] = [*([head] if head else []), _SEPARATOR, move.string[move.start() :]]
         restarted += 1
@@ -188,26 +201,33 @@ def restart_games_after_diagrams(text: str) -> tuple[str, int]:
 def _first_numbered_move(lines: list[str], start: int) -> tuple[int, re.Match[str]] | None:
     """A linha e o primeiro lance numerado da partida do diagrama; None se ela acaba antes.
 
-    Ela acaba no cabecalho ou no separador seguinte, com titulo ou sem (`=== Partida 2 ===`).
+    O comentario, a entrada do sumario e o lance da legenda nao contam. A partida acaba no
+    cabecalho ou no separador seguinte, com titulo ou sem (`=== Partida 2 ===`).
     """
+    indexed = False
     for cursor in range(start, len(lines)):
         line = lines[cursor]
         if line.startswith(("[", "===")):
             return None
-        move = None if line.startswith("{") else _NUMBERED_MOVE_RE.search(line)
-        if move is not None:
-            return cursor, move
+        if _INDEX_ENTRY_RE.fullmatch(line.strip()):
+            indexed = True
+        elif not line.startswith("{"):
+            for move in _NUMBERED_MOVE_RE.finditer(line):
+                head = line[: move.start()]
+                if not ends_in_a_position_caption(head):
+                    return None if indexed and head.strip() else (cursor, move)
     return None
 
 
-def _restarts(move: re.Match[str], headers: dict[str, str]) -> bool:
+def _restarts(move: re.Match[str], below: str, headers: dict[str, str]) -> bool:
     """O lance e o `1.` das brancas de uma partida desde o comeco, e nao um lance do diagrama?
 
+    `below` e a linha de baixo, onde esta a resposta quando a coluna acaba no `1.e4`.
     O `1...` das pretas cai sozinho: nenhum lance delas e legal na vez das brancas.
     """
     if move[1] != "1" or _LABEL_RE.fullmatch(move.string[: move.start()].strip()):
         return False
-    words = _words(move.string[move.start() :])
+    words = _words(f"{move.string[move.start() :]} {below}")
     return len(words) >= 2 and _plays(chess.Board(), words[:2]) and not _fits_the_diagram(headers, words[0])
 
 

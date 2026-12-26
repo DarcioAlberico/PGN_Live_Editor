@@ -164,6 +164,44 @@ class GameRestartedAfterTheDiagramTests(unittest.TestCase):
         """`A) 1.e4 e5 12` e linha de indice: partida-la tirava o rotulo da linha."""
         self.assertEqual(0, restart("A) 1.e4 e5 12\n").stats["diagram_restarts"])
 
+    def test_the_index_between_the_diagram_and_the_game_is_skipped(self):
+        """O sumario do capitulo vem antes do `1.e4`, e o primeiro numero dele nao e `1.`."""
+        report = restart(f"A) 8.a4 Game 16 120\nB2) 9.Nbd2 b6 134\n\n{OPENING}\n")
+
+        diagram, game = split_games(report.text)
+
+        self.assertEqual(1, report.stats["diagram_restarts"])
+        self.assertIn("9.Nbd2 b6 134", diagram.body)
+        self.assertTrue(all(move.is_valid for move in analyze(report.text)[-1].ast.moves))
+        self.assertIn("1.e4 e5", game.body)
+
+    def test_after_the_index_a_cited_line_does_not_restart(self):
+        """`the main lines involving 1.e4 e5` depois do sumario e frase, e nao a linha do capitulo."""
+        text = "A) 8.a4 Game 16 120\nWe looked at the lines involving 1.e4 e5 2.Nf3 Nc6. However, there are\nothers.\n"
+
+        self.assertEqual(0, restart(text).stats["diagram_restarts"])
+
+    def test_the_move_of_the_position_caption_is_skipped(self):
+        """`Posição após 15.Nh4` nomeia o lance do diagrama; a partida de baixo comeca do `1.e4`."""
+        for caption in ("Posição após 15.Nh4", "Posição após\n15.Nh4", "Posição depois de 15.Nh4"):
+            with self.subTest(caption=caption):
+                report = restart(f"Diagrama 151 – {caption}\nVeja a partida:\n{OPENING}\n")
+
+                self.assertEqual(1, report.stats["diagram_restarts"])
+                self.assertIn("15.Nh4}", split_games(report.text)[0].body)
+                self.assertEqual(7, analyze(report.text)[-1].move_count)
+
+    def test_a_labelled_line_that_is_not_an_index_entry_still_counts(self):
+        """`A) 5.d3 d6` sem numero de pagina e a linha a jogar, e a partida e a do diagrama."""
+        self.assertEqual(0, restart(f"A) 5.d3 d6\n{OPENING}\n").stats["diagram_restarts"])
+
+    def test_the_reply_can_be_on_the_line_below(self):
+        """A coluna estreita acaba no `1.e4`, e a resposta vem na linha de baixo."""
+        report = restart("It arises after 1.e4\ne5 2.Nf3 Nc6 3.Bc4 Bc5\n")
+
+        self.assertEqual(1, report.stats["diagram_restarts"])
+        self.assertEqual(6, analyze(report.text)[-1].move_count)
+
     def test_a_comment_line_is_not_read_for_moves(self):
         """O `100.0%` do comentario tem cara de numero de lance; a linha de baixo e a que conta."""
         report = restart(f"{{ confiança 100.0% }}\n{OPENING}\n")
