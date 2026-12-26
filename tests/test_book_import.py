@@ -1856,7 +1856,8 @@ class ReferenceNumberTests(unittest.TestCase):
 
         report = convert_book_text(page, BookImportOptions(locale="pt"))
 
-        self.assertIn("{Diagrama 2 - Posição após 4.Ba4} 4...Nf6!", report.text)
+        # O `4.Ba4` so esta na legenda, e a linha precisa dele: sai do comentario (Fase 109).
+        self.assertIn("{Diagrama 2 - Posição após} 4.Ba4 4...Nf6!", report.text)
 
     def test_the_english_position_caption_too(self):
         page = "1.d4 d5 2.c4 e6\nWhite now continues 3.Nc3 with pressure.\nPosition after 3.Nc3\nThe usual reply is 3...Nf6 4.Bg5"

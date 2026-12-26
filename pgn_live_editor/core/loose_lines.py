@@ -19,9 +19,16 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 
-from .game_splitter import split_games
 from .parser import Variation
-from .text_block import BlockReader, BlockReading, TextBlock, number_value, plays_where_the_book_says, ply_of
+from .text_block import (
+    BlockReader,
+    BlockReading,
+    TextBlock,
+    number_value,
+    plays_where_the_book_says,
+    ply_of,
+    rewrite_blocks,
+)
 from .tokenizer import Token
 
 #: Um `)` com lance numerado depois, com comentario ou avaliacao no meio ou sem. So o texto que o
@@ -31,36 +38,26 @@ _AFTER_VARIATION_RE = re.compile(r"\)[^()\w{]*(?:\{[^}]*\}[^()\w{]*)*\d+\s*\.")
 
 def enclose_loose_lines(text: str, *, locale: str = "en") -> tuple[str, int]:
     """Poe entre parenteses o trecho solto que so assim joga. O texto e quantos foram."""
-    if _AFTER_VARIATION_RE.search(text) is None:
-        return text, 0
-    reader = BlockReader(locale)
-    done = [_enclose_in(TextBlock.of(text, segment), reader) for segment in split_games(text)]
-    return "".join(block.head + block.body for block, _count in done), sum(count for _block, count in done)
+    return rewrite_blocks(text, _AFTER_VARIATION_RE, _enclose_loose, locale=locale)
 
 
-def _enclose_in(block: TextBlock, reader: BlockReader) -> tuple[TextBlock, int]:
-    """O bloco com os trechos soltos entre parenteses, da esquerda para a direita."""
-    if _AFTER_VARIATION_RE.search(block.body) is None:
-        return block, 0
-    reading = reader.read(block)
-    index = enclosed = 0
-    while index < len(reading.tokens):
-        found = _enclose_at(block, reading, index, reader)
-        if found is not None:
-            # O `(` novo fica no lugar deste token, e a leitura segue de dentro da variante.
-            block, reading = found
-            enclosed += 1
-        index += 1
-    return block, enclosed
-
-
-def _enclose_at(
+def _enclose_loose(
     block: TextBlock, reading: BlockReading, index: int, reader: BlockReader
 ) -> tuple[TextBlock, BlockReading] | None:
-    """O bloco com o trecho do numero em `index` entre parenteses, se a releitura o provar."""
-    tokens = reading.tokens
+    """O bloco com o trecho solto do numero em `index` entre parenteses; `None` se ali nao ha um."""
     if not _starts_loose(reading, index):
         return None
+    return enclose_run(block, reading, index, reader, len(reading.refused))
+
+
+def enclose_run(
+    block: TextBlock, reading: BlockReading, index: int, reader: BlockReader, refused: int
+) -> tuple[TextBlock, BlockReading] | None:
+    """O bloco com o trecho do numero em `index` entre parenteses, se a releitura o provar.
+
+    A prova pede menos lances recusados que `refused`, os do texto antes de se mexer nele.
+    """
+    tokens = reading.tokens
     opening = tokens[index - 1 if tokens[index - 1].type == "COMMENT" else index].start_index
     end = _end_of_run(tokens, index, len(tokens))
     while end is not None:
@@ -68,7 +65,7 @@ def _enclose_at(
         after = reader.read(candidate)
         line = after.variation_at(opening)
         if plays_where_the_book_says(line):
-            return (candidate, after) if len(after.refused) < len(reading.refused) else None
+            return (candidate, after) if len(after.refused) < refused else None
         # O que joga ate o lance recusado pode ser a variante, e o resto a volta a partida.
         end = _end_of_run(tokens, index, min(end, _first_refused(tokens, line)))
     return None
@@ -89,9 +86,7 @@ def _first_refused(tokens: list[Token], line: Variation | None) -> int:
 def _starts_loose(reading: BlockReading, index: int) -> bool:
     """O numero em `index` abre, depois de um `)`, um lance que foi recusado?"""
     tokens = reading.tokens
-    if tokens[index].type != "MOVE_NUMBER" or index + 1 >= len(tokens):
-        return False
-    if tokens[index + 1].start_index not in reading.refused:
+    if not reading.refuses_after(index):
         return False
     before = index - 1
     while before >= 0 and tokens[before].type == "COMMENT":

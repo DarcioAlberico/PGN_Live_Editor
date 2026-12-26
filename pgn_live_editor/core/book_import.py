@@ -47,6 +47,7 @@ from functools import lru_cache
 import chess
 
 from .book_games import mark_games
+from .buried_moves import free_buried_moves
 from .candidates import (
     ENGLISH_PIECE_LETTERS,
     LOCALE_PIECE_MAPS,
@@ -421,6 +422,7 @@ class BookImportReport:
             ("diagram_leads", "{n} lance(s) de cima do diagrama passaram para a partida dele"),
             ("diagram_restarts", "{n} partida(s) recomeçada(s) do lance 1 logo depois do diagrama"),
             ("returned_variations", "{n} variante(s) de baixo do diagrama voltaram para a partida de cima"),
+            ("buried_moves", "{n} lance(s) citados num comentário voltaram para a linha"),
             ("loose_lines", "{n} trecho(s) soltos depois de uma variante viraram variante"),
             ("exercises", "{n} exercício(s) viraram partidas"),
             ("games", "{n} partida(s) abertas pelo título"),
@@ -1905,6 +1907,8 @@ def convert_book_text(text: str, options: BookImportOptions | None = None) -> Bo
         report.text, locale=options.locale
     )
     report.text, report.stats["loose_lines"] = enclose_loose_lines(report.text, locale=options.locale)
+    # Depois do trecho solto: tirado antes, o lance citado pode ocupar o lugar de onde aquele sai.
+    report.text, report.stats["buried_moves"] = free_buried_moves(report.text, locale=options.locale)
     report.text, report.stats["joined_comments"] = join_split_comments(report.text)
     return report
 
