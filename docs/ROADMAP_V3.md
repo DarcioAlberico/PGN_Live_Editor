@@ -119,6 +119,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 102 | Aceitar o lance lido de descritiva grava descritiva (`P4C` -> `P4CR`), e a fila o pede quando lido sem certeza | 2 commits | ✅ 2026-12-25 (branch `fase-102`) |
 | 103 | A variante escrita ao lado de outra, mas que sai de dentro dela, acha o lugar certo | 2 commits | ✅ 2026-12-25 (branch `fase-103`) |
 | 104 | O roque sem os traços (`OO`, `OOO`), como o tradutor automático escreve, é lido | 1 commit | ✅ 2026-12-26 (branch `fase-104`) |
+| 105 | A fila de revisão segue o que o programa leu: `1.e4` lido não fica pendente, e o lance recusado fica | 1 commit | ✅ 2026-12-26 (branch `fase-105`) |
 
 ---
 
@@ -4349,6 +4350,44 @@ que o PGN original os joga vão de 37 848 para 44 946 (de 223 833).
 
 **Limites:** o resto das recusas desse arquivo vem do `)`, das chaves e do lado a jogar da FEN que o
 tradutor também estragou. Não conferido por uma pessoa no programa aberto.
+
+---
+
+## Fase 105 — A fila de revisão segue a leitura
+
+O estado do item na fila saía da forma do token, e não do que o parser fez com ele. O tokenizador só
+dá por lance o que tem espaço antes: o `e4` de `1.e4` nascia pendente, e o de `1. e4`, aceito.
+
+**Medição** (46 projetos, um exemplar de cada livro):
+
+- **25 279 itens pendentes como token não reconhecido.** Uns 17 500 (69%) são lances que o parser
+  leu com certeza, e outros 4 700 são citações que ele deixa no comentário de propósito.
+- **1 939 lances recusados nasciam aceitos**, por serem SAN bem escrito.
+- **4 lances lidos sem certeza** não entravam: colado no número, o token leva o `!` junto
+  (`3.Bc4!`), e o trecho dele não batia com o do lance.
+
+**Decisões do dono:** a fila segue a leitura; das recusas de uma linha, só a primeira fica pendente.
+
+> **Feita em 2026-12-26; 1 commit de código e testes.**
+>
+> - **O estado** vem do que cada partida deixa por conferir (`parse_worker.readings_in`): o lance
+>   recusado e o lido sem certeza ficam pendentes; o recusado em cascata ganha o estado novo
+>   `waiting`; o resto nasce aceito. Vale igual no livro grande.
+> - **O `!` colado** fica no texto ao aceitar: `3.Bc4!` vira `3.Bb5!`.
+> - **Projeto já gravado:** o pendente automático antigo não é mais levado para a análise nova. A
+>   decisão de uma pessoa é, mesmo sem hora gravada, e também quando o lance passa a ser lido com
+>   certeza num livro grande (antes ficava órfã).
+> - **Ponta a ponta** (lendo os projetos, sem gravar): 25 313 pendentes viram 1 908, sendo 1 870
+>   recusas e 38 leituras sem certeza, mais 3 275 em `waiting`. Cada recusa e cada dúvida do
+>   parser tem um item, e o livro grande e o pequeno dão a mesma fila.
+> - **Testes:** 14 novos (8 deles rodam no livro pequeno e no grande); 5 antigos passam a esperar só a primeira recusa; os 24 defeitos
+>   plantados reprovam. Suíte 3 204, portões verdes.
+>
+> O que ficou aberto:
+> - A tela da fila ainda mostra os nomes internos (`MOVE_DOUBT`, `low`, `pending`, `waiting`) e
+>   não tem coluna para a proposta.
+> - Dois testes de `test_record_origin.py` falham quando rodam depois de certos arquivos, também
+>   na versão anterior a esta fase. Na ordem do CI passam.
 
 ---
 
