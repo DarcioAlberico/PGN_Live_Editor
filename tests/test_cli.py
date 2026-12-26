@@ -261,6 +261,22 @@ class BrokenInputTests(TempDirTest):
         self.assertIn("erro:", err)
 
 
+class NumberOptionTests(unittest.TestCase):
+    """Numero fora da faixa e recusado na leitura dos argumentos, antes de qualquer trabalho."""
+
+    def parse(self, *argv: str) -> int | None:
+        with mock.patch.object(sys, "stderr", io.StringIO()):
+            try:
+                cli.build_parser().parse_args(list(argv))
+            except SystemExit as exc:
+                return int(exc.code or 0)
+        return None
+
+    def test_a_negative_limit_is_refused(self):
+        self.assertEqual(cli.EXIT_USAGE, self.parse("consertar", "x", "--limite", "-1"))
+        self.assertIsNone(self.parse("consertar", "x", "--limite", "0"))
+
+
 class ConvertTests(TempDirTest):
     def test_book_text_becomes_a_pgn_next_to_it(self):
         source = self.write("livro.txt", BOOK_TEXT)

@@ -1077,6 +1077,21 @@ def cmd_cabecalhos(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 # ----------------------------------------------------------------------
 
 
+def _integer_from(minimum: int) -> Callable[[str], int]:
+    """Tipo do argparse: inteiro de `minimum` para cima."""
+
+    def parse(value: str) -> int:
+        try:
+            number = int(value)
+        except ValueError:
+            number = minimum - 1
+        if number < minimum:
+            raise argparse.ArgumentTypeError(f"pede um inteiro a partir de {minimum}: {value!r}")
+        return number
+
+    return parse
+
+
 def _locale_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--idioma",
@@ -1171,7 +1186,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     consertar.add_argument("--modelo", help="o modelo do provedor; padrão: o gravado para ele")
     consertar.add_argument("--partida", type=int, action="append", help="só esta partida (repita para mais de uma)")
-    consertar.add_argument("--limite", type=int, default=10, help="quantas recusas perguntar, no máximo (padrão 10)")
+    consertar.add_argument(
+        "--limite", type=_integer_from(0), default=10, help="quantas recusas perguntar, no máximo (padrão 10)"
+    )
     consertar.add_argument("--aplicar", action="store_true", help="grava as propostas num arquivo novo (-o)")
     consertar.add_argument("-o", "--saida", help="o arquivo consertado; nunca a própria entrada")
     _locale_option(consertar)
