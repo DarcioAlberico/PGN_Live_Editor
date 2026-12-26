@@ -124,6 +124,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 107 | O trecho solto depois do `)`, que continua a variante que fechou, vira variante | 2 commits | ✅ 2026-12-26 (branch `fase-107`) |
 | 108 | A fila de revisão em português, com a proposta do alerta; dispensar vale só para os selecionados | 2 commits | ✅ 2026-12-26 (branch `fase-108`) |
 | 109 | O lance citado no meio da frase (`in view of 22...Rxe2`), de que o lance seguinte precisa, sai do comentário | 2 commits | ✅ 2026-12-26 (branch `fase-109`) |
+| 110 | O item dispensado da fila de revisão pode voltar a ela | 1 commit | ✅ 2026-12-26 (branch `fase-110`) |
 | 111 | A legenda `Posição após` partida pela coluna, e a partida que recomeça depois do sumário | 2 commits | ✅ 2026-12-26 (branch `fase-111`) |
 
 ---
@@ -4530,6 +4531,25 @@ sugestão aparece e pode ser aceita.
 > - Só vale na conversão, como as Fases 106 e 107.
 > - O lance citado sem número (`o correto seria antes ...Rde8, para depois 27.exf5`) fica no
 >   comentário: sem o número não há como conferir de onde ele sai.
+
+---
+
+## Fase 110 — Devolver à fila o item dispensado
+
+**Objetivo:** fechar o que a Fase 108 deixou aberto: o estado "Dispensado" mostrava o item, e nenhum
+botão o devolvia.
+
+> **Feita em 2026-12-26; 1 commit de código e testes.**
+>
+> - **Devolver à fila** desfaz a dispensa dos itens selecionados. O aceito, o comentado e o ignorado
+>   não mudam.
+> - **O estado vem da análise que está na tela:** o lance recusado volta pendente, o que depende de
+>   outra recusa volta como "Aguardando", e o que outra correção resolveu não volta; a mensagem diz
+>   quantos não pedem mais revisão.
+> - **Testes:** 4 novos, 3 deles também com o livro grande; os 14 defeitos plantados reprovam.
+>
+> O que ficou aberto:
+> - Não conferido por uma pessoa no programa aberto.
 
 ---
 
