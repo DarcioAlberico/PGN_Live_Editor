@@ -1867,6 +1867,43 @@ class ReferenceNumberTests(unittest.TestCase):
         self.assertIn("{Position after 3.Nc3} {The usual reply is} 3...Nf6 4.Bg5", report.text)
         self.assertNotIn("(", report.text)
 
+    def test_a_position_caption_split_by_the_column(self):
+        """A coluna estreita parte a legenda, e o lance dela abria a linha de baixo como lance."""
+        head = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6\nAs pretas resistem,\nporém após 4.Ba4 sua situação\nfica difícil.\n"
+        for caption in ("Posição após\n4.Ba4", "Posição\napós 4.Ba4", "Posição \napós \n4.Ba4"):
+            with self.subTest(caption=caption):
+                report = convert_book_text(
+                    f"{head}Diagrama 2 – {caption}\nA defesa natural: 4...Nf6\n5.O-O Be7",
+                    BookImportOptions(locale="pt"),
+                )
+
+                self.assertIn("{Diagrama 2 - Posição após 4.Ba4} {A defesa natural:} 4...Nf6", report.text)
+
+    def test_a_position_caption_with_depois_de(self):
+        head = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6\nAs pretas resistem,\nporém após 4.Ba4 sua situação\nfica difícil.\n"
+        for caption in ("depois de 4.Ba4", "depois\nde 4.Ba4", "depois de\n4.Ba4"):
+            with self.subTest(caption=caption):
+                report = convert_book_text(
+                    f"{head}Diagrama 2 – Posição {caption}\nA defesa natural: 4...Nf6\n5.O-O Be7",
+                    BookImportOptions(locale="pt"),
+                )
+
+                self.assertIn("{Diagrama 2 - Posição depois de 4.Ba4} {A defesa natural:} 4...Nf6", report.text)
+
+    def test_a_caption_move_without_number_stays_a_move(self):
+        """Sem o numero nao ha como dizer de que lance a legenda fala, e a linha fica como esta."""
+        report = convert_book_text("1.e4 e5 2.Nf3\nPosição após Nc6 3.Bb5 a6", BookImportOptions(locale="pt"))
+
+        self.assertIn("{Posição após} Nc6 3.Bb5 a6", report.text)
+
+    def test_a_blank_line_ends_the_position_caption(self):
+        """Linha em branco e outro paragrafo: o lance dela e o que se joga, e nao o da legenda."""
+        page = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6\nDiagrama 2 – Posição após\n\n4.Ba4 Nf6 5.O-O Be7"
+
+        report = convert_book_text(page, BookImportOptions(locale="pt"))
+
+        self.assertIn("4.Ba4 Nf6 5.O-O Be7", report.text)
+
     def test_a_position_after_in_the_running_prose_keeps_its_line(self):
         """`a quiet position after 4.Bg5 Be7` na prosa corrida e a linha seguindo, nao legenda."""
         page = "1.d4 d5 2.c4 e6 3.Nc3 Nf6\nThis leads to a quiet position after 4.Bg5 Be7 5.e3 O-O 6.Nf3"

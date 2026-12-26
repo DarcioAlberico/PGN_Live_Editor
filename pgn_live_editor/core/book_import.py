@@ -69,6 +69,7 @@ from .normalizer import LiveTextNormalizer, comment_span_end
 from .notation_detect import SIGNALS
 from .patterns import alternation
 from .pgn_headers import HEADER_LINE_RE, VALID_RESULTS
+from .position_caption import ends_in_a_position_caption, whole_position_captions
 from .side_to_move import exercise_prompt
 
 # ----------------------------------------------------------------------
@@ -320,11 +321,9 @@ _CHAPTER_HEADER_RE = re.compile(r"^Chapter\s+\d+$", re.IGNORECASE)
 _PART_HEADER_RE = re.compile(r"^Part\s+[IVXLC]+$", re.IGNORECASE)
 _BARE_NUMBER_RE = re.compile(r"^\d{1,4}$")
 _POSITION_AFTER_RE = re.compile(r"^(?:Position after|Posi[cç][aã]o ap[oó]s)\s*:", re.IGNORECASE)
-#: As duas palavras de `Posição após 6.Bd2` na legenda do diagrama, cada uma como o token de
-#: prosa que ela e (veja `_named_by_a_position_caption`). A primeira so com maiuscula, que e a
-#: forma da legenda: na prosa corrida, `a quiet position after 23.Nxh4 Qxh4` segue a linha.
-_POSITION_WORD_RE = re.compile(r"Position|Posi[cç][aã]o")
-_AFTER_WORD_RE = re.compile(r"(?:after|ap[oó]s):?", re.IGNORECASE)
+
+#: As palavras de `Posição depois de`, a legenda mais comprida (`position_caption`).
+_CAPTION_WORDS = 3
 
 _FURNITURE_LINES = frozenset(
     {
@@ -1299,25 +1298,17 @@ def _settle_run(tokens: list[_Tok], index: int, played: list[tuple[int, bool] | 
 def _named_by_a_position_caption(tokens: list[_Tok], index: int) -> bool:
     """O lance e o da legenda `Posição após 6.Bd2`, o que levou a posicao do diagrama?
 
-    A legenda nomeia o lance que o diagrama **ja mostra jogado**. Como lance, ele era jogado de
-    novo na posicao do diagrama, onde nao e legal, e a partida inteira dali caia com ele: 22
-    partidas do *Meu Sistema*, cada uma com a linha arrastada atras. A regra geral de citacao
-    nao o alcanca, porque o lance costuma ser o meio-lance seguinte da linha de cima, e por
-    isso parece continua-la.
+    A legenda nomeia o lance que o diagrama **ja mostra jogado** (`position_caption`): 22
+    partidas do *Meu Sistema* caiam nele, cada uma com a linha arrastada atras. A regra geral de
+    citacao nao o alcanca, porque o lance costuma ser o meio-lance seguinte da linha de cima, e
+    por isso parece continua-la.
 
     So o lance numerado conta, e so ele sai da corrida: em `Posição após 4.e5 4...Ne4!` o
-    `4...Ne4` e o primeiro lance da partida do diagrama. E so a legenda, com maiuscula: na prosa
-    corrida do *Stonewall*, `leads to a quiet position after 23.Nxh4 Qxh4` e a linha seguindo
-    dali, e tirar a cabeca dela custava 29 lances ao PGN do livro.
+    `4...Ne4` e o primeiro lance da partida do diagrama.
     """
-    return (
-        index >= 2
-        and tokens[index - 1].kind == "prose"
-        and _AFTER_WORD_RE.fullmatch(tokens[index - 1].text) is not None
-        and tokens[index - 2].kind == "prose"
-        and _POSITION_WORD_RE.fullmatch(tokens[index - 2].text) is not None
-        and _token_ply(tokens[index]) is not None
-    )
+    if _token_ply(tokens[index]) is None:
+        return False
+    return ends_in_a_position_caption(" ".join(token.text for token in tokens[max(0, index - _CAPTION_WORDS) : index]))
 
 
 def _last_ply(run: list[_Tok]) -> tuple[int, bool] | None:
@@ -1893,7 +1884,7 @@ def convert_book_text(text: str, options: BookImportOptions | None = None) -> Bo
     """Converte o texto de um livro no movetext que o editor analisa."""
     options = options or BookImportOptions()
     report = BookImportReport(text=text)
-    text, report.stats["diagram_leads"] = move_leads_into_diagrams(text)
+    text, report.stats["diagram_leads"] = move_leads_into_diagrams(whole_position_captions(text))
     text, report.stats["diagram_restarts"] = restart_games_after_diagrams(text)
     marked = _mark_games(text, report, options.header_patterns) if options.exercises_to_games else text
     pieces = [
