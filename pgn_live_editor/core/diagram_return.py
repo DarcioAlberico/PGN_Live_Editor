@@ -18,19 +18,13 @@ a partir do lance que o numero impresso diz. Sem isso ela fica onde estava.
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
-from .diagram_text import DIAGRAM_TAG, ParseFlags, parse_flags
-from .fen_tools import start_fen_of
-from .game_splitter import GameSegment, split_games
-from .issues import UNRECOGNIZED_MOVE
-from .normalizer import LiveTextNormalizer
-from .parser import MOVE_TOKEN_TYPES, GameAST, MoveNode, TolerantParser, Variation, iter_moves
-from .tokenizer import PGNTokenizer, Token
-
-#: Um lance so joga em qualquer lugar por acaso; dois, com o numero certo, ja dizem de onde sao.
-_MIN_PLIES = 2
+from .diagram_text import DIAGRAM_TAG
+from .game_splitter import split_games
+from .parser import MOVE_TOKEN_TYPES
+from .text_block import BlockReader, TextBlock, plays_where_the_book_says
+from .tokenizer import Token
 
 #: Quantos blocos acima a variante ainda pode ser. Medido no *Stonewall*: 40 voltam um bloco, 7
 #: voltam dois, 2 tres e 2 quatro; sem limite, mais 4 iam parar 22 a 99 diagramas atras, por
@@ -38,37 +32,15 @@ _MIN_PLIES = 2
 _MAX_BLOCKS_UP = 4
 
 
-@dataclass(frozen=True)
-class _Block:
-    """Uma partida do texto: os lances dela, e o que o cabecalho diz da posicao inicial."""
-
-    head: str
-    body: str
-    start_fen: str
-    flags: ParseFlags
-    continues: bool
-    """Aberta por um diagrama, sem separador: a de cima pode ser a mesma partida do livro."""
-
-    @classmethod
-    def of(cls, text: str, segment: GameSegment) -> _Block:
-        return cls(
-            text[segment.start_offset : segment.raw_offset],
-            text[segment.raw_offset : segment.end_offset],
-            start_fen_of(segment.headers),
-            parse_flags(segment.headers),
-            DIAGRAM_TAG in segment.headers and segment.content_offset == segment.start_offset,
-        )
-
-
 def return_variations_to_their_game(text: str, *, locale: str = "en") -> tuple[str, int]:
     """Devolve ao bloco de cima a variante que so joga la. O texto e quantas voltaram."""
     if f'[{DIAGRAM_TAG} "' not in text:
         return text, 0
-    reader = _Reader(locale)
-    blocks: list[_Block] = []
+    reader = BlockReader(locale)
+    blocks: list[TextBlock] = []
     returned = 0
     for segment in split_games(text):
-        block = _Block.of(text, segment)
+        block = TextBlock.of(text, segment)
         if block.continues and blocks and "(" in block.body:
             block, moved = _give_back(blocks, block, reader)
             returned += moved
@@ -76,12 +48,12 @@ def return_variations_to_their_game(text: str, *, locale: str = "en") -> tuple[s
     return "".join(block.head + block.body for block in blocks), returned
 
 
-def _give_back(blocks: list[_Block], block: _Block, reader: _Reader) -> tuple[_Block, int]:
+def _give_back(blocks: list[TextBlock], block: TextBlock, reader: BlockReader) -> tuple[TextBlock, int]:
     """`block` sem as variantes que voltaram, cada uma ja no fim do bloco de `blocks` que a joga."""
     body = block.body
     kept: list[str] = []
     cursor = moved = 0
-    for start, end in reader.refused_variations(block):
+    for start, end in _refused_variations(block, reader):
         if not _return(blocks, body[start:end], reader):
             continue
         kept.append(body[cursor:start].rstrip(" "))
@@ -90,11 +62,12 @@ def _give_back(blocks: list[_Block], block: _Block, reader: _Reader) -> tuple[_B
     return replace(block, body="".join((*kept, body[cursor:]))), moved
 
 
-def _return(blocks: list[_Block], variation: str, reader: _Reader) -> bool:
+def _return(blocks: list[TextBlock], variation: str, reader: BlockReader) -> bool:
     """Poe a variante no bloco mais perto que a joga, sem passar do comeco da partida do livro."""
     for index in range(len(blocks) - 1, max(-1, len(blocks) - 1 - _MAX_BLOCKS_UP), -1):
         candidate = _with_variation(blocks[index], variation)
-        if reader.plays_at_the_end(candidate, variation):
+        start = candidate.body.rindex(variation)
+        if plays_where_the_book_says(reader.read(candidate).variation_at(start)):
             blocks[index] = candidate
             return True
         if not blocks[index].continues:
@@ -102,41 +75,20 @@ def _return(blocks: list[_Block], variation: str, reader: _Reader) -> bool:
     return False
 
 
-def _with_variation(block: _Block, variation: str) -> _Block:
+def _with_variation(block: TextBlock, variation: str) -> TextBlock:
     body = block.body.rstrip()
     return replace(block, body=f"{body} {variation}{block.body[len(body) :]}")
 
 
-class _Reader:
-    """Le um bloco como o editor o leria."""
-
-    def __init__(self, locale: str) -> None:
-        self._normalizer = LiveTextNormalizer(locale=locale)
-        self._tokenizer = PGNTokenizer()
-        self._parser = TolerantParser(locale=locale)
-
-    def _read(self, block: _Block) -> tuple[list[Token], GameAST]:
-        tokens = self._tokenizer.tokenize(self._normalizer.normalize_with_mapping(block.body))
-        return tokens, self._parser.parse(tokens, start_fen=block.start_fen, **block.flags)
-
-    def refused_variations(self, block: _Block) -> list[tuple[int, int]]:
-        """Onde estao, no corpo, as variantes de fora cujo primeiro lance foi recusado."""
-        tokens, game = self._read(block)
-        refused = {issue.raw_start for issue in game.issues if issue.code == UNRECOGNIZED_MOVE}
-        return [
-            (group[0].start_index, group[-1].end_index)
-            for group in _outer_variations(tokens)
-            if _first_move(group) in refused
-        ]
-
-    def plays_at_the_end(self, block: _Block, variation: str) -> bool:
-        """No fim deste bloco a variante joga inteira, a partir do numero que o livro lhe deu?"""
-        start = block.body.rindex(variation)
-        _tokens, game = self._read(block)
-        line = _variation_at(game, start)
-        if line is None or len(line) < _MIN_PLIES:
-            return False
-        return all(move.is_valid for move in line) and _number_fits(line[0])
+def _refused_variations(block: TextBlock, reader: BlockReader) -> list[tuple[int, int]]:
+    """Onde estao, no corpo, as variantes de fora cujo primeiro lance foi recusado."""
+    reading = reader.read(block)
+    refused = reading.refused
+    return [
+        (group[0].start_index, group[-1].end_index)
+        for group in _outer_variations(reading.tokens)
+        if _first_move(group) in refused
+    ]
 
 
 def _outer_variations(tokens: list[Token]) -> list[list[Token]]:
@@ -157,14 +109,3 @@ def _outer_variations(tokens: list[Token]) -> list[list[Token]]:
 def _first_move(group: list[Token]) -> int | None:
     """Onde comeca o primeiro lance da variante; `None` se ela e so prosa."""
     return next((token.start_index for token in group if token.type in MOVE_TOKEN_TYPES), None)
-
-
-def _number_fits(move: MoveNode) -> bool:
-    """O livro numera este lance, com o numero e a vez da posicao de onde ele sai?"""
-    printed = re.match(r"\d+", move.number or "")
-    return printed is not None and (int(printed[0]), "..." in (move.number or "")) == move.parent_move_identity()
-
-
-def _variation_at(game: GameAST, start: int) -> Variation | None:
-    variations = (variation for move in iter_moves(game.moves) for variation in move.variations)
-    return next((variation for variation in variations if variation.span[0] == start), None)
