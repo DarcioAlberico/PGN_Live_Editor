@@ -276,6 +276,16 @@ class NumberOptionTests(unittest.TestCase):
         self.assertEqual(cli.EXIT_USAGE, self.parse("consertar", "x", "--limite", "-1"))
         self.assertIsNone(self.parse("consertar", "x", "--limite", "0"))
 
+    def test_the_engine_numbers_have_a_floor(self):
+        for option, refused, accepted in (
+            ("--tempo", "0", "1"),
+            ("--limiar", "-5", "1"),
+            ("--profundidade", "-1", "0"),
+        ):
+            with self.subTest(option=option):
+                self.assertEqual(cli.EXIT_USAGE, self.parse("motor", "x", option, refused))
+                self.assertIsNone(self.parse("motor", "x", option, accepted))
+
 
 class ConvertTests(TempDirTest):
     def test_book_text_becomes_a_pgn_next_to_it(self):
