@@ -62,6 +62,7 @@ from .diagram_merge import DiagramVerdict, merge_confirmed_diagrams
 from .diagram_return import return_variations_to_their_game
 from .fen_tools import DIAGRAM_MARK
 from .header_patterns import PAGE_MARK_RE, HeaderPattern
+from .loose_lines import enclose_loose_lines
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols, suffix_nag_pattern
 from .normalizer import LiveTextNormalizer, comment_span_end
 from .notation_detect import SIGNALS
@@ -420,6 +421,7 @@ class BookImportReport:
             ("diagram_leads", "{n} lance(s) de cima do diagrama passaram para a partida dele"),
             ("diagram_restarts", "{n} partida(s) recomeçada(s) do lance 1 logo depois do diagrama"),
             ("returned_variations", "{n} variante(s) de baixo do diagrama voltaram para a partida de cima"),
+            ("loose_lines", "{n} trecho(s) soltos depois de uma variante viraram variante"),
             ("exercises", "{n} exercício(s) viraram partidas"),
             ("games", "{n} partida(s) abertas pelo título"),
             ("results", "{n} partida(s) encerradas pelo resultado"),
@@ -1902,6 +1904,7 @@ def convert_book_text(text: str, options: BookImportOptions | None = None) -> Bo
     report.text, report.stats["returned_variations"] = return_variations_to_their_game(
         report.text, locale=options.locale
     )
+    report.text, report.stats["loose_lines"] = enclose_loose_lines(report.text, locale=options.locale)
     report.text, report.stats["joined_comments"] = join_split_comments(report.text)
     return report
 
