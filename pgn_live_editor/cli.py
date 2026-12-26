@@ -1225,6 +1225,7 @@ def is_cli_call(argv: Sequence[str]) -> bool:
 
 
 def main(argv: Sequence[str], out: TextIO | None = None, err: TextIO | None = None) -> int:
+    from .services.schemas import ProjectFormatError
     from .services.worker_commands import stream_in_utf8
 
     if out is None:
@@ -1241,7 +1242,7 @@ def main(argv: Sequence[str], out: TextIO | None = None, err: TextIO | None = No
         return int(exc.code or 0)
     try:
         return HANDLERS[args.comando](args, out, err)
-    except (CliError, OSError) as exc:
+    except (CliError, OSError, ProjectFormatError, UnicodeDecodeError) as exc:
         print(f"erro: {exc}", file=err)
         # Com `--json` o erro tambem sai como objeto: quem le a saida nao precisa ler o `stderr`.
         _emit(out, args.json, {"comando": args.comando, "ok": False, "erro": str(exc)}, [])

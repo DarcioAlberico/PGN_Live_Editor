@@ -237,6 +237,30 @@ class VerifyTests(TempDirTest):
         self.assertIn("Arquivo não encontrado", err)
 
 
+class BrokenInputTests(TempDirTest):
+    """Entrada estragada e erro de uso (saida 2), nunca traceback nem "achei erro" (saida 1)."""
+
+    def test_an_invalid_project_is_a_usage_error(self):
+        source = self.write("lixo.plez", "lixo")
+
+        for command in ("verificar", "exportar", "converter", "motor", "consertar"):
+            with self.subTest(command=command):
+                code, out, err = run(command, str(source), "--json")
+
+                self.assertEqual(cli.EXIT_USAGE, code)
+                self.assertIn("Projeto inválido", err)
+                self.assertFalse(json.loads(out)["ok"])
+
+    def test_pages_that_are_not_utf8_are_a_usage_error(self):
+        source = self.dir / "paginas.jsonl"
+        source.write_bytes(b"caf\xe9\n")
+
+        code, _out, err = run("verificar", str(source))
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertIn("erro:", err)
+
+
 class ConvertTests(TempDirTest):
     def test_book_text_becomes_a_pgn_next_to_it(self):
         source = self.write("livro.txt", BOOK_TEXT)
