@@ -122,13 +122,24 @@ class EditorHighlighting:
 
     def _visible_range(self) -> tuple[int, int]:
         """Do primeiro ao ultimo caractere visivel no editor."""
+        region = self._shown_region()
+        if region is not None:
+            # Uma partida por vez: abaixo dela nao ha nada, e perguntar o que
+            # esta no pe da tela devolve o fim do livro.
+            return region
         viewport = self._text_edit.viewport()
         top = self._text_edit.cursorForPosition(QPoint(0, 0)).position()
         bottom = self._text_edit.cursorForPosition(QPoint(viewport.width(), viewport.height())).position()
         return (min(top, bottom), max(top, bottom))
 
+    def _shown_region(self) -> tuple[int, int] | None:
+        region = getattr(self._text_edit, "visible_region", None)
+        return region() if region else None
+
     def _window_margin(self, visible: tuple[int, int]) -> int:
         """Quanto texto pintar de cada lado do visivel, em telas do editor."""
+        if self._shown_region() is not None:
+            return 0
         screen = max(visible[1] - visible[0], self.HIGHLIGHT_SCREEN_FLOOR_CHARS)
         return screen * self.HIGHLIGHT_WINDOW_SCREENS
 

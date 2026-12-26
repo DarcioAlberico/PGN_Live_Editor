@@ -21,6 +21,7 @@ from .editor.edit_operations import EditOperations
 from .editor.highlighting import EditorHighlighting
 from .editor.locale_box import NotationLocaleBox
 from .editor.pgn_text_edit import PGNTextEdit
+from .editor.single_game import SingleGameBar, SingleGameView
 from .editor.symbol_palette_dialog import SymbolPaletteDialog
 from .nag_bar import NagBar
 from .pgn_tree_panel import PgnTreePanel
@@ -41,6 +42,8 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
     #: O usuario trocou o idioma do texto na caixa do cabecalho.
     notation_locale_changed_signal = Signal(str)
     main_line_locale_changed_signal = Signal(str)
+    #: O modo "uma partida por vez" foi ligado ou desligado.
+    single_game_changed_signal = Signal(bool)
 
     def __init__(self):
         super().__init__()
@@ -49,6 +52,8 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
         self._binder = AnalysisBinder(self.text_edit, parent=self)
         self._binder.applied_signal.connect(self._show_analysis)
         self._highlighting = EditorHighlighting(self.text_edit)
+        self._single_game = SingleGameView(self.text_edit)
+        self.text_edit.visible_region = self._single_game.region
         self._suspend_cursor_sync = False
         self._loading_document = False
         # Um movimento do cursor que ficou por servir porque a analise na tela
@@ -90,6 +95,11 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
         toolbar.addWidget(btn_palette)
         toolbar.addWidget(btn_clean)
         layout.addLayout(toolbar)
+
+        self.game_bar = SingleGameBar()
+        self.game_bar.toggled_signal.connect(self._on_single_game_toggled)
+        self.game_bar.step_requested_signal.connect(self._step_single_game)
+        layout.addWidget(self.game_bar)
 
         self.text_edit.renumber_paste = self._renumber_pasted_movetext
         self.text_edit.clean_text = self._clean
@@ -134,6 +144,35 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
         visible = not self.nag_bar.isVisibleTo(self)
         self.nag_bar.setVisible(visible)
         return visible
+
+    @property
+    def single_game(self) -> bool:
+        return self.game_bar.check.isChecked()
+
+    def set_single_game(self, enabled: bool) -> None:
+        self.game_bar.check.setChecked(enabled)
+
+    def _on_single_game_toggled(self, enabled: bool) -> None:
+        self.ensure_current_analysis()
+        self._show_single_game()
+        self.single_game_changed_signal.emit(enabled)
+
+    def go_to_segment(self, index: int):
+        super().go_to_segment(index)
+        self._single_game.scroll_to_top()
+
+    def _step_single_game(self, delta: int) -> None:
+        self.ensure_current_analysis()
+        self.go_to_segment(self.analysis.active_index + delta)
+
+    def _show_single_game(self) -> None:
+        segment = self.active_segment()
+        total = len(self.segments())
+        self.game_bar.show_position(segment, total)
+        if self.single_game and segment is not None and total > 1:
+            self._single_game.show(segment, is_last=segment.index == total - 1)
+        else:
+            self._single_game.show_all()
 
     def shutdown(self):
         """Encerra a thread de analise. A janela chama isto ao fechar."""
@@ -193,6 +232,7 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
         # Carregar nao e editar: sem isto o `textChanged` do `setPlainText`
         # armava o timer, e a abertura fazia uma segunda analise completa (U-10).
         self._loading_document = True
+        self._single_game.forget()
         try:
             self.text_edit.setPlainText(text)
         finally:
@@ -271,6 +311,8 @@ class EditorPanel(EditOperations, CursorContext, QWidget):
         self.cursor_position_changed_signal.emit(position)
 
     def _show_analysis(self, analysis: DocumentAnalysis, same_game: bool):
+        # Antes do realce, que pinta o que esta a vista.
+        self._show_single_game()
         self._highlighting.show(analysis)
         if not same_game:
             self.pgn_tree.set_game(self.current_ast)

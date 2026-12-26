@@ -126,6 +126,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 109 | O lance citado no meio da frase (`in view of 22...Rxe2`), de que o lance seguinte precisa, sai do comentário | 2 commits | ✅ 2026-12-26 (branch `fase-109`) |
 | 110 | O item dispensado da fila de revisão pode voltar a ela | 1 commit | ✅ 2026-12-26 (branch `fase-110`) |
 | 111 | A legenda `Posição após` partida pela coluna, e a partida que recomeça depois do sumário | 2 commits | ✅ 2026-12-26 (branch `fase-111`) |
+| 113 | Uma partida por vez: o editor mostra só a partida do cursor, com anterior e próxima | 1 commit | ✅ 2026-12-26 (branch `fase-113`) |
 
 ---
 
@@ -4586,6 +4587,20 @@ cai com ele.
 >   o título de seção (`C) 7.Bf4`) sob o diagrama de outra posição.
 
 ---
+
+## Fase 113 — Uma partida por vez
+
+Pedido do dono: um livro inteiro no editor fica confuso. O modo (`Ctrl+Shift+U`, menu Partidas ou a
+caixa acima do texto) mostra só a partida do cursor, com **Anterior** e **Próxima**.
+
+- **Como:** as outras partidas ficam escondidas bloco a bloco (`ui/editor/single_game.py`); o documento
+  não muda, então salvar, exportar, desfazer, buscar e os offsets da análise continuam os mesmos.
+- **Guardas:** `Ctrl+A`, `Ctrl+Home/End`, Backspace no começo e Delete no fim não saem da partida.
+- **Achado no caminho:** com o resto escondido, o realce tomava o livro inteiro como visível e repintava
+  73 mil linhas (dezenas de segundos por troca). Agora pinta só a partida mostrada.
+- **Medido** (livro de 7.552 partidas, 7 MB): trocar de partida custa o mesmo com o modo ligado ou não
+  (2,5 a 12 s, custo que já existia); ligar o modo leva de 7 a 11 s.
+- **Aberto:** os segundos por troca nesse tamanho de livro são da análise, e não do modo.
 
 ## Ordem e paralelismo
 

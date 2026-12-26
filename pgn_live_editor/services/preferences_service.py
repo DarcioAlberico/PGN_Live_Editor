@@ -75,6 +75,7 @@ class Layout:
     horizontal_splitter: str = ""
     vertical_splitter: str = ""
     games_panel_visible: bool = False
+    single_game_view: bool = False
     pdf_panel_visible: bool = False
     issues_panel_visible: bool = True
 

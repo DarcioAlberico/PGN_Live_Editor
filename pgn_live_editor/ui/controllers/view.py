@@ -83,6 +83,7 @@ class ViewSettings(Controller):
             window.vertical_splitter.restoreState(_decoded(layout.vertical_splitter))
 
         window.review_tabs.setVisible(layout.issues_panel_visible)
+        self.editor.set_single_game(layout.single_game_view)
         # A lista de partidas e o PDF continuam mandados pelo conteudo: aparecem
         # quando ha livro e quando ha PDF, nao porque estavam abertos ontem.
 
@@ -94,6 +95,7 @@ class ViewSettings(Controller):
             horizontal_splitter=_encoded(window.splitter.saveState()),
             vertical_splitter=_encoded(window.vertical_splitter.saveState()),
             games_panel_visible=window.games_panel.isVisible(),
+            single_game_view=self.editor.single_game,
             pdf_panel_visible=window.pdf_panel.isVisible(),
             issues_panel_visible=window.review_tabs.isVisible(),
         )
