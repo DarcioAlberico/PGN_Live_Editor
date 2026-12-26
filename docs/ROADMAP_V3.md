@@ -122,6 +122,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 105 | A fila de revisão segue o que o programa leu: `1.e4` lido não fica pendente, e o lance recusado fica | 1 commit | ✅ 2026-12-26 (branch `fase-105`) |
 | 106 | A variante impressa depois do diagrama, mas de um lance de antes dele, volta para a partida de cima | 1 commit | ✅ 2026-12-26 (branch `fase-106`) |
 | 107 | O trecho solto depois do `)`, que continua a variante que fechou, vira variante | 2 commits | ✅ 2026-12-26 (branch `fase-107`) |
+| 109 | O lance citado no meio da frase (`in view of 22...Rxe2`), de que o lance seguinte precisa, sai do comentário | 2 commits | ✅ 2026-12-26 (branch `fase-109`) |
 
 ---
 
@@ -4456,6 +4457,42 @@ variante que acabou de fechar (`( 5...Bxf5 6.d4 … 8...c6 ) 8...Nf6 9.Bc4 …`)
 > - Só vale na conversão, como a Fase 106.
 > - Depois de um `)`, cerca de 110 recusas têm um lance que não joga em nenhuma posição da
 >   partida com o número impresso: vêm de lance perdido ou de texto embaralhado antes delas.
+
+---
+
+## Fase 109 — O lance citado dentro do comentário
+
+**Objetivo:** a linha que para porque o lance que falta está na frase:
+`22.Qxd4 {is less dangerous in view of 22...Rxe2} 23.c5 Qe6!`.
+
+> **Feita em 2026-12-26; 2 commits de código.** (A Fase 108 é de outra sessão, sobre a fila de revisão.)
+>
+> - **A causa:** o conversor põe a frase inteira entre chaves, com o `22...Rxe2` dentro. A linha
+>   fica sem ele, e o `23.c5` e o que vem depois são recusados.
+> - **A correção:** novo `core/buried_moves.py`. O lance sai do comentário, que se parte em dois.
+>   Se a frase fala de outra linha (`{If Black had to go for ...e4, then 19...Ng5!?}`), o trecho
+>   ganha também parênteses próprios, como na Fase 107. Só fica se a numeração for contínua, se
+>   os lances citados e o seguinte jogarem, e se a partida ficar com menos recusas e mais lances
+>   jogados.
+> - **O fim do trecho:** o trecho entre parênteses acaba quando a numeração anda para trás. Antes,
+>   `… 28.Kg2 Bf3# 24...Qh2` levava a partida para dentro da variante.
+> - **Livros:** recusas de 4 057 para 3 724, e 432 lances válidos a mais. *Stonewall* 1 258 →
+>   1 050, *100 Finais* 897 → 815, Hansen 271 → 248, *Meu Sistema* 1 631 → 1 611. Fora chaves,
+>   parênteses e espaços, o texto é o mesmo, e o python-chess não acha erro nos quatro PGNs. Nos
+>   38 textos sem diagrama nada muda.
+> - **Custo:** de 1 a 10 s de processador a mais por livro.
+> - **A ordem importa:** o passo vem depois do da Fase 107. Antes dele, *Meu Sistema* piorava
+>   (1 667 recusas).
+> - **Mudou de propósito:** `{Diagrama 2 - Posição após 4.Ba4} 4...Nf6!` agora sai como
+>   `{Diagrama 2 - Posição após} 4.Ba4 4...Nf6!` quando o `4.Ba4` só está na legenda. O teste
+>   antigo guardava a legenda inteira, com o `4...Nf6!` recusado.
+> - **Testes:** 27 novos; 26 defeitos plantados, 24 pegos. Dos outros dois, um só custa releituras
+>   e o outro é coberto pela escolha entre as duas formas.
+>
+> O que ficou aberto:
+> - Só vale na conversão, como as Fases 106 e 107.
+> - O lance citado sem número (`o correto seria antes ...Rde8, para depois 27.exf5`) fica no
+>   comentário: sem o número não há como conferir de onde ele sai.
 
 ---
 
