@@ -120,6 +120,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 103 | A variante escrita ao lado de outra, mas que sai de dentro dela, acha o lugar certo | 2 commits | ✅ 2026-12-25 (branch `fase-103`) |
 | 104 | O roque sem os traços (`OO`, `OOO`), como o tradutor automático escreve, é lido | 1 commit | ✅ 2026-12-26 (branch `fase-104`) |
 | 105 | A fila de revisão segue o que o programa leu: `1.e4` lido não fica pendente, e o lance recusado fica | 1 commit | ✅ 2026-12-26 (branch `fase-105`) |
+| 106 | A variante impressa depois do diagrama, mas de um lance de antes dele, volta para a partida de cima | 1 commit | ✅ 2026-12-26 (branch `fase-106`) |
 
 ---
 
@@ -4388,6 +4389,40 @@ dá por lance o que tem espaço antes: o `e4` de `1.e4` nascia pendente, e o de 
 >   não tem coluna para a proposta.
 > - Dois testes de `test_record_origin.py` falham quando rodam depois de certos arquivos, também
 >   na versão anterior a esta fase. Na ordem do CI passam.
+
+---
+
+## Fase 106 — A variante de baixo do diagrama
+
+**Objetivo:** fechar o que a Fase 76 deixou aberto: as variantes de lances anteriores ao
+diagrama, penduradas na partida dele. Nos quatro livros de teste convertidos de novo, elas
+eram a maior família clara das recusas que restavam (cerca de 54 primeiras recusas no
+*Stonewall*).
+
+> **Feita em 2026-12-26; 1 commit de código.**
+>
+> - **A causa:** o diagrama que os lances não confirmam corta a partida em duas. A linha que
+>   leva a ele acaba logo abaixo, e a variante seguinte (`( 18...axb4 19.axb4 Qe7 )`) volta a
+>   um lance de cima, que o bloco do diagrama não tem.
+> - **A correção:** novo `core/diagram_return.py`, depois da junção dos diagramas. A variante
+>   de fora cujo primeiro lance foi recusado vai para o fim do bloco de cima mais perto em que
+>   ela joga inteira, com dois lances ou mais, saindo do número e da vez impressos. Não passa
+>   por cima do começo de outra partida; sem essa prova, fica onde estava.
+> - **O limite de quatro blocos:** sem ele, quatro variantes do *Stonewall* iam parar de 22 a
+>   99 diagramas atrás, por coincidência (`( 1.f4 e5 )` joga em toda partida que começa do
+>   lance 1). Das 51 que voltam, 40 voltam um bloco, 7 dois, 2 três e 2 quatro.
+> - **Livros:** recusas de 4 586 para 4 450 e 247 lances válidos a mais. *Stonewall* 1 431 →
+>   1 302, *Meu Sistema* 1 913 → 1 907, *100 Finais* 971 → 970, Hansen igual. As palavras do
+>   texto são as mesmas, e o python-chess não acha erro nos quatro PGNs.
+> - **Custo:** a conversão do *Stonewall* passa de cerca de 7 s para 15 s, porque cada bloco é
+>   relido. Texto sem diagrama de PDF não paga nada.
+> - **Testes:** 20 novos em `test_diagram_return.py`; 11 defeitos plantados, todos pegos.
+>
+> O que ficou aberto:
+> - Só vale na conversão. Projeto já convertido precisa ser convertido de novo a partir do
+>   reconhecimento do PDF.
+> - A frase depois do `)` que continua a variante que acabou de fechar
+>   (`… 9.Qf4 ) {Depois de} 9.Qf4 …`), cerca de 70 primeiras recusas em três livros.
 
 ---
 
