@@ -67,6 +67,18 @@ class LooseLineTests(unittest.TestCase):
             f"{OPEN} 5... Nxe4 6. d4 b5 ( 6... exd4 7. Re1 )",
         )
 
+    def test_the_variation_of_an_earlier_move_of_its_own_goes_along(self):
+        self.assert_becomes(
+            f"{OPEN} ( 5... Nxe4 6. Re1 Nd6 7. Nxe5 ( 6. d4 b5 ) )",
+            f"{OPEN} 5... Nxe4 6. Re1 Nd6 7. Nxe5 ( 6. d4 b5 )",
+        )
+
+    def test_the_number_that_goes_back_ends_it(self):
+        """O trecho chegou ao lance 6; o `5...` seguinte ja e a linha de fora retomada."""
+        self.assert_becomes(
+            f"{OPEN} ( 5... Nxe4 6. d4 b5 ) 5... d6 6. Re1 b5", f"{OPEN} 5... Nxe4 6. d4 b5 5... d6 6. Re1 b5"
+        )
+
     def test_a_variation_of_an_earlier_move_stays_outside(self):
         self.assert_becomes(
             f"{OPEN} ( 5... Nxe4 6. d4 b5 ) ( 3. d4 exd4 )", f"{OPEN} 5... Nxe4 6. d4 b5 ( 3. d4 exd4 )"

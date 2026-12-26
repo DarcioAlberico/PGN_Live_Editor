@@ -85,3 +85,13 @@ def _number_fits(move: MoveNode) -> bool:
     """O livro numera este lance, com o numero e a vez da posicao de onde ele sai?"""
     printed = re.match(r"\d+", move.number or "")
     return printed is not None and (int(printed[0]), "..." in (move.number or "")) == move.parent_move_identity()
+
+
+def number_value(number: Token) -> int:
+    """O `22` do numero de lance `22...`."""
+    return int("".join(char for char in number.value if char.isdigit()))
+
+
+def ply_of(number: Token) -> int:
+    """O meio-lance que o numero anuncia: `22.` vem um antes de `22...`."""
+    return 2 * number_value(number) + ("..." in number.value)

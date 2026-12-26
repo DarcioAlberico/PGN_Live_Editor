@@ -21,7 +21,7 @@ from dataclasses import replace
 
 from .game_splitter import split_games
 from .parser import Variation
-from .text_block import BlockReader, BlockReading, TextBlock, plays_where_the_book_says
+from .text_block import BlockReader, BlockReading, TextBlock, number_value, plays_where_the_book_says, ply_of
 from .tokenizer import Token
 
 #: Um `)` com lance numerado depois, com comentario ou avaliacao no meio ou sem. So o texto que o
@@ -102,27 +102,27 @@ def _starts_loose(reading: BlockReading, index: int) -> bool:
 def _end_of_run(tokens: list[Token], start: int, stop: int) -> int | None:
     """O ultimo token do trecho que comeca em `start`, antes de `stop`; `None` sem lance.
 
-    Ele acaba no `)` da variante em que esta, no resultado, ou no numero menor que o primeiro: ali
-    o livro voltou a partida. Depois do ultimo lance vao com ele os comentarios e as variantes.
+    Ele acaba no `)` da variante em que esta, no resultado, ou no numero que anda para tras: ali
+    o livro voltou a partida. Depois do ultimo lance vao com ele os comentarios e as variantes; a
+    variante de um lance anterior ao trecho, nao.
     """
-    first = _number(tokens[start])
+    opened = number_value(tokens[start])
+    reached = ply_of(tokens[start])
     depth = 0
     end = start
     for index in range(start, stop):
         token = tokens[index]
-        if _ends_the_run(token, first, depth):
+        if _ends_the_run(token, opened, reached, depth):
             break
         depth += {"VARIANT_OPEN": 1, "VARIANT_CLOSE": -1}.get(token.type, 0)
-        if depth == 0 and token.type != "MOVE_NUMBER":
+        if depth == 0 and token.type == "MOVE_NUMBER":
+            reached = ply_of(token)
+        elif depth == 0:
             end = index
     return end if end > start else None
 
 
-def _ends_the_run(token: Token, first: int, depth: int) -> bool:
+def _ends_the_run(token: Token, opened: int, reached: int, depth: int) -> bool:
     if token.type == "MOVE_NUMBER":
-        return _number(token) < first
+        return number_value(token) < opened if depth else ply_of(token) < reached
     return token.type == "RESULT" or (token.type == "VARIANT_CLOSE" and depth == 0)
-
-
-def _number(token: Token) -> int:
-    return int("".join(char for char in token.value if char.isdigit()))
