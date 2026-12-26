@@ -117,6 +117,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 100 | O xeque com "brancas ganham" (`Rd8++-`) é lido, e `7ª fila` não é lance | 2 commits | ✅ 2026-12-25 (branch `fase-100`) |
 | 101 | A variante sai do lance certo quando o número do livro não é o do tabuleiro | 2 commits | ✅ 2026-12-25 (branch `fase-101`) |
 | 103 | A variante escrita ao lado de outra, mas que sai de dentro dela, acha o lugar certo | 2 commits | ✅ 2026-12-25 (branch `fase-103`) |
+| 104 | O roque sem os traços (`OO`, `OOO`), como o tradutor automático escreve, é lido | 1 commit | ✅ 2026-12-26 (branch `fase-104`) |
 
 ---
 
@@ -4280,6 +4281,26 @@ deslocada. Com a numeração estragada de propósito no meio, 183 → 192 de 1 7
 preço da busca nova. Sem a conferência do número da variante de dentro seriam 218.
 
 **Limite:** não conferido por uma pessoa no programa aberto.
+
+---
+
+## Fase 104 — O roque sem os traços
+
+> **Concluída em 2026-12-26**, no branch `fase-104` (1 commit).
+
+**Objetivo:** o tradutor automático come os traços do roque: `8. OO`, `14. OOO`, `OO-O+`. O programa
+não lia nenhum dos três, e a partida seguia sem o roque.
+
+**O que mudou:** o normalizador troca `OO` por `O-O` e `OOO`, `OO-O` e `O-OO` por `O-O-O`, só em
+maiúscula, solto e fora de comentário. `Oo` e `oO` ficam como estão: nas partidas do Smyslov são
+casas de diagrama em fonte de xadrez.
+
+**Medição (48 projetos):** 15 008 → 14 797 recusas e 266 lances a mais lidos, todos no Yusupov: é o
+único livro com essa forma. No Yusupov inteiro, 90 006 → 84 227 recusas, e os lances na posição em
+que o PGN original os joga vão de 37 848 para 44 946 (de 223 833).
+
+**Limites:** o resto das recusas desse arquivo vem do `)`, das chaves e do lado a jogar da FEN que o
+tradutor também estragou. Não conferido por uma pessoa no programa aberto.
 
 ---
 
