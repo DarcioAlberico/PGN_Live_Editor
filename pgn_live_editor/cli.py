@@ -1,7 +1,7 @@
 """Linha de comando: converter, verificar, exportar, motor, IA, recusas, cabecalhos e acoes, sem janela.
 
 Uso: ``pgn-live-editor <comando> [opcoes]``. Sem comando o programa abre a janela, como
-sempre; ``pgn-live-editor --ajuda`` lista os comandos.
+sempre; ``pgn-live-editor --ajuda`` lista os comandos, e um comando desconhecido e erro.
 
 Cada comando passa pelo mesmo caminho da janela -- o conversor de livro, a analise, a
 exportacao e a varredura do motor sao as funcoes que ela chama --, entao a saida da
@@ -33,6 +33,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO, cast
 
+from . import __version__
 from .core.book_import import BookImportOptions, convert_book_text
 from .core.diagram_merge import apply_diagram_verdicts
 from .core.diagram_review import upsert_record
@@ -67,9 +68,9 @@ if TYPE_CHECKING:
     from .services.engine_service import EngineSettings
     from .services.parse_worker import SegmentAnalysis
 
-#: Os comandos; qualquer outro primeiro argumento abre a janela.
+#: Os comandos da linha de comando.
 COMMANDS = ("converter", "verificar", "exportar", "motor", "ia", "consertar", "cabecalhos", "aplicar")
-#: O que tambem cai aqui em vez de abrir a janela: o pedido de ajuda.
+#: O pedido de ajuda, com as formas em portugues.
 HELP_FLAGS = ("-h", "--help", "--ajuda", "ajuda")
 
 EXIT_OK = 0
@@ -1131,6 +1132,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Sem comando, abre a janela. Com um comando, trabalha sem janela.",
         epilog="Entrada: .plez (projeto), .pdf, .jsonl (páginas já reconhecidas), ou texto (.txt, .pgn).",
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="comando", required=True, metavar="comando")
 
     converter = commands.add_parser("converter", help="texto ou PDF do livro -> PGN, pelo conversor de livro")
@@ -1237,8 +1239,15 @@ HANDLERS: dict[str, Callable[[argparse.Namespace, TextIO, TextIO], int]] = {
 
 
 def is_cli_call(argv: Sequence[str]) -> bool:
-    """O primeiro argumento pede a linha de comando, e nao a janela."""
-    return bool(argv) and (argv[0] in COMMANDS or argv[0] in HELP_FLAGS)
+    """A linha de comando atende tudo que nao e pedido de janela.
+
+    A janela abre sem argumento ou com um arquivo que existe (arrastado sobre o programa);
+    `--worker` e `--diagnostico` sao do `__main__`. Um comando digitado errado sai com erro
+    em vez de abrir a janela e prender quem o chamou.
+    """
+    if not argv or argv[0] == "--worker" or "--diagnostico" in argv:
+        return False
+    return argv[0] in COMMANDS or argv[0] in HELP_FLAGS or not Path(argv[0]).is_file()
 
 
 def main(argv: Sequence[str], out: TextIO | None = None, err: TextIO | None = None) -> int:

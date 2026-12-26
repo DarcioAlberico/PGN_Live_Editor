@@ -62,7 +62,8 @@ uv run python main.py
 
 ## Linha de comando
 
-Com um comando o programa trabalha sem abrir janela. Cada comando passa pelo mesmo caminho
+Com um comando o programa trabalha sem abrir janela; um comando desconhecido sai com erro, e a
+janela só abre sem argumento (ou com um arquivo que existe). Cada comando passa pelo mesmo caminho
 da janela: o conversor de livro, a análise, a exportação e a conferência do motor.
 
 ```powershell
@@ -75,6 +76,7 @@ uv run pgn-live-editor consertar livro.plez --limite 20           # a IA propõe
 uv run pgn-live-editor cabecalhos livro.txt --padrao-cabecalho p.json  # o que o padrão de cabeçalho lê
 uv run pgn-live-editor aplicar livro.plez -o livro-2.plez --acoes acoes.json  # ações de um agente
 uv run pgn-live-editor --ajuda
+uv run pgn-live-editor --version
 ```
 
 - **Entrada:** projeto `.plez` (lido com o idioma, o dicionário e os alertas silenciados

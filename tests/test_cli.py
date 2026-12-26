@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -88,9 +89,29 @@ class DispatchTests(unittest.TestCase):
         for argv in (["converter", "x"], ["verificar"], ["exportar"], ["motor"], ["cabecalhos"], ["--ajuda"], ["-h"]):
             self.assertTrue(cli.is_cli_call(argv), argv)
 
-    def test_anything_else_opens_the_window(self):
-        for argv in ([], ["livro.pgn"], ["--worker", "full-pdf"], ["--diagnostico", "x.txt"], ["Converter"]):
+    def test_only_no_argument_or_an_existing_file_opens_the_window(self):
+        for argv in ([], [__file__], ["--worker", "full-pdf"], ["--diagnostico", "x.txt"]):
             self.assertFalse(cli.is_cli_call(argv), argv)
+
+    def test_an_unknown_argument_goes_to_the_command_line(self):
+        for argv in (["--version"], ["verifica", "x.plez"], ["Converter"], ["--jsno"], ["nao-existe.pgn"]):
+            self.assertTrue(cli.is_cli_call(argv), argv)
+
+    def test_a_mistyped_command_is_a_usage_error(self):
+        with mock.patch.object(sys, "stderr", io.StringIO()) as err:
+            code = cli.main(["verifica", "x.plez"], out=io.StringIO(), err=io.StringIO())
+
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertIn("verificar", err.getvalue())
+
+    def test_version_prints_the_one_in_pyproject(self):
+        with (REPO_ROOT / "pyproject.toml").open("rb") as handle:
+            declared = tomllib.load(handle)["project"]["version"]
+
+        with mock.patch.object(sys, "stdout", io.StringIO()) as out:
+            code = cli.main(["--version"], out=io.StringIO(), err=io.StringIO())
+
+        self.assertEqual((0, f"pgn-live-editor {declared}"), (code, out.getvalue().strip()))
 
     def test_help_lists_the_four_commands_and_exits_zero(self):
         buffer = io.StringIO()
