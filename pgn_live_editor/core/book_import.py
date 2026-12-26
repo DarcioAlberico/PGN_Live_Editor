@@ -70,7 +70,9 @@ from .notation_detect import SIGNALS
 from .patterns import alternation
 from .pgn_headers import HEADER_LINE_RE, VALID_RESULTS
 from .position_caption import ends_in_a_position_caption, whole_position_captions
+from .printed_game import printed_game, reads_better
 from .side_to_move import exercise_prompt
+from .text_block import BlockReader
 
 # ----------------------------------------------------------------------
 # Reconhecimento de notacao
@@ -426,6 +428,7 @@ class BookImportReport:
             ("exercises", "{n} exercício(s) viraram partidas"),
             ("games", "{n} partida(s) abertas pelo título"),
             ("results", "{n} partida(s) encerradas pelo resultado"),
+            ("printed_games", "{n} partida(s) lida(s) pelos parágrafos só de lances"),
             ("regressions", "{n} variante(s) deduzida(s) pela numeração"),
             ("side_notes", "{n} nota(s) lateral(is) viraram variante do rótulo abaixo"),
         ]
@@ -1951,6 +1954,7 @@ def _mark_games(text: str, report: BookImportReport, patterns: Sequence[HeaderPa
 def _convert_region(text: str, options: BookImportOptions, report: BookImportReport) -> str:
     """O movetext de um trecho sem linha de cabecalho dentro."""
     chunks = _to_chunks(_strip_lines(_repair_glyphs(text, options, report), options, report))
+    printed = [chunk.text for chunk in chunks]
     for chunk in chunks:
         _convert_paragraph(chunk, options, report)
 
@@ -1961,7 +1965,43 @@ def _convert_region(text: str, options: BookImportOptions, report: BookImportRep
         # e o escopo, que e o maior possivel -- so sobra cru o `)` que nao casa
         # com parentese nenhum em lugar nenhum.
         return _balance_parens("\n\n".join(_render_flat(chunk) for chunk in chunks))
+    if options.prose_to_comments and options.regressions_to_variations:
+        chunks = _with_printed_games(chunks, printed, options, report)
     return _assemble(chunks, options, report)
+
+
+def _with_printed_games(
+    chunks: list[_Chunk], printed: list[str], options: BookImportOptions, report: BookImportReport
+) -> list[_Chunk]:
+    """A partida que a pagina imprime em paragrafos so de lances vira um trecho so, ja montado.
+
+    So quando ela se le melhor assim do que pela espinha (`printed_game.reads_better`). O livro de
+    rotulos tem a propria arvore, e fica com ela.
+    """
+    reader = BlockReader(options.locale)
+    starts = [index for index, chunk in enumerate(chunks) if index == 0 or chunk.separator]
+    settled: list[_Chunk] = []
+    for start, end in zip(starts, [*starts[1:], len(chunks)], strict=True):
+        game = chunks[start:end]
+        text = _as_printed_game(game, printed[start:end], options, reader)
+        if text is None:
+            settled += game
+            continue
+        settled.append(_Chunk(label="", text=text, separator=game[0].separator))
+        report.stats["printed_games"] += 1
+    return settled
+
+
+def _as_printed_game(
+    game: list[_Chunk], printed: list[str], options: BookImportOptions, reader: BlockReader
+) -> str | None:
+    """O movetext da partida pelos paragrafos so de lances; `None` se a espinha a le melhor."""
+    if any(chunk.label or chunk.listing for chunk in game):
+        return None
+    text = printed_game(printed, reader)
+    if text is None or not reads_better(text, _assemble(game, options, BookImportReport("")), reader):
+        return None
+    return text
 
 
 def _render_flat(chunk: _Chunk) -> str:
