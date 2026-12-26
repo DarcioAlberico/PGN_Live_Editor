@@ -122,6 +122,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 105 | A fila de revisão segue o que o programa leu: `1.e4` lido não fica pendente, e o lance recusado fica | 1 commit | ✅ 2026-12-26 (branch `fase-105`) |
 | 106 | A variante impressa depois do diagrama, mas de um lance de antes dele, volta para a partida de cima | 1 commit | ✅ 2026-12-26 (branch `fase-106`) |
 | 107 | O trecho solto depois do `)`, que continua a variante que fechou, vira variante | 2 commits | ✅ 2026-12-26 (branch `fase-107`) |
+| 108 | A fila de revisão em português, com a proposta do alerta; dispensar vale só para os selecionados | 2 commits | ✅ 2026-12-26 (branch `fase-108`) |
 
 ---
 
@@ -4456,6 +4457,41 @@ variante que acabou de fechar (`( 5...Bxf5 6.d4 … 8...c6 ) 8...Nf6 9.Bc4 …`)
 > - Só vale na conversão, como a Fase 106.
 > - Depois de um `)`, cerca de 110 recusas têm um lance que não joga em nenhuma posição da
 >   partida com o número impresso: vêm de lance perdido ou de texto embaralhado antes delas.
+
+---
+
+## Fase 108 — A fila de revisão em português
+
+**Objetivo:** fechar o que a Fase 105 deixou aberto: a tela da fila mostrava nomes internos e não
+dizia o que "Aceitar" gravaria.
+
+**Medição** (46 projetos, um exemplar de cada livro, e a janela real):
+
+- **"Rejeitar regra" valia para o livro inteiro.** Com um item selecionado, rejeitava todos os
+  pendentes com a mesma regra, e desde a Fase 105 todo lance recusado tem a mesma: até 640 de uma vez.
+- **Os filtros voltavam ao começo** a cada tecla e a cada decisão.
+- **As partidas** vinham em ordem de texto (`0, 1, 10, 11, 2`), e a primeira era a 0.
+- **O alerta já sugere um lance** para 1 257 dos 1 870 recusados, e a fila não mostrava. Em 773 a
+  nota é a mais baixa (0,4).
+
+**Decisões do dono:** tabela enxuta, sem tipo nem confiança; o botão age só nos selecionados; a
+sugestão aparece e pode ser aceita.
+
+> **Feita em 2026-12-26; 2 commits de código e testes.**
+>
+> - **Dispensar** substitui "Rejeitar regra" e tira da fila só os itens selecionados que ainda pedem
+>   decisão. O texto fica como está.
+> - **Colunas:** Trecho, Proposta, Motivo, Partida, Página e Estado. O filtro de motivo entra no
+>   lugar do de tipo.
+> - **Proposta:** 1 255 dos 1 870 recusados e os 38 lidos sem certeza. Nos outros 2 a sugestão cobre
+>   mais texto que o item. O recusado em cascata fica sem proposta, porque a posição de onde ela sai
+>   pode estar errada.
+> - **Filtros:** ficam até abrir outro projeto, mesmo quando a partida escolhida não tem mais item.
+> - **Testes:** 12 novos; os 26 defeitos plantados reprovam. A fila tem os mesmos itens de antes.
+>
+> O que ficou aberto:
+> - O item dispensado aparece no filtro "Dispensado", mas não há botão para devolvê-lo à fila.
+> - Os dois testes de `test_record_origin.py` que dependem da ordem, da Fase 105.
 
 ---
 
