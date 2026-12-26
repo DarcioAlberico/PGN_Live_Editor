@@ -124,6 +124,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 107 | O trecho solto depois do `)`, que continua a variante que fechou, vira variante | 2 commits | ✅ 2026-12-26 (branch `fase-107`) |
 | 108 | A fila de revisão em português, com a proposta do alerta; dispensar vale só para os selecionados | 2 commits | ✅ 2026-12-26 (branch `fase-108`) |
 | 109 | O lance citado no meio da frase (`in view of 22...Rxe2`), de que o lance seguinte precisa, sai do comentário | 2 commits | ✅ 2026-12-26 (branch `fase-109`) |
+| 111 | A legenda `Posição após` partida pela coluna, e a partida que recomeça depois do sumário | 2 commits | ✅ 2026-12-26 (branch `fase-111`) |
 
 ---
 
@@ -4529,6 +4530,40 @@ sugestão aparece e pode ser aceita.
 > - Só vale na conversão, como as Fases 106 e 107.
 > - O lance citado sem número (`o correto seria antes ...Rde8, para depois 27.exf5`) fica no
 >   comentário: sem o número não há como conferir de onde ele sai.
+
+---
+
+## Fase 111 — A partida que começa pelo lance errado
+
+**Objetivo:** as partidas de diagrama em que o **primeiro** lance já é recusado, e a linha inteira
+cai com ele.
+
+> **Feita em 2026-12-26; 2 commits de código.** (A Fase 110 é de outra sessão, sobre a fila de
+> revisão.)
+>
+> - **Medição:** 100 partidas dos quatro livros começam recusadas, com 723 recusas.
+> - **A legenda partida:** `Posição após 28...Qc8` nomeia o lance que o diagrama já mostra jogado.
+>   A regra que o deixa na legenda só valia com tudo numa linha. A coluna estreita do *Meu Sistema*
+>   parte 11 das 37 legendas, e a forma `Posição depois de` não era reconhecida. Novo
+>   `core/position_caption.py`.
+> - **A exceção:** a legenda partida e seguida de uma alternativa ao lance dela (`27...Bxd5`, e
+>   embaixo `Assim 27...Rxe6+`) fica como estava. Sem o `27...` na linha, a alternativa virava a
+>   partida, com 66 recusas a mais.
+> - **O recomeço do lance 1:** a busca pelo `1.` depois do diagrama passa pelo sumário do capítulo
+>   (`A) 8.a4 Game 16 120`) e pelo lance da legenda, e lê a resposta na linha de baixo quando a
+>   coluna acaba no `1.e4`. Depois do sumário, o `1.` tem de abrir a linha: no meio da frase é
+>   citação.
+> - **Livros:** recusas de 3 724 para 3 649, e 98 lances válidos a mais. *Meu Sistema* 1 611 →
+>   1 562, *Stonewall* 1 050 → 1 024; *100 Finais* e Hansen não mudam. São 10 partidas, todas para
+>   melhor. As palavras são as mesmas, e o python-chess não acha erro nos quatro PGNs. Nos 38
+>   textos sem diagrama nada muda.
+> - **Testes:** 17 novos; 22 defeitos plantados, 20 pegos. Dos outros dois, um só custa tempo e o
+>   outro mostrou uma condição que sobrava, e ela saiu.
+>
+> O que ficou aberto:
+> - Só vale na conversão, como as Fases 106, 107 e 109.
+> - 91 partidas ainda começam recusadas. A maior parte é o lance citado antes de a linha começar, ou
+>   o título de seção (`C) 7.Bf4`) sob o diagrama de outra posição.
 
 ---
 
