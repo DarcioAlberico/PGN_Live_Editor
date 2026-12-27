@@ -2002,7 +2002,7 @@ def _with_printed_games(
     settled: list[_Chunk] = []
     for start, end in zip(starts, [*starts[1:], len(chunks)], strict=True):
         game = chunks[start:end]
-        text = _as_printed_game(game, printed[start:end], options, reader)
+        text = _as_printed_game(game, printed[start:end], options, reader, report)
         if text is None:
             settled += game
             continue
@@ -2012,14 +2012,16 @@ def _with_printed_games(
 
 
 def _as_printed_game(
-    game: list[_Chunk], printed: list[str], options: BookImportOptions, reader: BlockReader
+    game: list[_Chunk], printed: list[str], options: BookImportOptions, reader: BlockReader, report: BookImportReport
 ) -> str | None:
     """O movetext da partida pelos paragrafos so de lances; `None` se a espinha a le melhor."""
     if any(chunk.label or chunk.listing for chunk in game):
         return None
-    text = printed_game(printed, reader)
+    notes: list[str] = []
+    text = printed_game(printed, reader, notes)
     if text is None or not reads_better(text, _assemble(game, options, BookImportReport("")), reader):
         return None
+    report.notes += notes
     return text
 
 

@@ -81,8 +81,11 @@ class _Note:
 _Game = list[str | _Note]
 
 
-def printed_game(paragraphs: Iterable[str], reader: BlockReader) -> str | None:
-    """A partida dos paragrafos so de lances, com o comentario entre eles; `None` se eles nao a formam."""
+def printed_game(paragraphs: Iterable[str], reader: BlockReader, notes: list[str] | None = None) -> str | None:
+    """A partida dos paragrafos so de lances, com o comentario entre eles; `None` se eles nao a formam.
+
+    `notes` recebe um aviso por numero de lance corrigido.
+    """
     pages = [(text, reader.tokens_of(text)) for text in paragraphs]
     openings = [_opening_ply(tokens) for _text, tokens in pages]
     game: _Game = []
@@ -92,7 +95,7 @@ def printed_game(paragraphs: Iterable[str], reader: BlockReader) -> str | None:
         line = _line_of_the_game(tokens, openings[index], expected, openings[index + 1 :])
         if line:
             end = line[-1].end_index
-            game.append(text[:end])
+            game.append(_renumbered(text[:end], line, expected, [] if notes is None else notes))
             text = text[end:].lstrip(" ,.;")
             expected += _moves(line)
             lines += 1
@@ -125,6 +128,25 @@ def _line_of_the_game(
     if _lost_its_number(tokens, expected, later):
         return tokens
     return _line_before_the_prose(tokens, expected)
+
+
+def _renumbered(text: str, line: Sequence[Token], first: int, notes: list[str]) -> str:
+    """O trecho da partida com o numero certo onde o impresso perdeu ou ganhou um digito (`9. Bd1 Kf6 40. Rc3`).
+
+    Quem diz o certo e a contagem dos lances desde `first`, que os outros numeros do trecho confirmam.
+    """
+    pieces: list[str] = []
+    done = 0
+    for at, token in enumerate(line):
+        ply = first + _moves(line[:at])
+        if token.type != "MOVE_NUMBER" or ply_of(token) == ply or (ply_of(token) - ply) % 2:
+            continue
+        printed = text[token.start_index : token.end_index]
+        right = re.sub(r"\d+", str(ply // 2), printed, count=1)
+        pieces += [text[done : token.start_index], right]
+        done = token.end_index
+        notes.append(f"O número {printed} foi lido como {right}, pela contagem dos lances da partida.")
+    return "".join(pieces) + text[done:]
 
 
 def _opening_ply(tokens: Sequence[Token]) -> int | None:

@@ -55,6 +55,38 @@ class MainLineTests(unittest.TestCase):
     def test_an_extra_digit_in_a_number_does_not_stop_the_game(self):
         self.assert_reads_the_game([OPENING, "3... a6 4. Ba4 Nf6", "15. O-O Be7 6. Re1", AFTER[1]])
 
+    def test_the_number_that_lost_or_won_a_digit_is_corrected_with_a_note(self):
+        long = "5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3 Nb8 10. d4 Nbd7"
+        for printed, right, tail in (
+            ("15. O-O Be7 6. Re1", "5. O-O Be7 6. Re1", AFTER[1:]),
+            ("1. Nbd2 Bb7 12. Bc2", "11. Nbd2 Bb7 12. Bc2", []),
+        ):
+            with self.subTest(printed):
+                notes: list[str] = []
+                before = [*BEFORE] if tail else [*BEFORE, long]
+                text = printed_game([*before, printed, *tail], BlockReader("pt"), notes)
+                self.assertIn(right, text or "")
+                self.assertEqual(1, len(notes))
+                self.assertIn(f"{printed.split()[0]} foi lido como {right.split()[0]}", notes[0])
+
+    def test_the_dots_of_black_left_out_are_not_a_wrong_number(self):
+        notes: list[str] = []
+        text = printed_game([*BEFORE, AFTER[0], "6. b5 7. Bb3 d6"], BlockReader("pt"), notes)
+        self.assertTrue((text or "").endswith("6. b5 7. Bb3 d6"), text)
+        self.assertEqual([], notes)
+
+    def test_the_right_numbers_are_left_alone(self):
+        notes: list[str] = []
+        printed_game(page(), BlockReader("pt"), notes)
+        self.assertEqual([], notes)
+
+    def test_the_report_tells_the_corrected_number(self):
+        long = "8. c3 O-O 9. h3 Nb8 10. d4 Nbd7"
+        paragraphs = [*page(), long, "1. Nbd2 Bb7 12. Bc2 Re8", "13. Nf1 Bf8"]
+        report = convert_book_text("\n\n".join(paragraphs), BookImportOptions(locale="pt"))
+        self.assertIn("11. Nbd2 Bb7 12. Bc2 Re8 13. Nf1 Bf8", report.text)
+        self.assertIn("O número 1. foi lido como 11., pela contagem dos lances da partida.", report.notes)
+
     def test_a_move_that_lost_its_number_is_still_the_game(self):
         self.assert_reads_the_game([OPENING, "a6!", "4. Ba4 Nf6", *AFTER])
 
