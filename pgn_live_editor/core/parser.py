@@ -1125,8 +1125,11 @@ class TolerantParser:
         node = MoveNode(san=token, number=number_token)
         node.remember_parent(self.validator.board)
 
+        refuted, played = (None, 0) if contextual_san else self._legal_move_the_rest_refutes(token, *lookahead)
         if contextual_san is not None:
             self._apply_contextual_reading(node, token, contextual_san, _TWO_PLIES_NEED_IT)
+        elif refuted is not None:
+            self._apply_contextual_reading(node, token, refuted, _rest_needs_it(played))
         elif self.validator.is_legal(token.value) and not self._reading_is_disputed(token):
             # Legal e sem leitura em disputa era o unico caminho calado do
             # parser -- e e justamente ele que o lance perdido atravessa.
@@ -1520,6 +1523,24 @@ class TolerantParser:
             self._reject_reading(node, token, best)
             return
         self._apply_contextual_reading(node, token, needed, _rest_needs_it(played))
+
+    def _legal_move_the_rest_refutes(self, token: Token, tokens: list[Token], index: int) -> tuple[str | None, int]:
+        """O lance e legal, mas a linha para logo depois dele, e um so lance da mesma peca joga o resto.
+
+        `_contextual_san_alternative` para no primeiro comentario, porque dois lances depois da prosa
+        provam pouco. Aqui a prova e o resto da linha (`_san_the_rest_needs`), que passa por cima dele.
+        """
+        printed = self._printed_move(token)
+        if printed is None:
+            return None, 0
+        nearby = self._following_move_tokens(tokens, index)
+        if len(nearby) < LOOKAHEAD_PLIES or self._plays_on(printed, nearby) == len(nearby):
+            return None, 0
+        board = self.validator.board
+        piece = board.piece_type_at(printed.from_square)
+        assert piece is not None
+        siblings = list(self._sibling_moves(board, printed, piece))
+        return self._san_the_rest_needs(siblings, self._rest_of_the_line(tokens, index))
 
     def _rest_of_the_line(self, tokens: list[Token], index: int) -> list[Token]:
         """Os lances que ainda vem na linha; nenhum se ja houve lance recusado: o tabuleiro nao e mais o do livro."""

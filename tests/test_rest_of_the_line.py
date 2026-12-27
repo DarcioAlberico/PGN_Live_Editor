@@ -104,5 +104,31 @@ class ImpossibleMoveTests(unittest.TestCase):
         self.assertEqual("a6", sans(ast.moves)[-1])
 
 
+class PossibleMoveTests(unittest.TestCase):
+    def test_the_legal_move_the_rest_refutes_is_replaced_over_a_comment(self):
+        ast = game("d3 {O centro.}")
+        self.assertEqual(PLAYED, read(ast))
+        self.assertIn("os 9 lances seguintes jogam", codes(ast, AUTO_CORRECTED)[0].message)
+
+    def test_only_a_move_of_the_same_piece_replaces_it(self):
+        # `d4` jogaria o resto, mas o livro imprimiu um lance de cavalo.
+        self.assertEqual("Nc3", read(game("Nc3 {Desenvolve.}"))[4])
+
+    def test_the_legal_move_with_two_moves_after_it_stays(self):
+        # `Nf6` e `c3` jogam depois de `d3`; quem não joga é `exd4`, e o alerta é nele.
+        ast = game("d3 {Calmo.}", "Nf6 4. c3 exd4 5. cxd4 Bb4+ 6. Nc3 d5 7. e5 Ne4 8. Bd2")
+        self.assertEqual("d3", read(ast)[4])
+        self.assertEqual("exd4", codes(ast, UNRECOGNIZED_MOVE)[0].raw_text)
+
+    def test_the_letter_that_two_languages_read_differently_is_never_replaced(self):
+        # `Rc7` pode ser o rei, e o `Cf3` prova que o livro é em português. Só `Rc4` permitiria `bxc4`.
+        ast = parse("1. Rc7 bxc4 2. bxc4 Kg7 3. Cf3", "pt", "7k/8/3K4/1p6/8/1P6/8/2R3N1 w - - 0 1")
+        self.assertEqual([], [i.message for i in codes(ast, AUTO_CORRECTED) if "Rc4" in i.message])
+
+    def test_the_legal_move_that_goes_on_is_never_touched(self):
+        ast = parse("1. e4 e5 2. Nf3 Nc6 3. d3 {Calmo.} Nf6 4. Nxd4 exd4 5. Nc3 Bb4 6. Bd2 O-O 7. Be2 d6 8. O-O")
+        self.assertEqual("d3", read(ast)[4])
+
+
 if __name__ == "__main__":
     unittest.main()
