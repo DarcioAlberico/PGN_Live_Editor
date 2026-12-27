@@ -166,7 +166,9 @@ _DESCRIPTIVE_TAIL = r"(?:[a-z][a-z.]{0,5})?"
 #: palavra de prosa em maiuscula (`SMYSLOV`, `THE`, `RESUMO`) nem chegar ao grupo
 #: `desc`: ela cai no `other` de sempre, com o mesmo pedaco de texto que sempre
 #: teve. E o que mantem a pagina algebrica igual byte a byte.
-_DESCRIPTIVE_HAS_A_SQUARE = r"(?=[A-Za-z0-9x×/=+#()-]*[\dx×])"
+#: O `X` maiusculo da captura (`PXP`, `BDXC`, `TXT`) so conta entre pecas: solto, ele e letra de `TEXTO`.
+_CAPITAL_CAPTURE = r"(?:Kt|[PCBTDRNKQA]){1,3}X(?:Kt|[PCBTDRNKQA]){1,3}"
+_DESCRIPTIVE_HAS_A_SQUARE = rf"(?=[A-Za-z0-9x×/=+#()-]*[\dx×]|{_CAPITAL_CAPTURE})"
 
 
 @lru_cache(maxsize=4096)

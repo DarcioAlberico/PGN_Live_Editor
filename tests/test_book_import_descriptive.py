@@ -51,6 +51,31 @@ def analyze_converted(entry: CorpusEntry) -> list[SegmentAnalysis]:
     return pipeline.analyze_all(converted(raw, entry.locale))
 
 
+class CapitalCaptureTests(unittest.TestCase):
+    """`PXP`, `BDXC`, `TXT`: o livro brasileiro compõe a captura com o `X` maiúsculo."""
+
+    def test_the_capture_without_a_square_is_a_move(self):
+        page = "1. P4R P4D 2. PXP DXP 3. C3BD D1D"
+
+        self.assertEqual(page, converted(page, "pt"))
+
+    def test_it_is_a_move_with_the_punctuation_of_the_book(self):
+        self.assertEqual(
+            "{Se} 12. ... BDXC 13. TXT+! PXT {com vantagem.}",
+            converted("Se 12. ... BDXC; 13. TXT+!, PXT com vantagem.", "pt"),
+        )
+
+    def test_a_word_in_capitals_is_still_prose(self):
+        for word in ("TEXTO", "MAXIMA", "BOXE", "ANEXO", "PXPLO"):
+            with self.subTest(word):
+                self.assertEqual(f"1. P4R {{{word}}} P4D 2. PXP", converted(f"1. P4R {word} P4D 2. PXP", "pt"))
+
+    def test_the_capture_named_in_a_sentence_stays_in_it(self):
+        page = "A expressão PXP aparece na frase e fica nela."
+
+        self.assertEqual(f"{{{page}}}", converted(page, "pt"))
+
+
 class EnglishDescriptiveTests(unittest.TestCase):
     """`P-K4`, `Kt-KB3`, `PxP`: o livro inglês anterior a 1950, com o número de lance sem ponto."""
 
