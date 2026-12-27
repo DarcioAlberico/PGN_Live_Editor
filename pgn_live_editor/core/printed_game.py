@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 
 import chess
 
+from .candidates import EN_PASSANT_MARK_RE
 from .diagram_text import parse_flags
 from .parser import MOVE_TOKEN_TYPES
 from .text_block import BlockReader, BlockReading, TextBlock, plays_where_the_book_says, ply_of
@@ -218,7 +219,9 @@ def _follows(run: Sequence[Token], number: Token) -> bool:
 
 
 def _separates_moves(tokens: Sequence[Token], index: int) -> bool:
-    """A virgula entre os lances do par, como o livro brasileiro escreve (`14. CXC, CXC`)."""
+    """A virgula entre os lances do par, como o livro brasileiro escreve (`14. CXC, CXC`), ou o `e.p.` de um deles."""
+    if EN_PASSANT_MARK_RE.fullmatch(tokens[index].value):
+        return index > 0 and tokens[index - 1].type in MOVE_TOKEN_TYPES
     after = tokens[index + 1 : index + 2]
     return tokens[index].value in {",", ";"} and bool(after) and after[0].type in _LINE_TYPES
 

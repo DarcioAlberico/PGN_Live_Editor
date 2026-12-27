@@ -84,6 +84,8 @@ MOVE_CANDIDATE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-+#=!?∞±∓⩱⩲□
 _DESCRIPTIVE_PIECE = r"(?:K[Tt]|[PCBTDRNKQA])"
 _DESCRIPTIVE_TAIL = r"(?:[+#]|(?:(?:[Dd]is|[Dd]bl)\.?\s*)?(?:CH|[Cc]h)\.?|[Ee]\.?\s*[Pp]\.?)?"
 DESCRIPTIVE_CAPTURE_RE = re.compile(rf"{_DESCRIPTIVE_PIECE}{{1,3}}[xX×:]{_DESCRIPTIVE_PIECE}{{1,3}}{_DESCRIPTIVE_TAIL}")
+#: O `e.p.` que o livro separa do lance por um espaco: `15. PXP e.p. C4B`.
+EN_PASSANT_MARK_RE = re.compile(r"(?:e\.?p\.?|a\.p\.)[,;]?")
 # Fileira ilegivel no OCR ingles: `P-KS` (K5), `K-Kl` (K1), `N-KBS` (KB3).
 # Mais que isso (`B-IH`, `P-K'`) nao tem conserto automatico, mas tambem nao pode
 # sumir como prosa: vira candidato, e o painel mostra o alerta.

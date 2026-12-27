@@ -62,6 +62,13 @@ class MainLineTests(unittest.TestCase):
         self.assertIn("{a6}", game_of(page("a6")))
         self.assertTrue(game_of([*page(), "a5"]).endswith("{a5}"))
 
+    def test_the_en_passant_mark_does_not_stop_the_game(self):
+        text = game_of(["1. e4 h6 2. e5 d5", "3. exd6 e.p. Qxd6", "4. d4 Nf6", "5. Nf3 Bf5"])
+        self.assertEqual("e4 h6 e5 d5 exd6 Qxd6 d4 Nf6 Nf3 Bf5".split(), main_line(text))
+
+    def test_the_mark_only_counts_after_a_move(self):
+        self.assertEqual(MAIN, main_line(game_of([*page(), "e.p. 8. c3 O-O"])))
+
     def test_the_move_named_in_a_sentence_is_not_the_one_that_lost_its_number(self):
         paragraphs = [OPENING, "O lance a6 é o mais usado.", "4. Ba4 Nf6", *AFTER, "8. c3 O-O"]
         self.assertIsNone(printed_game(paragraphs, BlockReader("pt")))

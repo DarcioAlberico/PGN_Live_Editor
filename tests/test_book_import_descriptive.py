@@ -76,6 +76,21 @@ class CapitalCaptureTests(unittest.TestCase):
         self.assertEqual(f"{{{page}}}", converted(page, "pt"))
 
 
+class LooseEnPassantTests(unittest.TestCase):
+    """`15. PXP e.p. C4B`: o `e.p.` separado do lance não é a frase que o corta do seguinte."""
+
+    def test_the_reply_after_the_mark_is_still_a_move(self):
+        for mark in ("e.p.", "ep", "a.p.", "e.p.,"):
+            with self.subTest(mark):
+                self.assertEqual(
+                    f"1. P4R P3TR 2. P5R P4D 3. PXP {{{mark}}} DXP {{E as pretas estão bem.}}",
+                    converted(f"1. P4R P3TR 2. P5R P4D 3. PXP {mark} DXP E as pretas estão bem.", "pt"),
+                )
+
+    def test_a_word_between_the_moves_is_still_prose(self):
+        self.assertIn("{com DXP e as pretas", converted("1. P4R P4D 2. PXP com DXP e as pretas estão bem.", "pt"))
+
+
 class EnglishDescriptiveTests(unittest.TestCase):
     """`P-K4`, `Kt-KB3`, `PxP`: o livro inglês anterior a 1950, com o número de lance sem ponto."""
 

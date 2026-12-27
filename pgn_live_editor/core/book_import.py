@@ -49,6 +49,7 @@ import chess
 from .book_games import mark_games
 from .buried_moves import free_buried_moves
 from .candidates import (
+    EN_PASSANT_MARK_RE,
     ENGLISH_PIECE_LETTERS,
     LOCALE_PIECE_MAPS,
     MISREAD_RANK_RE,
@@ -1210,8 +1211,10 @@ _MOVE_SEPARATORS = frozenset(",;")
 
 
 def _not_a_neighbour(token: _Tok) -> bool:
-    """O token nao conta como vizinho: NAG colado no lance, ou a pontuacao entre dois lances."""
-    return token.kind == "nag" or (token.kind == "prose" and token.text in _MOVE_SEPARATORS)
+    """O token nao conta como vizinho: NAG colado no lance, o `e.p.` dele, ou a pontuacao entre dois lances."""
+    if token.kind == "prose":
+        return token.text in _MOVE_SEPARATORS or EN_PASSANT_MARK_RE.fullmatch(token.text) is not None
+    return token.kind == "nag"
 
 
 def _touches_notation(tokens: list[_Tok], index: int) -> bool:
@@ -1479,9 +1482,11 @@ def _in_a_sentence(token: _Tok) -> bool:
     A virgula e o ponto-e-virgula entram na mesma excecao, e pela mesma razao:
     na pagina iberica eles separam o lance das brancas do das pretas, de modo que
     **cada** lance ficava cercado de "prosa" e virava citacao. A pagina de
-    Pachman chegava a sete lances dos dezenove por isto.
+    Pachman chegava a sete lances dos dezenove por isto. O `e.p.` tambem: ele e do lance.
     """
-    return token.kind == "prose" and token.text not in _BETWEEN_MOVES
+    return (
+        token.kind == "prose" and token.text not in _BETWEEN_MOVES and EN_PASSANT_MARK_RE.fullmatch(token.text) is None
+    )
 
 
 def _opened_by_prose(tokens: list[_Tok], index: int) -> bool:
