@@ -133,6 +133,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 116 | Um lance errado no texto não derruba mais o resto da partida: vira, em amarelo, o único que serve | 2 commits | ✅ 2026-12-26 (branch `fase-116`) |
 | 117 | A janela cabe numa tela de 1080 linhas: o Construtor de Variantes rola | 1 commit | ✅ 2026-12-26 (branch `fase-117`) |
 | 118 | Linha de comando: o que a Fase 114 deixou aberto, mais `exportar --partida`, `ajuda <comando>` e `verificar -` | 5 commits | ✅ 2026-12-26 (branch `fase-118`) |
+| 119 | Linha de comando: o `cli.py` vira um pacote, um módulo por comando | 1 commit | ✅ 2026-12-27 (branch `fase-119`) |
 
 ---
 
@@ -4747,6 +4748,15 @@ esse lance, em amarelo e pendente na fila. O texto só muda se ele aceitar.
 - Saída cortada por pipe mantém o código de saída, sem reclamar.
 - `exportar --partida`, `ajuda <comando>` e `verificar -`.
 - **Aberto:** dividir o `cli.py` (cerca de 1.350 linhas) por comando.
+
+## Fase 119 — Um módulo por comando
+
+> **Feita em 2026-12-27; 1 commit de código.** Fecha o aberto da Fase 118. Não muda comportamento.
+
+- `pgn_live_editor/cli/`: `__init__` (despacho), `arguments`, `base`, `reading`, `output` e um módulo
+  por comando. O maior (`reading.py`) tem cerca de 300 linhas.
+- As 73 definições do `cli.py` antigo têm a mesma árvore sintática nos módulos novos.
+- Quem troca uma função num teste troca no módulo que a usa (`cli.reading.recognize_pdf`).
 
 ## Ordem e paralelismo
 
