@@ -35,6 +35,8 @@ from .tokenizer import Token
 _FIRST_PLY = 2
 #: Com menos paragrafos do que isto a pagina ainda nao mostrou que separa a partida do comentario.
 _MIN_PARAGRAPHS = 4
+#: O buraco que a pagina pode ter: o lance das brancas e o das pretas de um numero.
+_MAX_MISSING_PLIES = 2
 #: Uma linha de um ou dois lances joga em qualquer posicao por acaso: a do trecho que na verdade
 #: parte de um diagrama tambem comeca do lance 1.
 _MIN_PLIES = 8
@@ -92,6 +94,7 @@ def printed_game(paragraphs: Iterable[str], reader: BlockReader, notes: list[str
     expected = _FIRST_PLY
     lines = 0
     for index, (text, tokens) in enumerate(pages):
+        expected = _past_the_missing_move(openings[index], expected, openings[index + 1 :])
         line = _line_of_the_game(tokens, openings[index], expected, openings[index + 1 :])
         if line:
             end = line[-1].end_index
@@ -112,6 +115,17 @@ def _note_or_result(text: str, reader: BlockReader) -> str | _Note:
     if all(token.type in _READY_TYPES for token in reader.tokens_of(text)):
         return text
     return _Note(text, _with_citations(_parts_of(text, reader)))
+
+
+def _past_the_missing_move(opening: int | None, expected: int, later: Sequence[int | None]) -> int:
+    """De onde a partida segue: `opening`, se o livro nao imprime o lance `expected` em paragrafo nenhum.
+
+    Os lances de depois do buraco sao da partida do mesmo jeito, e posto o que falta eles jogam. Quem
+    avisa do buraco e o analisador, pelo numero que nao segue.
+    """
+    if opening is None or not expected < opening <= expected + _MAX_MISSING_PLIES or expected in later:
+        return expected
+    return opening
 
 
 def _line_of_the_game(

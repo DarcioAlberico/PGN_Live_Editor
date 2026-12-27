@@ -34,6 +34,37 @@ def main_line(text: str) -> list[str]:
     return [move.san for move in game.ast.moves]
 
 
+class MissingMoveTests(unittest.TestCase):
+    """O livro perdeu um lance: o que vem depois do buraco continua sendo a partida."""
+
+    PAGE = [
+        OPENING,
+        "3... a6 4. Ba4 Nf6",
+        "5. O-O Be7 6. Re1",
+        "Melhor que 6. d3.",
+        "7. Bb3 d6",
+        "8. c3 O-O",
+        "9. h3 Nb8",
+    ]
+
+    def test_the_moves_after_the_hole_stay_in_the_line(self):
+        text = game_of(self.PAGE)
+        self.assertTrue(text.endswith("6. Re1 {Melhor que 6. d3.} 7. Bb3 d6 8. c3 O-O 9. h3 Nb8"), text)
+
+    def test_the_missing_move_put_back_makes_the_whole_game_play(self):
+        text = game_of(self.PAGE).replace("7. Bb3", "6... b5 7. Bb3")
+        self.assertEqual([*MAIN, *"c3 O-O h3 Nb8".split()], main_line(text))
+
+    def test_a_whole_number_may_be_missing_but_not_more(self):
+        head = [OPENING, "3... a6 4. Ba4 Nf6", "5. O-O Be7"]
+        self.assertTrue(game_of([*head, "7. Bb3 d6", "8. c3 O-O"]).endswith("7. Bb3 d6 8. c3 O-O"))
+        self.assertIsNone(printed_game([*head, "7... d6", "8. c3 O-O"], BlockReader("pt")))
+
+    def test_the_move_printed_further_down_is_not_missing(self):
+        text = game_of([OPENING, "3... a6 4. Ba4 Nf6", "5. O-O Be7", "6... d6 7. Bb3", *AFTER[:0], "6. Re1", AFTER[1]])
+        self.assertEqual(MAIN, main_line(text))
+
+
 class MainLineTests(unittest.TestCase):
     def assert_reads_the_game(self, paragraphs: list[str]) -> None:
         self.assertEqual(MAIN, main_line(game_of(paragraphs)))
@@ -103,7 +134,7 @@ class MainLineTests(unittest.TestCase):
 
     def test_the_move_named_in_a_sentence_is_not_the_one_that_lost_its_number(self):
         paragraphs = [OPENING, "O lance a6 é o mais usado.", "4. Ba4 Nf6", *AFTER, "8. c3 O-O"]
-        self.assertIsNone(printed_game(paragraphs, BlockReader("pt")))
+        self.assertIn("3. Bb5 {O lance a6 é o mais usado.} 4. Ba4 Nf6", game_of(paragraphs))
 
     def test_the_game_goes_on_before_the_prose_of_its_paragraph(self):
         text = game_of([*page(), "8. c3 O-O, e as brancas estão melhor."])
