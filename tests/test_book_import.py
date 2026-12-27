@@ -2220,5 +2220,20 @@ class PageMarkWithTheBookNameTests(unittest.TestCase):
                 self.assertEqual([mark, f"{full} to decide."], join_wrapped_lines([mark, full, "to decide."]))
 
 
+class ParagraphInOneLineTests(unittest.TestCase):
+    """O parágrafo inteiro numa linha, com linha em branco entre eles: não é coluna em espaço duplo."""
+
+    def test_the_move_below_a_long_paragraph_is_not_glued_to_it(self):
+        long = "As brancas ocupam o centro e desenvolvem as peças " * 5
+        # O parêntese que o livro não fechou é o que faria a linha de baixo continuar a de cima.
+        paragraphs = ["1. e4 e5", f"{long}(Veja o capítulo 3.", "2. Nf3 Nc6", long + "com vantagem.", "3. Bb5 a6"]
+        self.assertEqual(paragraphs, join_wrapped_lines("\n\n".join(paragraphs).split("\n")))
+
+    def test_a_column_in_double_spacing_is_still_joined(self):
+        column = ["As brancas ocupam o centro e desenvolvem as peças com muita pressa", "Rei e torre rocam cedo."]
+        page = [column[0], "", column[1], "", column[0], "", column[1]]
+        self.assertEqual([" ".join(column)] * 2, join_wrapped_lines(page))
+
+
 if __name__ == "__main__":
     unittest.main()

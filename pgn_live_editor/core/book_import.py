@@ -516,6 +516,9 @@ def _page_furniture(
 #: Uma coluna de livro tem largura fixa. Abaixo disto o texto nao veio de
 #: uma pagina diagramada e nao ha margem direita para consultar.
 _MIN_COLUMN_WIDTH = 60
+#: Linha mais larga do que qualquer coluna impressa (a maior dos livros de teste tem 114): e o paragrafo
+#: inteiro numa linha so, como a pagina da web o copia.
+_MAX_COLUMN_WIDTH = 200
 #: Folga para a palavra que nao coube na linha.
 _MARGIN_SLACK = 10
 #: Folga maior, valida so quando a linha nem sequer termina a frase --
@@ -588,7 +591,8 @@ def _join_at_margin(lines: list[str], width: int) -> list[str]:
     # o texto em espaco duplo (PDF que poe linha em branco entre **todas** as
     # linhas, ate no meio da frase): ali uma linha em branco sozinha nao diz
     # nada, e so duas ou mais seguidas separam paragrafos.
-    breaking_run = 2 if _is_double_spaced(lines) else 1
+    # Com o paragrafo inteiro numa linha, a linha em branco entre eles e o fim de paragrafo mesmo.
+    breaking_run = 2 if width <= _MAX_COLUMN_WIDTH and _is_double_spaced(lines) else 1
     blank_run = 0
     for line in lines:
         if not line.strip():
