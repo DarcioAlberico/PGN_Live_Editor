@@ -130,6 +130,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 113 | Uma partida por vez: o editor mostra só a partida do cursor, com anterior e próxima | 1 commit | ✅ 2026-12-26 (branch `fase-113`) |
 | 114 | Linha de comando: entrada estragada, número fora da faixa e comando desconhecido viram erro de uso | 4 commits | ✅ 2026-12-26 (branch `fase-114`) |
 | 115 | O diagrama colado em fonte de xadrez atravessa a conversão: vira `{[#]}` se a partida o confirma | 3 commits | ✅ 2026-12-26 (branch `fase-115`) |
+| 117 | A janela cabe numa tela de 1080 linhas: o Construtor de Variantes rola | 1 commit | ✅ 2026-12-26 (branch `fase-117`) |
 | 118 | Linha de comando: o que a Fase 114 deixou aberto, mais `exportar --partida`, `ajuda <comando>` e `verificar -` | 5 commits | ✅ 2026-12-26 (branch `fase-118`) |
 
 ---
@@ -4692,6 +4693,21 @@ que não confere fica inteiro no texto, com o aviso das casas diferentes.
 
 ---
 
+## Fase 117 — A janela cabe na tela
+
+> **Feita em 2026-12-26; 1 commit de código.** Saiu de um aviso do Qt ao abrir o programa
+> (`Unable to set geometry`).
+
+- **O defeito:** a altura mínima da janela era 1299 px, e uma tela de 1080 linhas dá 1009 com a janela
+  maximizada. 462 px eram do Construtor de Variantes, empilhado abaixo do tabuleiro. Num perfil novo a
+  faixa de alertas abria fora da tela; maximizada, os painéis ficavam menores que o mínimo deles.
+- **Decisão do dono:** o construtor rola, em vez de ficar escondido atrás de um botão.
+- **Medido:** a altura mínima cai para 957 px. Maximizada, com o perfil novo e com uma cópia das
+  preferências do dono, nenhum painel fica abaixo do mínimo.
+- **Aberto:** com os alertas à mostra, sobram de 120 a 150 px visíveis para o construtor, e o tabuleiro
+  dele só aparece inteiro rolando. Numa tela de 768 linhas a janela continua não cabendo.
+- Não conferido por uma pessoa no programa aberto.
+
 ## Fase 118 — Linha de comando: o que ficou aberto
 
 > **Feita em 2026-12-26; 5 commits de código.** Fecha a lista de abertos da Fase 114.
@@ -4702,7 +4718,6 @@ que não confere fica inteiro no texto, com o aviso das casas diferentes.
 - Saída cortada por pipe mantém o código de saída, sem reclamar.
 - `exportar --partida`, `ajuda <comando>` e `verificar -`.
 - **Aberto:** dividir o `cli.py` (cerca de 1.350 linhas) por comando.
-
 
 ## Ordem e paralelismo
 
