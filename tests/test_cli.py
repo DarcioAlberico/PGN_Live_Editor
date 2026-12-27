@@ -527,6 +527,17 @@ class ExportTests(TempDirTest):
         self.assertEqual(["e4", "e5", "Nf3", "Nc6", "Bb5", "a6"], mainline(self.dir / "p.pgn"))
         self.assertEqual(("pgn", 1), (json.loads(out)["formato"], json.loads(out)["partidas"]))
 
+    def test_what_is_overwritten_is_kept_in_a_backup(self):
+        source = self.write("a.pgn", CLEAN_GAME)
+        for format_name, name in (("html", "a.html"), ("json", "a.json"), ("texto", "a.txt")):
+            with self.subTest(format=format_name):
+                self.write(name, "o que estava la")
+
+                code, _out, _err = run("exportar", str(source), "--formato", format_name)
+
+                self.assertEqual(cli.EXIT_OK, code)
+                self.assertEqual("o que estava la", (self.dir / f"{name}.bak").read_text(encoding="utf-8"))
+
     def test_an_explicit_format_wins_over_the_extension(self):
         source = self.write("a.pgn", CLEAN_GAME)
         target = self.dir / "saida.dat"
@@ -637,6 +648,16 @@ class ApplyTests(TempDirTest):
         self.assertEqual(["P4CD", "P4CR"], [suggestion["texto"] for suggestion in tied["sugestoes"]])
         self.assertEqual("P4C -> P4CD", json.loads(out)["aplicadas"][0]["mudanca"])
         self.assertIn("3. P4CD BXP", target.read_text(encoding="utf-8"))
+
+    def test_applying_over_a_file_keeps_the_old_one(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+        target = self.write("saida.pgn", "o que estava la")
+        actions = self.actions({"acao": "comentar", "id": self.first_error(source)["id"]})
+
+        code, _out, _err = run("aplicar", str(source), "-o", str(target), "--acoes", str(actions))
+
+        self.assertEqual(cli.EXIT_OK, code)
+        self.assertEqual("o que estava la", (self.dir / "saida.pgn.bak").read_text(encoding="utf-8"))
 
     def test_the_actions_come_from_standard_input_too(self):
         source = self.write("duas.pgn", TWO_GAMES)

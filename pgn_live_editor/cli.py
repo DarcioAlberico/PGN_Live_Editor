@@ -511,6 +511,7 @@ def cmd_exportar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     """As partidas do texto ou do projeto em PGN, HTML, JSON estrutural ou texto normalizado."""
     from .services.durable_io import write_durable_text
     from .services.export_service import (
+        PGN_BACKUPS,
         build_book_pgn,
         build_html,
         build_normalized_text,
@@ -537,7 +538,7 @@ def cmd_exportar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         doubtful = book.doubtful_moves
     else:
         builders = {"html": build_html, "json": build_structural_json, "texto": build_normalized_text}
-        write_durable_text(target, builders[chosen](games))
+        write_durable_text(target, builders[chosen](games), backups=PGN_BACKUPS)
         # O laudo do livro so existe no PGN; o aviso do lance lido sem certeza vale para todo formato.
         if doubtful := sum(len(doubtful_readings(game)) for game in games):
             summary += f"; {doubtful} lance(s) lido(s) sem certeza, corrigidos abaixo do limiar ou deduzidos"
@@ -680,6 +681,7 @@ def _errors_at(document: Document) -> Callable[[str], list[int]]:
 def _write_repaired(source: Path, document: Document, target: Path, text: str) -> None:
     """O texto consertado num arquivo novo: projeto se a entrada era projeto, texto se nao."""
     from .services.durable_io import write_durable_text
+    from .services.export_service import PGN_BACKUPS
     from .services.project_service import load_project, save_project
 
     if document.from_project:
@@ -687,7 +689,7 @@ def _write_repaired(source: Path, document: Document, target: Path, text: str) -
         project.raw_text = text
         save_project(project, target)
     else:
-        write_durable_text(target, text)
+        write_durable_text(target, text, backups=PGN_BACKUPS)
 
 
 def _proposal_dict(item: Proposal | Rejection, starts: list[int]) -> dict[str, object]:
@@ -823,10 +825,11 @@ def _write_applied(source: Path, target: Path, text: str, plan: Plan) -> list[Of
     from .services.agent_actions import record_decisions
     from .services.dictionary_service import DictionaryService, notation_locales
     from .services.durable_io import write_durable_text
+    from .services.export_service import PGN_BACKUPS
     from .services.project_service import load_project, save_project
 
     if source.suffix.lower() != ".plez":
-        write_durable_text(target, text)
+        write_durable_text(target, text, backups=PGN_BACKUPS)
         return []
     project = load_project(source)
     project.raw_text = text
