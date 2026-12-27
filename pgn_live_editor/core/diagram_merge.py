@@ -403,7 +403,7 @@ def _absorb(game: _Game, raw_text: str, segment: GameSegment, reader: _Reader) -
     if not main_line:
         return verdict(NO_MOVES)
     for plies_back, move in enumerate(reversed(main_line[-MERGE_LOOKBACK_PLIES:])):
-        board = _board_after(move)
+        board = board_after(move)
         if board is None or board.board_fen() != placement:
             continue
         # Atras do fim da linha, o corpo abaixo do bloco pode ser alternativa ao lance que o
@@ -428,7 +428,7 @@ def _placement_of(fen: str) -> str | None:
     return chess.Board(fen).board_fen() if is_valid_fen(fen) else None
 
 
-def _board_after(move: MoveNode) -> chess.Board | None:
+def board_after(move: MoveNode) -> chess.Board | None:
     """O tabuleiro depois deste lance; `None` se ele nao foi jogado.
 
     Mesma conta do `parser._compute_fen_after_move`, sem o cache dele: aqui cada
@@ -530,7 +530,7 @@ class _Reader:
             return False
         if number is not None and number.value == after_the_mark.number:
             return True
-        end = _board_after(end_of_line)
+        end = board_after(end_of_line)
         return end is None or not self._plays(end, end.turn, move.value)
 
     def other_side_plays_first(self, game: _Game) -> bool:

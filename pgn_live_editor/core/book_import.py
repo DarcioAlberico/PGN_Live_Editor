@@ -67,6 +67,7 @@ from .loose_lines import enclose_loose_lines
 from .nag_table import SEARCHABLE_GLYPHS, map_book_symbols, suffix_nag_pattern
 from .normalizer import LiveTextNormalizer, comment_span_end
 from .notation_detect import SIGNALS
+from .pasted_diagrams import put_diagrams_back, set_diagrams_aside
 from .patterns import alternation
 from .pgn_headers import HEADER_LINE_RE, VALID_RESULTS
 from .position_caption import ends_in_a_position_caption, whole_position_captions
@@ -420,6 +421,8 @@ class BookImportReport:
             ("furniture", "{n} linha(s) de página descartada(s)"),
             ("diagrams", "{n} marcador(es) de diagrama"),
             ("merged_diagrams", "{n} diagrama(s) confirmado(s) pelos lances da própria partida"),
+            ("pasted_diagrams", "{n} diagrama(s) colado(s) no texto viraram marca, confirmados pela partida"),
+            ("kept_diagrams", "{n} diagrama(s) colado(s) ficaram inteiros: a posição não confere com a partida"),
             ("diagram_leads", "{n} lance(s) de cima do diagrama passaram para a partida dele"),
             ("diagram_restarts", "{n} partida(s) recomeçada(s) do lance 1 logo depois do diagrama"),
             ("returned_variations", "{n} variante(s) de baixo do diagrama voltaram para a partida de cima"),
@@ -1891,6 +1894,7 @@ def convert_book_text(text: str, options: BookImportOptions | None = None) -> Bo
     """Converte o texto de um livro no movetext que o editor analisa."""
     options = options or BookImportOptions()
     report = BookImportReport(text=text)
+    text, pasted = set_diagrams_aside(text)
     text, report.stats["diagram_leads"] = move_leads_into_diagrams(whole_position_captions(text))
     text, report.stats["diagram_restarts"] = restart_games_after_diagrams(text)
     marked = _mark_games(text, report, options.header_patterns) if options.exercises_to_games else text
@@ -1908,6 +1912,10 @@ def convert_book_text(text: str, options: BookImportOptions | None = None) -> Bo
     # Depois do trecho solto: tirado antes, o lance citado pode ocupar o lugar de onde aquele sai.
     report.text, report.stats["buried_moves"] = free_buried_moves(report.text, locale=options.locale)
     report.text, report.stats["joined_comments"] = join_split_comments(report.text)
+    # Por ultimo: a posicao so se compara com a linha principal pronta.
+    back = put_diagrams_back(report.text, pasted, locale=options.locale)
+    report.text = back.text
+    report.stats["pasted_diagrams"], report.stats["kept_diagrams"] = back.confirmed, back.kept
     return report
 
 
