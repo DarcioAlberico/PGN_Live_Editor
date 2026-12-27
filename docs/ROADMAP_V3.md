@@ -134,6 +134,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 117 | A janela cabe numa tela de 1080 linhas: o Construtor de Variantes rola | 1 commit | ✅ 2026-12-26 (branch `fase-117`) |
 | 118 | Linha de comando: o que a Fase 114 deixou aberto, mais `exportar --partida`, `ajuda <comando>` e `verificar -` | 5 commits | ✅ 2026-12-26 (branch `fase-118`) |
 | 119 | Linha de comando: o `cli.py` vira um pacote, um módulo por comando | 1 commit | ✅ 2026-12-27 (branch `fase-119`) |
+| 120 | Converter livro: `PXP` com `X` maiúsculo é lance, `e.p.` não corta a partida, número truncado e lance que falta | 4 commits | ✅ 2026-12-27 (branch `fase-120`) |
 
 ---
 
@@ -4757,6 +4758,36 @@ esse lance, em amarelo e pendente na fila. O texto só muda se ele aceitar.
   por comando. O maior (`reading.py`) tem cerca de 300 linhas.
 - As 73 definições do `cli.py` antigo têm a mesma árvore sintática nos módulos novos.
 - Quem troca uma função num teste troca no módulo que a usa (`cli.reading.recognize_pdf`).
+
+## Fase 120 — O que a página imprime ao lado do lance
+
+**Objetivo:** a conversão perdia lances por quatro detalhes de impressão. Saiu das partidas que a Fase 116
+deixou paradas (36, 37, 45 e 50).
+
+**Decisões do dono:** o número que perdeu um dígito sai corrigido, com aviso no relatório; e os lances
+impressos depois de um lance que falta ficam na linha principal, em vermelho até alguém pôr o que falta.
+
+> **Feita em 2026-12-27; 4 commits de código e testes, um por defeito.**
+>
+> - **`X` maiúsculo:** `PXP`, `BDXC` e `TXT` saíam num comentário. São 351 capturas assim nas 40 partidas do
+>   dono, contra 14 com `x` minúsculo. A partida 18 perde as 4 recusas.
+> - **`e.p.` separado do lance:** `15. PXP e.p. C4B` parava a partida 50 no lance 15. Ela vai de 29 a 41 lances.
+> - **Número truncado:** `9.` por `39.` na 36 (79 a 92 lances), `6.` por `46.` na 39 (90 a 112), `118.` por
+>   `18.` na 40.
+> - **Lance que falta:** a linha principal da 45 vai de 55 a 68 lances. Com `26... C5T` ou `C5R` no buraco, os
+>   83 lances dela jogam. As recusas à vista sobem de 13 a 14 na 45 e de 24 a 31 na 37.
+> - **Livros:** recusas iguais nos quatro. O *Meu Sistema* ganha 13 lances na linha principal.
+> - **Testes:** 16 novos; os 17 defeitos plantados reprovam.
+>
+> O que ficou aberto:
+> - As partidas 37 e 45 pedem o lance que falta posto à mão.
+> - Partida já convertida só muda se for convertida de novo.
+> - A alternativa citada depois de uma resposta das pretas sem número (`9. Te1 B1R`, e embaixo `9... PXP`) toma
+>   a linha principal quando a partida não se lê pelos parágrafos. Contar essa resposta
+>   deu 14 recusas à 50, que não tinha nenhuma: não entrou.
+> - Não conferido por uma pessoa no programa aberto.
+
+---
 
 ## Ordem e paralelismo
 
