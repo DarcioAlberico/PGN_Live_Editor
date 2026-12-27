@@ -68,13 +68,14 @@ da janela: o conversor de livro, a análise, a exportação e a conferência do 
 
 ```powershell
 uv run pgn-live-editor converter livro.pdf --projeto livro.plez   # PDF, .jsonl ou texto -> PGN
-uv run pgn-live-editor verificar livro.plez                       # um alerta por linha
+uv run pgn-live-editor verificar livro.plez                       # um alerta por linha (ou `-`: entrada padrão)
 uv run pgn-live-editor exportar livro.plez -o livro.html          # PGN, HTML, JSON ou texto
 uv run pgn-live-editor motor partida.pgn --partida 3 --tempo 200  # conferência com o Stockfish
 uv run pgn-live-editor ia testar                                  # a IA local responde?
 uv run pgn-live-editor consertar livro.plez --limite 20           # a IA propõe leituras de recusas
 uv run pgn-live-editor cabecalhos livro.txt --padrao-cabecalho p.json  # o que o padrão de cabeçalho lê
 uv run pgn-live-editor aplicar livro.plez -o livro-2.plez --acoes acoes.json  # ações de um agente
+uv run pgn-live-editor ajuda exportar                             # as opções de um comando
 uv run pgn-live-editor --ajuda
 uv run pgn-live-editor --version
 ```

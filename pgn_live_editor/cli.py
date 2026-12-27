@@ -512,10 +512,19 @@ def cmd_converter(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
+def _read_standard_input(requested_locale: str, err: TextIO) -> Document:
+    """O texto da entrada padrao, lido como um `.txt` seria (mesma deteccao de codificacao)."""
+    with tempfile.TemporaryDirectory(prefix="pgn-live-editor-stdin-") as scratch:
+        path = Path(scratch) / "entrada.txt"
+        path.write_bytes(sys.stdin.buffer.read())
+        return read_document(path, requested_locale, err)
+
+
 def cmd_verificar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     """Os alertas da analise, um por linha; sai com 1 se algum for erro."""
     source = Path(args.entrada)
-    document = read_document(source, args.idioma, err)
+    piped = args.entrada == "-"
+    document = _read_standard_input(args.idioma, err) if piped else read_document(source, args.idioma, err)
     analyses = analyze(document)
     if args.partida:
         analyses = _wanted_games(analyses, args.partida)
@@ -571,7 +580,10 @@ def cmd_exportar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     target = _output_path(args.saida, source, SUFFIX_BY_FORMAT[args.formato or "pgn"])
     chosen = _format_for(args, target)
     document = read_document(source, args.idioma, err)
-    games = build_games_for_export(analyze(document))
+    analyses = analyze(document)
+    if args.partida:
+        analyses = _wanted_games(analyses, args.partida)
+    games = build_games_for_export(analyses)
     if not games:
         raise CliError("Nenhuma partida para exportar.")
     summary = f"{len(games)} partida(s)"
@@ -1199,7 +1211,7 @@ def build_parser() -> argparse.ArgumentParser:
     _json_option(converter)
 
     verificar = commands.add_parser("verificar", help="lista os alertas da análise; sai com 1 se houver erro")
-    verificar.add_argument("entrada")
+    verificar.add_argument("entrada", help="o arquivo, ou '-' para ler o texto da entrada padrão")
     verificar.add_argument("--so-erros", action="store_true", help="só os alertas de severidade erro")
     verificar.add_argument("--partida", type=int, action="append", help="só esta partida (repita para mais de uma)")
     verificar.add_argument(
@@ -1212,6 +1224,7 @@ def build_parser() -> argparse.ArgumentParser:
     exportar.add_argument("entrada")
     exportar.add_argument("-o", "--saida", help="o arquivo de saída; o formato sai da extensão")
     exportar.add_argument("--formato", choices=FORMATS, help="força o formato, seja qual for a extensão")
+    exportar.add_argument("--partida", type=int, action="append", help="só esta partida (repita para mais de uma)")
     _locale_option(exportar)
     _json_option(exportar)
 
@@ -1316,7 +1329,9 @@ def main(argv: Sequence[str], out: TextIO | None = None, err: TextIO | None = No
     if err is None:
         stream_in_utf8(sys.stderr)
         err = sys.stderr
-    arguments = ["--help"] if list(argv[:1]) in (["--ajuda"], ["ajuda"]) else list(argv)
+    arguments = list(argv)
+    if arguments[:1] in (["--ajuda"], ["ajuda"]):
+        arguments = [*arguments[1:2], "--help"]
     parser = build_parser()
     try:
         args, unknown = parser.parse_known_args(arguments)

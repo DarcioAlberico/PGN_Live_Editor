@@ -336,6 +336,23 @@ class UsageMessageTests(unittest.TestCase):
         self.assertIn("--bogus", payload["erro"])
 
 
+class HelpAndStandardInputTests(unittest.TestCase):
+    def test_ajuda_with_a_command_shows_the_help_of_that_command(self):
+        for argv in (["ajuda", "verificar"], ["--ajuda", "verificar"]):
+            with self.subTest(argv=argv), mock.patch.object(sys, "stdout", io.StringIO()) as out:
+                code = cli.main(argv, out=io.StringIO(), err=io.StringIO())
+
+                self.assertEqual(cli.EXIT_OK, code)
+                self.assertIn("--sem-cascata", out.getvalue())
+
+    def test_verificar_reads_standard_input(self):
+        with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(TWO_GAMES.encode("utf-8")))):
+            code, out, _err = run("verificar", "-")
+
+        self.assertEqual(cli.EXIT_PROBLEMS, code)
+        self.assertTrue(out.startswith("-:8:7: error UNRECOGNIZED_MOVE:"), out)
+
+
 class ConvertTests(TempDirTest):
     def test_book_text_becomes_a_pgn_next_to_it(self):
         source = self.write("livro.txt", BOOK_TEXT)
@@ -565,6 +582,15 @@ class ExportTests(TempDirTest):
 
                 self.assertEqual(cli.EXIT_OK, code)
                 self.assertEqual("o que estava la", (self.dir / f"{name}.bak").read_text(encoding="utf-8"))
+
+    def test_the_chosen_game_is_the_only_one_exported(self):
+        source = self.write("duas.pgn", TWO_GAMES.replace("Qz7", "Qd7"))
+        target = self.dir / "segunda.pgn"
+
+        code, out, _err = run("exportar", str(source), "-o", str(target), "--partida", "2", "--json")
+
+        self.assertEqual((cli.EXIT_OK, 1), (code, json.loads(out)["partidas"]))
+        self.assertEqual("d4", mainline(target)[0])
 
     def test_an_explicit_format_wins_over_the_extension(self):
         source = self.write("a.pgn", CLEAN_GAME)
