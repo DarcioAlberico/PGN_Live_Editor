@@ -39,6 +39,8 @@ _MIN_PARAGRAPHS = 4
 _MIN_PLIES = 8
 _LINE_TYPES = MOVE_TOKEN_TYPES | {"MOVE_NUMBER", "NAG"}
 _GAME_TYPES = _LINE_TYPES | {"RESULT"}
+#: O que passa como a pagina escreveu quando o paragrafo so tem isto.
+_READY_TYPES = {"RESULT", "COMMENT"}
 _HAS_WORD_RE = re.compile(r"[^\W_]")
 
 
@@ -102,8 +104,8 @@ def printed_game(paragraphs: Iterable[str], reader: BlockReader) -> str | None:
 
 
 def _note_or_result(text: str, reader: BlockReader) -> str | _Note:
-    """O paragrafo que nao e lance da partida: o comentario, ou o resultado sozinho numa linha."""
-    if all(token.type == "RESULT" for token in reader.tokens_of(text)):
+    """O paragrafo que nao e lance da partida: o comentario, ou o que ja vem pronto (o resultado, `{...}`)."""
+    if all(token.type in _READY_TYPES for token in reader.tokens_of(text)):
         return text
     return _Note(text, _with_citations(_parts_of(text, reader)))
 

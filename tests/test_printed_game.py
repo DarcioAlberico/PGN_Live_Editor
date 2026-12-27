@@ -89,6 +89,10 @@ class MainLineTests(unittest.TestCase):
         self.assertEqual([*MAIN, "c3", "O-O", "h3"], main_line(text))
         self.assertTrue(text.endswith("9. h3 1-0"), text)
 
+    def test_the_comment_that_came_ready_keeps_its_braces(self):
+        ready = "{ PDF página 90 }"
+        self.assertIn(f"Nf6 {ready} 5. O-O", game_of(page(ready)))
+
     def test_fewer_than_four_paragraphs_do_not_show_the_layout(self):
         self.assertIsNone(printed_game([*BEFORE, "Comentário.", AFTER[0]], BlockReader("pt")))
 
