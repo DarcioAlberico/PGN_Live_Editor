@@ -7,10 +7,12 @@ from PyQt6.QtCore import pyqtSignal as Signal
 from PyQt6.QtCore import pyqtSlot as Slot
 from PyQt6.QtGui import QGuiApplication, QResizeEvent
 from PyQt6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMenu,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QTabWidget,
     QTextBrowser,
@@ -43,6 +45,9 @@ from .outline_panel import OutlinePanel
 from .promotion_dialog import PromotionDialog, wants_default_promotion
 from .qt_helpers import single_shot
 from .variant_builder_panel import VariantBuilderPanel
+
+#: Menor altura visivel do Construtor de Variantes; o resto dele rola.
+BUILDER_MIN_VISIBLE_HEIGHT = 120
 
 
 class ChessPanel(QWidget):
@@ -155,7 +160,14 @@ class ChessPanel(QWidget):
         self.variant_builder.anchor_previous_requested_signal.connect(self._anchor_variant_builder_to_previous)
 
         self.content_splitter.addWidget(preview_container)
-        self.content_splitter.addWidget(self.variant_builder)
+        # O construtor pede uns 460 px, e empilhado aqui levava a altura minima
+        # da janela a 1299, mais do que uma tela de 1080 linhas mostra.
+        self.variant_builder_scroll = QScrollArea()
+        self.variant_builder_scroll.setWidgetResizable(True)
+        self.variant_builder_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.variant_builder_scroll.setMinimumHeight(BUILDER_MIN_VISIBLE_HEIGHT)
+        self.variant_builder_scroll.setWidget(self.variant_builder)
+        self.content_splitter.addWidget(self.variant_builder_scroll)
         self.content_splitter.setStretchFactor(0, 2)
         self.content_splitter.setStretchFactor(1, 1)
         self.content_splitter.setStretchFactor(2, 1)
