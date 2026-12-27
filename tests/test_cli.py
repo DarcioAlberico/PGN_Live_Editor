@@ -7,6 +7,7 @@ o codigo de saida, o formato da saida e o processo filho do PDF.
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -1062,6 +1063,30 @@ class PdfTests(TempDirTest):
         self.assertEqual(str(pdf), project.state.pdf_path)
         self.assertIn("{ PDF livro.pdf - página ", project.raw_text)
         self.assertEqual(9, len(mainline(self.dir / "livro.pgn")))
+
+
+class ClosedPipeTests(TempDirTest):
+    """Quem le a saida parou no meio (`| head`, `Select-Object -First`): o comando termina normal."""
+
+    def test_the_exit_code_stays_and_nothing_is_complained(self):
+        source = self.write("duas.pgn", TWO_GAMES)
+        env = {**os.environ, "PYTHONPATH": str(REPO_ROOT)}
+        argv = [sys.executable, "-m", "pgn_live_editor", "verificar", str(source)]
+
+        with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as process:
+            assert process.stdout is not None and process.stderr is not None
+            process.stdout.close()
+            complaint = process.stderr.read().decode("utf-8", "replace")
+
+        self.assertEqual((cli.EXIT_PROBLEMS, ""), (process.returncode, complaint))
+
+    def test_another_write_error_is_not_swallowed(self):
+        class FullDisk(io.StringIO):
+            def write(self, _text):
+                raise OSError(errno.ENOSPC, "disco cheio")
+
+        with self.assertRaises(OSError):
+            cli._emit(FullDisk(), False, {}, ["x"])
 
 
 class EntryPointTests(TempDirTest):

@@ -23,7 +23,10 @@ linha de comando, e a linha de comando avisa em ``stderr`` antes de mandar algo 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
 import json
+import os
 import re
 import subprocess
 import sys
@@ -401,10 +404,24 @@ def _severity_counts(findings: Sequence[Finding]) -> dict[str, int]:
 
 def _emit(out: TextIO, as_json: bool, payload: dict[str, object], lines: Sequence[str]) -> None:
     if as_json:
-        out.write(json.dumps({"versao": JSON_VERSION, **payload}, ensure_ascii=False, indent=2) + "\n")
-        return
-    for line in lines:
-        out.write(line + "\n")
+        lines = [json.dumps({"versao": JSON_VERSION, **payload}, ensure_ascii=False, indent=2)]
+    try:
+        for line in lines:
+            out.write(line + "\n")
+        out.flush()
+    except OSError as exc:
+        # Cano fechado por quem lia: EPIPE, ou EINVAL no Windows.
+        if exc.errno not in (errno.EPIPE, errno.EINVAL):
+            raise
+        _discard(out)
+
+
+def _discard(out: TextIO) -> None:
+    """Manda o resto de `out` para o nada, para o descarregar da saida nao reclamar do cano."""
+    with contextlib.suppress(OSError, ValueError):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, out.fileno())
+        os.close(devnull)
 
 
 def _game_count(analyses: Sequence[SegmentAnalysis]) -> tuple[int, int]:
