@@ -130,6 +130,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 113 | Uma partida por vez: o editor mostra só a partida do cursor, com anterior e próxima | 1 commit | ✅ 2026-12-26 (branch `fase-113`) |
 | 114 | Linha de comando: entrada estragada, número fora da faixa e comando desconhecido viram erro de uso | 4 commits | ✅ 2026-12-26 (branch `fase-114`) |
 | 115 | O diagrama colado em fonte de xadrez atravessa a conversão: vira `{[#]}` se a partida o confirma | 3 commits | ✅ 2026-12-26 (branch `fase-115`) |
+| 116 | Um lance errado no texto não derruba mais o resto da partida: vira, em amarelo, o único que serve | 2 commits | ✅ 2026-12-26 (branch `fase-116`) |
 | 117 | A janela cabe numa tela de 1080 linhas: o Construtor de Variantes rola | 1 commit | ✅ 2026-12-26 (branch `fase-117`) |
 | 118 | Linha de comando: o que a Fase 114 deixou aberto, mais `exportar --partida`, `ajuda <comando>` e `verificar -` | 5 commits | ✅ 2026-12-26 (branch `fase-118`) |
 
@@ -4689,6 +4690,34 @@ que não confere fica inteiro no texto, com o aviso das casas diferentes.
 > - Partida 36: o texto traz `9. Bd1` no lugar de `39. Bd1`. O trecho antes sumia calado num comentário;
 >   agora aparecem 5 recusas e o aviso do diagrama. O conversor não conserta o número.
 > - Partida já convertida não ganha os diagramas de volta: é preciso converter de novo o texto original.
+> - Não conferido por uma pessoa no programa aberto.
+
+---
+
+## Fase 116 — Um lance errado não derruba a partida
+
+**Objetivo:** uma letra errada no texto fazia todos os lances seguintes virarem recusa. Das 40 partidas
+convertidas do dono, seis paravam no meio.
+
+**Decisão do dono:** quando um único lance faz o resto da partida jogar, o programa lê o impresso como
+esse lance, em amarelo e pendente na fila. O texto só muda se ele aceitar.
+
+> **Feita em 2026-12-26; 2 commits de código e testes, um por defeito.**
+>
+> - **O lance impossível:** `5. c5` por `5. c4` na partida 35, que vai de 50 a 84 lances, sem recusa. A
+>   troca vale para um lance da mesma peça, a uma letra ou número do impresso.
+> - **O lance legal que o resto desmente:** `26... bxa5` por `dxc4` na partida 42, que vai de 63 a 102
+>   lances, sem recusa. O conserto que já existia parava no primeiro comentário.
+> - **As travas:** a linha tem 8 lances ou mais pela frente, a troca joga todos, a segunda melhor não
+>   passa da metade, e nenhum lance foi recusado antes. Sem elas, os quatro livros ganhavam 13 trocas, e
+>   as conferidas à mão estavam erradas: o texto estava certo e um lance de antes tinha sumido.
+> - **Livros e as outras 38 partidas:** nenhum lance trocado; recusas, lances e variantes iguais.
+> - **Testes:** 21 novos; os 18 defeitos plantados reprovam.
+>
+> O que ficou aberto:
+> - Dois erros na mesma linha não se consertam: a troca do primeiro não joga até o fim.
+> - Partidas 36 (`9.` no lugar de `39.`), 37 (falta o lance 12), 45 (lances impressos fora de ordem) e 50
+>   (`e.p.` depois do lance lido como prosa) continuam paradas.
 > - Não conferido por uma pessoa no programa aberto.
 
 ---
