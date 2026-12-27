@@ -92,6 +92,7 @@ CONTINUATION_CONFIDENCE = 0.93
 #: esta escrito: o conserto pela continuacao (`_apply_contextual_reading`) e o desempate
 #: entre leituras igualmente provaveis (`_break_tie_by_continuation`).
 INFERRED_READING_MARKS = ("contexto", "continuação")
+_TWO_PLIES_NEED_IT = "único lance da mesma peça que permite os dois lances seguintes"
 
 
 def is_inferred(candidate: Candidate) -> bool:
@@ -103,8 +104,27 @@ def is_inferred(candidate: Candidate) -> bool:
     return any(mark in candidate.source for mark in INFERRED_READING_MARKS)
 
 
+def _one_slip_apart(printed: str, san: str) -> bool:
+    """Os dois lances sao da mesma peca e diferem numa letra ou num numero so (`c5` e `c4`)?
+
+    Quando o lance que falta e outro (`h4` onde esta impresso `Kd5`, `Bxe5` onde esta `Nxe5`), o texto
+    esta certo e quem esta errado e o tabuleiro: um lance de antes sumiu.
+    """
+    written, read = (re.sub(r"[+#x]", "", move) for move in (printed, san))
+    if written[0] != read[0] and (written[0].isupper() or read[0].isupper()):
+        return False
+    return len(written) == len(read) and sum(a != b for a, b in zip(written, read, strict=True)) == 1
+
+
+def _rest_needs_it(played: int) -> str:
+    return f"único lance com que os {played} lances seguintes jogam"
+
+
 # Janela maior para achar o lance que o OCR engoliu (ver `_missing_move_candidates`).
 MISSING_MOVE_LOOKAHEAD = 14
+#: Quantos lances do resto da linha a troca de um lance tem de fazer jogar para valer
+#: (`_san_the_rest_needs`). Medido na partida 35 do dono: a troca certa joga 75, a segunda, 21.
+REST_OF_LINE_PLIES = 8
 
 
 class ASTNode:
@@ -574,6 +594,9 @@ class TolerantParser:
         self.ast = GameAST()
         self.issues: list[Issue] = []
         self._desynchronized = False
+        # A linha em leitura e as que a contem: um lance recusado em qualquer delas tira a
+        # prova do tabuleiro (ver `_rest_of_the_line`).
+        self._open_lines: list[list[MoveNode]] = []
         self._ignored_tokens: set[str] = set()
         # Posicao depois de cada lance, por analise (ver `_fen_after_move`).
         self._fen_after_cache: dict[tuple, str | None] = {}
@@ -1103,7 +1126,7 @@ class TolerantParser:
         node.remember_parent(self.validator.board)
 
         if contextual_san is not None:
-            self._apply_contextual_reading(node, token, contextual_san)
+            self._apply_contextual_reading(node, token, contextual_san, _TWO_PLIES_NEED_IT)
         elif self.validator.is_legal(token.value) and not self._reading_is_disputed(token):
             # Legal e sem leitura em disputa era o unico caminho calado do
             # parser -- e e justamente ele que o lance perdido atravessa.
@@ -1127,7 +1150,7 @@ class TolerantParser:
         self._desynchronized = not node.is_valid
         return node
 
-    def _apply_contextual_reading(self, node: MoveNode, token: Token, contextual_san: str) -> None:
+    def _apply_contextual_reading(self, node: MoveNode, token: Token, contextual_san: str, rationale: str) -> None:
         node.corrected_san = contextual_san
         node.confidence = 0.93
         self.validator.push_san(contextual_san)
@@ -1135,13 +1158,14 @@ class TolerantParser:
             contextual_san,
             node.confidence,
             "contexto",
-            "único lance da mesma peça que permite os dois lances seguintes",
+            rationale,
         )
         node.candidates = [candidate]
         self._add_issue(
             "warning",
             AUTO_CORRECTED,
-            f"'{token.value}' foi lido como '{contextual_san}' para manter a continuação legal da partida.",
+            f"'{token.value}' foi lido como '{contextual_san}' para manter a continuação legal da partida "
+            f"({rationale}).",
             token,
             [candidate],
             [ACTION_ACCEPT, ACTION_IGNORE, ACTION_LEARN],
@@ -1190,7 +1214,7 @@ class TolerantParser:
         node.candidates = candidates
         best = candidates[0] if candidates else None
         if best is None or best.confidence < CONFIDENCE_PROVISIONAL or best.source == "levenshtein":
-            self._reject_reading(node, token, best)
+            self._read_as_the_rest_needs(node, token, best, lookahead)
             return
 
         node.corrected_san = best.san
@@ -1476,13 +1500,61 @@ class TolerantParser:
         unique alternative by the same piece and with the same capture status
         is accepted, and only when it makes the next two SAN moves legal.
         """
-        if token.type != "SAN_MOVE" or not self.validator.is_legal(token.value) or self._reading_is_disputed(token):
+        original_move = self._printed_move(token)
+        continuation = self._english_continuation(tokens, index) if original_move else []
+        return self._repair_by_continuation(original_move, continuation) if original_move and continuation else None
+
+    def _printed_move(self, token: Token) -> chess.Move | None:
+        """O lance como esta impresso, quando e legal e a letra dele nao muda de sentido entre idiomas."""
+        if token.type != "SAN_MOVE" or self._reading_is_disputed(token):
             return None
-        continuation = self._english_continuation(tokens, index)
-        if not continuation:
-            return None
-        original_move = self.validator.legal_move(token.value)
-        return None if original_move is None else self._repair_by_continuation(original_move, continuation)
+        return self.validator.legal_move(token.value)
+
+    def _read_as_the_rest_needs(
+        self, node: MoveNode, token: Token, best: Candidate | None, lookahead: tuple[list[Token], int]
+    ) -> None:
+        """Le o lance impossivel como o unico que joga o resto da linha, se for um deslize do impresso; senao, recusa."""
+        following = self._rest_of_the_line(*lookahead)
+        needed, played = self._san_the_rest_needs(list(self.validator.board.legal_moves), following)
+        if needed is None or not _one_slip_apart(token.value, needed):
+            self._reject_reading(node, token, best)
+            return
+        self._apply_contextual_reading(node, token, needed, _rest_needs_it(played))
+
+    def _rest_of_the_line(self, tokens: list[Token], index: int) -> list[Token]:
+        """Os lances que ainda vem na linha; nenhum se ja houve lance recusado: o tabuleiro nao e mais o do livro."""
+        if any(not move.is_valid for line in self._open_lines for move in line):
+            return []
+        return self._following_move_tokens(tokens, index, limit=len(tokens))
+
+    def _san_the_rest_needs(self, moves: list[chess.Move], following: list[Token]) -> tuple[str | None, int]:
+        """O lance que, no lugar do impresso, faz o resto inteiro da linha jogar, e quantos lances sao; `None` se nenhum.
+
+        Uma letra errada (`5. c5` por `5. c4`) derruba a partida inteira, e os lances que ela derruba
+        sao a prova de qual era o certo. O resto tem de ter `REST_OF_LINE_PLIES` lances e jogar ate o
+        fim, e o segundo melhor nao pode passar da metade. Quando a troca joga so um pedaco, quem esta
+        errado e o tabuleiro: nos livros de teste, as que paravam no meio eram todas enganos.
+        """
+        if len(following) < REST_OF_LINE_PLIES or not moves:
+            return None, 0
+        reach = [self._plays_on(move, following) for move in moves]
+        best = max(reach)
+        winner = reach.index(best)
+        second = max([*reach[:winner], *reach[winner + 1 :]], default=0)
+        if best < len(following) or 2 * second > best:
+            return None, 0
+        return self.validator.board.san(moves[winner]), best
+
+    def _plays_on(self, first: chess.Move, following: list[Token]) -> int:
+        """Quantos dos lances seguintes jogam depois de `first`, cada um na leitura mais provavel."""
+        board = self.validator.board.copy(stack=False)
+        board.push(first)
+        for played, token in enumerate(following):
+            readings = self._legal_readings(token.value, board)
+            if not readings:
+                return played
+            board.push_san(readings[0])
+        return len(following)
 
     def _english_continuation(self, tokens: list[Token], index: int) -> list[str]:
         """Os dois lances seguintes da linha, a prova do conserto; vazio se nao houver prova."""
@@ -2300,6 +2372,7 @@ class TolerantParser:
 
         if state.number is not None:
             self._check_move_number(state.number, state.tokens, state.index)
+        self._open_lines = [state.moves, *(frame.moves for frame in state.stack)]
         contextual_san = self._contextual_san_alternative(token, state.tokens, state.index)
         state.add_move(self._build_move_node(token, state.number, contextual_san, (state.tokens, state.index)))
 
