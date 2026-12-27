@@ -129,6 +129,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 112 | A linha da partida, impressa em parágrafos só de lances, não se mistura mais com o comentário | 1 commit | ✅ 2026-12-26 (branch `fase-112`) |
 | 113 | Uma partida por vez: o editor mostra só a partida do cursor, com anterior e próxima | 1 commit | ✅ 2026-12-26 (branch `fase-113`) |
 | 114 | Linha de comando: entrada estragada, número fora da faixa e comando desconhecido viram erro de uso | 4 commits | ✅ 2026-12-26 (branch `fase-114`) |
+| 115 | O diagrama colado em fonte de xadrez atravessa a conversão: vira `{[#]}` se a partida o confirma | 3 commits | ✅ 2026-12-26 (branch `fase-115`) |
 
 ---
 
@@ -4657,6 +4658,38 @@ caixa acima do texto) mostra só a partida do cursor, com **Anterior** e **Próx
 - **Aberto:** `consertar` repete o mesmo erro de provedor em cada recusa; HTML, JSON e texto são
   sobrescritos sem cópia; os erros do argparse saem em inglês, sem objeto no `--json`; saída cortada
   por pipe sai com 120.
+
+## Fase 115 — O diagrama colado atravessa a conversão
+
+**Objetivo:** o diagrama em fonte de xadrez, como o do Smyslov, saía do "Converter texto de livro" em
+nove comentários de símbolos, e a posição se perdia: 60 diagramas em 19 partidas do dono.
+
+**Decisão do dono:** o que confere com a partida vira `{[#]}`, como nas partidas que ele já terminou; o
+que não confere fica inteiro no texto, com o aviso das casas diferentes.
+
+> **Feita em 2026-12-26; 3 commits de código e testes, um por defeito.**
+>
+> - **O diagrama** (`core/pasted_diagrams.py`): o bloco sai do texto antes da conversão, com uma marca
+>   no lugar, e volta no fim. `{[#]}` entra no lance da linha principal que leva à posição, até dez
+>   meio-lances antes ou depois de onde a página o trouxe. Dos 60, 44 viram marca e 16 ficam inteiros.
+> - **O parágrafo colado:** com um parágrafo por linha, o conversor via espaço duplo e colava o lance no
+>   fim do comentário de cima; só as linhas do diagrama, por acaso, evitavam isso. Linha com mais de 200
+>   letras não é coluna impressa. A linha principal da partida 01 vai de 36 a 44 lances, a da 19 de 69 a
+>   73 e a da 21 de 80 a 97.
+> - **O comentário pronto:** defeito da Fase 112. `{ PDF página 90 }` saía `{( PDF página 90)}` na partida
+>   lida pelos parágrafos: 68 lugares em três livros, agora 1.
+> - **Livros:** recusas, lances e variantes dos quatro ficam iguais.
+> - **Testes:** 20 novos; os 23 defeitos plantados reprovam.
+>
+> O que ficou aberto:
+> - Um dos 16 blocos inteiros, na partida 37, sai sem o aviso de que não confere.
+> - A marca de página no meio da frase ainda perde as chaves (1 caso).
+> - Partida 36: o texto traz `9. Bd1` no lugar de `39. Bd1`. O trecho antes sumia calado num comentário;
+>   agora aparecem 5 recusas e o aviso do diagrama. O conversor não conserta o número.
+> - Partida já convertida não ganha os diagramas de volta: é preciso converter de novo o texto original.
+> - Não conferido por uma pessoa no programa aberto.
+
+---
 
 ## Ordem e paralelismo
 
