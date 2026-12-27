@@ -1,7 +1,7 @@
 """O documento do PDF inteiro: o texto das paginas com os diagramas no lugar (R-106, R-601).
 
 Sem Qt de proposito: a janela (`ui/controllers/full_pdf.py`) e a linha de comando
-(`cli.py`) montam o livro pela mesma funcao.
+(`cli/`) montam o livro pela mesma funcao.
 """
 
 from __future__ import annotations

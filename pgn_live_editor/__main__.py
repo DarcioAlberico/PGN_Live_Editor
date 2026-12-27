@@ -14,7 +14,7 @@ def main() -> None:
         raise SystemExit(run_worker(sys.argv[2:]))
 
     # Linha de comando (`converter`, `verificar`, `exportar`, `motor`): trabalha e sai
-    # sem abrir janela nem criar a QApplication (`cli.py`).
+    # sem abrir janela nem criar a QApplication (`cli/`).
     from .cli import is_cli_call
 
     if is_cli_call(sys.argv[1:]):

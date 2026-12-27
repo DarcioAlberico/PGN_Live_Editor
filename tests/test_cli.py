@@ -23,6 +23,7 @@ import _isolation  # noqa: F401
 import chess.pgn
 
 from pgn_live_editor import cli
+from pgn_live_editor.cli import reading
 from pgn_live_editor.core.issues import (
     ACTION_ACCEPT,
     ACTION_IGNORE,
@@ -1081,7 +1082,7 @@ class PdfTests(TempDirTest):
             self.assertEqual(pdf, path)
             output.write_text(json.dumps(page) + "\n", encoding="utf-8")
 
-        with mock.patch.object(cli, "recognize_pdf", recognize):
+        with mock.patch.object(reading, "recognize_pdf", recognize):
             code, _out, _err = run("converter", str(pdf), "--projeto", str(self.dir / "livro.plez"))
 
         self.assertEqual(cli.EXIT_OK, code)

@@ -29,7 +29,7 @@ def stream_in_utf8(stream: object) -> None:
     """`stream` passa a escrever UTF-8, seja qual for a pagina de codigo da maquina.
 
     Vale para o `stderr` do filho (`_stderr_in_utf8`) e para a saida da linha de
-    comando (`cli.py`), que escreve acento e simbolo de xadrez no console.
+    comando (`cli/`), que escreve acento e simbolo de xadrez no console.
 
     O pai le este `stderr` como UTF-8 e mostra o fim dele ao usuario
     (`worker_host.run_process`). Um Python comum no Windows escreve na pagina de
