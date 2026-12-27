@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,7 +32,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO, cast
+from typing import TYPE_CHECKING, NoReturn, TextIO, cast
 
 from . import __version__
 from .core.book_import import BookImportOptions, convert_book_text
@@ -106,6 +107,34 @@ PROVIDER_CHOICES = ("ollama", "lmstudio", "claude")
 
 class CliError(Exception):
     """Entrada ou opcao que o comando nao pode atender; a mensagem vai para a pessoa."""
+
+
+class UsageError(Exception):
+    """Argumento que o argparse recusa, com o leitor (do comando) cujo uso mostrar."""
+
+    def __init__(self, parser: argparse.ArgumentParser, message: str) -> None:
+        super().__init__(message)
+        self.parser = parser
+
+
+#: As mensagens do argparse, na ordem em que sao trocadas.
+ARGPARSE_MESSAGES = (
+    (r"^the following arguments are required: ", "faltam argumentos obrigatórios: "),
+    (r"^argument ", "argumento "),
+    (r"invalid choice: ", "opção inválida: "),
+    (r"\(choose from ", "(escolha entre "),
+    (r"invalid int value: ", "pede um número inteiro: "),
+    (r"expected one argument$", "pede um valor"),
+)
+
+
+class _Parser(argparse.ArgumentParser):
+    """Levanta `UsageError` em vez de imprimir em ingles e encerrar o processo."""
+
+    def error(self, message: str) -> NoReturn:
+        for pattern, replacement in ARGPARSE_MESSAGES:
+            message = re.sub(pattern, replacement, message)
+        raise UsageError(self, message)
 
 
 @dataclass
@@ -1135,7 +1164,7 @@ def _pattern_options(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="pgn-live-editor",
         description="Sem comando, abre a janela. Com um comando, trabalha sem janela.",
         epilog="Entrada: .plez (projeto), .pdf, .jsonl (páginas já reconhecidas), ou texto (.txt, .pgn).",
@@ -1231,6 +1260,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _locale_option(aplicar)
     _json_option(aplicar)
+    for command in commands.choices.values():
+        command.set_defaults(parser=command)
     return parser
 
 
@@ -1271,8 +1302,16 @@ def main(argv: Sequence[str], out: TextIO | None = None, err: TextIO | None = No
     arguments = ["--help"] if list(argv[:1]) in (["--ajuda"], ["ajuda"]) else list(argv)
     parser = build_parser()
     try:
-        args = parser.parse_args(arguments)
-    except SystemExit as exc:
+        args, unknown = parser.parse_known_args(arguments)
+        if unknown:
+            args.parser.error(f"argumentos não reconhecidos: {' '.join(unknown)}")
+    except UsageError as exc:
+        exc.parser.print_usage(err)
+        print(f"erro: {exc}", file=err)
+        command = next((name for name in arguments[:1] if name in COMMANDS), None)
+        _emit(out, "--json" in arguments, {"comando": command, "ok": False, "erro": str(exc)}, [])
+        return EXIT_USAGE
+    except SystemExit as exc:  # `--help` e `--version`
         return int(exc.code or 0)
     try:
         return HANDLERS[args.comando](args, out, err)

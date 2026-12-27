@@ -98,11 +98,10 @@ class DispatchTests(unittest.TestCase):
             self.assertTrue(cli.is_cli_call(argv), argv)
 
     def test_a_mistyped_command_is_a_usage_error(self):
-        with mock.patch.object(sys, "stderr", io.StringIO()) as err:
-            code = cli.main(["verifica", "x.plez"], out=io.StringIO(), err=io.StringIO())
+        code, _out, err = run("verifica", "x.plez")
 
         self.assertEqual(cli.EXIT_USAGE, code)
-        self.assertIn("verificar", err.getvalue())
+        self.assertIn("verificar", err)
 
     def test_version_prints_the_one_in_pyproject(self):
         with (REPO_ROOT / "pyproject.toml").open("rb") as handle:
@@ -289,8 +288,8 @@ class NumberOptionTests(unittest.TestCase):
         with mock.patch.object(sys, "stderr", io.StringIO()):
             try:
                 cli.build_parser().parse_args(list(argv))
-            except SystemExit as exc:
-                return int(exc.code or 0)
+            except cli.UsageError:
+                return cli.EXIT_USAGE
         return None
 
     def test_a_negative_limit_is_refused(self):
@@ -306,6 +305,34 @@ class NumberOptionTests(unittest.TestCase):
             with self.subTest(option=option):
                 self.assertEqual(cli.EXIT_USAGE, self.parse("motor", "x", option, refused))
                 self.assertIsNone(self.parse("motor", "x", option, accepted))
+
+
+class UsageMessageTests(unittest.TestCase):
+    """O erro de argumento sai em portugues, com o uso do comando e, com `--json`, como objeto."""
+
+    def test_the_usage_shown_is_the_one_of_the_command(self):
+        cases = (
+            (["verificar"], "faltam argumentos obrigatórios: entrada"),
+            (["verificar", "x", "--bogus"], "argumentos não reconhecidos: --bogus"),
+            (["verificar", "x", "--idioma", "ru"], "argumento --idioma: opção inválida: 'ru' (escolha entre"),
+            (["verificar", "x", "--partida", "a"], "argumento --partida: pede um número inteiro: 'a'"),
+            (["verificar", "x", "--partida"], "argumento --partida: pede um valor"),
+        )
+        for argv, message in cases:
+            with self.subTest(argv=argv):
+                code, out, err = run(*argv)
+
+                self.assertEqual((cli.EXIT_USAGE, ""), (code, out))
+                self.assertTrue(err.startswith("usage: pgn-live-editor verificar"), err)
+                self.assertIn(f"erro: {message}", err)
+
+    def test_with_json_it_also_comes_out_as_an_object(self):
+        code, out, _err = run("verificar", "x", "--bogus", "--json")
+
+        payload = json.loads(out)
+        self.assertEqual(cli.EXIT_USAGE, code)
+        self.assertEqual(("verificar", False), (payload["comando"], payload["ok"]))
+        self.assertIn("--bogus", payload["erro"])
 
 
 class ConvertTests(TempDirTest):
