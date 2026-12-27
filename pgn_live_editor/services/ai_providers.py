@@ -57,6 +57,10 @@ class AiError(Exception):
     """O provedor nao respondeu, ou respondeu o que nao serve; a mensagem vai para a pessoa."""
 
 
+class AiUnavailable(AiError):
+    """O erro que a proxima pergunta repetiria: servidor fechado, CLI ausente, pedido recusado."""
+
+
 @dataclass(frozen=True)
 class AiSettings:
     """O provedor local padrao e o que cada provedor precisa para ser chamado."""
@@ -183,9 +187,11 @@ class LocalServer:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:300]
-            raise AiError(f"O {self.label} recusou o pedido (HTTP {exc.code}): {detail}") from exc
+            # 4xx (menos o 429, que passa) e pedido ou modelo errado: o proximo daria o mesmo.
+            kind = AiUnavailable if 400 <= exc.code < 500 and exc.code != 429 else AiError
+            raise kind(f"O {self.label} recusou o pedido (HTTP {exc.code}): {detail}") from exc
         except urllib.error.URLError as exc:
-            raise AiError(f"O {self.label} não respondeu em {self.url} ({exc.reason}). Ele está aberto?") from exc
+            raise AiUnavailable(f"O {self.label} não respondeu em {self.url} ({exc.reason}). Ele está aberto?") from exc
         except TimeoutError as exc:
             raise AiError(f"O {self.label} não respondeu em {self.timeout_s} s.") from exc
         try:
@@ -254,7 +260,7 @@ class ClaudeCli:
     def _argv(self, system: str) -> list[str]:
         executable = self._executable or which_executable("claude")
         if not executable:
-            raise AiError("A CLI do Claude (`claude`) não está no PATH.")
+            raise AiUnavailable("A CLI do Claude (`claude`) não está no PATH.")
         return [
             executable,
             "-p",
@@ -288,7 +294,7 @@ class ClaudeCli:
             except subprocess.TimeoutExpired as exc:
                 raise AiError(f"O Claude não respondeu em {self.timeout_s} s.") from exc
             except OSError as exc:
-                raise AiError(f"Não deu para rodar a CLI do Claude: {exc}") from exc
+                raise AiUnavailable(f"Não deu para rodar a CLI do Claude: {exc}") from exc
         seconds = time.perf_counter() - started
         try:
             payload = json.loads(done.stdout)

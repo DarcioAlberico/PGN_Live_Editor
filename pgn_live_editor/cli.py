@@ -712,7 +712,7 @@ def _proposal_dict(item: Proposal | Rejection, starts: list[int]) -> dict[str, o
 
 def cmd_consertar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     """Pergunta a IA pela leitura de cada primeira recusa; so oferece o que parece erro de OCR e conserta a linha."""
-    from .services.ai_providers import PROVIDER_LABELS, AiError, load_ai_settings, make_provider
+    from .services.ai_providers import PROVIDER_LABELS, AiError, AiUnavailable, load_ai_settings, make_provider
     from .services.ai_repair import WINDOW_PLIES, Rejection, apply_proposals, ask_repair, judge, repair_sites
 
     source = Path(args.entrada)
@@ -738,13 +738,18 @@ def cmd_consertar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     proposals: list[Proposal] = []
     rejections: list[Rejection] = []
     failures: list[str] = []
+    tried = 0
     for number, site in enumerate(asked, start=1):
+        tried = number
         print(f"Recusa {number} de {len(asked)} (partida {site.game}, '{site.token}')", file=err, flush=True)
         try:
             replacement = ask_repair(provider, site, document.text)
         except AiError as exc:
             failures.append(str(exc))
             print(f"erro: {exc}", file=err, flush=True)
+            if isinstance(exc, AiUnavailable):
+                print("Parei aqui: as outras recusas dariam o mesmo erro.", file=err, flush=True)
+                break
             continue
         verdict = judge(site, document.text, replacement, errors_at)
         if isinstance(verdict, Rejection):
@@ -765,7 +770,7 @@ def cmd_consertar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         "nuvem": provider.cloud,
         "recusas": len(sites),
         "sem_lances_para_confirmar": len(found) - len(sites),
-        "perguntadas": len(asked),
+        "perguntadas": tried,
         "propostas": [_proposal_dict(item, starts) for item in proposals],
         "descartadas": [_proposal_dict(item, starts) for item in rejections],
         "falhas": failures,
@@ -781,13 +786,13 @@ def cmd_consertar(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         )
     lines.append(
         f"{len(sites)} recusa(s) a consertar ({len(found) - len(sites)} sem lances depois para confirmar), "
-        f"{len(asked)} perguntada(s) ao {label}: "
+        f"{tried} perguntada(s) ao {label}: "
         f"{len(proposals)} proposta(s), {len(rejections)} descartada(s), {len(failures)} falha(s)"
     )
     if applied:
         lines.append(f"{len(applied)} proposta(s) aplicada(s) em {target}")
     _emit(out, args.json, payload, lines)
-    return EXIT_PROBLEMS if asked and len(failures) == len(asked) else EXIT_OK
+    return EXIT_PROBLEMS if tried and len(failures) == tried else EXIT_OK
 
 
 def _read_actions(spec: str) -> list[object]:

@@ -19,7 +19,7 @@ import _isolation  # noqa: F401
 
 from pgn_live_editor import cli
 from pgn_live_editor.services import ai_providers
-from pgn_live_editor.services.ai_providers import AiAnswer, AiError
+from pgn_live_editor.services.ai_providers import AiAnswer, AiError, AiUnavailable
 from pgn_live_editor.services.ai_repair import (
     SYSTEM,
     Proposal,
@@ -270,6 +270,15 @@ class ConsertarCommandTests(unittest.TestCase):
         )
         self.assertEqual([], payload["descartadas"])
         self.assertEqual((None, 0), (payload["saida"], payload["aplicadas"]))
+
+    def test_an_error_that_will_repeat_stops_the_questions(self):
+        self.book.write_text(TWO_GAMES, encoding="utf-8")
+        self.provider.error = AiUnavailable("modelo não encontrado")
+        code, out, err = run("consertar", str(self.book), "--idioma", "en", "--json")
+        payload = json.loads(out)
+        self.assertEqual((1, 1, 1), (code, payload["perguntadas"], len(payload["falhas"])))
+        self.assertGreater(payload["recusas"], 1, "o texto de teste precisa ter mais de uma recusa")
+        self.assertIn("Parei aqui", err)
 
     def test_the_limit_caps_the_questions(self):
         self.book.write_text(TWO_GAMES, encoding="utf-8")
