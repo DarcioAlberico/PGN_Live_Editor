@@ -130,6 +130,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 113 | Uma partida por vez: o editor mostra só a partida do cursor, com anterior e próxima | 1 commit | ✅ 2026-12-26 (branch `fase-113`) |
 | 114 | Linha de comando: entrada estragada, número fora da faixa e comando desconhecido viram erro de uso | 4 commits | ✅ 2026-12-26 (branch `fase-114`) |
 | 115 | O diagrama colado em fonte de xadrez atravessa a conversão: vira `{[#]}` se a partida o confirma | 3 commits | ✅ 2026-12-26 (branch `fase-115`) |
+| 118 | Linha de comando: o que a Fase 114 deixou aberto, mais `exportar --partida`, `ajuda <comando>` e `verificar -` | 5 commits | ✅ 2026-12-26 (branch `fase-118`) |
 
 ---
 
@@ -4690,6 +4691,18 @@ que não confere fica inteiro no texto, com o aviso das casas diferentes.
 > - Não conferido por uma pessoa no programa aberto.
 
 ---
+
+## Fase 118 — Linha de comando: o que ficou aberto
+
+> **Feita em 2026-12-26; 5 commits de código.** Fecha a lista de abertos da Fase 114.
+
+- `consertar` para no erro que a próxima pergunta repetiria (`AiUnavailable`).
+- HTML, JSON, texto e as saídas de `aplicar` e `consertar` guardam `.bak`, como o PGN.
+- Erro de argumento em português, com o uso do comando e, com `--json`, como objeto.
+- Saída cortada por pipe mantém o código de saída, sem reclamar.
+- `exportar --partida`, `ajuda <comando>` e `verificar -`.
+- **Aberto:** dividir o `cli.py` (cerca de 1.350 linhas) por comando.
+
 
 ## Ordem e paralelismo
 
