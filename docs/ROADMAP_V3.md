@@ -135,6 +135,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 118 | Linha de comando: o que a Fase 114 deixou aberto, mais `exportar --partida`, `ajuda <comando>` e `verificar -` | 5 commits | ✅ 2026-12-26 (branch `fase-118`) |
 | 119 | Linha de comando: o `cli.py` vira um pacote, um módulo por comando | 1 commit | ✅ 2026-12-27 (branch `fase-119`) |
 | 120 | Converter livro: `PXP` com `X` maiúsculo é lance, `e.p.` não corta a partida, número truncado e lance que falta | 4 commits | ✅ 2026-12-27 (branch `fase-120`) |
+| 121 | Análise: o texto em SAN volta ao tempo de antes da Fase 116 | 1 commit | ✅ 2026-12-27 (branch `fase-121`) |
 
 ---
 
@@ -4786,6 +4787,28 @@ impressos depois de um lance que falta ficam na linha principal, em vermelho at�
 >   a linha principal quando a partida não se lê pelos parágrafos. Contar essa resposta
 >   deu 14 recusas à 50, que não tinha nenhuma: não entrou.
 > - Não conferido por uma pessoa no programa aberto.
+
+## Fase 121 — O texto em SAN volta ao tempo de antes da Fase 116
+
+**Objetivo:** desde a Fase 116, analisar um texto grande em SAN levava quase o dobro do tempo. No CI, a razão
+entre o livro de 1 MB em SAN e o de descritiva foi de cerca de 0,65 para cerca de 1,2, e uma medição passou do
+limite (24,5 s para 24 s).
+
+**Causa:** a cada lance legal, `_legal_move_the_rest_refutes` copiava o tabuleiro e jogava de novo os dois
+lances seguintes (`_plays_on`).
+
+> **Feita em 2026-12-27; 1 commit de código e testes.**
+>
+> - A pergunta passa primeiro pelo cache de posições, com os lances como estão impressos. O tabuleiro só é
+>   copiado quando a linha não joga assim.
+> - 200 KB de SAN: 5,4 s antes, 3,1 s agora; antes da Fase 116, 3,0 s.
+> - Nenhuma leitura mudou nas 40 partidas do dono, no original e na conversão, nem em quatro livros: 42 mil
+>   lances e os alertas deles comparados com a regra antiga.
+> - **Testes:** 2 novos; os 3 defeitos plantados reprovam.
+>
+> O que ficou aberto:
+> - O job `quality` não bloqueia, e o PR o mostra como aprovado mesmo quando ele falha: a medição tem de ser
+>   aberta para ser vista.
 
 ---
 
