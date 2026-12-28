@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 import _isolation  # noqa: F401
 from test_parser_rules import codes, parse, sans
 
 from pgn_live_editor.core.issues import AUTO_CORRECTED, UNRECOGNIZED_MOVE
-from pgn_live_editor.core.parser import is_inferred
+from pgn_live_editor.core.parser import TolerantParser, is_inferred
 
 #: `3. d4` é o lance; `exd4` só joga depois dele.
 REST = "exd4 4. Nxd4 Nf6 5. Nc3 Bb4 6. Nxc6 bxc6 7. Bd3 d5"
@@ -110,6 +111,12 @@ class PossibleMoveTests(unittest.TestCase):
         self.assertEqual(PLAYED, read(ast))
         self.assertIn("os 9 lances seguintes jogam", codes(ast, AUTO_CORRECTED)[0].message)
 
+    def test_the_line_may_stop_only_at_the_second_move_after_it(self):
+        # `Nf6` joga depois de `d3`; quem prova que era `d4` é o `dxe5` seguinte.
+        ast = game("d3 {O centro.}", "Nf6 4. dxe5 Nxe4 5. Bd3 d5 6. exd6 Nxd6 7. O-O Be7")
+        self.assertEqual("d4", read(ast)[4])
+        self.assertEqual([], codes(ast, UNRECOGNIZED_MOVE))
+
     def test_only_a_move_of_the_same_piece_replaces_it(self):
         # `d4` jogaria o resto, mas o livro imprimiu um lance de cavalo.
         self.assertEqual("Nc3", read(game("Nc3 {Desenvolve.}"))[4])
@@ -124,6 +131,12 @@ class PossibleMoveTests(unittest.TestCase):
         # `Rc7` pode ser o rei, e o `Cf3` prova que o livro é em português. Só `Rc4` permitiria `bxc4`.
         ast = parse("1. Rc7 bxc4 2. bxc4 Kg7 3. Cf3", "pt", "7k/8/3K4/1p6/8/1P6/8/2R3N1 w - - 0 1")
         self.assertEqual([], [i.message for i in codes(ast, AUTO_CORRECTED) if "Rc4" in i.message])
+
+    def test_a_line_that_plays_as_printed_never_copies_the_board(self):
+        # `_plays_on` copia o tabuleiro: chamado a cada lance, dobrava o tempo de um livro inteiro.
+        with mock.patch.object(TolerantParser, "_plays_on", side_effect=AssertionError("copiou o tabuleiro")):
+            ast = game("d4 {O centro.}", "(3. Bb5 a6 4. Ba4 Nf6) " + REST.replace("Nf6", "Nf6 {Desenvolve.}"))
+        self.assertEqual(PLAYED, read(ast))
 
     def test_the_legal_move_that_goes_on_is_never_touched(self):
         ast = parse("1. e4 e5 2. Nf3 Nc6 3. d3 {Calmo.} Nf6 4. Nxd4 exd4 5. Nc3 Bb4 6. Bd2 O-O 7. Be2 d6 8. O-O")

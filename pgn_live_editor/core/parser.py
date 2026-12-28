@@ -1534,9 +1534,16 @@ class TolerantParser:
         if printed is None:
             return None, 0
         nearby = self._following_move_tokens(tokens, index)
-        if len(nearby) < LOOKAHEAD_PLIES or self._plays_on(printed, nearby) == len(nearby):
+        if len(nearby) < LOOKAHEAD_PLIES:
             return None, 0
         board = self.validator.board
+        # Primeiro pelo cache de posicoes, com os lances como estao impressos: e o caso de quase todo
+        # lance, e `_plays_on`, que copia o tabuleiro, dobrava o tempo da analise de um livro em SAN.
+        as_printed = [following.value for following in nearby]
+        if self._continuation_length(position_snapshot(board), printed, as_printed) == len(nearby):
+            return None, 0
+        if self._plays_on(printed, nearby) == len(nearby):
+            return None, 0
         piece = board.piece_type_at(printed.from_square)
         assert piece is not None
         siblings = list(self._sibling_moves(board, printed, piece))
