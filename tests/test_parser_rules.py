@@ -22,6 +22,8 @@ from pgn_live_editor.core.issues import (
     AUTO_CORRECTED,
     CITATION_COLLECTED,
     CITED_MOVE,
+    DIAGRAM_SIDE_DEDUCED,
+    GAME_RESUMED,
     MOVE_NUMBER_MISMATCH,
     ORPHAN_VARIATION,
     PROSE_WITHOUT_MOVES,
@@ -30,7 +32,7 @@ from pgn_live_editor.core.issues import (
     UNRECOGNIZED_MOVE,
 )
 from pgn_live_editor.core.normalizer import LiveTextNormalizer
-from pgn_live_editor.core.parser import MoveNode, TolerantParser
+from pgn_live_editor.core.parser import MoveNode, TolerantParser, Variation
 from pgn_live_editor.core.tokenizer import PGNTokenizer, Token
 
 # Final de torre: `Rc7` e legal como torre (c1-c7) **e** como rei (d6-c7), que e
@@ -531,6 +533,69 @@ class ContinuationLookaheadTests(unittest.TestCase):
         self.assertEqual(["Nf3"], sans(ast.moves))
         self.assertEqual(["BxN here"], ast.moves[0].comments_after)
         self.assertEqual(1, len(codes(ast, AMBIGUOUS_MOVE)))
+
+
+class ReprintBoundaryTests(unittest.TestCase):
+    """Retomada e so a linha repetida lance a lance; o resto e citacao (`_reprint_end`)."""
+
+    LINE = "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 "
+
+    def test_the_line_reprinted_move_by_move_is_the_game_resuming(self):
+        ast = parse(self.LINE + "After 2. Nf3 Nc6 3. Bb5 a6 4. Ba4")
+
+        self.assertIn(GAME_RESUMED, [issue.code for issue in ast.issues])
+        self.assertNotIn(CITATION_COLLECTED, [issue.code for issue in ast.issues])
+
+    def test_prose_between_the_reprinted_moves_makes_it_a_citation(self):
+        ast = parse(self.LINE + "After 2. Nf3 or Nc6 3. Bb5 a6 4. Ba4")
+
+        self.assertIn(CITATION_COLLECTED, [issue.code for issue in ast.issues])
+        self.assertNotIn(GAME_RESUMED, [issue.code for issue in ast.issues])
+
+    def test_a_refused_move_of_the_line_matches_no_reprinted_token(self):
+        # `Ke3` e `d4` foram recusados: nao ha lance jogado que o trecho possa repetir.
+        ast = parse("1. e4 e5 2. Nf3 Ke3 3. d4 After 2. Nf3 d6 3. d4 d5")
+
+        self.assertIn(CITATION_COLLECTED, [issue.code for issue in ast.issues])
+        self.assertNotIn(GAME_RESUMED, [issue.code for issue in ast.issues])
+
+
+class VariationAndNumberTests(unittest.TestCase):
+    def test_a_variation_starts_anchored_before_its_owner_and_without_a_span(self):
+        variation = Variation()
+
+        self.assertEqual((False, (0, 0), []), (variation.anchor_after, variation.span, variation.moves))
+
+    def test_a_printed_number_is_worth_from_plus_30_to_minus_70(self):
+        parser = TolerantParser()
+        score = {
+            text: parser._number_score(Token("MOVE_NUMBER", text, 0, len(text)), 12, False)
+            for text in ("12.", "12...", "13.", "40.")
+        }
+
+        self.assertEqual({"12.": 30, "12...": -50, "13.": -55, "40.": -70}, score)
+
+
+class StartSideTests(unittest.TestCase):
+    def parse_guessed(self, text: str):
+        tokens = PGNTokenizer().tokenize(text)
+        return TolerantParser(locale="en").parse(
+            tokens, start_fen="4k3/8/4n3/8/8/8/3R4/4K3 w - - 0 1", start_side_guessed=True, start_fen_from_diagram=True
+        )
+
+    def test_a_single_move_of_the_other_side_turns_a_guessed_start(self):
+        ast = self.parse_guessed("Nd4 *")
+
+        self.assertIn(DIAGRAM_SIDE_DEDUCED, [issue.code for issue in ast.issues])
+        self.assertEqual(["Nd4"], sans(ast.moves))
+
+    def test_the_moves_the_position_plays_decide_even_against_the_printed_number(self):
+        # `12.` e numero de brancas e `Nd4` so as pretas jogam: a pontuacao fica negativa,
+        # e quem decide a vez e o lance que joga.
+        ast = self.parse_guessed("12. Nd4 *")
+
+        self.assertIn(DIAGRAM_SIDE_DEDUCED, [issue.code for issue in ast.issues])
+        self.assertEqual(["Nd4"], sans(ast.moves))
 
 
 if __name__ == "__main__":

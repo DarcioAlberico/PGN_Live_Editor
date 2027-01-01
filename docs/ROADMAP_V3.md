@@ -136,6 +136,7 @@ Tamanhos: **P** ≤ ½ dia · **M** 1–2 dias · **G** 3–5 dias.
 | 119 | Linha de comando: o `cli.py` vira um pacote, um módulo por comando | 1 commit | ✅ 2026-12-27 (branch `fase-119`) |
 | 120 | Converter livro: `PXP` com `X` maiúsculo é lance, `e.p.` não corta a partida, número truncado e lance que falta | 4 commits | ✅ 2026-12-27 (branch `fase-120`) |
 | 121 | Análise: o texto em SAN volta ao tempo de antes da Fase 116 | 1 commit | ✅ 2026-12-27 (branch `fase-121`) |
+| 122 | Mutação do `parser.py` de volta acima de 80%: o workflow `Mutacao` falhava desde 26/12 | 1 commit | ✅ 2027-01-01 (branch `fase-122`) |
 
 ---
 
@@ -4811,6 +4812,18 @@ lances seguintes (`_plays_on`).
 >   aberta para ser vista.
 
 ---
+
+## Fase 122 — Mutação do parser acima do mínimo
+
+> **Feita em 2027-01-01; 1 commit, só testes.** O workflow `Mutacao` falhava desde 2026-12-26.
+
+- Na rodada de 2027-01-01, `core/parser.py` tinha 70% (28 de 40). Com os testes novos, 82% (33 de 40),
+  medido no Windows com a mesma lista de testes do workflow.
+- Regras que ganharam teste: prosa entre lances reimpressos é citação; lance recusado não casa com
+  token reimpresso; o número impresso vale de +30 a -70; a variante nasce sem trecho; um só lance do
+  outro lado, mesmo contra o número impresso, troca a vez adivinhada.
+- **Aberto:** sobram 7 mutantes. Os de `WRONG_NUMBER_SPREAD` (as notas são múltiplas de 5), do teto de
+  pontuação e do `len(words) < 3` não mudam o resultado.
 
 ## Ordem e paralelismo
 
